@@ -83,9 +83,9 @@ func exerciseAutonomousRepair(t *testing.T, damage func(*testing.T, *fixture, in
 	stopA := start(t, f.nodes[0])
 	stopC := start(t, f.nodes[2])
 	originalA, originalC := push.Job(f.domain.Trust, f.generation), pull.Job(f.domain.Trust, f.generation)
-	wait(t, func() bool {
-		return complete(f.nodes[0], originalA.Operation) && complete(f.nodes[2], originalC.Operation)
-	})
+	// C discovers the generation after B publishes A's push.
+	waitRepairReceipt(t, f.nodes[0], originalA.Operation, "baseline A to B")
+	waitRepairReceipt(t, f.nodes[2], originalC.Operation, "baseline B to C")
 	beforeA, e := f.nodes[0].Status(context.Background())
 	must(t, e)
 	beforeC, e := f.nodes[2].Status(context.Background())
@@ -105,9 +105,9 @@ func exerciseAutonomousRepair(t *testing.T, damage func(*testing.T, *fixture, in
 	defer stopC()
 	repairedA := push.RepairJob(f.domain.Trust, bNeed.Generation, bNeed.Token)
 	repairedC := pull.RepairJob(f.domain.Trust, cNeed.Generation, cNeed.Token)
-	wait(t, func() bool {
-		return complete(f.nodes[0], repairedA.Operation) && complete(f.nodes[2], repairedC.Operation)
-	})
+	// C pulls its repair from B after A repairs B's copy.
+	waitRepairReceipt(t, f.nodes[0], repairedA.Operation, "repair A to B")
+	waitRepairReceipt(t, f.nodes[2], repairedC.Operation, "repair B to C")
 	afterA, e := f.nodes[0].Status(context.Background())
 	must(t, e)
 	afterC, e := f.nodes[2].Status(context.Background())
@@ -144,6 +144,44 @@ func exerciseAutonomousRepair(t *testing.T, damage func(*testing.T, *fixture, in
 		must(t, e)
 		if !bytes.Equal(got, f.content) {
 			t.Fatal("automatic repair restore differs")
+		}
+	}
+}
+
+// Each dependent transfer gets its own observation window. Keep the polls
+// sparse and bound contention on the same journal the workers are updating.
+func waitRepairReceipt(t *testing.T, w *Worker, operation, stage string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	poll := time.NewTicker(250 * time.Millisecond)
+	defer poll.Stop()
+
+	phase := "UNOBSERVED"
+	var last JobState
+	unavailable := 0
+	for {
+		sample, stop := context.WithTimeout(ctx, 25*time.Millisecond)
+		status, err := w.Status(sample)
+		stop()
+		if err != nil {
+			unavailable++
+		} else {
+			job, found := status.Jobs[operation]
+			last = job
+			phase = "ABSENT"
+			if found {
+				phase = job.Phase
+				if phase == "COMPLETE" && len(job.Receipt) > 0 && !bytes.Equal(job.Receipt, []byte("null")) {
+					return
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s receipt missing: last phase=%s attempts=%d code=%q unavailable polls=%d",
+				stage, phase, last.Attempts, last.ErrorCode, unavailable)
+		case <-poll.C:
 		}
 	}
 }
