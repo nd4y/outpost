@@ -848,11 +848,16 @@ try {
   });
   await test("owner cannot abandon an already published command", async () => {
     const row = page.locator("#operations tbody tr").filter({ hasText: commandBody.operationId });
-    await row.getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row.getByRole("button", { name: "Review abandonment", exact: true }).press("Enter");
     await contains(page, "#resolution-summary", "COMMAND_PUBLISHED");
     assert.equal(await page.locator("#confirm-resolution").isDisabled(), true);
     await contains(page, "#notice", "cannot be abandoned");
-    await page.locator("#cancel-resolution").click();
+    assert.equal(await page.locator(":focus").getAttribute("id"), "resolution-title");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator(":focus").getAttribute("id"), "cancel-resolution");
+    await page.keyboard.press("Enter");
+    await page.locator("#resolution-review").waitFor({ state: "hidden" });
+    assert.equal(await page.locator(":focus").getAttribute("id"), "activity-title");
   });
   await test("owner abandonment at full journal survives lost reply with exact resolution replay", async () => {
     const session = await (await owner.request.get(`${meta.url}/api/v1/session`)).json();
@@ -1028,7 +1033,10 @@ try {
     await selectScope(view, meta);
     await row().getByRole("button", { name: "Review abandonment", exact: true }).click();
     await contains(view, "#resolution-summary", "ALREADY_ABANDONED");
+    assert.equal(await view.locator(":focus").getAttribute("id"), "resolution-title");
     await view.locator("#confirm-resolution").click();
+    await view.locator("#resolution-review").waitFor({ state: "hidden" });
+    assert.equal(await view.locator(":focus").getAttribute("id"), "activity-title");
     await contains(view, "#operations", "Abandoned before publication");
     assert.equal(bodies.length, 2);
     assert.deepEqual(bodies[0], bodies[1]);

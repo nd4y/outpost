@@ -1944,7 +1944,15 @@ async function reviewResolution(record) {
     state.resolution.allowed ? "resolutionReady" : "resolutionUnavailable",
     state.resolution.allowed ? "info" : "error",
   );
-  (state.resolution.allowed ? $("confirm-resolution") : $("cancel-resolution")).focus();
+  $("resolution-title").focus();
+}
+function closeResolution() {
+  const panel = $("resolution-review");
+  const focused = document.activeElement;
+  const restoreFocus = panel.contains(focused) || focused === document.body;
+  state.resolution = null;
+  panel.hidden = true;
+  if (restoreFocus) $("activity-title").focus();
 }
 async function submitResolution() {
   const review = state.resolution;
@@ -1983,8 +1991,7 @@ async function submitResolution() {
         throw new Error("STORAGE_AFTER");
       }
       await readReceipt(review.record);
-      $("resolution-review").hidden = true;
-      state.resolution = null;
+      if (state.resolution === review) closeResolution();
       notice("resolutionDone");
     });
   } finally {
@@ -2126,10 +2133,7 @@ on("apply-config", "click", () =>
   state.config ? submit(state.config.record, state.config.body) : null,
 );
 on("confirm-resolution", "click", submitResolution);
-on("cancel-resolution", "click", () => {
-  state.resolution = null;
-  $("resolution-review").hidden = true;
-});
+on("cancel-resolution", "click", closeResolution);
 on("receipt-form", "submit", () =>
   readReceipt({ tenant: $("tenant").value, operation: $("operation-id").value }),
 );

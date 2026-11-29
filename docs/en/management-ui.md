@@ -42,6 +42,8 @@ Browser lifecycle checks additionally cover simultaneous tabs, actual persistent
 
 An owner can review abandonment from a retained operation row. The service checks the original request digest and proves no published effect again at confirmation. A published or unknown effect disables confirmation. Resolution has a separate identifier persisted inside the original record, so a full 16-record journal still permits it. Lost resolution replies reuse that identifier and exact bytes; `ABANDONED` means confirmed refusal before publication, not cancellation of already running work. Only then may the local tracking record be removed.
 
+When the abandonment review opens, keyboard focus moves to its heading. Press Tab to choose an available action. Closing the review or receiving a successful confirmation returns focus to the Activity heading if focus is still in the review or on the page body. Focus on another control is preserved when the reply arrives.
+
 Version5 [external-copy observations](external-copy-reporting.md) now carry original-age S3-compatible/WebDAV readback receipts. Unknown/missing proof and legacy-report support remain explicit; these observations do not assert current cloud health.
 
 ## Never-admitted request refusal
