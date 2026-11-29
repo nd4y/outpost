@@ -23,6 +23,8 @@ type Client struct {
 	// ObservePushedObject is set before use and should return without waiting
 	// for telemetry storage. It never receives object contents or identifiers.
 	ObservePushedObject func(PushedObjectBodyObservation)
+	// ObservePulledObject follows the same nonblocking callback contract.
+	ObservePulledObject func(PulledObjectBodyObservation)
 
 	http        *http.Client
 	endpoint    *url.URL
@@ -86,6 +88,7 @@ type response struct {
 	header     http.Header
 	status     int
 	objectBody PushedObjectBodyObservation
+	pulledBody PulledObjectBodyObservation
 }
 
 func (c *Client) request(ctx context.Context, op, id, mode, method, resource string, payload []byte, max int, submitted *atomic.Int64) (response, error) {
@@ -142,8 +145,10 @@ func (c *Client) request(ctx context.Context, op, id, mode, method, resource str
 		if submitted != nil {
 			submitted.Add(int64(len(payload)))
 		}
+		observePull := c.ObservePulledObject != nil && c.repair == "" && mode == "pull" &&
+			method == http.MethodGet && strings.HasPrefix(resource, "objects/")
 		var started time.Time
-		if body != nil {
+		if body != nil || observePull {
 			started = time.Now()
 		}
 		res, e := c.http.Do(req)
@@ -175,10 +180,20 @@ func (c *Client) request(ctx context.Context, op, id, mode, method, resource str
 						}
 					}
 				}
+				var pulledBody PulledObjectBodyObservation
+				if observePull && readErr == nil && len(b) > 0 && len(b) <= max {
+					finished := time.Now()
+					if elapsed := finished.Sub(started); elapsed > 0 && bounded.Err() == nil &&
+						finished.Before(deadline) && certCurrent(res.TLS.PeerCertificates[0], finished) {
+						pulledBody = PulledObjectBodyObservation{
+							ObservedUnixMillis: finished.UnixMilli(), ReceivedBodyBytes: len(b), ElapsedNanos: elapsed.Nanoseconds(),
+						}
+					}
+				}
 				res.Body.Close()
 				cancel()
 				if readErr == nil && len(b) <= max {
-					return response{data: b, header: res.Header.Clone(), status: res.StatusCode, objectBody: objectBody}, nil
+					return response{data: b, header: res.Header.Clone(), status: res.StatusCode, objectBody: objectBody, pulledBody: pulledBody}, nil
 				}
 				if len(b) > max {
 					return result, ErrProtocol
@@ -258,14 +273,19 @@ feed:
 	return ctx.Err()
 }
 func (c *Client) getObject(ctx context.Context, op, id, mode string, ref generation.Object) ([]byte, error) {
+	reply, err := c.getObjectResponse(ctx, op, id, mode, ref)
+	return reply.data, err
+}
+
+func (c *Client) getObjectResponse(ctx context.Context, op, id, mode string, ref generation.Object) (response, error) {
 	r, e := c.request(ctx, op, id, mode, http.MethodGet, "objects/"+ref.ID, nil, ref.Bytes, nil)
 	if e != nil {
-		return nil, e
+		return response{}, e
 	}
 	if len(r.data) != ref.Bytes || generation.Hash(r.data) != ref.ID || r.header.Get("ETag") != `"`+ref.ID+`"` {
-		return nil, ErrProtocol
+		return response{}, ErrProtocol
 	}
-	return r.data, nil
+	return r, nil
 }
 func (c *Client) Push(ctx context.Context, operation, id string, source *generation.Replica) (Result, error) {
 	return c.transfer(ctx, operation, id, source, true)
@@ -505,15 +525,23 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 			return result, e
 		}
 		err = parallel(ctx, missing, c.limits.Concurrency, func(ctx context.Context, ref generation.Object) error {
-			b, e := c.getObject(ctx, operation, id, kind, ref)
+			reply, e := c.getObjectResponse(ctx, operation, id, kind, ref)
 			if e != nil {
 				return e
 			}
-			received.Add(int64(len(b)))
+			received.Add(int64(len(reply.data)))
 			if c.repair != "" {
-				return local.RepairPutFor(ctx, id, ref.ID, c.repair, b)
+				return local.RepairPutFor(ctx, id, ref.ID, c.repair, reply.data)
 			}
-			return local.Put(ctx, id, ref.ID, b)
+			present, e := local.PutWithPresence(ctx, id, ref.ID, reply.data)
+			if e == nil && c.ObservePulledObject != nil && reply.pulledBody.ReceivedBodyBytes > 0 &&
+				ctx.Err() == nil && c.authorized(false) == nil {
+				if present {
+					reply.pulledBody.AlreadyPresentBodyBytes = reply.pulledBody.ReceivedBodyBytes
+				}
+				c.ObservePulledObject(reply.pulledBody)
+			}
+			return e
 		})
 		if err != nil {
 			return result, err

@@ -72,7 +72,11 @@ func (w *Worker) recordObjectBodies(v *view) {
 			cancel()
 		case observation := <-v.peerObjectBodies:
 			ctx, cancel := context.WithTimeout(v.ctx, 150*time.Millisecond)
-			_ = w.writePeerObjectBody(ctx, observation)
+			if observation.pull != nil {
+				_ = w.writePeerPullObjectBody(ctx, *observation.pull)
+			} else if observation.push != nil {
+				_ = w.writePeerObjectBody(ctx, *observation.push)
+			}
 			cancel()
 		}
 	}

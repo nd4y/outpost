@@ -18,6 +18,15 @@ type PushedObjectBodyObservation struct {
 	AlreadyPresentBodyBytes *int  `json:"alreadyPresentBodyBytes,omitempty"`
 }
 
+// PulledObjectBodyObservation describes one complete authenticated response and
+// whether its bytes already existed at local durable admission.
+type PulledObjectBodyObservation struct {
+	ObservedUnixMillis      int64 `json:"observedUnixMillis"`
+	ReceivedBodyBytes       int   `json:"receivedBodyBytes"`
+	AlreadyPresentBodyBytes int   `json:"alreadyPresentBodyBytes"`
+	ElapsedNanos            int64 `json:"elapsedNanos"`
+}
+
 // alreadyPresentBodyBytes accepts only one exact, optional indication from
 // the authenticated peer whose object ACK was already validated.
 func alreadyPresentBodyBytes(header http.Header, bytes int) *int {

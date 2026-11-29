@@ -150,3 +150,128 @@ func TestWorkerPeerObjectBodyV2PreservesStrictLegacyReadback(t *testing.T) {
 		t.Fatalf("legacy writer after downgrade did not become the latest historical sample: %+v", sample)
 	}
 }
+
+func TestWorkerPeerPullBodyObservationPersistsOnlyOnAuthorizedRoute(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Limits.AttemptMillis = 60000
+	f.endpoint(t, nil)
+	sender, relay, receiver := f.nodes[0], f.nodes[1], f.nodes[2]
+	receiver.observePeerObjectBodies = true
+	push, pull := f.jobs()
+	f.config(t, 0, []control.Job{push})
+	f.config(t, 1, []control.Job{push, pull})
+	f.config(t, 2, []control.Job{pull})
+
+	ctx := context.Background()
+	initial, err := receiver.PeerPullObjectTransferStatus(ctx, pull.Domain, relay.node)
+	must(t, err)
+	if initial.Sample != nil || initial.Route == peerObjectBodyRoute(f.domain.Trust, relay.node, receiver.node) {
+		t.Fatal("pull evidence predated receipt or reused the legacy route")
+	}
+	if _, err = receiver.PeerPullObjectTransferStatus(ctx, pull.Domain, sender.node); !errors.Is(err, ErrDenied) {
+		t.Fatalf("unauthorized sender could read pull evidence: %v", err)
+	}
+	stopRelay := start(t, relay)
+	defer stopRelay()
+	stopSender := start(t, sender)
+	defer stopSender()
+	waitFor(t, 75*time.Second, func() bool { return complete(sender, push.Operation) })
+	stopReceiver := start(t, receiver)
+	defer stopReceiver()
+	waitFor(t, 75*time.Second, func() bool { return complete(receiver, pull.Operation) })
+
+	wait(t, func() bool {
+		status, err := receiver.PeerPullObjectTransferStatus(ctx, pull.Domain, relay.node)
+		must(t, err)
+		return status.Sample != nil
+	})
+	stopReceiver()
+	terminal, err := receiver.PeerPullObjectTransferStatus(ctx, pull.Domain, relay.node)
+	must(t, err)
+	sample := terminal.Sample
+	if sample == nil || sample.Route != terminal.Route || initial.Route != terminal.Route ||
+		sample.ReceivedBodyBytes < 1 || sample.AlreadyPresentBodyBytes != 0 || sample.ElapsedNanos <= 0 {
+		t.Fatalf("invalid local pull observation: %+v", sample)
+	}
+	reopened, err := Open(Options{Directory: receiver.dir, Node: receiver.node, Owner: f.owner.Public().(ed25519.PublicKey),
+		Certificate: receiver.cert, Roots: f.ca.pool, ObservePeerObjectBodies: true})
+	must(t, err)
+	defer reopened.Close()
+	after, err := reopened.PeerPullObjectTransferStatus(ctx, pull.Domain, relay.node)
+	must(t, err)
+	if !reflect.DeepEqual(after, terminal) {
+		t.Fatal("reopen refreshed or changed the observed pull")
+	}
+	store, err := statefile.OpenAt(reopened.root, peerBodiesDirectory, maxPeerBodyObservation, false)
+	must(t, err)
+	defer store.Close()
+	key := terminal.Route + ".pull.json"
+	raw, err := store.Read(key)
+	must(t, err)
+	must(t, store.Write(key, append(bytes.Clone(raw), '\n')))
+	after, err = reopened.PeerPullObjectTransferStatus(ctx, pull.Domain, relay.node)
+	must(t, err)
+	if after.Sample != nil {
+		t.Fatal("noncanonical signed pull record returned")
+	}
+}
+
+func TestPeerPullBodyObserverDropsOnFullSharedQueue(t *testing.T) {
+	f := newFixture(t)
+	v := &view{peerObjectBodies: make(chan peerObjectBodyEvent, 1)}
+	observe := peerPullObjectBodyObserver(v, f.domain.Trust, f.nodes[1].node, f.nodes[2].node)
+	first := peer.PulledObjectBodyObservation{ObservedUnixMillis: 1, ReceivedBodyBytes: 163, ElapsedNanos: 2}
+	observe(first)
+	observe(peer.PulledObjectBodyObservation{ObservedUnixMillis: 3, ReceivedBodyBytes: 164, ElapsedNanos: 4})
+	got := <-v.peerObjectBodies
+	if got.push != nil || got.pull == nil || got.pull.PulledObjectBodyObservation != first || len(v.peerObjectBodies) != 0 {
+		t.Fatal("full queue replaced or duplicated an existing event")
+	}
+}
+
+func TestPeerPullObservationPreservesSignedNewestAfterClockRollback(t *testing.T) {
+	f := newFixture(t)
+	receiver, sender := f.nodes[2], f.nodes[1]
+	receiver.observePeerObjectBodies = true
+	f.endpoint(t, nil)
+	_, pull := f.jobs()
+	f.config(t, 2, []control.Job{pull})
+	ctx := context.Background()
+	status := func() PeerPullObjectTransferStatus {
+		value, err := receiver.PeerPullObjectTransferStatus(ctx, pull.Domain, sender.node)
+		must(t, err)
+		return value
+	}
+	now := time.Now()
+	scope := status()
+	current := PeerPullObjectBodyObservation{Route: scope.Route, PulledObjectBodyObservation: peer.PulledObjectBodyObservation{
+		ObservedUnixMillis: now.Add(-time.Second).UnixMilli(), ReceivedBodyBytes: 18, ElapsedNanos: 3,
+	}}
+	must(t, receiver.writePeerPullObjectBody(ctx, current))
+	if sample := status().Sample; !reflect.DeepEqual(sample, &current) {
+		t.Fatal("current authorized observation not visible", sample)
+	}
+	// Retain an actual signed record from the pre-rollback wall clock without
+	// modifying the host clock or admitting a new observation from the future.
+	preRollback := current
+	preRollback.ObservedUnixMillis = now.Add(time.Hour).UnixMilli()
+	key := receiver.cert.PrivateKey.(ed25519.PrivateKey)
+	raw, err := signPeerPullObjectBody(preRollback, key)
+	must(t, err)
+	store, err := statefile.OpenAt(receiver.root, peerBodiesDirectory, maxPeerBodyObservation, false)
+	must(t, err)
+	defer store.Close()
+	name := scope.Route + ".pull.json"
+	must(t, store.Write(name, raw))
+	if sample := status().Sample; sample != nil {
+		t.Fatal("future-at-read observation was exposed", sample)
+	}
+	next := current
+	next.ObservedUnixMillis = now.UnixMilli()
+	must(t, receiver.writePeerPullObjectBody(ctx, next))
+	after, err := store.Read(name)
+	must(t, err)
+	if !bytes.Equal(after, raw) || status().Sample != nil {
+		t.Fatal("clock rollback discarded the authenticated newest record")
+	}
+}

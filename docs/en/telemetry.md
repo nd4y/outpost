@@ -98,6 +98,14 @@ The optional `sample` is the latest saved successful exchange for one object. It
 
 The worker keeps at most one signed version 2 record per route under its existing telemetry quota and preserves any version 1 record. The newer reader accepts both versions and uses the newest valid sample. The version 1 sample lacks elapsed time and already-present bytes. A downgraded reader can still read any version 1 sample it retained.
 
+### Local peer pull object bodies
+
+The same `observePeerObjectBodies` bootstrap option enables observations for ordinary peer pulls. Use `outpost worker-peer-object-transfer-status --bootstrap FILE --domain DOMAIN_ID --peer SENDER_ID --direction pull` on the receiving worker. Omit the direction to read the existing push status in its original format.
+
+A pull `sample` records the original time the client finished reading one authenticated object's HTTP response, the actual `receivedBodyBytes` and the monotonic `elapsedNanos` for that exchange. It is recorded only after the expected object length, hash and ETag match and the receiving worker durably accepts the object. `alreadyPresentBodyBytes` equals the full length if identical bytes were present at admission under the same replica lock, or zero when this write materialized the object. Identical bytes may come from another route or an earlier operation.
+
+The latest signed pull sample has a separate opaque route ID and record from push. Readback requires the current signed sender-to-receiver pull route. After a wall-clock rollback, a signed sample dated in the future is temporarily unavailable and an older sample cannot overwrite it. The shared bounded telemetry queue can drop a sample without affecting data transfer. A missing sample is unknown. Failed, partial and denied responses, repair, catalogs, control calls and network framing are outside this measurement. The sample measures one completed object exchange. Whole-generation throughput, network bytes and cumulative retries require separate evidence. Old readers retain the original push records and do not read the pull record.
+
 ### Local source outgoing object bodies
 
 `outpost source-run --bootstrap FILE --observe-direct-source-bodies` can include `outgoingIngressObjectBodies` in that run's result. The result has `retention: CURRENT_PROCESS_RUN` and the latest available sample per selected route whose signed source authority still matches. A sample includes an opaque route ID, the original times of PUT start, authenticated response and matching ciphertext readback in Unix milliseconds, and the complete PUT body count read by the HTTP transport. If the receiver explicitly acknowledges an identical object already held in staging or the base generation, the already-present count equals the PUT body count. A newly staged object has zero already-present bytes.

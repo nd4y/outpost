@@ -6407,6 +6407,26 @@
           "name": "TestWorkerPeerObjectBodyV2PreservesStrictLegacyReadback"
         },
         {
+          "path": "internal/peer/object_body_observation_linux_test.go",
+          "name": "TestPeerPullObjectObservationMeasuresDurableBodyUnderMTLS"
+        },
+        {
+          "path": "internal/peer/object_body_observation_linux_test.go",
+          "name": "TestPeerPullObjectObservationRejectsInvalidPayload"
+        },
+        {
+          "path": "internal/worker/peer_object_body_observation_linux_test.go",
+          "name": "TestWorkerPeerPullBodyObservationPersistsOnlyOnAuthorizedRoute"
+        },
+        {
+          "path": "internal/worker/peer_object_body_observation_linux_test.go",
+          "name": "TestPeerPullBodyObserverDropsOnFullSharedQueue"
+        },
+        {
+          "path": "internal/worker/peer_object_body_observation_linux_test.go",
+          "name": "TestPeerPullObservationPreservesSignedNewestAfterClockRollback"
+        },
+        {
           "path": "internal/ingress/object_write_observation_linux_test.go",
           "name": "TestIngressObjectWriteObservationRequiresUnambiguousCompleteBody"
         },
@@ -7884,6 +7904,14 @@
         "internal/policy"
       ],
       "checks": [
+        {
+          "path": "internal/peer/object_body_observation_linux_test.go",
+          "name": "TestPeerPullObjectObservationRejectsInvalidPayload"
+        },
+        {
+          "path": "internal/worker/peer_object_body_observation_linux_test.go",
+          "name": "TestPeerPullBodyObserverDropsOnFullSharedQueue"
+        },
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestPlanPolicyIdentityAndDurableBinding"

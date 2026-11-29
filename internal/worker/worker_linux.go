@@ -72,7 +72,7 @@ type view struct {
 	nextScrubScan         time.Time
 	nextExternalAuditScan time.Time
 	ingressBodies         chan IngressObjectBodyObservation
-	peerObjectBodies      chan PeerObjectBodyObservation
+	peerObjectBodies      chan peerObjectBodyEvent
 }
 type Worker struct {
 	// Fault is a local test hook, never accepted from shared configuration.
@@ -384,7 +384,7 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 		v.ingressBodies = make(chan IngressObjectBodyObservation, 16)
 	}
 	if w.observePeerObjectBodies {
-		v.peerObjectBodies = make(chan PeerObjectBodyObservation, 16)
+		v.peerObjectBodies = make(chan peerObjectBodyEvent, 16)
 	}
 	var compileError error
 	v.autonomy, compileError = c.CompileAutonomy()
@@ -922,8 +922,12 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 			return nil, e
 		}
 		defer client.Close()
-		if j.Kind == "push" && j.Repair == "" {
-			client.ObservePushedObject = peerObjectBodyObserver(v, d.Trust, w.node, j.Peer)
+		if j.Repair == "" {
+			if j.Kind == "push" {
+				client.ObservePushedObject = peerObjectBodyObserver(v, d.Trust, w.node, j.Peer)
+			} else {
+				client.ObservePulledObject = peerPullObjectBodyObserver(v, d.Trust, j.Peer, w.node)
+			}
 		}
 		var result peer.Result
 		if j.Repair != "" && j.Kind == "push" {

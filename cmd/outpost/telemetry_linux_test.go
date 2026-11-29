@@ -76,12 +76,33 @@ func TestCLITelemetryInitStatusPauseRenewAndBinding(t *testing.T) {
 	must(e)
 	domain, repository := storage.Hash([]byte("domain")), storage.Hash([]byte("repository"))
 	cfg := control.Config{Format: control.Format, Node: node, Revision: 1, NotBefore: now.Add(-time.Minute).Unix(), ExpiresUnix: now.Add(time.Hour).Unix(), Limits: control.Limits{Parallel: 1, AttemptMillis: 1000, PollSeconds: 1, CapacityBytes: 64 << 20, ReserveBytes: 8 << 20, SpoolBytes: 16 << 20, TelemetryBytes: 1 << 20}, Nodes: []policy.Node{{ID: node, Class: "trusted"}}, Domains: []control.Domain{{Trust: generation.Trust{Domain: domain, Repository: repository, Epoch: 1, Writer: writer, Maintenance: maintenance}, Planner: planner, Placement: policy.Placement{Domain: domain, AllowedClasses: []string{"trusted"}, Holders: []string{node}}}}}
+	sender := storage.Hash([]byte("pull-sample-sender"))
+	cfg.Nodes = append(cfg.Nodes, policy.Node{ID: sender, Class: "trusted", Endpoint: "https://127.0.0.1:2"})
+	cfg.Domains[0].Placement.Holders = append(cfg.Domains[0].Placement.Holders, sender)
+	cfg.Domains[0].Placement.Edges = []policy.Edge{{From: sender, To: node, Mode: "pull"}}
 	signed, e := control.Sign(cfg, ownerKey)
 	must(e)
 	configFile := filepath.Join(base, "config.json")
 	must(os.WriteFile(configFile, signed, 0600))
 	_, e = run(ctx, []string{"config-apply", "--bootstrap", bootstrap, "--input", configFile})
 	must(e)
+	t.Run("peer-pull-readback-dispatch", func(t *testing.T) {
+		args := []string{"worker-peer-object-transfer-status", "--bootstrap", bootstrap, "--domain", domain, "--peer", sender}
+		value, err := run(ctx, append(args, "--direction", "pull"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pull, ok := value.(worker.PeerPullObjectTransferStatus)
+		if !ok || pull.Format != "outpost-peer-pull-object-transfer-status-1" || !storage.ID(pull.Route) || pull.Sample != nil {
+			t.Fatalf("unexpected scoped pull status: %+v", value)
+		}
+		if _, err = run(ctx, args); !errors.Is(err, worker.ErrDenied) {
+			t.Fatal("legacy push status accepted a pull-only route", err)
+		}
+		if _, err = run(ctx, []string{"worker-status", "--bootstrap", bootstrap, "--direction", "pull"}); !errors.Is(err, errUsage) {
+			t.Fatal("pull readback flag escaped its command scope", err)
+		}
+	})
 	enrollment := management.Enrollment{Format: management.EnrollmentFormat, Tenant: storage.Hash([]byte("tenant")), Node: node, PublicKey: nodeKey, Class: "trusted", Revision: 1, NotBefore: cfg.NotBefore, ExpiresUnix: cfg.ExpiresUnix, Domains: []management.DomainAdmission{{Domain: domain, Repository: repository, Epoch: 1}}}
 	ownerFile := put("owner.json", map[string]any{"privateKey": ownerKey})
 	input := put("enrollment-input.json", enrollment)

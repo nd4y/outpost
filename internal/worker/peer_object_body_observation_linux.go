@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/statefile"
@@ -41,8 +42,9 @@ func peerObjectBodyObserver(v *view, trust generation.Trust, sender, receiver st
 	}
 	route := peerObjectBodyRoute(trust, sender, receiver)
 	return func(body peer.PushedObjectBodyObservation) {
+		observation := PeerObjectBodyObservation{Route: route, PushedObjectBodyObservation: body}
 		select {
-		case v.peerObjectBodies <- PeerObjectBodyObservation{Route: route, PushedObjectBodyObservation: body}:
+		case v.peerObjectBodies <- peerObjectBodyEvent{push: &observation}:
 		default:
 		}
 	}
@@ -125,33 +127,63 @@ type PeerObjectTransferStatus struct {
 	Sample *PeerObjectBodyObservation `json:"sample,omitempty"`
 }
 
-// PeerObjectTransferStatus reads one currently allowed push route locally.
-// The sample describes an acknowledged object and is independent of publication.
-func (w *Worker) PeerObjectTransferStatus(ctx context.Context, domain, receiver string) (PeerObjectTransferStatus, error) {
-	var out PeerObjectTransferStatus
-	if !storage.ID(domain) || !storage.ID(receiver) {
-		return out, ErrDenied
+type peerObjectRouteScope struct {
+	route string
+	raw   []byte
+	cfg   control.Config
+}
+
+func (w *Worker) peerObjectBodyScope(ctx context.Context, domain, other, direction string) (peerObjectRouteScope, error) {
+	var scope peerObjectRouteScope
+	if !storage.ID(domain) || !storage.ID(other) {
+		return scope, ErrDenied
 	}
 	if err := w.check(ctx); err != nil {
-		return out, err
+		return scope, err
 	}
 	raw, err := w.cache.Raw(ctx)
 	if err != nil {
-		return out, err
+		return scope, err
 	}
 	cfg, err := w.cache.Verify(raw)
 	if err != nil {
-		return out, err
+		return scope, err
 	}
 	if err = cfg.Active(time.Now()); err != nil {
-		return out, err
+		return scope, err
 	}
 	d, ok := cfg.DomainByID(domain)
-	if !ok || !d.Placement.HasEdge(w.node, receiver, "push") {
-		return out, ErrDenied
+	if !ok {
+		return scope, ErrDenied
 	}
-	route := peerObjectBodyRoute(d.Trust, w.node, receiver)
-	out = PeerObjectTransferStatus{Format: "outpost-peer-object-transfer-status-1", Route: route}
+	from, to := w.node, other
+	if direction == "pull" {
+		from, to = other, w.node
+	}
+	if !d.Placement.HasEdge(from, to, direction) {
+		return scope, ErrDenied
+	}
+	route := peerObjectBodyRoute(d.Trust, from, to)
+	if direction == "pull" {
+		route = peerPullObjectBodyRoute(d.Trust, from, to)
+	}
+	return peerObjectRouteScope{route: route, raw: raw, cfg: cfg}, nil
+}
+
+func (w *Worker) peerObjectBodyScopeCurrent(ctx context.Context, scope peerObjectRouteScope) bool {
+	latest, err := w.cache.Raw(ctx)
+	return err == nil && bytes.Equal(latest, scope.raw) && scope.cfg.Active(time.Now()) == nil && w.check(ctx) == nil
+}
+
+// PeerObjectTransferStatus reads one currently allowed push route locally.
+// The sample describes an acknowledged object and is independent of publication.
+func (w *Worker) PeerObjectTransferStatus(ctx context.Context, domain, receiver string) (PeerObjectTransferStatus, error) {
+	scope, err := w.peerObjectBodyScope(ctx, domain, receiver, "push")
+	if err != nil {
+		return PeerObjectTransferStatus{}, err
+	}
+	route := scope.route
+	out := PeerObjectTransferStatus{Format: "outpost-peer-object-transfer-status-1", Route: route}
 	if !w.observePeerObjectBodies {
 		return out, nil
 	}
@@ -170,8 +202,7 @@ func (w *Worker) PeerObjectTransferStatus(ctx context.Context, domain, receiver 
 	if !valid {
 		return out, nil
 	}
-	latest, err := w.cache.Raw(ctx)
-	if err == nil && bytes.Equal(latest, raw) && cfg.Active(time.Now()) == nil && w.check(ctx) == nil {
+	if w.peerObjectBodyScopeCurrent(ctx, scope) {
 		out.Sample = &sample
 	}
 	return out, nil
