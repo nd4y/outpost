@@ -54,6 +54,10 @@ func RecoverDirectory(ctx context.Context, owner Owner, kits []RecoveryKit, read
 	return recoverSet(ctx, owner, kits, read, relative, dest)
 }
 func loadRecoveryDescriptors(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string) ([]Descriptor, error) {
+	return loadSelectedRecoveryDescriptors(ctx, owner, kits, read, directory, nil)
+}
+
+func loadSelectedRecoveryDescriptors(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string, versions *[]string) ([]Descriptor, error) {
 	if e := owner.validate(); e != nil {
 		return nil, e
 	}
@@ -98,6 +102,9 @@ func loadRecoveryDescriptors(ctx context.Context, owner Owner, kits []RecoveryKi
 			d.Names = selected
 		}
 		descriptors = append(descriptors, d)
+		if versions != nil {
+			*versions = append(*versions, k.Version)
+		}
 	}
 	if len(descriptors) == 0 {
 		return nil, os.ErrNotExist
@@ -108,10 +115,24 @@ func loadRecoveryDescriptors(ctx context.Context, owner Owner, kits []RecoveryKi
 // PlanRecovery authenticates selection metadata and names before any plaintext
 // output. Counts are an admission estimate, not a content verification receipt.
 func PlanRecovery(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string) (RecoverySummary, error) {
+	return planRecovery(ctx, owner, kits, read, directory, nil)
+}
+
+// PlanRecoveryVersions returns the exact opaque versions in the authenticated
+// selection. It does not read any file payload.
+func PlanRecoveryVersions(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string) ([]string, error) {
+	var versions []string
+	if _, err := planRecovery(ctx, owner, kits, read, directory, &versions); err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
+
+func planRecovery(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string, versions *[]string) (RecoverySummary, error) {
 	if directory != "" && !safeName(directory) {
 		return RecoverySummary{}, ErrInvalid
 	}
-	ds, e := loadRecoveryDescriptors(ctx, owner, kits, read, directory)
+	ds, e := loadSelectedRecoveryDescriptors(ctx, owner, kits, read, directory, versions)
 	if e != nil {
 		return RecoverySummary{}, e
 	}

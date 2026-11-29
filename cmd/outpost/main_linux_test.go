@@ -236,6 +236,50 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	if e = json.Unmarshal(failed, &verified); e != nil || verified.Complete || verified.Versions[0].State != "UNREADABLE" {
 		t.Fatal("missing failure report", e)
 	}
+
+	scopePath := filepath.Join(root, "loss-scope.json")
+	lossReport := filepath.Join(root, "loss-report.json")
+	scope, e := json.Marshal(replicaLossInput{
+		Format: replicaLossInputFormat, Exhaustive: true,
+		Catalog: filepath.Join(replicaDir, "catalogs", id),
+		Holders: []replicaLossHolder{{Holder: storage.Hash([]byte("fixture holder")), Directory: replicaDir}},
+	})
+	must(e)
+	must(os.WriteFile(scopePath, scope, 0600))
+	scopeHash := storage.Hash(scope)
+	lossArgs := []string{"replica-loss-assess", "--input", scopePath, "--sha256", scopeHash, "--trust", trustFile, "--generation", id, "--output", lossReport}
+	insideArgs := append([]string(nil), lossArgs...)
+	insideOutput := filepath.Join(replicaDir, "objects", "unsafe-report.json")
+	insideArgs[len(insideArgs)-1] = insideOutput
+	if _, e = run(ctx, insideArgs); !errors.Is(e, errReplicaLossOutput) {
+		t.Fatal("report destination inside evidence was accepted", e)
+	}
+	if _, e = os.Lstat(insideOutput); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("assessment wrote into evidence", e)
+	}
+	unsupported := append(append([]string(nil), lossArgs...), "--version", stats.Version)
+	if _, e = run(ctx, unsupported); !errors.Is(e, errUsage) {
+		t.Fatal("unhandled partial scope flag was accepted", e)
+	}
+	_, e = run(ctx, lossArgs)
+	if code, status := failure(e); code != "UNRECOVERABLE_IN_DECLARED_SCOPE" || status != 4 {
+		t.Fatal("unexpected loss outcome", code, status, e)
+	}
+	data, e := os.ReadFile(lossReport)
+	must(e)
+	var assessed struct {
+		generation.LossAssessment
+		ScopeSHA256 string `json:"scopeSHA256"`
+	}
+	must(json.Unmarshal(data, &assessed))
+	if assessed.ScopeSHA256 != scopeHash || assessed.Generation != id || len(assessed.Affected) != 1 ||
+		assessed.Affected[0].Version != stats.Version || bytes.Contains(data, []byte(replicaDir)) {
+		t.Fatal("incorrect scoped loss report")
+	}
+	_, e = run(ctx, lossArgs)
+	if !errors.Is(e, errReplicaLossOutput) {
+		t.Fatal("existing loss report was not protected", e)
+	}
 }
 
 func TestCLIVerifiesFrozenIndependentV1Kit(t *testing.T) {

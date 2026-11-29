@@ -4231,6 +4231,10 @@
       ],
       "checks": [
         {
+          "path": "internal/generation/loss_linux_test.go",
+          "name": "TestAssessMaterializedLossAcrossDeclaredViews"
+        },
+        {
           "path": "internal/worker/observation_window_linux_test.go",
           "name": "TestObservationWindowRenewsExpiredProofOnlyAfterNewContentRead"
         },
@@ -4368,6 +4372,14 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "internal/generation/loss_linux_test.go",
+          "name": "TestAssessMaterializedLossAcrossDeclaredViews"
+        },
+        {
+          "path": "cmd/outpost/replica_loss_linux_test.go",
+          "name": "TestReplicaLossInputRequiresPinnedExhaustiveScope"
+        },
         {
           "path": "internal/worker/recorded_damage_linux_test.go",
           "name": "TestWorkerRecordedDamageStatusIsScopedAndReadOnly"
@@ -6600,6 +6612,10 @@
           "name": "Local replica corruption follows current known inventory with stable alert labels"
         },
         {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Expected local complete copies require fresh observed inventory"
+        },
+        {
           "path": "scripts/check-monitoring-delivery.py",
           "name": "test_delivery"
         },
@@ -7359,6 +7375,14 @@
         },
         {
           "path": "internal/management/command_http_linux_test.go",
+          "name": "TestManagementCommandAdmissionLaneExcludesQueueReadsReceiptsAndUnauthorizedRequests"
+        },
+        {
+          "path": "internal/worker/command_poll_linux_test.go",
+          "name": "TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline"
+        },
+        {
+          "path": "internal/management/command_http_linux_test.go",
           "name": "TestManagementCommandPageBoundsAggregatePayload"
         },
         {
@@ -7935,6 +7959,14 @@
         {
           "path": "internal/management/command_http_linux_test.go",
           "name": "TestManagementCommandHTTPSAdmissionPagingAckAndReservedLane"
+        },
+        {
+          "path": "internal/management/command_http_linux_test.go",
+          "name": "TestManagementCommandAdmissionLaneExcludesQueueReadsReceiptsAndUnauthorizedRequests"
+        },
+        {
+          "path": "internal/worker/command_poll_linux_test.go",
+          "name": "TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline"
         },
         {
           "path": "internal/management/command_http_linux_test.go",
@@ -9329,6 +9361,10 @@
         {
           "path": "packaging/monitoring/rules.test.yml",
           "name": "Local replica corruption follows current known inventory with stable alert labels"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Expected local complete copies require fresh observed inventory"
         },
         {
           "path": "packaging/monitoring/rules.test.yml",

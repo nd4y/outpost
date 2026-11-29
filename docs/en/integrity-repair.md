@@ -44,6 +44,39 @@ outpost worker-replica-damage-status --bootstrap FILE --domain DOMAIN_ID --gener
 
 The command prints opaque file/version IDs for recorded damage in the selected replica. `CATALOG_UNAVAILABLE` has a null affected list because the catalog cannot supply that mapping. `RECHECK_PENDING` identifies a generation that still needs verification. `NO_RECORDED_DAMAGE` describes the ledger at read time. Scheduled scrubs and trusted content checks establish health. Permanent loss across holders requires separate evidence; offline holders remain unknown.
 
+## Assess loss across local copies
+
+On the owner's trusted host, assess the exact generation against read-only materialized views whose underlying file contents stay frozen until the assessment completes. Each view needs the exact signed catalog at `catalogs/<generation>` and an `objects/` directory on the same mounted filesystem. Use the original signed catalog and generation trust. Before setting `exhaustive` to true, account for every possible holder and any separately retained copy or kit that could supply the generation. Include those copies as admitted materialized views when available. List a possible holder without a directory when its view is unavailable.
+
+Use absolute paths and opaque holder IDs in the private scope file. Keep the field order in the example. Restrict the scope file, trust file and catalog to owner permissions.
+
+```json
+{
+  "format": "outpost-replica-loss-input-1",
+  "exhaustive": true,
+  "catalog": "/private/original-catalog.json",
+  "holders": [
+    { "holder": "HOLDER_WITH_VIEW_ID", "directory": "/snapshots/holder" },
+    { "holder": "HOLDER_WITH_UNKNOWN_VIEW_ID" }
+  ]
+}
+```
+
+Run the assessment with the independently retained scope digest and a new absolute private report path outside all declared views.
+
+```sh
+outpost replica-loss-assess --input PRIVATE_SCOPE --sha256 SCOPE_SHA256 \
+  --trust TRUST --generation ID --output /private/new-replica-loss-report.json
+```
+
+The assessment authenticates the catalog and checks ciphertext object lengths and digests without decrypting file names or using the owner's decryption key. It reads up to 16 declared materialized views. The report lists affected files and versions by opaque ID and records the scope file's SHA-256 and the observation time. The new report is the only write.
+
+- `LOSS_CONFIRMED_IN_DECLARED_SCOPE` means that a required object is missing or corrupt across the complete declared set. Read the saved report after exit code 4 (`UNRECOVERABLE_IN_DECLARED_SCOPE`).
+- `UNKNOWN` means that unresolved objects could still exist in another copy or an unreadable view. An offline holder or a read error leaves its contents unknown.
+- `ALL_REQUIRED_OBJECTS_FOUND` means that every required ciphertext object has a verified instance somewhere in the set. Different copies can supply different objects. Independent restore still requires a separate recovery check.
+
+For synthetic acceptance, prepare a signed catalog with an affected version and an unaffected control. Use fresh isolated views to check three cases. The same required object is missing across the declared set. Each required object exists in at least one view, with damage varying between views. An unavailable view might contain the missing object. Check the report states and opaque affected IDs against the fixture. Record the evidence for the declared local set.
+
 ## Evidence and remaining acceptance
 
 Short isolated tests cover shared dependencies, pins, missing/empty/unsafe entries, quota denial, quarantine tampering, six actual SIGKILL boundaries, both HTTPS directions, stale-token rejection and independent restoration. A three-node worker scenario repairs both a relay and an outbound-only receiver after restart from unchanged signed configuration. Exact command/source evidence is retained by the owner; these checks do not establish large-scale or production acceptance.

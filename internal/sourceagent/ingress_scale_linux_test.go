@@ -45,6 +45,18 @@ func (b scaleCountedBody) Read(p []byte) (int, error) {
 // This opt-in test retains its owned fixture on failure. The runner must verify
 // the host filesystem UUID, exact source and binary hashes before admission.
 func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
+	runSourceIngressScale(t, false)
+}
+
+func TestSourceIngressAT03RetainsEditedAndRenamedVersions(t *testing.T) {
+	if os.Getenv("OUTPOST_INGRESS_AT03") != "1" {
+		t.Skip("explicit AT-03 ingress profile required")
+	}
+	runSourceIngressScale(t, true)
+}
+
+func runSourceIngressScale(t *testing.T, at03 bool) {
+	t.Helper()
 	if os.Getenv("OUTPOST_INGRESS_SCALE") != "1" {
 		t.Skip("explicit isolated HDD scale profile required")
 	}
@@ -61,7 +73,18 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 	}
 	reserve := uint64(disk.Blocks) * uint64(disk.Bsize) / 5
 	free := uint64(disk.Bavail) * uint64(disk.Bsize)
-	if free < reserve+uint64(6*size)+(1<<30) {
+	sourceLimit, overlap, directory := size, 6*size, "source-ingress-scale"
+	if at03 {
+		if os.Getenv("OUTPOST_INGRESS_RESUME_LOG") != "" {
+			t.Fatal("AT-03 requires a fresh fixture and actual capture costs for every phase")
+		}
+		sourceLimit += ingressAT03Insertion
+		// Keep the original overlap allowance, two detached kits and three
+		// additional independently materialized versions in this fixture.
+		overlap = 9*sourceLimit + 2*(sourceLimit*108/100)
+		directory = "source-ingress-at03-scale"
+	}
+	if free < reserve+uint64(overlap)+(1<<30) {
 		t.Fatal("insufficient projected fixture/recovery overlap and20percent reserve")
 	}
 	tool := os.Getenv("OUTPOST_INGRESS_FIXTURE_BINARY")
@@ -92,7 +115,7 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 		}
 		return run(tool, args...)
 	}
-	t.Logf("INGRESS_SCALE_ADMITTED bytes=%d projected-overlap-bytes=%d source-budget-bytes=%d", size, 6*size, int64(2<<30))
+	t.Logf("INGRESS_SCALE_ADMITTED bytes=%d projected-overlap-bytes=%d source-budget-bytes=%d", size, overlap, int64(2<<30))
 	var prior *ingressScalePrior
 	if previous := os.Getenv("OUTPOST_INGRESS_RESUME_LOG"); previous != "" {
 		carried, err := readIngressScalePrior(previous, os.Getenv("OUTPOST_INGRESS_RESUME_LOG_SHA256"), size)
@@ -104,8 +127,8 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 			return reopenRetainedFixture(t, filepath.Join(root, "source-ingress-scale"), os.Getenv("OUTPOST_INGRESS_RESUME_CONTEXT_SHA256"))
 		}
 		return newFixtureWithOptions(t, int64((48*time.Hour)/time.Second), nil, nil, fixtureOptions{
-			Directory:      filepath.Join(root, "source-ingress-scale"),
-			MaxSourceBytes: size, MaxBytes: 128 << 30, MaxObjects: generation.MaxObjects,
+			Directory:      filepath.Join(root, directory),
+			MaxSourceBytes: sourceLimit, MaxBytes: 128 << 30, MaxObjects: generation.MaxObjects,
 			Limits:              diskbudget.Limits{Capacity: 2 << 30, Reserve: 256 << 20, Spool: 1 << 30, Telemetry: 1 << 20},
 			CertificateLifetime: 48 * time.Hour,
 			RetainContext:       true,
@@ -179,6 +202,10 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 	defer func() { close(stopWatch); <-watchDone }()
 	type result = ingressScaleResult
 	results := map[string]result{}
+	var history *ingressAT03History
+	if at03 {
+		history = &ingressAT03History{versions: map[string]ingressAT03Version{}}
+	}
 	var carriedCheckpoint capture.Checkpoint
 	if prior != nil {
 		previous, err := f.replica.Catalog(ctx, prior.Base.Generation)
@@ -326,6 +353,9 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 		encoded, e := json.Marshal(results[phase])
 		must(t, e)
 		t.Logf("INGRESS_SCALE_CAPTURE phase=%s result=%s", phase, encoded)
+		if history != nil {
+			history.record(t, ctx, f, phase, c, catalog, descriptors, results[phase], size)
+		}
 		return c
 	}
 	one := carriedCheckpoint
@@ -345,6 +375,9 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 	three := captureOne("unchanged")
 	if results["unchanged"].FilePayloadBytes != 0 || one.Generation == two.Generation || two.Generation == three.Generation || two.Sequence != one.Sequence+1 || three.Sequence != two.Sequence+1 {
 		t.Fatal("unchanged payload or generation ordering differs")
+	}
+	if history != nil {
+		history.captureChanges(t, f, oracle, captureOne)
 	}
 	p := ownerExportProfile(t, f)
 	raw, err = os.ReadFile(filepath.Join(p.ToolsDirectory, "manifest.json"))
@@ -367,6 +400,9 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 	f.a = nil
 	f.server.Close()
 	must(t, f.registry.Close())
+	if history != nil {
+		history.exportKits(t, ctx, f)
+	}
 	must(t, f.replica.Close())
 	// Only exact directories and key files created by this retained fixture.
 	must(t, os.RemoveAll(f.tree))
@@ -374,6 +410,11 @@ func TestSourceIngressScaleAndOfflineMaterializedReplica(t *testing.T) {
 	must(t, os.Remove(filepath.Join(f.base, "fixture-context.json")))
 	for _, name := range []string{f.b.DataKeyFile, f.b.WriterKeyFile, f.b.AuthorityFile, f.b.Local.CertificateFile, f.b.Local.PrivateKeyFile, f.b.Local.CAFile} {
 		must(t, os.Remove(name))
+	}
+	if history != nil {
+		history.restore(t, f, reader, unpacked, run, oracle)
+		t.Logf("INGRESS_AT03_PASS baseline-bytes=%d inserted-bytes=%d measured-captures=6 independent-versions=5 detached-kits=2 source-and-authority-removed=true reader-revision=%s", size, sourceLimit, tools.Revision)
+		return
 	}
 	for _, item := range []struct{ phase, generation string }{{"base", one.Generation}, {"patched", two.Generation}} {
 		currentPhase.Store("restore-" + item.phase)

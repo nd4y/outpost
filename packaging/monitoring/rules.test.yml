@@ -117,6 +117,81 @@ tests:
         alertname: OutpostTelemetryMissing
         exp_alerts: []
 
+  - name: Expected local complete copies require fresh observed inventory
+    start_timestamp: 2000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "30+0x11"
+      - series: 'outpost_expected_local_complete_generations_minimum{outpost_node="node",outpost_domain="domain"}'
+        values: "2+0x11"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "2000 2060 2120 2180 2240 2300 2360 2420 2480 2540 _ 2660"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 1 0 1 1 _ 1 1 _ 1"
+      - series: 'outpost_complete_generations{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "2 1 0 2 0 0 _ 0 0 0 _ 2"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 1 1 0 1 1 _ 1 _ 1"
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "30+0x11"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "2000+60x11"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "1+0x11"
+      - series: 'outpost_complete_generations{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "0+0x11"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "1+0x11"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 2m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 3m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 10m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+
   - name: Local replica corruption follows current known inventory with stable alert labels
     start_timestamp: 2000
     interval: 1m

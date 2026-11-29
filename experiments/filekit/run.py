@@ -26,6 +26,8 @@ def main():
     p.add_argument("--container-image", default="")
     p.add_argument("--filesystem-uuid", default="")
     p.add_argument("--phase-timeout-seconds", type=int, default=7200)
+    p.add_argument("--verify-at03-intermediate", action="store_true",
+                   help="restore and verify the renamed and scattered versions before retirement")
     a = p.parse_args()
     limits = json.loads(a.limits.read_text())
     root = a.root
@@ -80,6 +82,8 @@ def main():
                   "binarySha256": {"kit": hashlib.sha256(a.kit_binary.read_bytes()).hexdigest(),
                                    "fixture": hashlib.sha256(a.fixture_binary.read_bytes()).hexdigest()},
                   "limitsSha256": hashlib.sha256(a.limits.read_bytes()).hexdigest()}
+        if a.verify_at03_intermediate:
+            report["acceptanceProfile"] = "at03-intermediate-versions"
         temp = root / "results/report.pending"
         temp.write_text(json.dumps(report, indent=2) + "\n")
         temp.replace(root / "results/report.json")
@@ -233,6 +237,9 @@ def main():
         inserted = backup("backup-inserted", scattered, "renamed.bin", "renamed.bin")
         restore("restore-inserted", inserted["version"], "inserted", name="renamed.bin")
         remove_owned(root / "source/renamed.bin")
+        if a.verify_at03_intermediate:
+            restore("restore-renamed", renamed["version"], "patched", name="renamed.bin")
+            restore("restore-scattered", scattered["version"], "scattered", name="renamed.bin")
         export("export-before-maintenance", base["version"], "kit-old")
         repack = kit("repack", ["repack"] + common, [key_mount, store_mount], int(a.bytes * 1.08))["result"]
         assert repack["payloadObjectsReplaced"] > 0 and repack["garbageObjectsRemoved"] > 0
@@ -244,8 +251,12 @@ def main():
         capacity()
         overall_status = "PASS"
         save()
-        (root / "results/PASS").write_text("Full scale G1 fixture PASS\n" if a.bytes == limits["sourceBytes"] else "Bounded fixture PASS; not full-scale acceptance\n")
-        print("PASS: synthetic file-kit acceptance", flush=True)
+        if a.verify_at03_intermediate:
+            (root / "results/PASS").write_text("AT-03 intermediate version restores PASS at the recorded fixture size\n")
+            print("PASS: AT-03 intermediate version restores and synthetic file-kit checks", flush=True)
+        else:
+            (root / "results/PASS").write_text("Full scale G1 fixture PASS\n" if a.bytes == limits["sourceBytes"] else "Bounded fixture PASS; not full-scale acceptance\n")
+            print("PASS: synthetic file-kit acceptance", flush=True)
     except BaseException as error:
         overall_status = "FAIL"
         failure = {"afterLabel": active_label, "errorType": type(error).__name__}

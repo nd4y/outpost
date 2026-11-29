@@ -10,6 +10,7 @@ import (
 	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/storage"
+	"github.com/nd4y/outpost/internal/upload"
 	"github.com/nd4y/outpost/internal/worker"
 )
 
@@ -62,7 +63,7 @@ func openExternalReader(ctx context.Context, profileFile string, trust generatio
 	return profile.open(ctx)
 }
 
-func restoreExternal(ctx context.Context, profileFile, expected, dest string, trust generation.Trust, owner filekit.Owner, selection generation.RecoverySelection) (generation.RecoveryReceipt, error) {
+func restoreExternal(ctx context.Context, profileFile, expected, dest string, trust generation.Trust, owner filekit.Owner, selection generation.RecoverySelection, archiveInput archivePlanInput) (generation.RecoveryReceipt, error) {
 	var result generation.RecoveryReceipt
 	if !storage.ID(expected) || owner.Domain != trust.Domain {
 		return result, errUsage
@@ -72,16 +73,56 @@ func restoreExternal(ctx context.Context, profileFile, expected, dest string, tr
 		return result, err
 	}
 	defer parent.Close()
-	backend, err := openExternalReader(ctx, profileFile, trust)
+	profile, err := loadExternalReader(profileFile, trust)
+	if err != nil {
+		return result, err
+	}
+	var plan upload.Plan
+	if profile.Archive != nil {
+		plan, err = readArchivePlan(archiveInput, expected, profile, trust, owner)
+		if err != nil {
+			return result, err
+		}
+	} else if archiveInput.file != "" || archiveInput.digest != "" {
+		return result, errUsage
+	}
+	backend, err := profile.open(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer backend.Close()
-	catalog, err := backend.Catalog(ctx, expected, trust)
-	if err != nil {
-		return result, externalRecoveryError(err)
+	var catalog []byte
+	fetch := backend.ReadBlob
+	if profile.Archive != nil {
+		blobs := archiveBlobs(plan)
+		closure, err := archiveClosure(ctx, backend, plan, trust, owner, selection, blobs, profile.Archive.Policy)
+		if err != nil {
+			return result, externalRecoveryError(err)
+		}
+		progress, err := backend.RetrieveArchive(ctx, profile.Archive.Policy, closure.parts, closure.hot, 0)
+		if err != nil {
+			return result, externalRecoveryError(err)
+		}
+		if !progress.Ready {
+			return result, storage.ErrUnavailable
+		}
+		catalog = closure.catalog
+		// Recover from the same physical descriptions that passed the window
+		// check. The catalog/part/content verification still runs on readback.
+		fetch = func(ctx context.Context, ref generation.Object) ([]byte, error) {
+			blob := blobs[ref.ID]
+			if blob.Object != ref {
+				return nil, storage.ErrIntegrity
+			}
+			return backend.ReadDescribed(ctx, blob)
+		}
+	} else {
+		catalog, err = backend.Catalog(ctx, expected, trust)
+		if err != nil {
+			return result, externalRecoveryError(err)
+		}
 	}
-	result, err = generation.RecoverCatalogAt(ctx, expected, catalog, trust, owner, selection, backend.ReadBlob, parent, name)
+	result, err = generation.RecoverCatalogAt(ctx, expected, catalog, trust, owner, selection, fetch, parent, name)
 	return result, externalRecoveryError(err)
 }
 

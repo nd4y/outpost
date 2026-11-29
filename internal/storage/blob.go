@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 
 	"github.com/nd4y/outpost/internal/generation"
 )
@@ -220,6 +221,31 @@ func (b *Backend) PublishChecked(ctx context.Context, raw []byte, trust generati
 	return b.Put(ctx, "complete-"+id, body)
 }
 func (b *Backend) Catalog(ctx context.Context, id string, trust generation.Trust) ([]byte, error) {
+	return b.catalog(ctx, id, trust, b.ReadBlob)
+}
+
+// CatalogDescribed reads a completed catalog through an independently admitted
+// part map. It checks the stored map before requesting any catalog parts.
+func (b *Backend) CatalogDescribed(ctx context.Context, blob Blob, trust generation.Trust) ([]byte, error) {
+	if err := blob.Validate(b.profile.MaxObjectBytes); err != nil {
+		return nil, err
+	}
+	return b.catalog(ctx, blob.Object.ID, trust, func(ctx context.Context, ref generation.Object) ([]byte, error) {
+		if blob.Object != ref {
+			return nil, ErrIntegrity
+		}
+		stored, err := b.Descriptor(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Equal(stored.Parts, blob.Parts) {
+			return nil, ErrIntegrity
+		}
+		return b.ReadDescribed(ctx, blob)
+	})
+}
+
+func (b *Backend) catalog(ctx context.Context, id string, trust generation.Trust, read func(context.Context, generation.Object) ([]byte, error)) ([]byte, error) {
 	if !ID(id) || b.profile.Namespace != Hash([]byte(trust.Domain+"/"+trust.Repository)) {
 		return nil, ErrDenied
 	}
@@ -231,7 +257,7 @@ func (b *Backend) Catalog(ctx context.Context, id string, trust generation.Trust
 	if Decode(raw, &marker, 4096) != nil || marker.Format != CompleteFormat || marker.Domain != trust.Domain || marker.Repository != trust.Repository || marker.Epoch != trust.Epoch || marker.Generation != id || marker.Catalog.ID != id {
 		return nil, ErrIntegrity
 	}
-	raw, e = b.ReadBlob(ctx, marker.Catalog)
+	raw, e = read(ctx, marker.Catalog)
 	if e != nil {
 		return nil, e
 	}

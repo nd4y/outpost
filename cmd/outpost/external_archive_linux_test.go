@@ -64,6 +64,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	var lock sync.Mutex
 	states := map[string]string{}
 	posts := map[string]int{}
+	coldGets, gets, heads := 0, 0, 0
 	dropNext := true
 	server = teststore.New(t, teststore.Options{
 		Kind: "s3", Namespace: namespace, Logins: map[string]teststore.Login{"fixture": {Secret: secret}},
@@ -73,6 +74,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 			state, cold := states[key]
 			switch r.Method {
 			case http.MethodHead:
+				heads++
 				if !cold {
 					return false
 				}
@@ -109,6 +111,10 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 				w.WriteHeader(http.StatusAccepted)
 				return true
 			case http.MethodGet:
+				gets++
+				if cold {
+					coldGets++
+				}
 				rawExpiry := strings.TrimSuffix(strings.TrimPrefix(state, `ongoing-request="false", expiry-date="`), `"`)
 				expires, err := http.ParseTime(rawExpiry)
 				if cold && (err != nil || !expires.After(time.Now())) {
@@ -247,6 +253,40 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 		}
 	}
 	status, request := "archive-external-status", "archive-external-request"
+	catalogBlob, err := storage.Describe(generation.Object{ID: checkpoint, Bytes: len(plan.Catalog)}, plan.Catalog, profile.MaxObjectBytes)
+	must(err)
+	for _, item := range []struct {
+		name        string
+		parts       int
+		bytes       int64
+		allowedGets int
+	}{
+		{"catalog-bytes", readerProfile.Archive.Policy.MaxParts, int64(len(plan.Catalog)) - 1, 0},
+		{"first-kit-parts", len(catalogBlob.Parts), readerProfile.Archive.Policy.MaxBytes, 2 + len(catalogBlob.Parts)},
+	} {
+		limited := readerProfile
+		budget := *readerProfile.Archive
+		budget.Policy.MaxParts, budget.Policy.MaxBytes = item.parts, item.bytes
+		limited.Archive = &budget
+		profileFile := writeJSON("archive-reader-"+item.name+".json", limited)
+		dest := filepath.Join(root, "restore-over-budget-"+item.name)
+		lock.Lock()
+		beforeGets, beforeHeads, beforeCold := gets, heads, coldGets
+		lock.Unlock()
+		args := append([]string{"restore-external"}, base...)
+		args[2] = profileFile
+		_, err := run(ctx, append(args, "--output", dest, "--archive-plan", planFile, "--archive-plan-sha256", storage.Hash(planBytes)))
+		lock.Lock()
+		gotGets, gotHeads, gotCold := gets-beforeGets, heads-beforeHeads, coldGets-beforeCold
+		lock.Unlock()
+		if !errors.Is(err, storage.ErrCapacity) || gotGets != item.allowedGets || gotHeads != 0 || gotCold != 0 {
+			t.Fatal("archive read past its physical closure budget", item.name, err, gotGets, gotHeads, gotCold)
+		}
+		if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("archive capacity refusal published a destination", err)
+		}
+		countPosts(0)
+	}
 	setState(payloadParts, "")
 	setState(unrelatedParts, "")
 	initial := archive(status, 0, nil)
@@ -310,15 +350,37 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	countPosts(len(payloadParts))
 	archive(request, len(payloadParts), nil)
 	countPosts(len(payloadParts))
+	restorePlan := []string{"--archive-plan", planFile, "--archive-plan-sha256", storage.Hash(planBytes)}
+	coldReads := func() int {
+		lock.Lock()
+		defer lock.Unlock()
+		return coldGets
+	}
+	refuseRestore := func(name string, wantErr error, args ...string) {
+		t.Helper()
+		dest := filepath.Join(root, name)
+		before := coldReads()
+		_, err := call("restore-external", append([]string{"--output", dest}, args...)...)
+		if !errors.Is(err, wantErr) || coldReads() != before {
+			t.Fatal("archive restore passed refusal or attempted a payload read", name, err)
+		}
+		if _, err = os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("refused archive restore published a destination", err)
+		}
+	}
 	setState(payloadParts, expiry(time.Now().Add(30*time.Second)))
 	if archive(status, 0, nil).Ready {
 		t.Fatal("short temporary window was classified as sufficient")
 	}
+	refuseRestore("restore-no-plan", errUsage)
+	refuseRestore("restore-wrong-plan", storage.ErrDenied, "--archive-plan", planFile, "--archive-plan-sha256", storage.Hash([]byte("different plan")))
+	refuseRestore("restore-expiring", storage.ErrUnavailable, restorePlan...)
+	countPosts(len(payloadParts))
 	setState(payloadParts, expiry(time.Now().Add(time.Hour)))
 	restore := func(name string) {
 		t.Helper()
 		dest := filepath.Join(root, name)
-		_, err := call("restore-external", "--output", dest)
+		_, err := call("restore-external", append([]string{"--output", dest}, restorePlan...)...)
 		must(err)
 		got, err := os.ReadFile(filepath.Join(dest, "private/selected"))
 		must(err)
@@ -334,13 +396,8 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	}
 	restore("restore-first")
 	setState(payloadParts, expiry(time.Now().Add(-time.Minute)))
-	expiredDest := filepath.Join(root, "expired-restore")
-	if _, err = call("restore-external", "--output", expiredDest); !errors.Is(err, storage.ErrDenied) {
-		t.Fatal("expired payload was read", err)
-	}
-	if _, err = os.Stat(expiredDest); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("restore published incomplete plaintext", err)
-	}
+	refuseRestore("expired-restore", storage.ErrUnavailable, restorePlan...)
+	countPosts(len(payloadParts))
 	if progress := archive(status, 0, nil); progress.Ready || progress.NeedsRequest != len(payloadParts) {
 		t.Fatal("expired window was not classified", progress)
 	}
@@ -348,4 +405,22 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	countPosts(len(payloadParts) * 2)
 	setState(payloadParts, expiry(time.Now().Add(time.Hour)))
 	restore("restore-after-expiry")
+
+	// The directory selection reads authenticated metadata for both files, but
+	// it must not wait for the unrelated cold payload.
+	dirSelection := writeJSON("directory-selection.json", generation.RecoverySelection{Directory: "private"})
+	dest := filepath.Join(root, "restore-selected-directory")
+	args := append([]string{"restore-external"}, base[:len(base)-2]...)
+	args = append(args, "--output", dest, "--input", dirSelection)
+	_, err = run(ctx, append(args, restorePlan...))
+	must(err)
+	got, err := os.ReadFile(filepath.Join(dest, "private/selected"))
+	must(err)
+	if !bytes.Equal(got, content) {
+		t.Fatal("directory restore lost the selected archive file")
+	}
+	if _, err = os.Stat(filepath.Join(dest, "unrelated")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("directory selection restored unrelated contents", err)
+	}
+	countPosts(len(payloadParts) * 2)
 }

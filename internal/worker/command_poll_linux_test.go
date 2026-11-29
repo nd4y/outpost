@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -21,6 +22,20 @@ import (
 	"github.com/nd4y/outpost/internal/storage"
 )
 
+type heldCommandSessionResponse struct {
+	http.ResponseWriter
+	ready   chan<- int
+	release <-chan struct{}
+}
+
+func (w heldCommandSessionResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w heldCommandSessionResponse) WriteHeader(code int) {
+	w.ready <- code
+	<-w.release
+	w.ResponseWriter.WriteHeader(code)
+}
+
 func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T) {
 	f := newFixture(t)
 	w := f.nodes[0]
@@ -29,7 +44,8 @@ func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T
 	signer := cert.PrivateKey.(ed25519.PrivateKey)
 	tenant := storage.Hash([]byte("command-tenant"))
 	domain := f.domain.Trust.Domain
-	principal := management.Principal{Actor: storage.Hash([]byte("operator")), Roles: []string{"owner"}, Scopes: []management.Scope{{Tenant: tenant, Domain: domain}}}
+	operatorCertificate, operatorIdentity := f.ca.node(t)
+	principal := management.Principal{Actor: operatorIdentity, Roles: []string{"owner"}, Scopes: []management.Scope{{Tenant: tenant, Domain: domain}}}
 	registry, e := management.Open(management.Options{Directory: filepath.Join(f.base, "management"), Owner: w.owner, Signer: signer, Initialize: true})
 	must(t, e)
 	defer registry.Close()
@@ -65,8 +81,13 @@ func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T
 	var ackBodies [][]byte
 	var mu sync.Mutex
 	var calls atomic.Int64
+	normalReady := make(chan int, 2)
+	releaseNormal := make(chan struct{})
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/session" {
+			out = heldCommandSessionResponse{out, normalReady, releaseNormal}
+		}
 		if r.Method == http.MethodPut {
 			raw, e := io.ReadAll(io.LimitReader(r.Body, 128<<10))
 			if e != nil {
@@ -151,4 +172,75 @@ func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T
 	if calls.Load() != before || state.Controls.Delivery.NextUnix != deadline {
 		t.Fatal("restart bypassed durable poll deadline")
 	}
+
+	t.Run("normal-request-overload", func(t *testing.T) {
+		transport := &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: w.roots, Certificates: []tls.Certificate{operatorCertificate}},
+			MaxConnsPerHost: 3,
+		}
+		defer transport.CloseIdleConnections()
+		operator := &http.Client{Transport: transport, Timeout: 12 * time.Second}
+		finished := make(chan struct{}, 2)
+		for i := 0; i < 2; i++ {
+			go func() {
+				defer func() { finished <- struct{}{} }()
+				response, err := operator.Get(server.URL + "/api/v1/session")
+				if err == nil {
+					response.Body.Close()
+				}
+			}()
+		}
+		defer func() {
+			close(releaseNormal)
+			for i := 0; i < 2; i++ {
+				<-finished
+			}
+		}()
+		for i := 0; i < 2; i++ {
+			select {
+			case code := <-normalReady:
+				if code != http.StatusOK {
+					t.Fatalf("normal request did not occupy its slot: %d", code)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("normal request never reached its response")
+			}
+		}
+
+		resume, pause := req, req
+		resume.Operation, resume.Kind = storage.Hash([]byte("overload-resume")), "resume"
+		pause.Operation = storage.Hash([]byte("overload-pause"))
+		for _, input := range []command.Request{resume, pause} {
+			raw, err := json.Marshal(input)
+			must(t, err)
+			post, err := http.NewRequestWithContext(ctx, http.MethodPost,
+				server.URL+"/api/v1/tenants/"+tenant+"/nodes/"+w.node+"/commands", bytes.NewReader(raw))
+			must(t, err)
+			post.Header.Set("Content-Type", "application/json")
+			post.Header.Set("X-Outpost-Request", "1")
+			response, err := operator.Do(post)
+			must(t, err)
+			response.Body.Close()
+			if response.StatusCode != http.StatusAccepted {
+				t.Fatalf("control admission under normal overload: %d", response.StatusCode)
+			}
+		}
+		got, err := other.CommandOnce(ctx, client, enrolled)
+		must(t, err)
+		if got.Operation != pause.Operation || got.State != "COMPLETE" {
+			t.Fatal("worker failed to advance through the earlier receipt to the pause", got)
+		}
+		final, err := other.Status(ctx)
+		must(t, err)
+		if final.Controls == nil || !final.Controls.Domains[domain] {
+			t.Fatal("pause did not reach worker state under normal overload")
+		}
+		for _, input := range []command.Request{resume, pause} {
+			record, err := registry.Operation(ctx, principal, tenant, input.Operation)
+			must(t, err)
+			if record.State != "COMPLETE" || len(final.Controls.Operations[input.Operation].Ack) == 0 {
+				t.Fatal("control acknowledgment missing under normal overload", record)
+			}
+		}
+	})
 }

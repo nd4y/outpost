@@ -31,12 +31,12 @@ type HTTPOptions struct {
 	ReportMaxAge time.Duration
 }
 type httpService struct {
-	registry               *Registry
-	principals             map[string]Principal
-	relays                 map[string]map[string]bool
-	origin                 string
-	timeout, maxAge        time.Duration
-	slots, controls, large chan struct{}
+	registry                                *Registry
+	principals                              map[string]Principal
+	relays                                  map[string]map[string]bool
+	origin                                  string
+	timeout, maxAge                         time.Duration
+	slots, controls, commandDelivery, large chan struct{}
 }
 
 func Handler(r *Registry, o HTTPOptions) (http.Handler, error) {
@@ -44,7 +44,14 @@ func Handler(r *Registry, o HTTPOptions) (http.Handler, error) {
 	if r == nil || e != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil || u.Opaque != "" || o.Concurrency < 1 || o.Concurrency > 8 || o.Timeout < 100*time.Millisecond || o.Timeout > 10*time.Second || o.ReportMaxAge < time.Second || o.ReportMaxAge > 24*time.Hour || len(o.Principals) == 0 || len(o.Principals) > 128 {
 		return nil, ErrInvalid
 	}
-	h := &httpService{registry: r, principals: map[string]Principal{}, relays: map[string]map[string]bool{}, origin: o.Origin, timeout: o.Timeout, maxAge: o.ReportMaxAge, slots: make(chan struct{}, o.Concurrency), controls: make(chan struct{}, 1), large: make(chan struct{}, 1)}
+	// At most Concurrency normal requests and one each for large requests,
+	// command admission, and worker command delivery.
+	h := &httpService{
+		registry: r, principals: map[string]Principal{}, relays: map[string]map[string]bool{},
+		origin: o.Origin, timeout: o.Timeout, maxAge: o.ReportMaxAge,
+		slots: make(chan struct{}, o.Concurrency), large: make(chan struct{}, 1),
+		controls: make(chan struct{}, 1), commandDelivery: make(chan struct{}, 1),
+	}
 	for _, p := range o.Principals {
 		if p.Validate() != nil {
 			return nil, ErrInvalid
@@ -206,21 +213,16 @@ func readHTTP(w http.ResponseWriter, r *http.Request, out any, max int) error {
 	}
 	return nil
 }
-func (h *httpService) principal(ctx context.Context, r *http.Request) (Principal, error) {
-	var p Principal
+func verifiedHTTPActor(r *http.Request) string {
 	if r.TLS == nil || r.TLS.Version < tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
-		return p, ErrDenied
+		return ""
 	}
 	cert := r.TLS.PeerCertificates[0]
 	now := time.Now()
 	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
-		return p, ErrDenied
+		return ""
 	}
-	actor := peer.Identity(cert)
-	if p, ok := h.principals[actor]; ok {
-		return p, nil
-	}
-	return h.registry.NodePrincipal(ctx, actor)
+	return peer.Identity(cert)
 }
 func pageQuery(r *http.Request) (int, string, error) {
 	query, e := url.ParseQuery(r.URL.RawQuery)
@@ -266,14 +268,29 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failHTTP(w, ErrDenied)
 		return
 	}
-	// Stop/command requests have their own slot, independent of report and
-	// inventory overload. Bodies and deadlines remain bounded in both lanes.
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	actor := verifiedHTTPActor(r)
+	p, configured := h.principals[actor]
 	slots := h.slots
 	if strings.HasPrefix(r.URL.Path, "/v1/config/") || strings.Contains(r.URL.Path, "/configuration") || strings.Contains(r.URL.Path, "/domains/") || strings.HasSuffix(r.URL.Path, "/reports") {
 		slots = h.large
 	}
-	if strings.Contains(r.URL.Path, "/commands") {
+	commandRoute := len(parts) >= 7 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "tenants" &&
+		storage.ID(parts[3]) && parts[4] == "nodes" && storage.ID(parts[5]) && parts[6] == "commands"
+	if commandRoute && len(parts) == 7 && configured && r.Method == http.MethodPost && r.URL.RawQuery == "" &&
+		p.Allows(parts[3], "") && oneOfRole(p, "owner", "operator", "recovery") {
 		slots = h.controls
+	}
+	// Workers need both the next signed command and its acknowledgment path.
+	// Before admission only the verified certificate and canonical route are
+	// inspected. Current enrollment and tenant checks run inside the slot.
+	if commandRoute && actor == parts[5] && (!configured || p.Role("node") && p.Allows(parts[3], "")) {
+		poll := len(parts) == 7 && r.Method == http.MethodGet
+		ack := len(parts) == 9 && r.Method == http.MethodPut && r.URL.RawQuery == "" &&
+			storage.ID(parts[7]) && parts[8] == "receipt"
+		if poll || ack {
+			slots = h.commandDelivery
+		}
 	}
 	select {
 	case slots <- struct{}{}:
@@ -283,15 +300,21 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTP(w, 429, httpFailure{"outpost-management-error-1", "BUSY"})
 		return
 	}
-	p, e := h.principal(ctx, r)
-	if e != nil {
-		failHTTP(w, e)
+	if actor == "" {
+		failHTTP(w, ErrDenied)
 		return
+	}
+	if !configured {
+		var e error
+		p, e = h.registry.NodePrincipal(ctx, actor)
+		if e != nil {
+			failHTTP(w, e)
+			return
+		}
 	}
 	if h.serveUI(w, r, p) {
 		return
 	}
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if len(parts) == 3 && parts[0] == "v1" && parts[1] == "config" && storage.ID(parts[2]) && r.Method == http.MethodGet && r.URL.RawQuery == "" {
 		node := parts[2]
 		if p.Actor != node && !h.relays[p.Actor][node] {

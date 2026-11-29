@@ -147,6 +147,16 @@ func PlanRecoveryCatalog(ctx context.Context, expected string, raw []byte, trust
 	return filekit.PlanRecovery(ctx, owner, kits, readObject, selection.Directory)
 }
 
+// PlanRecoveryCatalogVersions returns the opaque versions whose payload is
+// needed to recover the selected catalog scope.
+func PlanRecoveryCatalogVersions(ctx context.Context, expected string, raw []byte, trust Trust, owner filekit.Owner, selection RecoverySelection, fetch func(context.Context, Object) ([]byte, error)) ([]string, error) {
+	_, kits, readObject, err := recoveryMaterial(ctx, expected, raw, trust, owner, selection, fetch)
+	if err != nil {
+		return nil, err
+	}
+	return filekit.PlanRecoveryVersions(ctx, owner, kits, readObject, selection.Directory)
+}
+
 func RecoverCatalogAt(ctx context.Context, expected string, raw []byte, trust Trust, owner filekit.Owner, selection RecoverySelection, fetch func(context.Context, Object) ([]byte, error), parent *os.Root, name string) (RecoveryReceipt, error) {
 	var result RecoveryReceipt
 	c, kits, readObject, e := recoveryMaterial(ctx, expected, raw, trust, owner, selection, fetch)
