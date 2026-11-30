@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"testing"
@@ -335,6 +336,98 @@ func TestScheduledScrubQuotaDenialPrecedesPayloadRead(t *testing.T) {
 	}
 	if _, e = os.Stat(filepath.Join(dir, "verification")); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal("payload verified before durable intent", e)
+	}
+}
+
+func TestScheduledScrubReclaimsRetiredSlotsWithoutDroppingLiveWindows(t *testing.T) {
+	f := newFixture(t)
+	f.endpoint(t, nil)
+	f.domain.ScrubIntervalSeconds = 60
+	c := f.config(t, 0, nil)
+	w := f.nodes[0]
+	trust := f.domain.Trust
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r, e := generation.Open(filepath.Join(DomainDirectory(w.dir, trust), "replica"), trust, false)
+	must(t, e)
+	defer r.Close()
+
+	raw, e := r.Catalog(ctx, f.generation)
+	must(t, e)
+	catalog, e := generation.VerifyCatalog(raw, trust)
+	must(t, e)
+	catalog.Sequence++
+	catalog.Parent = f.generation
+	raw, e = generation.SignCatalog(catalog, f.writer)
+	must(t, e)
+	incomplete, e := r.Begin(ctx, raw)
+	must(t, e)
+
+	now := time.Now().Unix()
+	window := generation.Hash([]byte("previous scrub window"))
+	row := func(id string, epoch uint64, phase string) ScrubState {
+		return ScrubState{Domain: trust.Domain, Repository: trust.Repository, Epoch: epoch, Generation: id,
+			Window: window, Phase: phase, StartedUnix: now - 60, Attempts: 1, TotalObjects: 1}
+	}
+	key := func(item ScrubState) string {
+		return scrubKey(item.Domain, item.Repository, item.Epoch, item.Generation)
+	}
+	pending := row(incomplete, trust.Epoch, "QUEUED")
+	inFlight := row(generation.Hash([]byte("in-flight retired generation")), trust.Epoch, "RUNNING")
+	retired := row(generation.Hash([]byte("retired scrubbed generation")), trust.Epoch, "COMPLETE")
+	retired.VerifiedUnix, retired.FinishedUnix, retired.VerifiedObjects = now-59, now-59, 1
+	var otherScopeKey string
+	must(t, w.update(ctx, func(s *Status) error {
+		s.Format = ScheduledFormat
+		s.Scrubs = map[string]ScrubState{key(pending): pending, key(inFlight): inFlight}
+		for i := 0; len(s.Scrubs) < MaxJobs; i++ {
+			item := row(generation.Hash([]byte(strconv.Itoa(i))), trust.Epoch+1, "QUEUED")
+			otherScopeKey = key(item)
+			s.Scrubs[otherScopeKey] = item
+		}
+		return nil
+	}))
+	s, e := w.Status(ctx)
+	must(t, e)
+	otherScope := s.Scrubs[otherScopeKey]
+	v := &view{cfg: c, ctx: ctx, cancel: cancel, controls: s.Controls, domains: map[string]*domainState{trust.Domain: {replica: r}}}
+	running := map[string]bool{"scrub/" + key(inFlight): true}
+	results := make(chan result, 1)
+
+	must(t, w.scheduleScrub(v, running, results))
+	if len(running) != 1 || ctx.Err() != nil {
+		t.Fatal("full journal changed or canceled the running work")
+	}
+	s, e = w.Status(ctx)
+	must(t, e)
+	if len(s.Scrubs) != MaxJobs || s.Scrubs[otherScopeKey] != otherScope || s.Scrubs[key(inFlight)] != inFlight || s.Scrubs[key(pending)] != pending {
+		t.Fatal("full journal dropped a protected window")
+	}
+
+	must(t, w.update(ctx, func(s *Status) error {
+		delete(s.Scrubs, otherScopeKey)
+		s.Scrubs[key(retired)] = retired
+		return nil
+	}))
+	v.nextScrubScan = time.Time{}
+	must(t, w.scheduleScrub(v, running, results))
+	active := scrubKey(trust.Domain, trust.Repository, trust.Epoch, f.generation)
+	select {
+	case got := <-results:
+		if got.scrub == nil || got.scrub.key != active || got.scrub.err != nil {
+			t.Fatalf("new scrub failed after retiring a slot: %+v", got.scrub)
+		}
+		delete(running, "scrub/"+active)
+		must(t, w.finishScrub(ctx, v, got.scrub))
+	case <-time.After(5 * time.Second):
+		t.Fatal("new scrub was not scheduled after retiring a slot")
+	}
+	s, e = w.Status(ctx)
+	must(t, e)
+	if len(s.Scrubs) != MaxJobs || s.Scrubs[active].Phase != "COMPLETE" ||
+		s.Scrubs[key(retired)] != (ScrubState{}) || s.Scrubs[key(inFlight)] != inFlight ||
+		s.Scrubs[key(pending)] != pending {
+		t.Fatal("slot reclamation lost a live entry or failed to replace the retired entry")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/storage"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -76,6 +77,13 @@ type scrubResult struct {
 	checked     generation.BatchResult
 	err         error
 }
+type scrubScope struct {
+	domain, repository string
+	epoch              uint64
+}
+
+var errScrubSlotsFull = errors.New("scheduled scrub state is full")
+
 type scrubCandidate struct {
 	key         string
 	domain      control.Domain
@@ -112,6 +120,7 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 		return ErrDenied
 	}
 	candidates := []scrubCandidate{}
+	inventory := map[scrubScope]map[string]bool{}
 	for _, d := range v.cfg.Domains {
 		if d.ScrubIntervalSeconds == 0 || v.paused(d.Trust.Domain, "") || status.Controls.paused(d.Trust.Domain, "") {
 			continue
@@ -123,6 +132,13 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 		entries, e := local.replica.Recorded(v.ctx)
 		if e != nil {
 			return e
+		}
+		if len(status.Scrubs) >= MaxJobs {
+			known := make(map[string]bool, len(entries))
+			for _, entry := range entries {
+				known[entry.Generation] = true
+			}
+			inventory[scrubScope{d.Trust.Domain, d.Trust.Repository, d.Trust.Epoch}] = known
 		}
 		for _, entry := range entries {
 			if !entry.Complete {
@@ -171,10 +187,27 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 		if s.Format == LegacyFormat {
 			return ErrDenied
 		}
-		old, exists := s.Scrubs[chosen.key]
-		if !exists && len(s.Scrubs) >= MaxJobs {
-			return ErrCapacity
+		if len(s.Scrubs) >= MaxJobs {
+			// Only a successful inventory in the same local scope can retire
+			// a window. Keep registered generations and outstanding results.
+			for key, item := range s.Scrubs {
+				known := inventory[scrubScope{item.Domain, item.Repository, item.Epoch}]
+				if known != nil && !known[item.Generation] && !running["scrub/"+key] {
+					delete(s.Scrubs, key)
+				}
+			}
+			if len(s.Scrubs) >= MaxJobs {
+				index := slices.IndexFunc(candidates, func(candidate scrubCandidate) bool {
+					_, exists := s.Scrubs[candidate.key]
+					return exists
+				})
+				if index < 0 {
+					return errScrubSlotsFull
+				}
+				chosen = candidates[index]
+			}
 		}
+		old := s.Scrubs[chosen.key]
 		if chosen.fresh {
 			var nonce [32]byte
 			if _, e := rand.Read(nonce[:]); e != nil {
@@ -199,6 +232,9 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 		window = old.Window
 		return nil
 	})
+	if errors.Is(e, errScrubSlotsFull) {
+		return nil
+	}
 	if e != nil {
 		return e
 	}

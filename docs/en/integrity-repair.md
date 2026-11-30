@@ -12,6 +12,8 @@ Each cycle gets a fresh durable verification window. Restart and cancellation re
 
 The first scheduled check promotes local worker metadata to `outpost-worker-3`. Existing worker1/worker2 state remains readable; worker3 requires signed controls and a bounded scrub journal. Older writers reject it. Control migration preserves worker3, and rollback that would drop scheduled evidence is refused. The schedule journal admits at most 4096 generation entries. Pause, schedule withdrawal, configuration expiry and volume loss use the shared cancel-and-join lifecycle. Quota admission precedes payload reads; failed attempts retain progress and bounded retry deadlines.
 
+When the scheduled verification journal is full, the worker reclaims entries for generations absent from a successful inventory of the same local domain, repository and writer epoch. It preserves entries for any recorded generation, including incomplete or damaged generations, and for checks that still have a result in flight. If all slots remain in use, existing windows can continue and new windows wait without interrupting other work.
+
 ## Verified replacement
 
 An explicit repair transfer accepts only the size and SHA-256 digest in an authenticated catalog. Before replacing an existing object, it persists a bounded repair intent and copies the original regular file into `quarantine/objects`. The quarantine copy is synced and checked before atomic replacement. Missing and empty originals have distinct records. Links, special files, oversized originals, changed evidence and quota denial stop the operation. Quarantine uses data capacity and is excluded from ordinary generation GC.

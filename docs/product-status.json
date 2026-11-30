@@ -4288,6 +4288,10 @@
         },
         {
           "path": "internal/worker/scrub_linux_test.go",
+          "name": "TestScheduledScrubReclaimsRetiredSlotsWithoutDroppingLiveWindows"
+        },
+        {
+          "path": "internal/worker/scrub_linux_test.go",
           "name": "TestScheduledScrubSIGKILLRetainsWindowAndReceipt"
         },
         {
@@ -4723,6 +4727,14 @@
         "scripts/verify-release.py"
       ],
       "checks": [
+        {
+          "path": "internal/management/registry_linux_test.go",
+          "name": "TestManagementReportsBecomeStaleWhenAnotherNodeAdvancesDomainEpoch"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "late replies for an advanced node cursor leave the selection and pagination intact"
+        },
         {
           "path": "scripts/browser/check.mjs",
           "name": "superseded peer preview cannot change the current notice"
@@ -8913,6 +8925,14 @@
         "scripts/verify-release.py"
       ],
       "checks": [
+        {
+          "path": "internal/management/registry_linux_test.go",
+          "name": "TestManagementReportsBecomeStaleWhenAnotherNodeAdvancesDomainEpoch"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "late replies for an advanced node cursor leave the selection and pagination intact"
+        },
         {
           "path": "internal/worker/report_progress_linux_test.go",
           "name": "TestWorkerReportsDurablyConfirmedRunningUploadBytes"
