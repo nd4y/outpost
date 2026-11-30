@@ -69,6 +69,11 @@ func reportReceipt(raw []byte, observed int64) Receipt {
 	return Receipt{Format: "outpost-management-receipt-1", Operation: storage.Hash([]byte("report-receipt\x00" + digest)), RequestDigest: digest, State: "COMPLETE", ObservedUnix: observed, ResultDigest: digest}
 }
 
+func reportDomainCurrent(s registryState, tenant string, domain DomainAdmission) bool {
+	fence := s.Domains[domain.Domain]
+	return fence.Tenant == tenant && fence.Repository == domain.Repository && fence.Epoch == domain.Epoch
+}
+
 // PublishReport retains two bounded slots per node/domain. The signed registry
 // switches the pointer only after the new slot is durable. A failed update can
 // neither erase the previous observation nor manufacture a fresh timestamp.
@@ -165,7 +170,8 @@ func (r *Registry) report(ctx context.Context, p Principal, tenant, node, domain
 		if e != nil || enrollment.Tenant != tenant {
 			return ErrUnavailable
 		}
-		if _, ok := enrollment.Domain(domain); !ok {
+		admission, ok := enrollment.Domain(domain)
+		if !ok {
 			return ErrUnavailable
 		}
 		report, pointer, e := r.readReport(s, node, domain)
@@ -176,7 +182,8 @@ func (r *Registry) report(ctx context.Context, p Principal, tenant, node, domain
 			return ErrInvalid
 		}
 		state := "CURRENT"
-		if time.Now().Unix()-report.ObservedUnix > int64(maxAge/time.Second) || !enrollment.Active(time.Now()) || report.EnrollmentRevision != enrollment.Revision {
+		if time.Now().Unix()-report.ObservedUnix > int64(maxAge/time.Second) || !enrollment.Active(time.Now()) ||
+			report.EnrollmentRevision != enrollment.Revision || !reportDomainCurrent(s, tenant, admission) {
 			state = "STALE"
 		}
 		out = ReportView{Format: "outpost-management-report-view-1", Node: node, Tenant: tenant, Domain: domain, Sequence: report.Sequence, ConfigurationRevision: report.ConfigurationRevision, ObservedUnix: report.ObservedUnix, InventoryState: report.InventoryState, ExternalState: report.ExternalState, ExternalCopies: report.ExternalCopies, State: state, DocumentDigest: pointer.Digest, Generations: report.Generations, Jobs: report.Jobs, Commands: report.Commands, Space: report.Space}

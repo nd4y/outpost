@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -220,6 +221,78 @@ func TestManagementReportsKeepOriginalAgeBoundedSlotsAndLastGood(t *testing.T) {
 		t.Fatal("revocation discarded or refreshed last report")
 	}
 }
+func TestManagementReportsBecomeStaleWhenAnotherNodeAdvancesDomainEpoch(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.enroll(t)
+	domain := f.e.Domains[0].Domain
+	now := time.Now().Unix()
+	const maxAge = time.Hour
+	raw := f.report(t, 1, now)
+	_, err := f.r.PublishReport(ctx, f.e.Node, f.e.Tenant, f.e.Node, raw)
+	must(t, err)
+	nodeReport := func(node string) ReportView {
+		view, err := f.r.Report(ctx, f.p, f.e.Tenant, node, domain, maxAge)
+		must(t, err)
+		return view
+	}
+	requireNodeState := func(node, state string) {
+		t.Helper()
+		page, err := f.r.Nodes(ctx, f.p, f.e.Tenant, 32, "", "/nodes", maxAge)
+		must(t, err)
+		for _, item := range page.Items {
+			if item.Node == node {
+				if item.ReportState != state {
+					t.Fatalf("directory state = %s, want %s", item.ReportState, state)
+				}
+				return
+			}
+		}
+		t.Fatal("enrolled node missing from directory")
+	}
+	before := nodeReport(f.e.Node)
+	if before.State != "CURRENT" || before.DocumentDigest != storage.Hash(raw) || before.ObservedUnix != now {
+		t.Fatalf("unexpected original report: %+v", before)
+	}
+	requireNodeState(f.e.Node, "CURRENT")
+
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	newWriter := *f
+	newWriter.node = key
+	newWriter.e.Node = identity(public)
+	newWriter.e.PublicKey = public
+	newWriter.e.Domains = append([]DomainAdmission(nil), f.e.Domains...)
+	newWriter.e.Domains[0].Epoch++
+	enrollment, err := SignEnrollment(newWriter.e, f.owner)
+	must(t, err)
+	_, err = f.r.ApplyEnrollment(ctx, f.p, id("new-writer"), "INITIAL_ENROLLMENT", enrollment, 0)
+	must(t, err)
+	f.reopen(t)
+
+	before.State = "STALE"
+	if after := nodeReport(f.e.Node); !reflect.DeepEqual(after, before) {
+		t.Fatalf("superseded report changed apart from freshness: %+v", after)
+	}
+	requireNodeState(f.e.Node, "STALE")
+	if _, err = f.r.PublishReport(ctx, f.e.Node, f.e.Tenant, f.e.Node, f.report(t, 2, now)); !errors.Is(err, ErrDenied) {
+		t.Fatal("superseded publisher accepted", err)
+	}
+	if _, err = f.r.Report(ctx, f.p, f.e.Tenant, newWriter.e.Node, domain, maxAge); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("new enrollment without a report must be unavailable", err)
+	}
+	requireNodeState(newWriter.e.Node, "MISSING")
+	_, err = f.r.PublishReport(ctx, newWriter.e.Node, newWriter.e.Tenant, newWriter.e.Node, newWriter.report(t, 1, now))
+	must(t, err)
+	if latest := nodeReport(newWriter.e.Node); latest.State != "CURRENT" {
+		t.Fatalf("new writer report not current: %+v", latest)
+	}
+	requireNodeState(newWriter.e.Node, "CURRENT")
+	if _, err = f.r.Report(ctx, f.p, f.e.Tenant, id("not-enrolled"), domain, maxAge); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("unknown enrollment must remain unavailable", err)
+	}
+}
+
 func TestManagementRejectsTamperingFutureClockAndUnknownState(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

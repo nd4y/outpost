@@ -131,7 +131,8 @@ func (r *Registry) Nodes(ctx context.Context, p Principal, tenant string, limit 
 				if n.ObservedUnix == 0 || report.ObservedUnix < n.ObservedUnix {
 					n.ObservedUnix = report.ObservedUnix
 				}
-				if n.ReportState != "MISSING" && (time.Now().Unix()-report.ObservedUnix > int64(maxAge/time.Second) || report.EnrollmentRevision != enrollment.Revision) {
+				if n.ReportState != "MISSING" && (time.Now().Unix()-report.ObservedUnix > int64(maxAge/time.Second) ||
+					report.EnrollmentRevision != enrollment.Revision || !reportDomainCurrent(s, tenant, d)) {
 					n.ReportState = "STALE"
 				}
 			}
