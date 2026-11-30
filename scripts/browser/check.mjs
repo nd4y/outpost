@@ -1138,6 +1138,77 @@ try {
     assert.equal(await view.locator("#node").isDisabled(), true);
     await empty.close();
   });
+  await test("late replies for an advanced node cursor leave the selection and pagination intact", async () => {
+    const owner = await context("owner"),
+      view = await owner.newPage();
+    const ids = ["1", "2", "3", "4"].map((part) => part.repeat(64));
+    const revision = 1;
+    const pageData = (nodes, nextCursor) => ({
+      format: "outpost-management-nodes-1",
+      revision,
+      items: nodes.map((node) => ({ node, tenant: meta.tenant, class: "trusted", domains: [] })),
+      nextCursor,
+    });
+    const firstPage = "first_cursor",
+      finalPage = "last_cursor";
+    const firstReply = Promise.withResolvers(),
+      lateReply = Promise.withResolvers();
+    let requestsForFirstPage = 0;
+    await view.route(
+      (url) => url.pathname.endsWith("/nodes"),
+      async (route) => {
+        const cursor = new URL(route.request().url()).searchParams.get("cursor");
+        if (cursor === null) return route.fulfill({ json: pageData(ids.slice(0, 2), firstPage) });
+        if (cursor === firstPage) {
+          const reply = ++requestsForFirstPage === 1 ? firstReply : lateReply;
+          await reply.promise;
+          return route.fulfill({ json: pageData([ids[2]], finalPage) });
+        }
+        if (cursor === finalPage) return route.fulfill({ json: pageData([ids[3]]) });
+        throw new Error("unexpected node cursor");
+      },
+    );
+    try {
+      await view.goto(meta.url);
+      const node = view.locator("#node");
+      const more = view.locator("#nodes-more");
+      await more.waitFor({ state: "visible" });
+      await node.selectOption(ids[0]);
+      let seen = 0;
+      const matchingRequests = view.waitForEvent("request", {
+        predicate: (request) =>
+          new URL(request.url()).searchParams.get("cursor") === firstPage && ++seen === 2,
+        timeout: 5000,
+      });
+      await more.evaluate((button) => {
+        button.click();
+        button.click();
+      });
+      await matchingRequests;
+      firstReply.resolve();
+      await node.locator(`option[value="${ids[2]}"]`).waitFor({ state: "attached" });
+      const finished = view.waitForEvent("requestfinished", {
+        predicate: (request) => new URL(request.url()).searchParams.get("cursor") === firstPage,
+        timeout: 5000,
+      });
+      lateReply.resolve();
+      await finished;
+      await view.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      await contains(view, "#notice", "View loaded");
+      await more.click();
+      await node.locator(`option[value="${ids[3]}"]`).waitFor({ state: "attached" });
+      const options = await node
+        .locator("option")
+        .evaluateAll((rows) => rows.map((option) => option.value).filter(Boolean));
+      assert.deepEqual(options, ids);
+      assert.equal(await node.inputValue(), ids[0]);
+      assert(await more.isHidden());
+    } finally {
+      firstReply.resolve();
+      lateReply.resolve();
+      await owner.close();
+    }
+  });
   await test("persistent-storage failure blocks a new mutation before transmission", async () => {
     const blocked = await context("owner");
     await blocked.addInitScript(() => {

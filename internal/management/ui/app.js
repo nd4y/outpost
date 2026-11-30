@@ -921,27 +921,36 @@ async function loadNodes(more = false) {
     options("domain", []);
   }
   const epoch = state.epoch;
+  const cursor = state.cursor;
+  if (more && !cursor) return;
+  const current = () =>
+    epoch === state.epoch && tenant === $("tenant").value && (!more || cursor === state.cursor);
   notice("loading");
   try {
     const page = await api(
-      `/api/v1/tenants/${tenant}/nodes?limit=32${more && state.cursor ? `&cursor=${encodeURIComponent(state.cursor)}` : ""}`,
+      `/api/v1/tenants/${tenant}/nodes?limit=32${more ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
       { signal: state.abort?.signal },
     );
-    if (epoch !== state.epoch || tenant !== $("tenant").value) return;
+    if (!current()) return;
     if (
       page.format !== "outpost-management-nodes-1" ||
       !Array.isArray(page.items) ||
       page.items.length > 32 ||
-      page.items.some((n) => !ID.test(n.node) || !Array.isArray(n.domains))
+      page.items.some((n) => !n || !ID.test(n.node) || !Array.isArray(n.domains))
     )
       throw new Error("INVALID");
-    state.nodes = more ? [...state.nodes, ...page.items] : page.items;
-    state.cursor = page.nextCursor || "";
+    const nodes = more ? [...state.nodes, ...page.items] : page.items;
+    const nextCursor = page.nextCursor ?? "";
     if (
-      state.nodes.length > 128 ||
-      new Set(state.nodes.map((n) => n.node)).size !== state.nodes.length
+      typeof nextCursor !== "string" ||
+      nextCursor.length > 512 ||
+      (more && nextCursor === cursor) ||
+      nodes.length > 128 ||
+      new Set(nodes.map((n) => n.node)).size !== nodes.length
     )
       throw new Error("INVALID");
+    state.nodes = nodes;
+    state.cursor = nextCursor;
     options(
       "node",
       state.nodes.map((n) => [
@@ -955,7 +964,7 @@ async function loadNodes(more = false) {
     else if (!more) await selectNode();
     else notice("loaded");
   } catch (e) {
-    if (epoch !== state.epoch) return;
+    if (!current()) return;
     if (e.message === "CONFLICT") {
       state.cursor = "";
       $("nodes-more").hidden = true;
