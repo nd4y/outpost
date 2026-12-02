@@ -117,6 +117,64 @@ tests:
         alertname: OutpostTelemetryMissing
         exp_alerts: []
 
+  - name: Free space requires a known marker from the same report
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x5"
+      - series: 'outpost_expected_free_bytes{outpost_node="node",outpost_domain="domain"}'
+        values: "10+0x5"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1000+60x5"
+      - series: 'outpost_space_free_bytes{outpost_node="node",outpost_domain="domain"}'
+        values: "5 5 20 _ 5 5"
+      - series: 'outpost_space_free_bytes_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 _ 1 1 0 1"
+      - series: 'outpost_space_free_bytes_known{outpost_node="other",outpost_domain="domain"}'
+        values: "1+0x5"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostSpaceLow
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 1m
+        alertname: OutpostSpaceLow
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostSpaceUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 2m
+        alertname: OutpostSpaceLow
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostSpaceUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostSpaceUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 4m
+        alertname: OutpostSpaceLow
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostSpaceUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 5m
+        alertname: OutpostSpaceLow
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 5m
+        alertname: OutpostSpaceUnknown
+        exp_alerts: []
+
   - name: Expected local complete copies require fresh observed inventory
     start_timestamp: 2000
     interval: 1m

@@ -9420,6 +9420,10 @@
         },
         {
           "path": "packaging/monitoring/rules.test.yml",
+          "name": "Free space requires a known marker from the same report"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
           "name": "The independent watchdog ages the receiver heartbeat even without primary metrics"
         },
         {

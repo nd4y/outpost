@@ -16,6 +16,9 @@ groups:
             and on (outpost_node, outpost_domain)
               (timestamp(outpost_space_free_bytes)
                 == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+            and on (outpost_node, outpost_domain)
+              (timestamp(outpost_space_free_bytes_known)
+                == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
 
       - alert: OutpostTelemetryMissing
         expr: |
