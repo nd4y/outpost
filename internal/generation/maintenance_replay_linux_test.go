@@ -59,6 +59,75 @@ func TestMaintenanceWindowFencesNodeAndStopsPartialCleanupAtExpiry(t *testing.T)
 	ok(t, r.VerifyComplete(ctx, head))
 }
 
+func TestMaintenanceRechecksWindowBeforeUnlinkingVerifiedFiles(t *testing.T) {
+	for _, candidate := range []string{"object", "catalog"} {
+		t.Run(candidate, func(t *testing.T) {
+			tt, writer, maintenance := trust(t)
+			dir := filepath.Join(temp(t), "replica")
+			r := openTest(t, dir, tt)
+			old, objects := synthetic(t, tt, writer, 1, "retiring")
+			id, e := r.Receive(ctx, old, fetch(objects))
+			ok(t, e)
+			nextMarker := "protected"
+			if candidate == "catalog" {
+				// Both catalogs reference identical objects. Only the first
+				// catalog can be a physical deletion candidate.
+				nextMarker = "retiring"
+			}
+			next, other := synthetic(t, tt, writer, 2, nextMarker)
+			head, e := r.Receive(ctx, next, fetch(other))
+			ok(t, e)
+
+			p, e := VerifyPermit(permit(t, r, maintenance, id), tt)
+			ok(t, e)
+			p.Format = PermitWindowFormat
+			p.Window = &PermitWindow{Node: Hash([]byte("assigned maintenance node")), StartUnix: 100, ExpiresUnix: 110}
+			signed, e := SignPermit(p, maintenance)
+			ok(t, e)
+
+			var retired bool
+			checks := 0
+			r.Fault = func(point string) error {
+				if point == "retirement-durable" {
+					retired = true
+				}
+				return nil
+			}
+			clock := func() time.Time {
+				if retired {
+					checks++
+					if checks > 1 {
+						return time.Unix(p.Window.ExpiresUnix, 0)
+					}
+				}
+				// Enter the candidate's verification with active authority.
+				return time.Unix(p.Window.ExpiresUnix-1, 0)
+			}
+
+			removed, e := r.maintain(ctx, signed, p.Window.Node, nil, clock)
+			if removed != 0 || !errors.Is(e, ErrMaintenanceWindow) || checks != 2 {
+				t.Fatalf("expired before %s unlink: removed=%d checks=%d error=%v", candidate, removed, checks, e)
+			}
+			catalog, e := os.ReadFile(filepath.Join(dir, "catalogs", id))
+			ok(t, e)
+			if !bytes.Equal(catalog, old) {
+				t.Fatal("retired catalog bytes changed")
+			}
+			for object, want := range objects {
+				got, e := os.ReadFile(filepath.Join(dir, "objects", object))
+				ok(t, e)
+				if !bytes.Equal(got, want) {
+					t.Fatal("retired object bytes changed")
+				}
+			}
+			if _, e = r.MaintenanceResult(ctx, p.Operation); !errors.Is(e, ErrIncomplete) {
+				t.Fatal("expired maintenance reported as complete", e)
+			}
+			ok(t, r.VerifyComplete(ctx, head))
+		})
+	}
+}
+
 func TestMaintenanceFrozenReplayPreservesLaterOrphansAndCurrentReferences(t *testing.T) {
 	for _, protect := range []bool{false, true} {
 		t.Run(map[bool]string{false: "later-orphan", true: "new-references"}[protect], func(t *testing.T) {

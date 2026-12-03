@@ -4013,6 +4013,10 @@
           "name": "TestMaintenanceAuthorityPinsAndReplay"
         },
         {
+          "path": "internal/generation/maintenance_replay_linux_test.go",
+          "name": "TestMaintenanceRechecksWindowBeforeUnlinkingVerifiedFiles"
+        },
+        {
           "path": "internal/generation/generation_linux_test.go",
           "name": "TestCatalogAuthenticationAndBounds"
         },
@@ -4187,6 +4191,10 @@
         {
           "path": "internal/generation/maintenance_replay_linux_test.go",
           "name": "TestMaintenanceWindowFencesNodeAndStopsPartialCleanupAtExpiry"
+        },
+        {
+          "path": "internal/generation/maintenance_replay_linux_test.go",
+          "name": "TestMaintenanceRechecksWindowBeforeUnlinkingVerifiedFiles"
         },
         {
           "path": "internal/worker/maintenance_linux_test.go",

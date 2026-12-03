@@ -185,6 +185,9 @@ func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit f
 			} else if e != nil {
 				return e
 			}
+			if e = check(); e != nil {
+				return e
+			}
 			if e = r.root.Remove("objects/" + ref.ID); e != nil {
 				return e
 			}
@@ -217,6 +220,9 @@ func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit f
 				return ErrIncomplete
 			}
 			if _, e = VerifyCatalog(raw, r.trust); e != nil {
+				return e
+			}
+			if e = check(); e != nil {
 				return e
 			}
 			if e = r.root.Remove("catalogs/" + id); e != nil {
