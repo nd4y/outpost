@@ -253,7 +253,7 @@ func (r *Replica) ReceiveBatch(ctx context.Context, raw []byte, maxObjects int, 
 	if e != nil {
 		return result, e
 	}
-	return r.receiveBatch(ctx, id, "", maxObjects, maxBytes, fetch, false, "")
+	return r.receiveBatch(ctx, id, "", maxObjects, maxBytes, fetch, false, "", nil)
 }
 
 // VerifyWindow reads bounded payload of an already admitted generation. The
@@ -264,7 +264,30 @@ func (r *Replica) VerifyWindow(ctx context.Context, id, window string, maxObject
 	if !validID(id) || !validID(window) || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 {
 		return BatchResult{}, ErrInvalid
 	}
-	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, nil, false, "")
+	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, nil, false, "", nil)
+}
+
+// VerifyLocalWindow runs ordinary local verification in the same bounded durable
+// batches as VerifyWindow. It may reuse a stamp-matched catalog between batches
+// of this call. Restart and both completion paths always authenticate fresh bytes.
+// beforeBatch rechecks the caller's admission before every batch.
+func (r *Replica) VerifyLocalWindow(ctx context.Context, id, window string, maxObjects int, maxBytes int64, beforeBatch func() error) (BatchResult, error) {
+	if !validID(id) || !validID(window) || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 || beforeBatch == nil {
+		return BatchResult{}, ErrInvalid
+	}
+	var local localVerification
+	var result BatchResult
+	for batch := 0; ; batch++ {
+		if e := beforeBatch(); e != nil {
+			return result, e
+		}
+		step, e := r.receiveBatch(ctx, id, window, maxObjects, maxBytes, nil, false, "", &local)
+		step.ReadBytes += result.ReadBytes
+		result = step
+		if e != nil || step.Complete || batch >= step.TotalObjects {
+			return result, e
+		}
+	}
 }
 
 // RepairWindow uses an already admitted catalog and an explicitly authorized
@@ -274,7 +297,7 @@ func (r *Replica) RepairWindow(ctx context.Context, id, window string, maxObject
 	if !validID(id) || !validID(window) || fetch == nil || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 {
 		return BatchResult{}, ErrInvalid
 	}
-	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, true, "")
+	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, true, "", nil)
 }
 
 // RepairWindowFor binds every locked checkpoint to the same damage incarnation.
@@ -283,7 +306,7 @@ func (r *Replica) RepairWindowFor(ctx context.Context, id, window, token string,
 	if !validID(id) || !validID(window) || !validID(token) || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 {
 		return BatchResult{}, ErrInvalid
 	}
-	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, fetch != nil, token)
+	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, fetch != nil, token, nil)
 }
 func verificationTime(v verificationState) int64 {
 	oldest := v.CompletedAt
@@ -294,7 +317,13 @@ func verificationTime(v verificationState) int64 {
 	}
 	return oldest
 }
-func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObjects int, maxBytes int64, fetch func(Object) ([]byte, error), repair bool, token string) (BatchResult, error) {
+
+// The object order belongs only to this call's immutable authenticated catalog.
+type localVerification struct {
+	ordered []string
+}
+
+func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObjects int, maxBytes int64, fetch func(Object) ([]byte, error), repair bool, token string, local *localVerification) (BatchResult, error) {
 	var result BatchResult
 	result.Generation = id
 	var todo []Object
@@ -305,7 +334,8 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 				return e
 			}
 		}
-		_, refs, e := r.get(s, id, true)
+		freshCatalog := local == nil || local.ordered == nil
+		_, refs, e := r.get(s, id, freshCatalog)
 		if e != nil {
 			return e
 		}
@@ -315,8 +345,23 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 			return e
 		}
 		completedCheckpoint := v.CompletedAt > 0 && len(v.Objects) == len(refs)
+		if completedCheckpoint && !freshCatalog {
+			if _, refs, e = r.get(s, id, true); e != nil {
+				return e
+			}
+		}
+		var ordered []string
+		if local != nil {
+			ordered = local.ordered
+		}
+		if ordered == nil {
+			ordered = sortedIDs(refs)
+			if local != nil {
+				local.ordered = ordered
+			}
+		}
 		var bytes int64
-		for _, key := range sortedIDs(refs) {
+		for _, key := range ordered {
 			if e := ctx.Err(); e != nil {
 				return e
 			}
@@ -407,7 +452,7 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 				return e
 			}
 		}
-		c, refs, e := r.get(s, id, true)
+		c, refs, e := r.get(s, id, local == nil)
 		if e != nil {
 			return e
 		}
@@ -424,6 +469,11 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 		// necessary only when every dependency has supporting content evidence.
 		checks := verified
 		if len(v.Objects) == len(refs) {
+			if local != nil {
+				if c, refs, e = r.get(s, id, true); e != nil {
+					return e
+				}
+			}
 			checks = v.Objects
 		}
 		invalidated := false

@@ -66,6 +66,9 @@ func (r *Replica) catalogFile(id string, item entry) (*os.File, catalogStamp, er
 	return f, stamp, nil
 }
 func (r *Replica) readCatalog(f *os.File, stamp catalogStamp, id string, item entry) ([]byte, Catalog, map[string]Object, error) {
+	if e := r.point("catalog-content-read"); e != nil {
+		return nil, Catalog{}, nil, e
+	}
 	b, e := io.ReadAll(io.LimitReader(f, int64(item.Bytes)+1))
 	if e != nil {
 		return nil, Catalog{}, nil, e

@@ -16,6 +16,8 @@ Each verified object stores its original observation and device/inode/size/mtime
 
 Sender-side independent target readback remains required after the target receipt, subject only to the separate explicit readback-reuse policy. A target window claim cannot refresh a sender's older payload evidence. Windows span time and cannot prove simultaneous or future persistence, especially on an untrusted target. Fresh audits start a new operation. Source pins remain until the appropriate durable client receipt. Quotas apply to verification metadata; cleanup requires separately authorized maintenance.
 
+Ordinary pull uses the same eight-object and 8 MiB batch limits. During one local verification run it may reuse the authenticated catalog and object order when the catalog file has the exact cached identity. Initial verification, resumption and both completion paths authenticate fresh catalog bytes. The complete dependency stamp check, durable checkpoint format and oldest observation time are preserved.
+
 This bounds payload work per request, not the size of the signed catalog or the final metadata-stamp scan. Large catalog pagination, long-history throughput, physical power loss and final large-file acceptance remain separate checks.
 
 ## Cloud object prefixes

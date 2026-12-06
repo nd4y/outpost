@@ -4239,6 +4239,18 @@
       ],
       "checks": [
         {
+          "path": "internal/generation/window_linux_test.go",
+          "name": "TestLocalVerificationAuthenticatesCatalogAtBoundaries"
+        },
+        {
+          "path": "internal/generation/window_linux_test.go",
+          "name": "TestLocalVerificationReauthenticatesAfterInterruption"
+        },
+        {
+          "path": "internal/generation/window_linux_test.go",
+          "name": "TestLocalVerificationRefusesChangedCatalog"
+        },
+        {
           "path": "internal/generation/loss_linux_test.go",
           "name": "TestAssessMaterializedLossAcrossDeclaredViews"
         },

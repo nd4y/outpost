@@ -9,6 +9,169 @@ import (
 	"time"
 )
 
+func localWindowFixture(t *testing.T) (*Replica, string, []byte, int64) {
+	t.Helper()
+	tt, writer, _ := trust(t)
+	r := openTest(t, filepath.Join(temp(t), "replica"), tt)
+	raw, objects := batchWorkCatalog(t, tt, writer, 1, "local pull", 8)
+	id, e := r.Begin(ctx, raw)
+	ok(t, e)
+	var total int64
+	for idObject, data := range objects {
+		ok(t, r.Put(ctx, id, idObject, data))
+		total += int64(len(data))
+	}
+	return r, id, raw, total
+}
+
+func TestLocalVerificationAuthenticatesCatalogAtBoundaries(t *testing.T) {
+	r, id, _, total := localWindowFixture(t)
+	window := Hash([]byte("local verification"))
+	reads, batches, stamps := 0, 0, 0
+	r.Fault = func(point string) error {
+		switch point {
+		case "catalog-content-read":
+			reads++
+		case "verification-batch-durable":
+			batches++
+		case "verification-object-stamp":
+			stamps++
+		}
+		return nil
+	}
+	allowed := 0
+	admit := func() error {
+		allowed++
+		return nil
+	}
+	result, e := r.VerifyLocalWindow(ctx, id, window, 1, MaxObject, admit)
+	ok(t, e)
+	if !result.Complete || result.TotalObjects != 9 || result.VerifiedObjects != 9 ||
+		result.ReadBytes != total || result.WrittenBytes != 0 || batches != 9 || allowed != 9 {
+		t.Fatal("local completion changed the durable batch or read contract", result, batches, allowed)
+	}
+	if reads != 2 || stamps != 17 {
+		t.Fatal("catalog was not read at precisely the two boundaries or final stamp sweep changed", reads, stamps)
+	}
+	replay, e := r.VerifyLocalWindow(ctx, id, window, 1, MaxObject, admit)
+	ok(t, e)
+	if !replay.Complete || replay.ReadBytes != 0 || replay.VerifiedAt != result.VerifiedAt ||
+		reads != 3 || stamps != 26 || batches != 9 || allowed != 10 {
+		t.Fatal("completed replay skipped fresh authentication or altered original proof", replay, reads, stamps, batches, allowed)
+	}
+}
+
+func TestLocalVerificationRechecksConcurrentCompletion(t *testing.T) {
+	r, id, _, _ := localWindowFixture(t)
+	window := Hash([]byte("local verification completed by another caller"))
+	reads, batches, readsAfterCompletion := 0, 0, 0
+	var completed BatchResult
+	r.Fault = func(point string) error {
+		if point == "catalog-content-read" {
+			reads++
+		}
+		return nil
+	}
+	result, e := r.VerifyLocalWindow(ctx, id, window, 1, MaxObject, func() error {
+		batches++
+		if batches == 2 {
+			var err error
+			completed, err = r.VerifyWindow(ctx, id, window, 9, MaxObject)
+			ok(t, err)
+			readsAfterCompletion = reads
+		}
+		return nil
+	})
+	ok(t, e)
+	if batches != 2 || !completed.Complete || !result.Complete || result.VerifiedAt != completed.VerifiedAt || reads != readsAfterCompletion+1 {
+		t.Fatal("local loop returned a concurrent completion without its own fresh catalog read", result, reads, readsAfterCompletion)
+	}
+}
+func TestLocalVerificationReauthenticatesAfterInterruption(t *testing.T) {
+	r, id, _, total := localWindowFixture(t)
+	window := Hash([]byte("interrupted local verification"))
+	allowed := 0
+	first, e := r.VerifyLocalWindow(ctx, id, window, 1, MaxObject, func() error {
+		allowed++
+		if allowed > 1 {
+			return context.Canceled
+		}
+		return nil
+	})
+	if !errors.Is(e, context.Canceled) || first.Complete || first.VerifiedObjects != 1 || first.ReadBytes == 0 {
+		t.Fatal("interrupted local verification lost its durable prefix", first, e)
+	}
+	before := time.Now().Unix()
+	dir, tt := r.root.Name(), r.Trust()
+	ok(t, r.Close())
+	reopened, e := Open(dir, tt, false)
+	ok(t, e)
+	defer reopened.Close()
+	reads := 0
+	reopened.Fault = func(point string) error {
+		if point == "catalog-content-read" {
+			reads++
+		}
+		return nil
+	}
+	result, e := reopened.VerifyLocalWindow(ctx, id, window, 1, MaxObject, func() error { return nil })
+	ok(t, e)
+	if !result.Complete || result.VerifiedAt > before || first.ReadBytes+result.ReadBytes != total || reads != 2 {
+		t.Fatal("reopened local verification reused stale catalog proof or lost original progress", result, reads)
+	}
+}
+
+func TestLocalVerificationRefusesChangedCatalog(t *testing.T) {
+	t.Run("corrupt at final authentication", func(t *testing.T) {
+		r, id, raw, _ := localWindowFixture(t)
+		window := Hash([]byte("local final corruption"))
+		path := filepath.Join(r.root.Name(), "catalogs", id)
+		reads := 0
+		r.Fault = func(point string) error {
+			if point == "catalog-content-read" {
+				reads++
+				if reads == 2 {
+					bad := append([]byte(nil), raw...)
+					bad[len(bad)/2] ^= 1
+					ok(t, os.WriteFile(path, bad, 0600))
+				}
+			}
+			return nil
+		}
+		result, e := r.VerifyLocalWindow(ctx, id, window, 1, MaxObject, func() error { return nil })
+		if !errors.Is(e, ErrCatalogUnavailable) || result.Complete || reads < 2 {
+			t.Fatal("final read certified altered catalog bytes", result, reads, e)
+		}
+		r.Fault = nil
+		status, e := r.Status(ctx)
+		ok(t, e)
+		if status.LatestComplete != "" {
+			t.Fatal("corrupted catalog was published", status)
+		}
+	})
+
+	t.Run("missing between batches", func(t *testing.T) {
+		r, id, _, _ := localWindowFixture(t)
+		window := Hash([]byte("local missing catalog"))
+		calls := 0
+		result, e := r.VerifyLocalWindow(ctx, id, window, 1, MaxObject, func() error {
+			calls++
+			if calls == 2 {
+				ok(t, os.Remove(filepath.Join(r.root.Name(), "catalogs", id)))
+			}
+			return nil
+		})
+		if !errors.Is(e, ErrCatalogUnavailable) || result.Complete || calls != 2 {
+			t.Fatal("cached catalog hid a missing path", result, calls, e)
+		}
+		status, e := r.Status(ctx)
+		ok(t, e)
+		if status.LatestComplete != "" {
+			t.Fatal("missing catalog was published", status)
+		}
+	})
+}
+
 func TestVerificationWindowRestartsFreshPerOperationAndKeepsOriginalAge(t *testing.T) {
 	base := temp(t)
 	tt, key, _ := trust(t)

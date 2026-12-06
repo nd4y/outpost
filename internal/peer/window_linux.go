@@ -52,23 +52,30 @@ func (c *Client) completeRemote(ctx context.Context, b Binding, total int) (Rece
 	return Receipt{}, ErrProtocol
 }
 func (c *Client) completeLocal(ctx context.Context, b Binding, r *generation.Replica, total int, received *atomic.Int64) (Receipt, error) {
+	window := verificationWindow(b)
+	if c.repair == "" {
+		result, e := r.VerifyLocalWindow(ctx, b.Generation, window, windowObjects, windowBytes, func() error {
+			return c.authorized(false)
+		})
+		if e != nil {
+			return Receipt{}, e
+		}
+		if !result.Complete {
+			return Receipt{}, ErrUnavailable
+		}
+		return Receipt{WindowReceiptFormat, c.policy.Self, b.Generation, b.Expected, b.Operation, "local-window-read", result.VerifiedAt}, nil
+	}
 	for batch := 0; batch <= total; batch++ {
 		if e := c.authorized(false); e != nil {
 			return Receipt{}, e
 		}
-		var result generation.BatchResult
-		var e error
-		if c.repair != "" {
-			result, e = r.RepairWindowFor(ctx, b.Generation, verificationWindow(b), c.repair, windowObjects, windowBytes, func(ref generation.Object) ([]byte, error) {
-				data, err := c.getObject(ctx, b.Operation, b.Generation, "pull", ref)
-				if err == nil {
-					received.Add(int64(len(data)))
-				}
-				return data, err
-			})
-		} else {
-			result, e = r.VerifyWindow(ctx, b.Generation, verificationWindow(b), windowObjects, windowBytes)
-		}
+		result, e := r.RepairWindowFor(ctx, b.Generation, window, c.repair, windowObjects, windowBytes, func(ref generation.Object) ([]byte, error) {
+			data, err := c.getObject(ctx, b.Operation, b.Generation, "pull", ref)
+			if err == nil {
+				received.Add(int64(len(data)))
+			}
+			return data, err
+		})
 		if e != nil {
 			return Receipt{}, e
 		}
