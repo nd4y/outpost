@@ -906,6 +906,15 @@ async function loadSession() {
     $("session").textContent = tr("sessionUnavailable");
   }
 }
+function renderNodePagination() {
+  const more = $("nodes-more");
+  const moveFocus = !state.cursor && document.activeElement === more;
+  more.hidden = !state.cursor;
+  if (moveFocus) {
+    const node = $("node");
+    (node.disabled ? $("refresh") : node).focus();
+  }
+}
 async function loadNodes(more = false) {
   const tenant = $("tenant").value;
   if (!ID.test(tenant)) {
@@ -959,7 +968,7 @@ async function loadNodes(more = false) {
       ]),
       oldNode || (state.nodes.length === 1 ? state.nodes[0].node : ""),
     );
-    $("nodes-more").hidden = !state.cursor;
+    renderNodePagination();
     if (!state.nodes.length) notice("noNodes");
     else if (!more) await selectNode();
     else notice("loaded");
@@ -967,7 +976,7 @@ async function loadNodes(more = false) {
     if (!current()) return;
     if (e.message === "CONFLICT") {
       state.cursor = "";
-      $("nodes-more").hidden = true;
+      renderNodePagination();
     }
     showError(e);
   }

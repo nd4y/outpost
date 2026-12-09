@@ -6,7 +6,7 @@ The management service serves its embedded interface at `/`, with `/ui/app.js`, 
 
 Choose an enrolled node and domain to inspect sources, placement, routes, storage targets, signed reports, generations, queues and space. A report's original observation time remains visible. Missing values mean unknown, not zero. The job table can show part bytes confirmed by the reporting worker against the full signed external upload plan. Copy readiness is shown by the job phase and separate target evidence. A completed transfer is not proof of target readback or trusted restore. Refresh after an outage; changing scope clears the previous view.
 
-The node picker preserves the selected node when loading another page. The list and its notice accept replies only for the current cursor and scope.
+The node picker preserves the selected node when loading another page. The list and its notice accept replies only for the current cursor and scope. If the focused More nodes button disappears, focus returns to the node picker. A response leaves focus on any other control where the operator has moved it.
 
 For an assigned trusted holder, a complete generation can show the original report time beside its status. The selected report must be current and include observed local inventory under the same configuration revision as the displayed active policy. The timestamp identifies the report that described the copy as complete. It does not show the first completion time, current disk health or the ability to restore independently. An unavailable or stale report, unmatched policy or a copy outside that assignment has no such timestamp.
 

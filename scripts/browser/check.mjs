@@ -1152,8 +1152,10 @@ try {
     const firstPage = "first_cursor",
       finalPage = "last_cursor";
     const firstReply = Promise.withResolvers(),
-      lateReply = Promise.withResolvers();
+      lateReply = Promise.withResolvers(),
+      finalReply = Promise.withResolvers();
     let requestsForFirstPage = 0;
+    let requestsForFinalPage = 0;
     await view.route(
       (url) => url.pathname.endsWith("/nodes"),
       async (route) => {
@@ -1164,7 +1166,10 @@ try {
           await reply.promise;
           return route.fulfill({ json: pageData([ids[2]], finalPage) });
         }
-        if (cursor === finalPage) return route.fulfill({ json: pageData([ids[3]]) });
+        if (cursor === finalPage) {
+          if (++requestsForFinalPage === 2) await finalReply.promise;
+          return route.fulfill({ json: pageData([ids[3]]) });
+        }
         throw new Error("unexpected node cursor");
       },
     );
@@ -1195,17 +1200,35 @@ try {
       await finished;
       await view.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
       await contains(view, "#notice", "View loaded");
-      await more.click();
-      await node.locator(`option[value="${ids[3]}"]`).waitFor({ state: "attached" });
+      await more.press("Enter");
+      await more.waitFor({ state: "hidden" });
+      assert.equal(await view.locator(":focus").getAttribute("id"), "node");
       const options = await node
         .locator("option")
         .evaluateAll((rows) => rows.map((option) => option.value).filter(Boolean));
       assert.deepEqual(options, ids);
       assert.equal(await node.inputValue(), ids[0]);
-      assert(await more.isHidden());
+      await view.reload();
+      await more.waitFor({ state: "visible" });
+      await node.selectOption(ids[0]);
+      await more.press("Enter");
+      await node.locator(`option[value="${ids[2]}"]`).waitFor({ state: "attached" });
+      const lastRequest = view.waitForEvent("request", {
+        predicate: (request) => new URL(request.url()).searchParams.get("cursor") === finalPage,
+        timeout: 5000,
+      });
+      await more.press("Enter");
+      await lastRequest;
+      await view.keyboard.press("Shift+Tab");
+      assert.equal(await view.locator(":focus").getAttribute("id"), "refresh");
+      finalReply.resolve();
+      await more.waitFor({ state: "hidden" });
+      assert.equal(await view.locator(":focus").getAttribute("id"), "refresh");
+      assert.equal(await node.inputValue(), ids[0]);
     } finally {
       firstReply.resolve();
       lateReply.resolve();
+      finalReply.resolve();
       await owner.close();
     }
   });
