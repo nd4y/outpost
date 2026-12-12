@@ -128,18 +128,8 @@ func (j *Journal) readTargetClosure(ctx context.Context, b *storage.Backend, aud
 	for _, blob := range j.plan.Blobs {
 		if audit != nil {
 			e = audit.verify(ctx, blob.Object.ID, false)
-		} else {
-			var actual storage.Blob
-			actual, e = b.Descriptor(ctx, blob.Object)
-			if e == nil {
-				expectedRaw, _ := json.Marshal(blob)
-				actualRaw, _ := json.Marshal(actual)
-				if !bytes.Equal(expectedRaw, actualRaw) {
-					e = storage.ErrConflict
-				} else {
-					_, e = b.ReadDescribed(ctx, actual)
-				}
-			}
+		} else if e = checkDescriptor(ctx, b, blob); e == nil {
+			_, e = b.ReadDescribed(ctx, blob)
 		}
 		if e != nil {
 			return e

@@ -168,7 +168,9 @@ The status command reads local evidence only. A successful audit whose oldest su
 
 Set `externalRepairMissing` in the signed domain policy and `allowMissingRepair` in the exact active planner delegation. Both flags must be true, and the schedule must be active. The worker persists a confirmed missing part before admitting a separate repair operation. Restart can replay the same observation within the schedule interval. Use `worker-external-audit-status` to see the observation and `worker-status` to track the repair job.
 
-The repair reuses the retained part map and checks the existing completion marker, catalog and exact part. It can create that part from its complete local copy and publishes a new receipt only after fresh verification of the full target closure. Each additional missing part needs its own observation. A missing marker or descriptor, unavailable target or corrupt bytes do not authorize automatic writes. The original marker and upload receipt are retained.
+Before a repair attempt can write even a probe, the worker confirms that the part is missing, verifies the completion marker and catalog, and checks the current descriptor of every object that uses this part against the retained plan. A missing, malformed or conflicting descriptor stops the attempt before any target write. If the queue shows `BLOCKED`, restore the original descriptor and explicitly retry the operation with `worker-retry` while its authorization remains valid.
+
+The worker can create the missing part from its complete local copy and publishes a new receipt only after fresh verification of the full target closure. Each additional missing part needs its own observation. A missing marker or descriptor, unavailable target or corrupt bytes do not authorize automatic writes. The original marker and upload receipt are retained.
 
 ## Repair a selected external copy
 

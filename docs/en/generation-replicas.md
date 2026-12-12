@@ -20,7 +20,7 @@ Batched reception syncs the replica root before the first verification checkpoin
 
 Repeated delivery reuses present verified objects. Conflicting signed catalogs at the same current epoch/sequence fail; a new older checkpoint cannot roll the receiver back. A full signed checkpoint can advance directly from sequence 1 to 181 without intermediate catalogs. This checks sequence-gap behavior, not 180 days of operation or a 180-generation storage benchmark. Wall-clock timestamps do not select the newest generation.
 
-`ExportKit` copies only the selected kit's ciphertext and root into separate inodes, while excluding maintenance. It publishes a new directory without replacing an existing destination. The existing recovery-only owner material and `outpost-kit restore` can then restore this kit without the replica state, source, peers or generation catalogs. Export/reception reject damaged objects; automatic repair and ongoing health tracking remain later work. Status describes durable accepted state, not a fresh scrub of every payload.
+`ExportKit` copies only the selected kit's ciphertext and root into separate inodes, while excluding maintenance. It publishes a new directory without replacing an existing destination. The existing recovery-only owner material and `outpost-kit restore` can then restore this kit without the replica state, source, peers or generation catalogs. Export and reception reject damaged objects. The worker can [check and repair replicas](integrity-repair.md) under the signed policy. Status reports the last durable state. Run a fresh scrub to verify current payload integrity.
 
 ## Pins and deletion
 

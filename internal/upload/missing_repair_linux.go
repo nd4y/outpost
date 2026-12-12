@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -16,13 +17,6 @@ import (
 func (j *Journal) repairMissingPart(ctx context.Context, source *generation.Replica, b *storage.Backend, key ed25519.PrivateKey) error {
 	if j.Readback.MaxAgeSeconds != 0 {
 		return ErrDenied
-	}
-	raw, err := b.Catalog(ctx, j.plan.Generation, j.authority.Generation)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(raw, j.plan.Catalog) {
-		return storage.ErrIntegrity
 	}
 	tasks, err := j.plan.Tasks()
 	if err != nil {
@@ -43,6 +37,26 @@ func (j *Journal) repairMissingPart(ctx context.Context, source *generation.Repl
 		return err
 	}
 	return ErrDenied
+}
+
+// A stored missing-part observation can outlive its remote descriptors.
+// Tasks deduplicates parts, so check every object that shares this part.
+func (j *Journal) checkRepairTarget(ctx context.Context, b *storage.Backend, part generation.Object) error {
+	raw, err := b.Catalog(ctx, j.plan.Generation, j.authority.Generation)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, j.plan.Catalog) {
+		return storage.ErrIntegrity
+	}
+	for _, blob := range j.plan.Blobs {
+		if slices.Contains(blob.Parts, part) {
+			if err := checkDescriptor(ctx, b, blob); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (j *Journal) restorePart(ctx context.Context, source *generation.Replica, b *storage.Backend, key ed25519.PrivateKey, task Task) error {
@@ -66,6 +80,11 @@ func (j *Journal) restorePart(ctx context.Context, source *generation.Replica, b
 		last := task.Offset + task.Part.Bytes
 		if task.Offset < 0 || last > len(data) || storage.Hash(data[task.Offset:last]) != task.Part.ID {
 			return storage.ErrIntegrity
+		}
+		// Probe itself can write. Recheck on every attempt, including after
+		// waiting for another worker or crossing a claim deadline.
+		if err = j.checkRepairTarget(ctx, b, task.Part); err != nil {
+			return err
 		}
 		if err = b.Probe(ctx); err != nil {
 			return err

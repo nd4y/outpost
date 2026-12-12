@@ -209,10 +209,14 @@ func TestCloudReadbackRestartDescriptorBindingAndMissingDataInvalidation(t *test
 	must(t, e)
 	defer j.Close()
 	b := f.backend(t, s, 0)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	_, e = j.Run(ctx, f.replicas[0], b, f.keys[0])
+	// Run already enforces the signed plan expiry. Keep the restart and
+	// invalidation budget independent of the initial durable upload.
+	started := time.Now()
+	_, e = j.Run(t.Context(), f.replicas[0], b, f.keys[0])
+	t.Logf("initial upload of %d bytes across %d parts took %s", len(f.data), len(j.tasks), time.Since(started))
 	must(t, e)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	j.Readback.MaxAgeSeconds = 3600
 	a, e := j.newAudit(ctx, b)
 	must(t, e)

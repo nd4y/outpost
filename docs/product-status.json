@@ -4229,6 +4229,7 @@
       "workstream": "recovery",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/upload",
         "internal/filekit",
         "internal/generation",
         "internal/recovery",
@@ -4377,6 +4378,10 @@
         {
           "path": "internal/worker/external_schedule_linux_test.go",
           "name": "TestWorkerScheduledExternalRepairReplaysDurableMissingPart"
+        },
+        {
+          "path": "internal/upload/descriptor_linux_test.go",
+          "name": "TestMissingRepairRequiresCurrentDescriptors"
         }
       ],
       "acceptance": ["AT-13"],
@@ -4387,6 +4392,7 @@
       "workstream": "recovery",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/upload",
         "internal/filekit",
         "internal/generation",
         "internal/recovery",
@@ -4475,6 +4481,10 @@
         {
           "path": "internal/worker/external_schedule_linux_test.go",
           "name": "TestWorkerScheduledExternalRepairReplaysDurableMissingPart"
+        },
+        {
+          "path": "internal/upload/descriptor_linux_test.go",
+          "name": "TestMissingRepairRequiresCurrentDescriptors"
         }
       ],
       "acceptance": ["AT-13"],

@@ -1,10 +1,10 @@
 package upload
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -144,16 +144,22 @@ func (a *cloudAudit) usable(id string) bool {
 	now := time.Now().Unix()
 	return ok && r.Bytes == a.blobs[id].Object.Bytes && r.ObservedUnix > 0 && r.ObservedUnix <= now && now-r.ObservedUnix <= a.maxAge
 }
-func (a *cloudAudit) descriptor(ctx context.Context, id string) error {
-	expected := a.blobs[id]
-	got, e := a.backend.Descriptor(ctx, expected.Object)
-	if e == nil {
-		left, _ := json.Marshal(expected)
-		right, _ := json.Marshal(got)
-		if !bytes.Equal(left, right) {
-			e = storage.ErrConflict
-		}
+
+// checkDescriptor compares the ordered part map after Descriptor has verified
+// the format and exact object reference.
+func checkDescriptor(ctx context.Context, b *storage.Backend, expected storage.Blob) error {
+	got, err := b.Descriptor(ctx, expected.Object)
+	if err != nil {
+		return err
 	}
+	if !slices.Equal(got.Parts, expected.Parts) {
+		return storage.ErrConflict
+	}
+	return nil
+}
+
+func (a *cloudAudit) descriptor(ctx context.Context, id string) error {
+	e := checkDescriptor(ctx, a.backend, a.blobs[id])
 	if storage.Missing(e) || errors.Is(e, storage.ErrIntegrity) || errors.Is(e, storage.ErrConflict) {
 		if x := a.invalidateProgress(ctx, id, !storage.Missing(e)); x != nil {
 			return x
