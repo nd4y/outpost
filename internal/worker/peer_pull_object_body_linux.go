@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -70,8 +72,11 @@ func (w *Worker) writePeerPullObjectBody(ctx context.Context, observation PeerPu
 	name := observation.Route + ".pull.json"
 	// Preserve a newer authenticated record even when the wall clock moved
 	// back and the record is temporarily ineligible for readback.
-	prior, valid := readPeerPullObjectBody(store, observation.Route, key.Public().(ed25519.PublicKey))
-	if valid && prior.ObservedUnixMillis > observation.ObservedUnixMillis {
+	prior, err := readPeerPullObjectBody(store, observation.Route, key.Public().(ed25519.PublicKey))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if prior != nil && prior.ObservedUnixMillis > observation.ObservedUnixMillis {
 		return nil
 	}
 	store.Admit = func(name string, size int) (func(bool) error, error) {
@@ -97,20 +102,23 @@ func signPeerPullObjectBody(observation PeerPullObjectBodyObservation, key ed255
 	return json.Marshal(record)
 }
 
-func readPeerPullObjectBody(store *statefile.Store, route string, key ed25519.PublicKey) (PeerPullObjectBodyObservation, bool) {
+func readPeerPullObjectBody(store *statefile.Store, route string, key ed25519.PublicKey) (*PeerPullObjectBodyObservation, error) {
 	raw, err := store.Read(route + ".pull.json")
+	if err != nil {
+		return nil, err
+	}
 	var record signedPeerPullObjectBody
-	if err != nil || storage.Decode(raw, &record, maxPeerBodyObservation) != nil ||
+	if storage.Decode(raw, &record, maxPeerBodyObservation) != nil ||
 		record.Format != peerPullBodiesFormat || record.Route != route || !record.valid() {
-		return PeerPullObjectBodyObservation{}, false
+		return nil, nil
 	}
 	signature := record.Signature
 	record.Signature = nil
 	raw, err = json.Marshal(record)
 	if err != nil || !ed25519.Verify(key, append([]byte(record.Format+"\x00"), raw...), signature) {
-		return PeerPullObjectBodyObservation{}, false
+		return nil, nil
 	}
-	return record.PeerPullObjectBodyObservation, true
+	return &record.PeerPullObjectBodyObservation, nil
 }
 
 type PeerPullObjectTransferStatus struct {
@@ -136,9 +144,9 @@ func (w *Worker) PeerPullObjectTransferStatus(ctx context.Context, domain, sende
 	}
 	defer store.Close()
 	key := w.cert.PrivateKey.(ed25519.PrivateKey).Public().(ed25519.PublicKey)
-	sample, valid := readPeerPullObjectBody(store, scope.route, key)
-	if valid && w.peerObjectBodyScopeCurrent(ctx, scope) && sample.ObservedUnixMillis <= time.Now().UnixMilli() {
-		out.Sample = &sample
+	sample, _ := readPeerPullObjectBody(store, scope.route, key)
+	if sample != nil && w.peerObjectBodyScopeCurrent(ctx, scope) && sample.ObservedUnixMillis <= time.Now().UnixMilli() {
+		out.Sample = sample
 	}
 	return out, nil
 }

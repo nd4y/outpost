@@ -267,6 +267,25 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			if unavailable.ExpectedObjects != nil || unavailable.VerifiedObjects != 0 {
 				t.Fatal("transient error produced verified bytes", unavailable)
 			}
+			empty := write("empty-selection.json", generation.RecoverySelection{})
+			unsafe := write("unsafe-selection.json", generation.RecoverySelection{Directory: "../outside"})
+			rejected := filepath.Join(root, "invalid-selection")
+			for _, selectors := range [][]string{
+				{"--input", empty},
+				{"--input", unsafe},
+				{"--archive-plan=", "--archive-plan-sha256="},
+				{"--version="},
+				{"--version", versions[0], "--version", versions[1]},
+				{"--input", empty, "--version", versions[1]},
+			} {
+				before := server.Snapshot().Requests
+				if _, code := invoke(checkpoints[1], rejected, selectors...); code != 2 || server.Snapshot().Requests != before {
+					t.Fatal("invalid selection reached external storage or returned an unexpected status", code)
+				}
+				if _, err := os.Lstat(rejected); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("invalid selection published output", err)
+				}
+			}
 			full := filepath.Join(root, "full")
 			result, code := invoke(checkpoints[1], full)
 			if code != 0 || !result.CheckpointMatch || result.Restored.Files != 2 || result.Generation != checkpoints[1] {

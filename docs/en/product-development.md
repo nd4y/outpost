@@ -42,6 +42,8 @@ The [source job lifecycle](source-jobs.md) specifies checkpoint-before-release-b
 
 The reader validates names and ancestor types before creating output, preserves hardlinks and symbolic links, applies directory attributes after children and atomically publishes a new destination without overwrite. Missing or corrupt payload never produces a successful partial restore. A selection without its ancestor directory kits creates implicit directories with mode 0700 and reports their count. Current recovery bounds are 4096 kits, 64 MiB of aggregate authenticated metadata and 32768 names/directories. These are explicit admission limits, not production scale measurements. Recover from a retained materialized view; concurrent live GC can invalidate a read.
 
+Omit `--input` to restore the entire replica. For one version, pass a private JSON file containing `{"versions":["EXACT_VERSION_ID"]}` via `--input`. To restrict recovery to a directory, use `{"directory":"reports"}`. You can combine both fields to select names inside that directory for the listed versions. Each field may appear once and must have a nonempty value. Use distinct version IDs. An empty selection such as `{}`, repeated selectors and the unsupported `--version` flag return `INVALID_ARGUMENT` (exit 2) without publishing a destination.
+
 ```sh
 outpost restore-replica --key /private/recovery-owner.json \
   --trust /private/generation-trust.json --store /recovery/replica \

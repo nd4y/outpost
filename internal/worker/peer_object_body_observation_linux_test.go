@@ -149,6 +149,101 @@ func TestWorkerPeerObjectBodyV2PreservesStrictLegacyReadback(t *testing.T) {
 	if sample := status().Sample; sample == nil || sample.ObservedUnixMillis != newLegacyAt || sample.ElapsedNanos != 0 || sample.AlreadyPresentBodyBytes != nil {
 		t.Fatalf("legacy writer after downgrade did not become the latest historical sample: %+v", sample)
 	}
+	writeLegacy(now + time.Hour.Milliseconds())
+	if got := status().Sample; !reflect.DeepEqual(got, &observation) {
+		t.Fatal("a future legacy record hid a valid v2 sample", got)
+	}
+}
+
+func TestWorkerPeerPushObservationPreservesSignedNewestAfterClockRollback(t *testing.T) {
+	f := newFixture(t)
+	f.endpoint(t, nil)
+	sender, receiver := f.nodes[0], f.nodes[1]
+	sender.observePeerObjectBodies = true
+	push, _ := f.jobs()
+	f.config(t, 0, []control.Job{push})
+	ctx := context.Background()
+	status := func() PeerObjectTransferStatus {
+		value, err := sender.PeerObjectTransferStatus(ctx, push.Domain, receiver.node)
+		must(t, err)
+		return value
+	}
+	route := status().Route
+	now := time.Now()
+	current := PeerObjectBodyObservation{Route: route, PushedObjectBodyObservation: peer.PushedObjectBodyObservation{
+		ObservedUnixMillis: now.Add(-time.Second).UnixMilli(), TransportReadBodyBytes: 18, AcknowledgedBodyBytes: 18, ElapsedNanos: 3,
+	}}
+	must(t, sender.writePeerObjectBody(ctx, current))
+	if sample := status().Sample; !reflect.DeepEqual(sample, &current) {
+		t.Fatal("current authorized observation not visible", sample)
+	}
+	preRollback := current
+	preRollback.ObservedUnixMillis = now.Add(time.Hour).UnixMilli()
+	if err := sender.writePeerObjectBody(ctx, preRollback); !errors.Is(err, ErrDenied) {
+		t.Fatal("admitted a new observation from the future", err)
+	}
+	// Seed a record signed before the rollback without changing the host clock.
+	key := sender.cert.PrivateKey.(ed25519.PrivateKey)
+	record := signedPeerObjectBody{Format: peerBodiesFormatV2, PeerObjectBodyObservation: preRollback}
+	unsigned, err := json.Marshal(record)
+	must(t, err)
+	record.Signature = ed25519.Sign(key, append([]byte(record.Format+"\x00"), unsigned...))
+	raw, err := json.Marshal(record)
+	must(t, err)
+	store, err := statefile.OpenAt(sender.root, peerBodiesDirectory, maxPeerBodyObservation, false)
+	must(t, err)
+	defer store.Close()
+	name := route + ".v2.json"
+	must(t, store.Write(name, raw))
+	if sample := status().Sample; sample != nil {
+		t.Fatal("future-at-read observation was exposed", sample)
+	}
+	next := current
+	next.ObservedUnixMillis = now.UnixMilli()
+	// The store refuses a non-private file even when the process runs as root.
+	// The directory is still writable, so the writer must preserve the file.
+	path := peerBodiesDirectory + "/" + name
+	must(t, sender.root.Chmod(path, 0640))
+	err = sender.writePeerObjectBody(ctx, next)
+	must(t, sender.root.Chmod(path, 0600))
+	if !errors.Is(err, statefile.ErrInvalid) {
+		t.Fatal("an unreadable sample did not block replacement", err)
+	}
+	must(t, sender.writePeerObjectBody(ctx, next))
+	after, err := store.Read(name)
+	must(t, err)
+	if !bytes.Equal(after, raw) || status().Sample != nil {
+		t.Fatal("clock rollback discarded the authenticated newest push record")
+	}
+	legacy := signedPeerObjectBody{Format: peerBodiesFormatV1, PeerObjectBodyObservation: current}
+	legacy.ElapsedNanos = 0
+	unsigned, err = json.Marshal(legacy)
+	must(t, err)
+	legacy.Signature = ed25519.Sign(key, append([]byte(legacy.Format+"\x00"), unsigned...))
+	legacyRaw, err := json.Marshal(legacy)
+	must(t, err)
+	must(t, store.Write(route+".json", legacyRaw))
+	if got := status().Sample; !reflect.DeepEqual(got, &legacy.PeerObjectBodyObservation) {
+		t.Fatal("a future v2 record hid a valid legacy sample", got)
+	}
+	latest, err := readPeerObjectBody(store, name, route, peerBodiesFormatV2, key.Public().(ed25519.PublicKey))
+	must(t, err)
+	if !reflect.DeepEqual(latest, &preRollback) {
+		t.Fatal("could not authenticate the retained record")
+	}
+	at := latest.ObservedUnixMillis
+	older := &legacy.PeerObjectBodyObservation
+	if visiblePeerObjectBody(latest, older, older.ObservedUnixMillis-1) != nil ||
+		visiblePeerObjectBody(latest, older, at-1) != older ||
+		visiblePeerObjectBody(latest, older, at) != latest ||
+		visiblePeerObjectBody(latest, older, at+1) != latest {
+		t.Fatal("incorrect visibility as the local clock catches up")
+	}
+	tied := *older
+	tied.ObservedUnixMillis = at
+	if visiblePeerObjectBody(latest, &tied, at) != latest {
+		t.Fatal("v2 must win a tie with v1")
+	}
 }
 
 func TestWorkerPeerPullBodyObservationPersistsOnlyOnAuthorizedRoute(t *testing.T) {
@@ -268,10 +363,28 @@ func TestPeerPullObservationPreservesSignedNewestAfterClockRollback(t *testing.T
 	}
 	next := current
 	next.ObservedUnixMillis = now.UnixMilli()
+	path := peerBodiesDirectory + "/" + name
+	must(t, receiver.root.Chmod(path, 0640))
+	err = receiver.writePeerPullObjectBody(ctx, next)
+	must(t, receiver.root.Chmod(path, 0600))
+	if !errors.Is(err, statefile.ErrInvalid) {
+		t.Fatal("an unreadable pull sample did not block replacement", err)
+	}
 	must(t, receiver.writePeerPullObjectBody(ctx, next))
 	after, err := store.Read(name)
 	must(t, err)
 	if !bytes.Equal(after, raw) || status().Sample != nil {
 		t.Fatal("clock rollback discarded the authenticated newest record")
+	}
+	// A readable record with an invalid signature must not pin a route.
+	var untrusted signedPeerPullObjectBody
+	must(t, json.Unmarshal(raw, &untrusted))
+	untrusted.Signature[0] ^= 1
+	forged, err := json.Marshal(untrusted)
+	must(t, err)
+	must(t, store.Write(name, forged))
+	must(t, receiver.writePeerPullObjectBody(ctx, next))
+	if got := status().Sample; !reflect.DeepEqual(got, &next) {
+		t.Fatal("invalid pull signature blocked valid sample", got)
 	}
 }

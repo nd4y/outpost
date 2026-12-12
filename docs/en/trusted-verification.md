@@ -12,6 +12,8 @@ outpost verify-replica --key /private/recovery-owner.json \
 
 The optional `--input` file contains `{"versions":["EXACT_VERSION_ID"]}`. Omitting it checks every kit in the authenticated catalog, including independent old and new versions of the same file. Duplicate or unknown versions are rejected before payload reads. Directory selection belongs to restore; this verification command selects opaque versions.
 
+Supply `--input` only once and include at least one version ID. The local command rejects `--version`, empty selections and repeated JSON fields with `INVALID_ARGUMENT` (exit 2). It writes no report for these input errors.
+
 The `outpost-content-verification-1` report contains opaque file/version IDs, counts, scope and original check times. It never includes names, attributes, plaintext hashes, contents or keys. `DECRYPTED` means the signed envelope, metadata, every encrypted chunk and the ordered plaintext digest passed. No plaintext files are created. `UNREADABLE` means that the version could not be authenticated/read; a wrong key, corruption and missing data are not distinguished as a device diagnosis. Cancellation leaves unvisited versions `NOT_VERIFIED`. Other readable versions remain visible in a partial report.
 
 `complete` covers only the requested selection; `wholeGeneration` separately records its scope. Decryption does not prove that a destination filesystem can restore attributes, that all versions can share one output path, or that no newer checkpoint exists elsewhere. A new run performs fresh reads. A partial report returns a nonzero exit code and is still saved to the requested new private report file. Existing reports are never overwritten. Invalid/unreadable catalogs fail before a version report can be constructed.

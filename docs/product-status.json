@@ -61,6 +61,10 @@
           "name": "TestCLIRestoresMaterializedReplicaWithoutIndexOrSource"
         },
         {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIWholeReplicaAndDetachedKitAfterPayloadLoss"
+        },
+        {
           "path": "scripts/check-candidate-release.py",
           "name": "test_sbom_and_binary_binding_cannot_be_relabelled"
         },
@@ -330,6 +334,10 @@
           "name": "TestAsymmetricBodyRateReservations"
         },
         {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricPreSealEvidence"
+        },
+        {
           "path": "internal/sourceagent/asymmetric_scale_linux_test.go",
           "name": "TestAsymmetricSourceScale"
         },
@@ -515,6 +523,10 @@
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricBodyRateReservations"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricPreSealEvidence"
         },
         {
           "path": "internal/sourceagent/asymmetric_scale_linux_test.go",
@@ -3821,7 +3833,8 @@
       "implementation": [
         "internal/storage/archive.go",
         "cmd/outpost/external_archive_linux.go",
-        "internal/upload/plan_linux.go"
+        "internal/upload/plan_linux.go",
+        "cmd/outpost/main_linux.go"
       ],
       "checks": [
         {
@@ -4529,6 +4542,10 @@
           "name": "TestCLIRestoresMaterializedReplicaWithoutIndexOrSource"
         },
         {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIWholeReplicaAndDetachedKitAfterPayloadLoss"
+        },
+        {
           "path": "internal/sourceagent/runtime_linux_test.go",
           "name": "TestExecutableSourceRuntimeResumesAndPreservesIndependentHistory"
         },
@@ -4707,6 +4724,14 @@
         {
           "path": "internal/sourceagent/prepared_cli_linux_test.go",
           "name": "TestPreparedSourceCLIExportsNativeApplicationAndRejectsPreviousBootstrapReader"
+        },
+        {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs"
+        },
+        {
+          "path": "cmd/outpost/external_archive_linux_test.go",
+          "name": "TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion"
         },
         {
           "path": "cmd/outpost/external_recovery_linux_test.go",
@@ -6449,6 +6474,10 @@
           "name": "TestWorkerPeerObjectBodyV2PreservesStrictLegacyReadback"
         },
         {
+          "path": "internal/worker/peer_object_body_observation_linux_test.go",
+          "name": "TestWorkerPeerPushObservationPreservesSignedNewestAfterClockRollback"
+        },
+        {
           "path": "internal/peer/object_body_observation_linux_test.go",
           "name": "TestPeerPullObjectObservationMeasuresDurableBodyUnderMTLS"
         },
@@ -7906,6 +7935,10 @@
           "name": "TestTypedGenerationKeepsStandaloneRecoveryAfterSourceLoss"
         },
         {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIWholeReplicaAndDetachedKitAfterPayloadLoss"
+        },
+        {
           "path": "internal/sourceagent/ingress_scale_linux_test.go",
           "name": "TestSourceIngressScaleAndOfflineMaterializedReplica"
         },
@@ -7943,7 +7976,9 @@
         "docs/requirements.json",
         "scripts/check-docs.mjs",
         "internal/control",
-        "internal/policy"
+        "internal/policy",
+        "cmd/outpost/main_linux.go",
+        "internal/filekit/crypto.go"
       ],
       "checks": [
         {
@@ -8823,6 +8858,14 @@
           "name": "TestHTTPBodyBudgetCloseCancelsReplayWaitingForAllowance"
         },
         {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs"
+        },
+        {
+          "path": "cmd/outpost/external_archive_linux_test.go",
+          "name": "TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion"
+        },
+        {
           "path": "cmd/outpost/external_recovery_linux_test.go",
           "name": "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies"
         },
@@ -9162,6 +9205,14 @@
         {
           "path": "cmd/outpost/storage_mode_linux_test.go",
           "name": "TestCLIMoveProfileFencesPreviousWriter"
+        },
+        {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs"
+        },
+        {
+          "path": "cmd/outpost/external_archive_linux_test.go",
+          "name": "TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion"
         },
         {
           "path": "cmd/outpost/external_recovery_linux_test.go",

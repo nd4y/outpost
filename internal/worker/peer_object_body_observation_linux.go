@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/nd4y/outpost/internal/control"
@@ -50,8 +52,8 @@ func peerObjectBodyObserver(v *view, trust generation.Trust, sender, receiver st
 	}
 }
 
-func (m PeerObjectBodyObservation) valid(format string, now int64) bool {
-	if !storage.ID(m.Route) || m.ObservedUnixMillis <= 0 || m.ObservedUnixMillis > now ||
+func (m PeerObjectBodyObservation) valid(format string) bool {
+	if !storage.ID(m.Route) || m.ObservedUnixMillis <= 0 ||
 		m.TransportReadBodyBytes <= 0 || m.TransportReadBodyBytes > generation.MaxObject ||
 		m.AcknowledgedBodyBytes != m.TransportReadBodyBytes {
 		return false
@@ -69,7 +71,7 @@ func (m PeerObjectBodyObservation) valid(format string, now int64) bool {
 
 func (w *Worker) writePeerObjectBody(ctx context.Context, observation PeerObjectBodyObservation) error {
 	now := time.Now().UnixMilli()
-	if w.budget == nil || !observation.valid(peerBodiesFormatV2, now) {
+	if w.budget == nil || !observation.valid(peerBodiesFormatV2) || observation.ObservedUnixMillis > now {
 		return ErrDenied
 	}
 	if err := w.check(ctx); err != nil {
@@ -82,8 +84,12 @@ func (w *Worker) writePeerObjectBody(ctx context.Context, observation PeerObject
 	defer store.Close()
 	key := w.cert.PrivateKey.(ed25519.PrivateKey)
 	name := observation.Route + ".v2.json"
-	prior, valid := readPeerObjectBody(store, name, observation.Route, peerBodiesFormatV2, now, key.Public().(ed25519.PublicKey))
-	if valid && prior.ObservedUnixMillis > observation.ObservedUnixMillis {
+	prior, err := readPeerObjectBody(store, name, observation.Route, peerBodiesFormatV2, key.Public().(ed25519.PublicKey))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// An unreadable file may still contain a newer, valid signature.
+		return err
+	}
+	if prior != nil && prior.ObservedUnixMillis > observation.ObservedUnixMillis {
 		return nil
 	}
 	store.Admit = func(name string, size int) (func(bool) error, error) {
@@ -105,20 +111,23 @@ func (w *Worker) writePeerObjectBody(ctx context.Context, observation PeerObject
 	return store.Write(name, raw)
 }
 
-func readPeerObjectBody(store *statefile.Store, name, route, format string, now int64, key ed25519.PublicKey) (PeerObjectBodyObservation, bool) {
+func readPeerObjectBody(store *statefile.Store, name, route, format string, key ed25519.PublicKey) (*PeerObjectBodyObservation, error) {
 	raw, err := store.Read(name)
+	if err != nil {
+		return nil, err
+	}
 	var record signedPeerObjectBody
-	if err != nil || storage.Decode(raw, &record, maxPeerBodyObservation) != nil ||
-		record.Format != format || record.Route != route || !record.valid(format, now) {
-		return PeerObjectBodyObservation{}, false
+	if storage.Decode(raw, &record, maxPeerBodyObservation) != nil ||
+		record.Format != format || record.Route != route || !record.valid(format) {
+		return nil, nil
 	}
 	signature := record.Signature
 	record.Signature = nil
 	raw, err = json.Marshal(record)
 	if err != nil || !ed25519.Verify(key, append([]byte(format+"\x00"), raw...), signature) {
-		return PeerObjectBodyObservation{}, false
+		return nil, nil
 	}
-	return record.PeerObjectBodyObservation, true
+	return &record.PeerObjectBodyObservation, nil
 }
 
 type PeerObjectTransferStatus struct {
@@ -193,17 +202,22 @@ func (w *Worker) PeerObjectTransferStatus(ctx context.Context, domain, receiver 
 	}
 	defer store.Close()
 	key := w.cert.PrivateKey.(ed25519.PrivateKey).Public().(ed25519.PublicKey)
-	now := time.Now().UnixMilli()
-	sample, valid := readPeerObjectBody(store, route+".v2.json", route, peerBodiesFormatV2, now, key)
-	legacy, legacyValid := readPeerObjectBody(store, route+".json", route, peerBodiesFormatV1, now, key)
-	if legacyValid && (!valid || legacy.ObservedUnixMillis > sample.ObservedUnixMillis) {
-		sample, valid = legacy, true
-	}
-	if !valid {
+	sample, _ := readPeerObjectBody(store, route+".v2.json", route, peerBodiesFormatV2, key)
+	legacy, _ := readPeerObjectBody(store, route+".json", route, peerBodiesFormatV1, key)
+	if !w.peerObjectBodyScopeCurrent(ctx, scope) {
 		return out, nil
 	}
-	if w.peerObjectBodyScopeCurrent(ctx, scope) {
-		out.Sample = &sample
-	}
+	// Check both signed samples against one clock reading after disk I/O.
+	out.Sample = visiblePeerObjectBody(sample, legacy, time.Now().UnixMilli())
 	return out, nil
+}
+
+func visiblePeerObjectBody(sample, legacy *PeerObjectBodyObservation, now int64) *PeerObjectBodyObservation {
+	if sample != nil && sample.ObservedUnixMillis > now {
+		sample = nil
+	}
+	if legacy != nil && legacy.ObservedUnixMillis <= now && (sample == nil || legacy.ObservedUnixMillis > sample.ObservedUnixMillis) {
+		return legacy
+	}
+	return sample
 }

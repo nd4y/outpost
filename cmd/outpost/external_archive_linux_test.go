@@ -208,7 +208,8 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 				Currency: "XTS", RequestMicros: 30, GiBMicros: 1000, MaxBatchMicros: 5000}}}}
 	reader := writeJSON("archive-reader.json", readerProfile)
 	planFile := write("plan.json", planBytes)
-	base := []string{"--bootstrap", reader, "--trust", trustFile, "--key", ownerFile, "--generation", checkpoint, "--version", primary.Version}
+	profileArgs := []string{"--bootstrap", reader, "--trust", trustFile, "--key", ownerFile, "--generation", checkpoint}
+	base := append(profileArgs, "--version", primary.Version)
 	call := func(command string, args ...string) (any, error) {
 		return run(ctx, append(append([]string{command}, base...), args...))
 	}
@@ -289,6 +290,41 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	}
 	setState(payloadParts, "")
 	setState(unrelatedParts, "")
+	// Invalid selectors must fail before the first metadata read or billable request.
+	for _, command := range []string{status, request} {
+		cases := [][]string{
+			{"--version="},
+			{"--version", primary.Version, "--version", primary.Version},
+			{"--input", planFile},
+			{"--sha256", storage.Hash(planBytes)},
+		}
+		if command == request {
+			cases = append(cases, []string{"--max-requests", "2"})
+		}
+		for _, selectors := range cases {
+			args := append([]string{command}, profileArgs...)
+			args = append(args, "--input", planFile, "--sha256", storage.Hash(planBytes))
+			if command == request {
+				args = append(args, "--max-requests", "1")
+			}
+			before := server.Snapshot().Requests
+			if _, err := run(ctx, append(args, selectors...)); !errors.Is(err, errUsage) || server.Snapshot().Requests != before {
+				t.Fatal("invalid archive selection was not refused before target access", command, err)
+			}
+			countPosts(0)
+		}
+	}
+	for _, duplicate := range [][]string{{"--archive-plan", planFile}, {"--archive-plan-sha256", storage.Hash(planBytes)}} {
+		dest := filepath.Join(root, "ambiguous-plan")
+		args := []string{"--output", dest, "--archive-plan", planFile, "--archive-plan-sha256", storage.Hash(planBytes)}
+		before := server.Snapshot().Requests
+		if _, err := call("restore-external", append(args, duplicate...)...); !errors.Is(err, errUsage) || server.Snapshot().Requests != before {
+			t.Fatal("ambiguous recovery plan was not refused before target access", err)
+		}
+		if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("ambiguous recovery plan published output", err)
+		}
+	}
 	initial := archive(status, 0, nil)
 	if initial.Ready || initial.NeedsRequest != len(payloadParts) || initial.Currency != "XTS" ||
 		initial.RemainingEstimateMicros <= int64(len(payloadParts))*30 || initial.BatchEstimateMicros != 0 {
@@ -410,7 +446,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	// it must not wait for the unrelated cold payload.
 	dirSelection := writeJSON("directory-selection.json", generation.RecoverySelection{Directory: "private"})
 	dest := filepath.Join(root, "restore-selected-directory")
-	args := append([]string{"restore-external"}, base[:len(base)-2]...)
+	args := append([]string{"restore-external"}, profileArgs...)
 	args = append(args, "--output", dest, "--input", dirSelection)
 	_, err = run(ctx, append(args, restorePlan...))
 	must(err)

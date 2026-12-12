@@ -14,6 +14,10 @@ The receiver stores only public author and maintenance verification keys. Neithe
 
 ## Reception and recovery
 
+The offline recovery test removes the source and local index, then withholds a payload block from the last file. The failed restore must leave the output directory empty. With the block back, the reader restores the entire generation and verifies file bytes, links, nanosecond timestamps, ownership, permissions, ACLs and extended attributes. It then restores one version from a previously exported kit with the replica and first output removed.
+
+Run `TestCLIWholeReplicaAndDetachedKitAfterPayloadLoss` on a private Linux filesystem with POSIX ACLs and user xattrs. By default it calls the command in process. For separate reader processes, set `OUTPOST_FLOW_CURRENT_CLI` to the absolute executable path, `OUTPOST_FLOW_CURRENT_SHA256` to its independently selected digest and `OUTPOST_FLOW_REVISION` to the expected revision. The runner must enforce network isolation and record the selected environment separately.
+
 `Begin` persists a verified complete dependency manifest and highest accepted sequence before accepting objects. An unfinished reception protects every listed dependency until an explicit maintenance cancellation. `Put` checks membership, length and content hash, then fsyncs and atomically publishes the object. `Complete` reads and verifies every dependency before atomically publishing the state containing COMPLETE. The previous latest known complete generation remains usable when reception is interrupted.
 
 Batched reception syncs the replica root before the first verification checkpoint, including after an interrupted creation that left the directory behind. Once an existing checkpoint has been validated, each update still writes atomically and syncs the checkpoint directory. Previously verified object stamps are checked again before publishing the generation. If a crash leaves complete verification evidence before publication, retry can finish the index update without rewriting the unchanged checkpoint or refreshing its time.

@@ -12,6 +12,8 @@ The library reference fixes every initial object PUT at A with one outstanding w
 
 ## Measurements and refusal controls
 
+The fixture matches every required transfer before the source catalog becomes durable. It pairs the initial PUT with a complete staged GET and a successful synchronous import for the same capture, object, direction and size. An error body, partial response or queue acknowledgement cannot prove delivery. Split coverage needs no transfer when the first receiver already owns the assigned part. `ASYMMETRIC_PRESEAL` reports how many transfers the fixture verified.
+
 The bounded corpus is one incompressible 24 MiB regular file. The second capture replaces a contiguous 8 MiB region at offset 4 MiB without changing its inode, mode or mtime. All four cases reuse the same original bytes, replacement bytes and data-key epoch: single and paired ingress, each with complete-copy release and explicitly enabled split coverage. Input SHA-256 values accompany the results.
 
 The HTTP fixture caps application request/response bodies at 500/500/100 Mbit/s for A/B/C and 1,000 Mbit/s for the source. Concurrent requests share each node's directional budget. A path waits for the latest gate reservation rather than adding independent link delays. These are maximum body rates, excluding TLS/TCP headers, retransmissions and a real network's behavior. Record actual source throughput and shared CPU/HDD limits; caps do not prove link saturation or a speedup.

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -231,6 +232,12 @@ type asymmetricEvent struct {
 	Bytes        int64
 	Start, End   time.Time
 	Status       int
+	scope        string // capture route, excluded from the result document
+}
+
+type asymmetricRelay struct {
+	node, actor, resource string
+	bytes                 int64
 }
 
 type asymmetricTraffic struct {
@@ -240,6 +247,7 @@ type asymmetricTraffic struct {
 	sourceOut, sourceIn *asymmetricRate
 	requests, responses map[string]int64
 	puts                []asymmetricEvent
+	relays              map[asymmetricRelay]bool
 	peerBytes           int64
 	forwardedBeforeSeal int64
 	sealed              bool
@@ -260,7 +268,7 @@ func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFu
 			actor = peer.Identity(r.TLS.PeerCertificates[0])
 		}
 		started := time.Now()
-		var received int64
+		var received, written int64
 		incoming := []*asymmetricRate{m.input[node]}
 		if actor == m.source {
 			incoming = append(incoming, m.sourceOut)
@@ -282,21 +290,83 @@ func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFu
 		out := &asymmetricResponse{ResponseWriter: w, ctx: r.Context(), gates: outgoing, observe: func(n int) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
+			written += int64(n)
 			m.responses[node+">"+actor] += int64(n)
 			if actor != m.source && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/staged/") {
 				m.peerBytes += int64(n)
-				if !m.sealed {
-					m.forwardedBeforeSeal += int64(n)
-				}
 			}
 		}}
 		next.ServeHTTP(out, r)
+		m.observeRelay(node, actor, r, out.status, written)
 		if actor == m.source && r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/objects/") {
 			m.mu.Lock()
-			m.puts = append(m.puts, asymmetricEvent{Node: node, Object: filepath.Base(r.URL.Path), Bytes: received, Start: started, End: time.Now(), Status: out.status})
+			m.puts = append(m.puts, asymmetricEvent{
+				Node: node, Object: path.Base(r.URL.Path), Bytes: received, Start: started, End: time.Now(), Status: out.status,
+				scope: path.Dir(path.Dir(r.URL.Path)),
+			})
 			m.mu.Unlock()
 		}
 	}
+}
+
+// Match a complete staged body to its synchronous import. An error body or
+// queue acknowledgement cannot prove the destination received the object.
+func (m *asymmetricTraffic) observeRelay(node, actor string, r *http.Request, status int, written int64) {
+	if status != http.StatusOK {
+		return
+	}
+	read := r.Method == http.MethodGet && actor != m.source && strings.Contains(r.URL.Path, "/staged/")
+	imported := r.Method == http.MethodPut && actor == m.source && strings.Contains(r.URL.Path, "/imports/")
+	if !read && !imported {
+		return
+	}
+	n, err := strconv.ParseInt(r.Header.Get("Outpost-Bytes"), 10, 64)
+	if err != nil || n <= 0 || read && n != written {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sealed {
+		return
+	}
+	if m.relays == nil {
+		m.relays = make(map[asymmetricRelay]bool)
+	}
+	m.relays[asymmetricRelay{node, actor, r.URL.Path, n}] = true
+}
+
+func (m *asymmetricTraffic) checkRelays(a, b string, split bool) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.puts) == 0 {
+		return 0, errors.New("no initial PUTs before seal")
+	}
+	var verifiedBytes int64
+	required := 0
+	for _, put := range m.puts {
+		if put.Status != http.StatusOK || put.Bytes <= 0 {
+			return 0, errors.New("initial PUT did not confirm object acceptance")
+		}
+		to := b
+		if put.Node == b {
+			to = a
+		} else if put.Node != a {
+			return 0, errors.New("initial PUT outside ingress pair")
+		}
+		// A direct PUT to the assigned split holder needs no peer copy.
+		if split && ingress.CoverageHolder(put.Object, a, b) == put.Node {
+			continue
+		}
+		required++
+		read := asymmetricRelay{put.Node, to, put.scope + "/staged/" + put.Object, put.Bytes}
+		imported := asymmetricRelay{to, m.source, put.scope + "/imports/" + put.Object, put.Bytes}
+		if !m.relays[read] || !m.relays[imported] {
+			return 0, fmt.Errorf("missing pre-seal read or import for %s from %s to %s", put.Object, put.Node, to)
+		}
+		verifiedBytes += put.Bytes
+	}
+	m.forwardedBeforeSeal = verifiedBytes
+	return required, nil
 }
 
 type asymmetricSnapshot struct {
@@ -322,7 +392,7 @@ func (m *asymmetricTraffic) begin() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.requests, m.responses = map[string]int64{}, map[string]int64{}
-	m.puts, m.peerBytes, m.forwardedBeforeSeal, m.sealed = nil, 0, 0, false
+	m.puts, m.relays, m.peerBytes, m.forwardedBeforeSeal, m.sealed = nil, nil, 0, 0, false
 }
 
 type asymmetricFixture struct {
@@ -561,6 +631,9 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	pause := errors.New("test durable boundary")
 	f.a.Fault = func(point string) error {
 		if point == "source-catalog-durable" {
+			x.traffic.mu.Lock()
+			x.traffic.sealed = true
+			x.traffic.mu.Unlock()
 			return pause
 		}
 		return nil
@@ -580,9 +653,9 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	if r.SourceBytes != expected.Bytes {
 		t.Fatal("source read counter differs", r.SourceBytes, expected.Bytes)
 	}
-	x.traffic.mu.Lock()
-	x.traffic.sealed = true
-	x.traffic.mu.Unlock()
+	required, err := x.traffic.checkRelays(x.ids[0], x.ids[1], x.split)
+	must(t, err)
+	t.Logf("ASYMMETRIC_PRESEAL split=%t verified-handoffs=%d", x.split, required)
 	c.job.Fault = nil
 	err = run()
 	if x.split {
@@ -814,6 +887,66 @@ func TestAsymmetricSourceComparison(t *testing.T) {
 	}
 }
 
+func TestAsymmetricPreSealEvidence(t *testing.T) {
+	const scope = "/v1/tenants/test/domains/data/captures/current"
+	object := strings.Repeat("0", 64) // assigned to a
+	m := newAsymmetricTraffic("source", "a", "b", "c")
+	begin := func(node string) {
+		m.begin()
+		m.puts = []asymmetricEvent{{Node: node, Object: object, Bytes: 7, Status: http.StatusOK, scope: scope}}
+	}
+	observe := func(node, actor, method, resource string, code int, written int64) {
+		r := httptest.NewRequest(method, scope+resource+object, nil)
+		r.Header.Set("Outpost-Bytes", "7")
+		m.observeRelay(node, actor, r, code, written)
+	}
+	read := func() { observe("b", "a", http.MethodGet, "/staged/", http.StatusOK, 7) }
+	accept := func() { observe("a", "source", http.MethodPut, "/imports/", http.StatusOK, 0) }
+	check := func(split bool, want int) {
+		t.Helper()
+		n, err := m.checkRelays("a", "b", split)
+		if want < 0 && err == nil || want >= 0 && (err != nil || n != want) {
+			t.Fatalf("split=%t got %d, %v, want %d (-1 means refusal)", split, n, err, want)
+		}
+	}
+	begin("b")
+	observe("b", "a", http.MethodGet, "/staged/", http.StatusNotFound, 7)
+	observe("b", "a", http.MethodGet, "/staged/", http.StatusOK, 6)
+	observe("b", "c", http.MethodGet, "/staged/", http.StatusOK, 7)
+	accept()
+	check(true, -1)
+	if m.forwardedBeforeSeal != 0 {
+		t.Fatal("failed or partial reads counted as forwarded bytes", m.forwardedBeforeSeal)
+	}
+	read()
+	check(true, 1)
+	check(false, 1)
+	if m.forwardedBeforeSeal != 7 {
+		t.Fatal("expected only the confirmed transfer for this pair", m.forwardedBeforeSeal)
+	}
+
+	begin("b") // no evidence inherited from the previous capture
+	read()
+	observe("a", "source", http.MethodPut, "/queued-imports/", http.StatusAccepted, 0)
+	check(false, -1)
+	m.sealed = true
+	accept()
+	check(true, -1)
+
+	begin("b")
+	read()
+	accept()
+	m.puts[0].scope = scope + "-another"
+	check(true, -1)
+	m.puts[0].scope = scope
+	m.puts[0].Bytes++
+	check(true, -1)
+
+	begin("a")
+	check(true, 0)
+	check(false, -1)
+}
+
 func TestAsymmetricBodyRateReservations(t *testing.T) {
 	now := time.Now()
 	fast, slow := &asymmetricRate{bytes: 100}, &asymmetricRate{bytes: 50}
@@ -920,6 +1053,11 @@ func TestSplitIngressColdSameOwnerUsesTwoInitialRecipients(t *testing.T) {
 	mu.Unlock()
 	if count != 2 {
 		t.Fatal("initial source requests used only one node", count)
+	}
+	required, err := x.traffic.checkRelays(x.ids[0], x.ids[1], true)
+	must(t, err)
+	if required != 1 {
+		t.Fatal("expected one cross-holder delivery for two same-owner objects", required)
 	}
 	traffic := x.traffic.snapshot()
 	counts := map[string]int{}

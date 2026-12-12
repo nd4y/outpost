@@ -114,6 +114,10 @@ func decode(b []byte, v any) error {
 	return nil
 }
 
+// ValidRecoveryName applies the same relative path rules used by the
+// authenticated file kit before the caller opens a recovery target.
+func ValidRecoveryName(s string) bool { return safeName(s) }
+
 func safeName(s string) bool {
 	if s == "" || len(s) > 4095 || !utf8.ValidString(s) || strings.ContainsAny(s, "\\\x00") || strings.HasPrefix(s, "/") || s == "." || s == ".." || strings.HasPrefix(s, "../") || path.Clean(s) != s {
 		return false

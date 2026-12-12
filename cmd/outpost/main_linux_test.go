@@ -5,11 +5,17 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nd4y/outpost/internal/capture"
 	"github.com/nd4y/outpost/internal/control"
@@ -135,6 +141,36 @@ func TestCLIVolumeProbeAndEnrollmentBindExactEmptyTarget(t *testing.T) {
 	}
 }
 
+func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
+	id := storage.Hash([]byte("selection"))
+	other := storage.Hash([]byte("another selection"))
+	for _, command := range []string{"restore-replica", "verify-replica", "restore-external", "audit-external"} {
+		cases := [][]string{
+			{"--input="},
+			{"--version="},
+			{"--generation", id, "--generation", other},
+			{"--require-isolation", "--require-isolation=false"},
+			{"--version", "invalid"},
+			{"--input", "first", "--input", "second"},
+			{"--version", id, "--version", other},
+			{"--input", "first", "--version", id},
+			{"--version", id, "--input", "second"},
+		}
+		if command != "restore-external" {
+			cases = append(cases, []string{"--version", id})
+		}
+		if command == "audit-external" {
+			cases = append(cases, []string{"--input", "selection"})
+		}
+		for _, selectors := range cases {
+			_, err := run(t.Context(), append([]string{command, "--output", "/unused"}, selectors...))
+			if code, status := failure(err); code != "INVALID_ARGUMENT" || status != 2 {
+				t.Fatalf("%s accepted ambiguous selection %v: %v", command, selectors, err)
+			}
+		}
+	}
+}
+
 func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	root := teststore.Root(t)
 	ctx := context.Background()
@@ -180,6 +216,43 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	raw, e = json.Marshal(generation.RecoverySelection{Directory: "private"})
 	must(e)
 	must(os.WriteFile(selectionFile, raw, 0600))
+	invalid := filepath.Join(root, "invalid-selection.json")
+	rejected := filepath.Join(root, "rejected")
+	for _, body := range []string{
+		`null`, `{}`, `{"directory":""}`, `{"versions":[]}`, `{"versions":null}`,
+		`{"Directory":"private"}`, `{"directory":"private","Directory":"outside"}`,
+		`{"versions":["` + stats.Version + `"],"Versions":[],"directory":"private"}`,
+		`{"versions":[null]}`, `{"versions":["bad"]}`,
+		`{"versions":["` + stats.Version + `","` + stats.Version + `"]}`,
+		`{"directory":"private","versions":[]}`, `{"directory":"private","directory":"outside"}`,
+		`{"directory":"private"} {}`, `{"directory":"private","unknown":true}`,
+		`{"versions":["` + stats.Version + `"],"versions":["` + stats.Version + `"]}`,
+	} {
+		must(os.WriteFile(invalid, []byte(body), 0600))
+		for _, command := range []string{"restore-replica", "verify-replica", "restore-external"} {
+			target, path := "--store", replicaDir
+			if command == "restore-external" {
+				target, path = "--bootstrap", filepath.Join(root, "unused-reader")
+			}
+			_, err := run(ctx, []string{command, "--key", ownerFile, "--trust", trustFile, target, path,
+				"--generation", id, "--input", invalid, "--output", rejected})
+			if !errors.Is(err, errUsage) {
+				t.Fatal("invalid selection was not rejected", command, body, err)
+			}
+			if _, err = os.Lstat(rejected); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("invalid selection created output", command, body, err)
+			}
+		}
+	}
+	for _, body := range []string{
+		`{ "directory": "private", "versions": ["` + stats.Version + `"] }`,
+		`{ "versions": ["` + stats.Version + `"], "directory": "private" }`,
+	} {
+		got, err := decodeRecoverySelection([]byte(body))
+		if err != nil || got.Directory != "private" || len(got.Versions) != 1 || got.Versions[0] != stats.Version {
+			t.Fatal("combined selection changed", got, err)
+		}
+	}
 	out := filepath.Join(root, "restore")
 	value, e := run(ctx, []string{"restore-replica", "--key", ownerFile, "--trust", trustFile, "--store", replicaDir, "--generation", id, "--input", selectionFile, "--output", out})
 	must(e)
@@ -202,6 +275,17 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	}
 	reportFile := filepath.Join(root, "verification.json")
 	verifyArgs := []string{"verify-replica", "--key", ownerFile, "--trust", trustFile, "--store", replicaDir, "--generation", id, "--output", reportFile}
+	versionsFile := filepath.Join(root, "versions.json")
+	raw, e = json.MarshalIndent(generation.RecoverySelection{Versions: []string{stats.Version}}, "", "  ")
+	must(e)
+	must(os.WriteFile(versionsFile, raw, 0600))
+	selected := append([]string(nil), verifyArgs...)
+	selected[len(selected)-1] = filepath.Join(root, "selected-verification.json")
+	value, e = run(ctx, append(selected, "--input", versionsFile))
+	must(e)
+	if got := value.(generation.ContentVerification); !got.Complete || len(got.Versions) != 1 || got.Versions[0].Version != stats.Version {
+		t.Fatal("incorrect selected version", got)
+	}
 	value, e = run(ctx, verifyArgs)
 	must(e)
 	verified := value.(generation.ContentVerification)
@@ -402,4 +486,240 @@ func TestCLIPrimaryIngressReadbackFlagIsScopedToSourceStatus(t *testing.T) {
 			t.Fatalf("unexpected flag acceptance for %s: %v", command, err)
 		}
 	}
+}
+
+// The short path exercises run. Supplying the pinned flow reader exercises
+// a fresh process on each attempt. Network isolation belongs to the runner.
+func TestCLIWholeReplicaAndDetachedKitAfterPayloadLoss(t *testing.T) {
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		containerMust(t, err)
+	}
+	source, offline, detached := teststore.Root(t), teststore.Root(t), teststore.Root(t)
+	tree := filepath.Join(source, "tree")
+	const first, second = "folder/данные с пробелом", "folder/other"
+	body := []byte("first independent payload")
+	other := []byte("another independent payload")
+	must(os.MkdirAll(filepath.Join(tree, "folder"), 0700))
+	original := filepath.Join(tree, first)
+	must(os.WriteFile(original, body, 0600))
+	must(os.WriteFile(filepath.Join(tree, second), other, 0600))
+	must(os.Link(original, filepath.Join(tree, "alias")))
+	must(os.Symlink(second, filepath.Join(tree, "link")))
+	// A named-user ACL sets the effective group mask to read-only.
+	acl := make([]byte, 44)
+	binary.LittleEndian.PutUint32(acl, 2)
+	for i, entry := range [][3]uint32{{1, 6, ^uint32(0)}, {2, 4, uint32(os.Getuid() + 1)}, {4, 4, ^uint32(0)}, {16, 4, ^uint32(0)}, {32, 0, ^uint32(0)}} {
+		p := acl[4+i*8:]
+		binary.LittleEndian.PutUint16(p, uint16(entry[0]))
+		binary.LittleEndian.PutUint16(p[2:], uint16(entry[1]))
+		binary.LittleEndian.PutUint32(p[4:], entry[2])
+	}
+	attrs := map[string][]byte{"system.posix_acl_access": acl, "user.outpost-test": []byte("retained attribute")}
+	for name, value := range attrs {
+		must(syscall.Setxattr(original, name, value, 0))
+	}
+	stamp := time.Unix(1700000000, 123456789)
+	must(os.Chtimes(original, stamp, stamp))
+	must(os.Chtimes(filepath.Join(tree, second), stamp, stamp))
+	must(os.Chmod(filepath.Join(tree, "folder"), 0750))
+	must(os.Chtimes(filepath.Join(tree, "folder"), stamp, stamp))
+
+	owner, err := filekit.NewOwner()
+	must(err)
+	writer, signer := containerKey(t)
+	maintenance, _ := containerKey(t)
+	trust := generation.Trust{Domain: owner.Domain, Repository: storage.Hash([]byte("offline")), Epoch: 1, Writer: writer, Maintenance: maintenance}
+	cache, err := filekit.OpenStore(filepath.Join(source, "cache"), owner, true)
+	must(err)
+	root, err := os.OpenRoot(tree)
+	must(err)
+	var versions []string
+	// Catalogs sort by opaque file ID. Lose the last file's payload after
+	// earlier entries have already been written into the temporary tree.
+	for i, name := range []string{"folder", first, "link", second} {
+		names := []string{name}
+		if name == first {
+			names = append(names, "alias")
+		}
+		stats, err := cache.BackupEntry(ctx, root, name, filekit.BackupOptions{Names: names, File: fmt.Sprintf("%064x", i+1)})
+		must(err)
+		versions = append(versions, stats.Version)
+	}
+	must(root.Close())
+	last, err := cache.VerifyVersion(ctx, versions[3])
+	must(err)
+	if len(last.Blocks) != 1 {
+		t.Fatal("expected a single payload block")
+	}
+	kit := filepath.Join(detached, "kit")
+	must(cache.Export(ctx, versions[1], kit))
+	store := filepath.Join(source, "replica")
+	must(os.Mkdir(store, 0700))
+	replica, err := generation.Open(store, trust, true)
+	must(err)
+	id, err := generation.Seal(ctx, cache, versions, replica, generation.Catalog{
+		Format: generation.Format, Domain: trust.Domain, Repository: trust.Repository, Epoch: 1, Sequence: 1, SnapshotUnix: 1, Policy: 1,
+	}, signer)
+	must(err)
+	must(replica.Close())
+	must(cache.Close())
+	owner.SigningKey = nil
+	key, trustFile := filepath.Join(offline, "owner.json"), filepath.Join(offline, "trust.json")
+	must(filekit.WriteOwner(key, owner))
+	containerJSON(t, trustFile, trust)
+	mirror := filepath.Join(offline, "immutable")
+	must(os.Mkdir(mirror, 0700))
+	for _, category := range []string{"catalogs", "objects"} {
+		must(os.Rename(filepath.Join(store, category), filepath.Join(mirror, category)))
+	}
+	must(os.RemoveAll(source))
+
+	target := filepath.Join(offline, "outputs")
+	must(os.Mkdir(target, 0700))
+	out := filepath.Join(target, "whole")
+	args := []string{"restore-replica", "--key", key, "--trust", trustFile, "--store", mirror, "--generation", id, "--output", out}
+	object := filepath.Join(mirror, "objects", last.Blocks[0].Object.ID)
+	raw, err := os.ReadFile(object)
+	must(err)
+	must(os.Remove(object))
+	offlineReader(t, offline, nil, args...)
+	entries, err := os.ReadDir(target)
+	must(err)
+	if len(entries) != 0 {
+		t.Fatal("missing payload left published or staged output")
+	}
+	must(os.WriteFile(object, raw, 0600))
+	var receipt generation.RecoveryReceipt
+	offlineReader(t, offline, &receipt, args...)
+	want := filekit.RecoverySummary{Files: 2, Directories: 1, Aliases: 1, Symlinks: 1, Bytes: int64(len(body) + len(other))}
+	if receipt.Generation != id || !receipt.CheckpointMatch || receipt.Restored != want {
+		t.Fatal("incomplete generation receipt", receipt)
+	}
+	if _, err := os.Lstat(filepath.Join(mirror, "state.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("offline recovery unexpectedly required an index", err)
+	}
+	checkMetadata := func(path string, mode os.FileMode) os.FileInfo {
+		t.Helper()
+		info, err := os.Lstat(path)
+		must(err)
+		stat := info.Sys().(*syscall.Stat_t)
+		if info.Mode() != mode || !info.ModTime().Equal(stamp) || stat.Uid != uint32(os.Getuid()) || stat.Gid != uint32(os.Getgid()) {
+			t.Fatal("restored ownership, permissions or timestamp changed")
+		}
+		return info
+	}
+	checkFirst := func(dir string) {
+		t.Helper()
+		file := filepath.Join(dir, first)
+		info := checkMetadata(file, 0640)
+		alias, err := os.Lstat(filepath.Join(dir, "alias"))
+		must(err)
+		got, err := os.ReadFile(file)
+		must(err)
+		if !bytes.Equal(got, body) || !os.SameFile(info, alias) {
+			t.Fatal("file content or hardlink identity changed")
+		}
+		for name, value := range attrs {
+			got := make([]byte, len(value))
+			n, err := syscall.Getxattr(file, name, got)
+			must(err)
+			if !bytes.Equal(got[:n], value) {
+				t.Fatal("file attribute changed", name)
+			}
+		}
+	}
+	checkFirst(out)
+	checkMetadata(filepath.Join(out, "folder"), os.ModeDir|0750)
+	checkMetadata(filepath.Join(out, second), 0600)
+	link, err := os.Readlink(filepath.Join(out, "link"))
+	must(err)
+	got, err := os.ReadFile(filepath.Join(out, second))
+	must(err)
+	if link != second || !bytes.Equal(got, other) {
+		t.Fatal("symlink or second payload changed")
+	}
+
+	// Leave only the previously exported kit and the read-only owner key.
+	detachedKey := filepath.Join(detached, "owner.json")
+	must(os.Rename(key, detachedKey))
+	must(os.RemoveAll(offline))
+	selected := filepath.Join(detached, "restored")
+	var kitReceipt struct{ Version string }
+	offlineReader(t, detached, &kitReceipt, "restore-kit", "--key", detachedKey, "--store", kit, "--version", versions[1], "--output", selected)
+	if kitReceipt.Version != versions[1] {
+		t.Fatal("wrong detached version")
+	}
+	checkFirst(selected)
+	if _, err := os.Lstat(filepath.Join(selected, second)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("detached recovery included another payload", err)
+	}
+	if digest := os.Getenv("OUTPOST_FLOW_CURRENT_SHA256"); digest != "" {
+		t.Logf("offline reader revision=%s sha256=%s restored whole generation and detached kit after rejecting missing payload", os.Getenv("OUTPOST_FLOW_REVISION"), digest)
+	} else {
+		t.Log("in-process recovery only, no independent reader selected")
+	}
+}
+
+func offlineReader(t *testing.T, dir string, result any, args ...string) {
+	t.Helper()
+	reader := os.Getenv("OUTPOST_FLOW_CURRENT_CLI")
+	hash, revision := os.Getenv("OUTPOST_FLOW_CURRENT_SHA256"), os.Getenv("OUTPOST_FLOW_REVISION")
+	if reader == "" && hash == "" && revision == "" {
+		value, err := run(t.Context(), args)
+		if result == nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("expected missing payload", err)
+			}
+			return
+		}
+		containerMust(t, err)
+		raw, err := json.Marshal(value)
+		containerMust(t, err)
+		containerMust(t, json.Unmarshal(raw, result))
+		return
+	}
+	rev, err := hex.DecodeString(revision)
+	resolved, pathErr := filepath.EvalSymlinks(reader)
+	if pathErr != nil || resolved != reader || !filepath.IsAbs(reader) || !storage.ID(hash) || err != nil || len(rev) != 20 {
+		t.Fatal("incomplete offline reader identity")
+	}
+	image, err := os.ReadFile(reader)
+	containerMust(t, err)
+	if storage.Hash(image) != hash {
+		t.Fatal("incorrect executable digest")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, reader, args...)
+	cmd.Dir, cmd.Env = dir, []string{"HOME=" + dir, "TMPDIR=" + dir}
+	raw, err := cmd.Output()
+	if result == nil {
+		var exit *exec.ExitError
+		var denied struct {
+			Format string
+			Error  struct {
+				Code     string
+				ExitCode int
+			}
+		}
+		if !errors.As(err, &exit) || len(raw) != 0 || json.Unmarshal(exit.Stderr, &denied) != nil ||
+			denied.Format != "outpost-cli-1" || denied.Error.ExitCode != exit.ExitCode() ||
+			!(denied.Error.Code == "INCOMPLETE_OR_CORRUPT" && exit.ExitCode() == 4 ||
+				denied.Error.Code == "UNAVAILABLE" && exit.ExitCode() == 7) {
+			t.Fatal("missing payload did not return a recovery failure", err)
+		}
+		return
+	}
+	containerMust(t, err)
+	var envelope struct {
+		Format, Revision string
+		Result           json.RawMessage
+	}
+	containerMust(t, json.Unmarshal(raw, &envelope))
+	if envelope.Format != "outpost-cli-1" || envelope.Revision != revision {
+		t.Fatal("wrong reader revision or command format")
+	}
+	containerMust(t, json.Unmarshal(envelope.Result, result))
 }
