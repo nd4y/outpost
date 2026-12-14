@@ -4815,6 +4815,10 @@
           "name": "TestManagementVerifiedRestoresUseExactAuthenticatedScope"
         },
         {
+          "path": "internal/management/verified_restores_linux_test.go",
+          "name": "TestManagementVerifiedRestoresKeepOriginalWriterEpochAfterRotation"
+        },
+        {
           "path": "scripts/browser/check.mjs",
           "name": "verified restore time and selection are separate from copy coverage"
         },
@@ -6415,6 +6419,10 @@
         },
         {
           "path": "internal/management/verified_restores_linux_test.go",
+          "name": "TestManagementVerifiedRestoresKeepOriginalWriterEpochAfterRotation"
+        },
+        {
+          "path": "internal/management/verified_restores_linux_test.go",
           "name": "TestVerifiedRestoreEarliestRetainedWholePreservesLatestAndLegacyJSON"
         },
         {
@@ -7053,6 +7061,10 @@
         {
           "path": "internal/management/verified_restores_linux_test.go",
           "name": "TestManagementVerifiedRestoresUseExactAuthenticatedScope"
+        },
+        {
+          "path": "internal/management/verified_restores_linux_test.go",
+          "name": "TestManagementVerifiedRestoresKeepOriginalWriterEpochAfterRotation"
         },
         {
           "path": "internal/management/verified_restores_linux_test.go",

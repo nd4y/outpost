@@ -103,6 +103,12 @@ func (r *Registry) verifiedRestores(ctx context.Context, state registryState, re
 		if err != nil || storage.Hash(payload) != ack.ResultDigest {
 			continue
 		}
+		// Historical restores belong to the original command, even after the
+		// domain advances to a different writer epoch.
+		authority, err := command.VerifyAuthority(envelope.Request.Authority, r.owner)
+		if err != nil || result.Restored.Epoch != authority.WriterEpoch {
+			continue
+		}
 		scope := "WHOLE_GENERATION"
 		if len(envelope.Request.Versions) != 0 {
 			scope = "SELECTED_VERSIONS"
@@ -111,14 +117,7 @@ func (r *Registry) verifiedRestores(ctx context.Context, state registryState, re
 			Operation: observation.Operation, Generation: observation.Generation, Target: report.Node,
 			VerifiedUnix: result.VerifiedUnix, Scope: scope,
 		}
-		recordEarliest := false
-		if couldAdvanceEarliest && scope == "WHOLE_GENERATION" {
-			// The retained command authority supplies the original writer epoch.
-			// The selected report's generation projection has no epoch field.
-			authority, err := command.VerifyAuthority(envelope.Request.Authority, r.owner)
-			recordEarliest = err == nil && result.Restored.Epoch == authority.WriterEpoch
-		}
-		latest[observation.Generation] = updateVerifiedRestore(previous, current, result.Restored.Restored.Bytes, recordEarliest)
+		latest[observation.Generation] = updateVerifiedRestore(previous, current, result.Restored.Restored.Bytes, couldAdvanceEarliest)
 	}
 	for _, generation := range report.Generations {
 		if result, ok := latest[generation.Generation]; ok && generation.Target == result.Target {

@@ -2824,6 +2824,7 @@
       "get": {
         "operationId": "verifiedRestores",
         "summary": "List original-age verified restores matched to local generations",
+        "description": "For whole and selected restores, the restored generation's epoch must match the writer epoch authorized by the original command. This check applies to the latest restore, logical measurement and earliest retained whole restore, including after writer rotation.",
         "x-required-roles": ["owner", "operator", "viewer", "recovery"],
         "parameters": [
           {

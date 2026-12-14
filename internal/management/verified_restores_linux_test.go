@@ -3,6 +3,8 @@ package management
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -16,6 +18,37 @@ import (
 	"github.com/nd4y/outpost/internal/storage"
 )
 
+const verifiedRestoreLogicalBytes = int64(9007199254740993)
+
+func admitVerifiedRestoreObservation(t *testing.T, f *fixture, node Principal, request command.Request, wrongEpoch bool) (CommandObservation, []byte) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := f.r.AdmitCommand(ctx, f.p, f.e.Tenant, f.e.Node, request)
+	must(t, err)
+	items, _, err := f.r.Commands(ctx, node, f.e.Tenant, f.e.Node, 0, 32)
+	must(t, err)
+	if len(items) != 1 {
+		t.Fatal("restore envelope missing", items)
+	}
+	envelope := items[0].Document
+	effect, authority, err := command.VerifyEnvelope(envelope, f.options.Owner)
+	must(t, err)
+	verified := effect.AdmittedUnix
+	finished := time.Now().Unix()
+	epoch := authority.WriterEpoch
+	if wrongEpoch {
+		epoch++
+	}
+	result := recovery.Receipt{Format: recovery.ReceiptFormat, Operation: request.Operation, Binding: storage.Hash(envelope), Preset: request.Preset, VerifiedUnix: verified, Restored: generation.RecoveryReceipt{Generation: request.Generation, Epoch: epoch, Sequence: 1, CheckpointMatch: true, Restored: filekit.RecoverySummary{Files: 1, Bytes: verifiedRestoreLogicalBytes}}}
+	payload, err := json.Marshal(result)
+	must(t, err)
+	ack := command.Ack{Format: command.AckFormat, Node: f.e.Node, Operation: request.Operation, EnvelopeDigest: result.Binding, State: "COMPLETE", StartedUnix: verified, ObservedUnix: finished, ControlRevision: 1, ResultDigest: storage.Hash(payload)}
+	signedAck, err := command.SignAck(ack, envelope, f.options.Owner, f.node, time.Now())
+	must(t, err)
+	observation := CommandObservation{Operation: request.Operation, EnvelopeDigest: result.Binding, Kind: "restore", Phase: "COMPLETE", Generation: request.Generation, StartedUnix: verified, FinishedUnix: finished, Attempts: 1, Verification: "DECRYPTED", VerifiedUnix: verified, ResultDigest: ack.ResultDigest, Restore: &result}
+	return observation, signedAck
+}
+
 func TestManagementVerifiedRestoresUseExactAuthenticatedScope(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -26,6 +59,7 @@ func TestManagementVerifiedRestoresUseExactAuthenticatedScope(t *testing.T) {
 		{name: "whole", scope: "WHOLE_GENERATION"},
 		{name: "selected", versions: []string{id("version")}, scope: "SELECTED_VERSIONS"},
 		{name: "signed-wrong-epoch", scope: "WHOLE_GENERATION", wrongEpoch: true},
+		{name: "selected-wrong-epoch", versions: []string{id("version")}, scope: "SELECTED_VERSIONS", wrongEpoch: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHTTPFixture(t)
@@ -37,37 +71,15 @@ func TestManagementVerifiedRestoresUseExactAuthenticatedScope(t *testing.T) {
 			request.Preset = id("trusted-restore-preset")
 			request.Versions = tc.versions
 			request.Operation = id("verified-restore")
-			_, err := f.r.AdmitCommand(ctx, f.p, f.e.Tenant, f.e.Node, request)
-			must(t, err)
-			items, _, err := f.r.Commands(ctx, node, f.e.Tenant, f.e.Node, 0, 32)
-			must(t, err)
-			if len(items) != 1 {
-				t.Fatal("restore envelope missing", items)
-			}
-			envelope := items[0].Document
-			effect, authority, err := command.VerifyEnvelope(envelope, f.options.Owner)
-			must(t, err)
-			verified := effect.AdmittedUnix
-			finished := time.Now().Unix()
-			epoch := authority.WriterEpoch
-			if tc.wrongEpoch {
-				epoch++
-			}
-			const logicalBytes = int64(9007199254740993)
-			result := recovery.Receipt{Format: recovery.ReceiptFormat, Operation: request.Operation, Binding: storage.Hash(envelope), Preset: request.Preset, VerifiedUnix: verified, Restored: generation.RecoveryReceipt{Generation: request.Generation, Epoch: epoch, Sequence: 1, CheckpointMatch: true, Restored: filekit.RecoverySummary{Files: 1, Bytes: logicalBytes}}}
-			payload, err := json.Marshal(result)
-			must(t, err)
-			ack := command.Ack{Format: command.AckFormat, Node: f.e.Node, Operation: request.Operation, EnvelopeDigest: result.Binding, State: "COMPLETE", StartedUnix: verified, ObservedUnix: finished, ControlRevision: 1, ResultDigest: storage.Hash(payload)}
-			signedAck, err := command.SignAck(ack, envelope, f.options.Owner, f.node, time.Now())
-			must(t, err)
+			observation, signedAck := admitVerifiedRestoreObservation(t, f, node, request, tc.wrongEpoch)
+			verified := observation.VerifiedUnix
 
-			report, err := VerifyReport(f.report(t, 1, finished), f.e, time.Now())
+			report, err := VerifyReport(f.report(t, 1, observation.FinishedUnix), f.e, time.Now())
 			must(t, err)
 			report.Format = RecoveryReportFormat
 			other := report.Generations[0]
 			other.Target = id("other-target")
 			report.Generations = append(report.Generations, other)
-			observation := CommandObservation{Operation: request.Operation, EnvelopeDigest: result.Binding, Kind: "restore", Phase: "COMPLETE", Generation: request.Generation, StartedUnix: verified, FinishedUnix: finished, Attempts: 1, Verification: "DECRYPTED", VerifiedUnix: verified, ResultDigest: ack.ResultDigest, Restore: &result}
 			report.Commands = []CommandObservation{observation}
 			path := h.base() + "/domains/" + request.Domain + "/verified-restores"
 			check := func(want []VerifiedRestore) {
@@ -78,7 +90,7 @@ func TestManagementVerifiedRestoresUseExactAuthenticatedScope(t *testing.T) {
 				must(t, err)
 				for _, suffix := range []string{"", "?include=earliest-retained-whole-restore"} {
 					selected := append([]VerifiedRestore(nil), want...)
-					if suffix != "" && len(selected) != 0 && !tc.wrongEpoch && tc.scope == "WHOLE_GENERATION" {
+					if suffix != "" && len(selected) != 0 && tc.scope == "WHOLE_GENERATION" {
 						selected[0].EarliestRetainedWholeRestore = &RetainedWholeRestore{Operation: request.Operation, VerifiedUnix: verified}
 					}
 					status, body := h.request(t, h.viewer, "GET", path+suffix, nil)
@@ -105,9 +117,13 @@ func TestManagementVerifiedRestoresUseExactAuthenticatedScope(t *testing.T) {
 			must(t, err)
 			want := VerifiedRestore{Operation: request.Operation, Generation: request.Generation, Target: f.e.Node, VerifiedUnix: verified, Scope: tc.scope}
 			if tc.scope == "WHOLE_GENERATION" {
-				want.LogicalMeasurement = &LogicalMeasurement{Operation: request.Operation, LogicalBytes: logicalBytes, MeasuredUnix: verified}
+				want.LogicalMeasurement = &LogicalMeasurement{Operation: request.Operation, LogicalBytes: verifiedRestoreLogicalBytes, MeasuredUnix: verified}
 			}
-			check([]VerifiedRestore{want})
+			if tc.wrongEpoch {
+				check(nil)
+			} else {
+				check([]VerifiedRestore{want})
+			}
 			foreign := h.base() + "/domains/" + id("foreign-domain") + "/verified-restores"
 			if status, _ := h.request(t, h.viewer, "GET", foreign+"?include=earliest-retained-whole-restore", nil); status != 403 && status != 404 {
 				t.Fatalf("scoped viewer read an unknown domain: %d", status)
@@ -130,6 +146,56 @@ func TestManagementVerifiedRestoresUseExactAuthenticatedScope(t *testing.T) {
 			report.Generations = report.Generations[1:]
 			check(nil)
 		})
+	}
+}
+
+func TestManagementVerifiedRestoresKeepOriginalWriterEpochAfterRotation(t *testing.T) {
+	f := newFixture(t)
+	_, request, node := commandFixture(t, f)
+	ctx := context.Background()
+	request.Kind = "restore"
+	request.Generation = id("generation")
+	request.Preset = id("trusted-restore-preset")
+	record := func(operation string, mismatch bool) CommandObservation {
+		t.Helper()
+		request.Operation = id(operation)
+		observation, signed := admitVerifiedRestoreObservation(t, f, node, request, mismatch)
+		_, err := f.r.AcknowledgeCommand(ctx, node, f.e.Tenant, f.e.Node, request.Operation, signed)
+		must(t, err)
+		return observation
+	}
+	valid := record("valid", false)
+	mismatched := record("mismatched", true)
+	report, err := VerifyReport(f.report(t, 1, time.Now().Unix()), f.e, time.Now())
+	must(t, err)
+	report.Format = RecoveryReportFormat
+	report.Commands = []CommandObservation{valid, mismatched}
+	signed, err := SignReport(report, f.e, f.node, time.Now())
+	must(t, err)
+	_, err = f.r.PublishReport(ctx, f.e.Node, f.e.Tenant, f.e.Node, signed)
+	must(t, err)
+
+	// Advance the domain fence to the epoch claimed by the mismatched result.
+	// Each operation remains bound to its own retained authority.
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	next := f.e
+	next.Node, next.PublicKey = identity(public), public
+	next.Domains = append([]DomainAdmission(nil), f.e.Domains...)
+	next.Domains[0].Epoch = mismatched.Restore.Restored.Epoch
+	enrollment, err := SignEnrollment(next, f.owner)
+	must(t, err)
+	_, err = f.r.ApplyEnrollment(ctx, f.p, id("new-writer"), "INITIAL_ENROLLMENT", enrollment, 0)
+	must(t, err)
+	f.reopen(t)
+
+	var got []VerifiedRestore
+	view, err := f.r.report(ctx, f.p, f.e.Tenant, f.e.Node, request.Domain, time.Hour, &got, true)
+	must(t, err)
+	if view.State != "STALE" || view.DocumentDigest != storage.Hash(signed) || len(got) != 1 ||
+		got[0].Operation != valid.Operation || got[0].LogicalMeasurement == nil || got[0].LogicalMeasurement.Operation != valid.Operation ||
+		got[0].EarliestRetainedWholeRestore == nil || got[0].EarliestRetainedWholeRestore.Operation != valid.Operation {
+		t.Fatalf("retained proof changed after rotation: state=%s restores=%+v", view.State, got)
 	}
 }
 
