@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -336,5 +337,86 @@ func TestCatalogContinuationRejectsExpiredIntent(t *testing.T) {
 	defer f.registry.session.mu.Unlock()
 	if f.registry.session.state.Complete || !bytes.Equal(f.registry.session.state.Catalog, raw) {
 		t.Fatal("expiry refusal changed the saved candidate")
+	}
+}
+
+func TestStagedCatalogDeltaProgress(t *testing.T) {
+	ctx := context.Background()
+	ca := newCA(t)
+	source, receiver := ca.node(t), ca.node(t)
+	f := setupIDs(t, certID(t, source), certID(t, receiver))
+	must(t, f.source.Close())
+	f.source = nil
+	must(t, f.session.Close())
+	f.session = nil
+
+	// Keep two adjacent dependencies out of the parent in verification order.
+	refs := make([]generation.Object, 21)
+	data := map[string][]byte{}
+	for i := range refs {
+		b := []byte{byte(i)}
+		refs[i] = generation.Object{ID: storage.Hash(b), Bytes: len(b)}
+		data[refs[i].ID] = b
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].ID < refs[j].ID })
+	sign := func(objects []generation.Object) []byte {
+		i := f.intent
+		kit := generation.Kit{File: storage.Hash([]byte("file")), Version: storage.Hash([]byte(i.Operation)), Root: refs[0], Objects: objects}
+		raw, err := generation.SignCatalog(generation.Catalog{
+			Format: generation.Format, Domain: i.Domain, Repository: i.Repository, Epoch: i.Epoch,
+			Sequence: i.Sequence, Parent: i.Parent, Policy: i.Policy, SnapshotUnix: i.SnapshotUnix,
+			KitFormat: generation.KitFormat, Kits: []generation.Kit{kit},
+		}, f.writer)
+		must(t, err)
+		return raw
+	}
+	parent := sign(append(refs[1:10:10], refs[12:]...))
+	id, err := f.options.Replica.Receive(ctx, parent, func(ref generation.Object) ([]byte, error) { return data[ref.ID], nil })
+	must(t, err)
+	f.intent.Operation = storage.Hash([]byte("delta"))
+	f.intent.Sequence, f.intent.Parent = 2, id
+	f.intent.SnapshotUnix++
+	f.options.Intent, err = SignIntent(f.intent, f.options.Authority, f.options.Owner, f.writer, time.Now())
+	must(t, err)
+	f.options.Directory = filepath.Join(f.base, "delta")
+	f.session, err = OpenSession(ctx, f.options)
+	must(t, err)
+	for _, ref := range refs[10:12] {
+		_, err = f.session.Write(ctx, filekit.Object{ID: ref.ID, Bytes: ref.Bytes}, data[ref.ID])
+		must(t, err)
+	}
+	raw := sign(refs[1:])
+	first, _, err := f.session.FinishBatch(ctx, raw, 1, generation.MaxObject)
+	must(t, err)
+	if first.VerifiedObjects != 1 || first.ReadBytes != 1 || first.WrittenBytes != 0 || first.Complete {
+		t.Fatal("explicit batch limit changed", first)
+	}
+
+	wire, err := newServer(f.session, receiver, ca.roots, httpLimits, 1, generation.MaxObject)
+	must(t, err)
+	server := httptest.NewUnstartedServer(wire.Handler)
+	server.TLS = wire.TLSConfig
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client, err := NewClient(server.URL, f.options.Authority, f.options.Intent, f.options.Owner, source, ca.roots, httpLimits)
+	must(t, err)
+	t.Cleanup(client.Close)
+
+	previous := first.VerifiedObjects
+	for _, want := range []int{9, 10, 11, 12, 20, 21} {
+		p, receipt, err := client.FinishStep(ctx, raw)
+		must(t, err)
+		var writes int64
+		if want == 11 || want == 12 {
+			writes = 1
+		}
+		if p.TotalObjects != len(refs) || p.VerifiedObjects != want || p.VerifiedObjects <= previous ||
+			p.ReadBytes != int64(want-previous) || p.WrittenBytes != writes || p.Complete != (want == len(refs)) || (receipt != nil) != p.Complete {
+			t.Fatal("unexpected catalog progress", previous, want, p, receipt)
+		}
+		if receipt != nil && (!client.ValidReceipt(*receipt) || receipt.NewObjects != 2 || receipt.NewBytes != 2) {
+			t.Fatal("invalid delta receipt", receipt)
+		}
+		previous = want
 	}
 }

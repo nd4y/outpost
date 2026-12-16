@@ -18,6 +18,8 @@ Sender-side independent target readback remains required after the target receip
 
 Ordinary pull uses the same eight-object and 8 MiB batch limits. During one local verification run it may reuse the authenticated catalog and object order when the catalog file has the exact cached identity. Initial verification, resumption and both completion paths authenticate fresh catalog bytes. The complete dependency stamp check, durable checkpoint format and oldest observation time are preserved.
 
+Local object verification computes SHA-256 through a 64 KiB buffer and checks for cancellation between reads. It compares the file stamp before and after hashing, checks the exact length and reads up to one byte beyond the declared size to detect growth. A short read, extra byte, changed stamp or digest mismatch prevents confirmation. Cancellation interrupts the check without marking the object as corrupt.
+
 This bounds payload work per request, not the size of the signed catalog or the final metadata-stamp scan. Large catalog pagination, long-history throughput, physical power loss and final large-file acceptance remain separate checks.
 
 ## Cloud object prefixes

@@ -1,6 +1,7 @@
 package generation
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -8,6 +9,55 @@ import (
 	"testing"
 	"time"
 )
+
+type cancelVerificationReader struct {
+	source *bytes.Reader
+	cancel context.CancelFunc
+}
+
+func (r cancelVerificationReader) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	r.cancel()
+	return n, err
+}
+
+func TestStreamingObjectVerification(t *testing.T) {
+	data := bytes.Repeat([]byte{0x3c}, 2*(64<<10)+7)
+	ref := Object{ID: Hash(data), Bytes: len(data)}
+	buffer := make([]byte, objectHashBufferSize)
+	ok(t, verifyObjectContent(ctx, bytes.NewReader(data), ref, buffer))
+
+	t.Run("wrong hash", func(t *testing.T) {
+		changed := bytes.Clone(data)
+		changed[len(changed)-1] ^= 1
+		if err := verifyObjectContent(ctx, bytes.NewReader(changed), ref, buffer); !errors.Is(err, ErrIncomplete) {
+			t.Fatal("accepted changed bytes", err)
+		}
+	})
+	t.Run("short read with matching digest", func(t *testing.T) {
+		longer := ref
+		longer.Bytes++
+		if err := verifyObjectContent(ctx, bytes.NewReader(data), longer, buffer); !errors.Is(err, ErrIncomplete) {
+			t.Fatal("accepted short object", err)
+		}
+	})
+	t.Run("grew during read", func(t *testing.T) {
+		source := bytes.NewReader(append(bytes.Clone(data), 1, 2))
+		err := verifyObjectContent(ctx, source, ref, buffer)
+		if !errors.Is(err, ErrIncomplete) || source.Len() != 1 {
+			t.Fatal("expected a single extra byte to detect growth", err, source.Len())
+		}
+	})
+	t.Run("cancellation between reads", func(t *testing.T) {
+		check, cancel := context.WithCancel(ctx)
+		defer cancel()
+		source := bytes.NewReader(data)
+		err := verifyObjectContent(check, cancelVerificationReader{source, cancel}, ref, buffer)
+		if !errors.Is(err, context.Canceled) || integrityFailure(err) || len(data)-source.Len() != 64<<10 {
+			t.Fatal("cancellation did not stop at first buffer or reported damage", err, source.Len())
+		}
+	})
+}
 
 func localWindowFixture(t *testing.T) (*Replica, string, []byte, int64) {
 	t.Helper()

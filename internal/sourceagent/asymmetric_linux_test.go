@@ -452,6 +452,40 @@ func TestAsymmetricObservationPollingFloor(t *testing.T) {
 	}
 }
 
+// The outbound follower verifies the entire local generation, even when the
+// pull fetches only a few changed objects. Keep each HTTP request bounded.
+func asymmetricHolderLimits(limits control.Limits, sourceBytes int64, holder int) control.Limits {
+	if holder == 2 && sourceBytes == 100<<30 {
+		limits.OperationMillis = (12 * time.Hour).Milliseconds()
+	}
+	return limits
+}
+
+func TestAsymmetricFollowerOperationWindow(t *testing.T) {
+	base := control.Limits{Parallel: 2, AttemptMillis: 30000, PollSeconds: 1, CapacityBytes: 512 << 30, ReserveBytes: 16 << 30, SpoolBytes: 256 << 30, TelemetryBytes: 1 << 20}
+	for _, tc := range []struct {
+		sourceBytes, followerMillis int64
+	}{
+		{24 << 20, 0},
+		{128 << 20, 0},
+		{100 << 30, 43_200_000},
+	} {
+		for holder := range 3 {
+			want := base
+			wantTimeout := 30 * time.Second
+			if holder == 2 && tc.followerMillis != 0 {
+				want.OperationMillis = tc.followerMillis
+				wantTimeout = 12 * time.Hour
+			}
+			got := asymmetricHolderLimits(base, tc.sourceBytes, holder)
+			must(t, got.Validate())
+			if got != want || got.OperationTimeout() != wantTimeout {
+				t.Fatalf("source bytes %d holder %d got %+v (%s), want %+v (%s)", tc.sourceBytes, holder, got, got.OperationTimeout(), want, wantTimeout)
+			}
+		}
+	}
+}
+
 func newAsymmetricFixtureOptions(t *testing.T, epoch *fixtureEpoch, split bool, authorityLifetime, observationAge time.Duration, options fixtureOptions, limits control.Limits) *asymmetricFixture {
 	t.Helper()
 	observationAgeSeconds := int64(observationAge / time.Second)
@@ -522,7 +556,6 @@ func newAsymmetricFixtureOptions(t *testing.T, epoch *fixtureEpoch, split bool, 
 	}}
 	follow := control.Replication{Domain: f.grant.Trust.Domain, From: x.ids[0], To: x.ids[2], Mode: "pull", Epoch: 1, PeerRevision: 1}
 	cfg := control.Config{Format: control.SettlementConfigFormat, Node: x.ids[0], Revision: 1, NotBefore: f.grant.NotBefore, ExpiresUnix: f.grant.ExpiresUnix,
-		Limits:  limits,
 		Nodes:   []policy.Node{{ID: f.grant.Source, Class: "trusted"}, {ID: x.ids[0], Class: "trusted", Endpoint: f.server.URL}, {ID: x.ids[1], Class: "trusted", Endpoint: bServer.URL}, {ID: x.ids[2], Class: "trusted"}},
 		Domains: []control.Domain{domain}, Observations: []json.RawMessage{proof}, Ingress: []json.RawMessage{f.authority}, Replication: []control.Replication{follow},
 	}
@@ -535,6 +568,7 @@ func newAsymmetricFixtureOptions(t *testing.T, epoch *fixtureEpoch, split bool, 
 			cfg.Domains[0].CaptureStagingPeers = nil
 			cfg.Replication = []control.Replication{follow}
 		}
+		cfg.Limits = asymmetricHolderLimits(limits, options.MaxSourceBytes, n)
 		raw, err := control.Sign(cfg, f.ownerSigner)
 		must(t, err)
 		must(t, x.workers[n].Accept(t.Context(), raw))

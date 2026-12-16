@@ -1050,6 +1050,10 @@
         },
         {
           "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestIngressBatchNeverFetchesInvalidBase"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestBatchedFinalStampInvalidationIsDurableBeforePublication"
         }
       ],
@@ -2571,7 +2575,12 @@
       "id": "REQ-22",
       "workstream": "generations",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/generation", "internal/peer", "internal/upload"],
+      "implementation": [
+        "internal/generation",
+        "internal/ingress",
+        "internal/peer",
+        "internal/upload"
+      ],
       "checks": [
         {
           "path": "internal/generation/batch_linux_test.go",
@@ -2691,6 +2700,10 @@
         },
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
+          "name": "TestStagedCatalogDeltaProgress"
+        },
+        {
+          "path": "internal/ingress/catalog_continuation_linux_test.go",
           "name": "TestCatalogContinuationRejectsMissingChangedAndAmbiguousCandidate"
         },
         {
@@ -2751,6 +2764,14 @@
         },
         {
           "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestIngressBatchSeparatesBaseReadsFromWrites"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestIngressBatchNeverFetchesInvalidBase"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestBatchedFinalStampInvalidationIsDurableBeforePublication"
         }
       ],
@@ -2762,6 +2783,7 @@
       "workstream": "generations",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/ingress",
         "internal/generation",
         "internal/peer",
         "internal/upload",
@@ -3115,6 +3137,10 @@
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
           "name": "TestIngressCatalogContinuationUploadsOneCatalogAcrossBatches"
+        },
+        {
+          "path": "internal/ingress/catalog_continuation_linux_test.go",
+          "name": "TestStagedCatalogDeltaProgress"
         },
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
@@ -4263,6 +4289,14 @@
         {
           "path": "internal/generation/window_linux_test.go",
           "name": "TestLocalVerificationRefusesChangedCatalog"
+        },
+        {
+          "path": "internal/generation/window_linux_test.go",
+          "name": "TestStreamingObjectVerification"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestIngressBatchNeverFetchesInvalidBase"
         },
         {
           "path": "internal/generation/loss_linux_test.go",
@@ -7403,6 +7437,7 @@
       "workstream": "operations",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/ingress",
         "docs/management.openapi.json",
         "internal/management",
         "internal/managementservice",
@@ -7827,6 +7862,10 @@
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
           "name": "TestIngressCatalogContinuationUploadsOneCatalogAcrossBatches"
+        },
+        {
+          "path": "internal/ingress/catalog_continuation_linux_test.go",
+          "name": "TestStagedCatalogDeltaProgress"
         },
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
@@ -9536,6 +9575,8 @@
       "workstream": "validation",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/sourceagent",
+        "internal/generation",
         "docs/requirements.json",
         "scripts/check-docs.mjs",
         "internal/control",
@@ -9693,6 +9734,14 @@
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricObservationPollingFloor"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricFollowerOperationWindow"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestIngressBatchSeparatesBaseReadsFromWrites"
         },
         {
           "path": "internal/sourceagent/unavailable_linux_test.go",

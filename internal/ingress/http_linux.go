@@ -192,7 +192,7 @@ func newServer(s *Session, cert tls.Certificate, roots *x509.CertPool, limits pe
 					return
 				}
 			}
-			progress, receipt, e := s.FinishBatch(ctx, raw, batchObjects, batchBytes)
+			progress, receipt, e := s.finishBatch(ctx, raw, batchObjects, batchBytes, batchObjects == 1 && batchBytes == generation.MaxObject)
 			if e != nil {
 				fail(w, e)
 				return

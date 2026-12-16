@@ -668,6 +668,10 @@ func (s *Session) Finish(ctx context.Context, raw []byte) (Receipt, error) {
 	return s.accepted(ctx, id, refs, time.Now().Unix())
 }
 func (s *Session) FinishBatch(ctx context.Context, raw []byte, maxObjects int, maxBytes int64) (generation.BatchResult, Receipt, error) {
+	return s.finishBatch(ctx, raw, maxObjects, maxBytes, false)
+}
+
+func (s *Session) finishBatch(ctx context.Context, raw []byte, maxObjects int, maxBytes int64, stagedHTTP bool) (generation.BatchResult, Receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var result generation.BatchResult
@@ -685,9 +689,17 @@ func (s *Session) FinishBatch(ctx context.Context, raw []byte, maxObjects int, m
 			return result, Receipt{}, e
 		}
 	}
-	result, e = s.replica.ReceiveBatch(ctx, raw, maxObjects, maxBytes, func(ref generation.Object) ([]byte, error) {
+	fetch := func(ref generation.Object) ([]byte, error) {
 		return s.read(ctx, filekit.Object{ID: ref.ID, Bytes: ref.Bytes})
-	})
+	}
+	if stagedHTTP && !s.state.Complete && s.intent.Parent != "" && s.baseID == s.intent.Parent {
+		result, e = s.replica.ReceiveIngressBatch(ctx, raw, fetch, func(ref generation.Object) bool {
+			_, staged := s.refs[ref.ID]
+			return !staged && s.base[ref.ID] == ref
+		})
+	} else {
+		result, e = s.replica.ReceiveBatch(ctx, raw, maxObjects, maxBytes, fetch)
+	}
 	if e != nil || !result.Complete {
 		return result, Receipt{}, e
 	}

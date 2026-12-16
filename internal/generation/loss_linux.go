@@ -120,7 +120,7 @@ func AssessMaterializedLoss(ctx context.Context, expected string, catalog []byte
 		}
 	}
 
-	buffer := make([]byte, 64<<10)
+	buffer := make([]byte, objectHashBufferSize)
 	for _, held := range opened {
 		if held == nil {
 			continue
@@ -404,7 +404,7 @@ func probeLossObject(ctx context.Context, objects *os.Root, ref Object, buffer [
 	result := lossDamaged
 	if before.Size == int64(ref.Bytes) {
 		hash := sha256.New()
-		n, err := io.CopyBuffer(hash, io.LimitReader(lossContextReader{ctx: ctx, reader: f}, before.Size+1), buffer)
+		n, err := io.CopyBuffer(hash, io.LimitReader(objectContextReader{ctx: ctx, reader: f}, before.Size+1), buffer)
 		if err != nil || n != before.Size {
 			return lossUnknown, catalogStamp{}
 		}
@@ -424,12 +424,12 @@ func probeLossObject(ctx context.Context, objects *os.Root, ref Object, buffer [
 	return result, before
 }
 
-type lossContextReader struct {
+type objectContextReader struct {
 	ctx    context.Context
 	reader io.Reader
 }
 
-func (r lossContextReader) Read(data []byte) (int, error) {
+func (r objectContextReader) Read(data []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}

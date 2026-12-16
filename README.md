@@ -26,6 +26,8 @@ The [actual CLI process flow](docs/en/process-flow.md) runs a selected distribut
 
 [Bounded verification windows](docs/en/verification-windows.md) continue peer generation checks across HTTPS requests and cloud object hashing across physical parts. Receipts preserve original read time. Short tests exercise interrupted progress, fresh operations, legacy peers, corruption and independent recovery; this does not close the full product or large-scale gates.
 
+When [publishing a staged capture](docs/en/source-ingress.md), a receiver that writes one object per step can recheck up to eight local objects from the pinned parent generation in a single read-only step. Local verification streams ciphertext through a 64 KiB buffer.
+
 ![Outpost architecture preview: encrypted replicas and policy-controlled storage](docs/assets/architecture.svg)
 
 Autonomous encrypted backups with complete assigned replicas, granular placement and recovery after long disconnections.
