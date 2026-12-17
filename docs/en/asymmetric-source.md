@@ -22,6 +22,10 @@ The HTTP fixture caps application request/response bodies at 500/500/100 Mbit/s 
 
 In split mode the source path is removed after durable coverage release and before publication. C then catches up with the source agent closed and its input path absent. All three replica directories independently restore actual bytes, mode and mtime. After the edit they restore both retained generations again. The source's inode is moved back only to prepare the next capture. These worker instances and recovery calls share one test process and HDD; this does not establish separate physical failure domains, owner-key absence from that process, or clean-reader namespace isolation.
 
+With in-process recovery enabled, `ASYMMETRIC_VERIFICATION_TIMING` reports the current generation separately. It matches the original ciphertext readback times to holders A and B by target ID. For C it records the pull job’s update time and the first poll that returned that exact job as complete, before stopping the worker. The three Unix times use the original clocks. Compare the monotonic nanosecond offsets from capture start for elapsed time.
+
+After C catches up, the test restores the current generation from A, B and C in that order before checking older generations. A restore offset includes the size, mode, mtime and full SHA-256 check. The minimum is an upper bound on the time to a verified recovery in this sequence. It depends on the order of the readers. The actual time when the first copy became restorable remains unknown. Deferred recovery emits no such timing record. Its separate readers must supply their own evidence.
+
 ## Commands and acceptance boundary
 
 Run inside an admitted Linux HDD environment with an existing Go toolchain and bounded CPU/RAM/disk. Keep compiler scratch separate from the admitted runtime temporary directory. With `OUTPOST_TEST_ROOT` and `TMPDIR` set to that directory:

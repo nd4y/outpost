@@ -1,5 +1,7 @@
 # Outpost
 
+Two [source](docs/en/asymmetric-source.md) and [external upload](docs/en/external-upload.md) checks now distinguish successful recovery from ciphertext verification and measure how long three workers actually overlap on distinct part writes. Existing measurements cover earlier versions of the checks.
+
 [Current component acceptance](docs/en/component-acceptance.md) verifies downloaded 8c installation/upgrade/rollback, separately versioned predecessor checks, actual pinned Collector logs/metrics and four matched 128 MiB cases with 24 fresh offline restores. The [100 GiB external fixture](docs/en/full-external-scale.md) records seven independent restores using isolated S3-compatible and WebDAV targets. Live target admission and full asymmetric acceptance remain open.
 
 [Copy verification](docs/en/copy-observations.md) can advance across several bounded batches per attempt after it saves progress. A signed observation retains the time of the oldest supporting read. The [asymmetric test profile](docs/en/asymmetric-source.md) records why the previous one-hour synthetic window could not finish a full-size case and defines the window for a corrected run.

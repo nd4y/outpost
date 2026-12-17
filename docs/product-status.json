@@ -352,6 +352,10 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricVerificationTimingScope"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -551,6 +555,10 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricVerificationTimingScope"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -3639,6 +3647,10 @@
         {
           "path": "internal/upload/scale_linux_test.go",
           "name": "TestFullGenerationExternalScale"
+        },
+        {
+          "path": "internal/upload/part_intervals_linux_test.go",
+          "name": "TestSuccessfulPartWriteIntervals"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -3847,6 +3859,10 @@
         {
           "path": "internal/upload/scale_linux_test.go",
           "name": "TestFullGenerationExternalScale"
+        },
+        {
+          "path": "internal/upload/part_intervals_linux_test.go",
+          "name": "TestSuccessfulPartWriteIntervals"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -6710,10 +6726,18 @@
         {
           "path": "internal/telemetry/inflight_linux_test.go",
           "name": "TestTelemetrySIGKILLRetriesOnlyUnsettledSignal"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricSourceComparison"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricVerificationTimingScope"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. Source status exposes the durable provider-release observation and ciphertext verification times from the signed checkpoint. The management API can project the earliest retained authenticated whole restore per node and generation. Owners can also read the original retained COMPLETE time for a selected assigned trusted holder. The view does not maintain first-observation history. Full-scale snapshot retention, globally first independent restore and continuous readiness timing for every assigned replica remain open."
+      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. Source status exposes the durable provider-release observation and ciphertext verification times from the signed checkpoint. The management API can project the earliest retained authenticated whole restore per node and generation. Owners can also read the original retained COMPLETE time for a selected assigned trusted holder. The view does not maintain first-observation history. Full-scale snapshot retention, globally first independent restore and continuous readiness timing for every assigned replica remain open. The in-process asymmetric fixture separates the verification times of serial full restores from ciphertext receipts and follower completion. Deferred fresh processes and earlier runs have no such timing record."
     },
     {
       "id": "REQ-43",
@@ -9754,6 +9778,10 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/upload/part_intervals_linux_test.go",
+          "name": "TestSuccessfulPartWriteIntervals"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

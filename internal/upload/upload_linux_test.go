@@ -325,14 +325,16 @@ func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
 			f.childTimeout = 120 * time.Second
 			const slotMillis = 180000
 			baseline := f.server(t, kind, latency, nil)
-			single := f.prepare(t, baseline, f.plan(t, baseline, 1, slotMillis), 0)
+			singleRaw := f.plan(t, baseline, 1, slotMillis)
+			single := f.prepare(t, baseline, singleRaw, 0)
 			if profiled {
 				logUploadProfile(t, kind+"-before-single", baseline, nil)
 			}
-			start := time.Now()
+			singleStart := time.Now()
 			single.start(t)
 			single.wait(t, true)
-			singleTime := time.Since(start)
+			singleEnd := time.Now()
+			singleTime := singleEnd.Sub(singleStart)
 			if profiled {
 				logUploadProfile(t, kind+"-after-single", baseline, []*child{single})
 			}
@@ -342,19 +344,34 @@ func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
 			for i := 0; i < 3; i++ {
 				children = append(children, f.prepare(t, target, raw, i))
 			}
-			start = time.Now()
+			if profiled {
+				logUploadProfile(t, kind+"-before-three", target, nil)
+			}
+			parallelStart := time.Now()
 			for _, c := range children {
 				c.start(t)
 			}
 			for _, c := range children {
 				c.wait(t, true)
 			}
-			parallelTime := time.Since(start)
+			parallelEnd := time.Now()
+			parallelTime := parallelEnd.Sub(parallelStart)
 			if profiled {
 				logUploadProfile(t, kind+"-after-three", target, children)
 			}
 			speedup := float64(singleTime) / float64(parallelTime)
 			snapshot := target.Snapshot()
+			singleEvents := baseline.Snapshot().Events
+			singleWorkers := checkPlannedPartWrites(t, singleRaw, f.authority, singleEvents)
+			parallelWorkers := checkPlannedPartWrites(t, raw, f.authority, snapshot.Events)
+			singleWindow, singleOK := measurePartWrites(singleStart, singleEnd, singleEvents, singleWorkers)
+			parallelWindow, parallelOK := measurePartWrites(parallelStart, parallelEnd, snapshot.Events, parallelWorkers)
+			if !singleOK || !parallelOK {
+				t.Fatal("invalid successful part interval or assignment", singleOK, parallelOK)
+			}
+			singleWindow.log(t, kind+"-single")
+			parallelWindow.log(t, kind+"-three")
+			comparePartWrites(t, singleWindow, parallelWindow)
 			actors := map[string]int{}
 			for _, event := range snapshot.Events {
 				actors[event.Actor]++

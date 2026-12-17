@@ -211,6 +211,10 @@ The [full measurement receipt](../g3-latency-evidence.json) preserves all six re
 
 The check retains request counts, part-write span, child CPU and cgroup CPU/I/O/pressure counters. Three distinct concurrent upload actors, immutable writes once, false-marker refusal and independent old/new restoration remain mandatory. Earlier failed samples, the first batching attempt's rotation failure and the full short-deadline HDD regression failures remain recorded as failures. Shared HDD/CPU resources do not establish the absence of a common bottleneck required by section20, and this bounded PASS does not accept real AT-14 infrastructure or full G3.
 
+Each comparison checks that both runs committed the same physical part keys and sizes. The server must authenticate the worker assigned by the signed plan for the first slot. Catalog parts belong to the worker assigned to publication. A part interval starts after the server has received the body and ends after it has synced the containing directory. The interval includes the artificial delay. The test records the number and bytes of successful parts by worker in plan order and elapsed nanoseconds with zero, one, two or three distinct workers writing parts. The zero-worker interval can include setup, other requests and verification.
+
+Three different workers must overlap for a positive duration on distinct successful writes. Touching intervals, simultaneous requests by one worker and failed writes cannot establish this. In the latency profile the test also samples the process group immediately before the three-worker run to separate setup costs. The speedup threshold still uses the elapsed time from starting the workers through their completion. Earlier measurements have no breakdown by simultaneous successful writes.
+
 ## Upload claims and checkpoints
 
 [Bounded signed claims and journal checkpoints](upload-checkpoints.md) reduce repeated local and remote metadata writes while preserving actual readback, original network leases, crash recovery and full-generation publication.

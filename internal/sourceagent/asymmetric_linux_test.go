@@ -18,6 +18,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -645,6 +647,82 @@ func (e asymmetricExpected) verify(t *testing.T, name string) string {
 	return hash
 }
 
+// Checkpoint receipts are sorted by target ID, not by fixture role.
+func asymmetricReadbackTimes(ids [3]string, cp capture.Checkpoint) ([2]int64, error) {
+	var times [2]int64
+	if len(cp.Copies) != len(times) || ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] {
+		return times, errors.New("expected two receipts and three distinct assigned holders")
+	}
+	for _, receipt := range cp.Copies {
+		n := slices.Index(ids[:2], receipt.Target)
+		if n < 0 || times[n] != 0 || receipt.Generation != cp.Generation ||
+			receipt.Verification != "ciphertext-readback" || receipt.ObservedUnix <= 0 {
+			return [2]int64{}, errors.New("unexpected required holder readback")
+		}
+		times[n] = receipt.ObservedUnix
+	}
+	return times, nil
+}
+
+func asymmetricRecoveryOrder(current string, retained map[string]asymmetricExpected) []string {
+	order := []string{current}
+	for generationID := range retained {
+		if generationID != current {
+			order = append(order, generationID)
+		}
+	}
+	slices.Sort(order[1:])
+	return order
+}
+
+func asymmetricFirstRestore(observed time.Duration, restored [3]time.Duration) (time.Duration, error) {
+	first := slices.Min(restored[:])
+	if observed <= 0 || first < observed || !slices.IsSorted(restored[:]) {
+		return 0, errors.New("missing or out-of-order current-generation verification")
+	}
+	return first, nil
+}
+
+func TestAsymmetricVerificationTimingScope(t *testing.T) {
+	ids := [3]string{"z", "b", "c"}
+	cp := capture.Checkpoint{Generation: "current", Copies: []capture.CopyReceipt{
+		{Target: "b", Generation: "current", Verification: "ciphertext-readback", ObservedUnix: 9},
+		{Target: "z", Generation: "current", Verification: "ciphertext-readback", ObservedUnix: 7},
+	}}
+	if got, err := asymmetricReadbackTimes(ids, cp); err != nil || got != [2]int64{7, 9} {
+		t.Fatal("checkpoint times must follow A/B identities", got, err)
+	}
+	if _, err := asymmetricReadbackTimes([3]string{"z", "b", "z"}, cp); err == nil {
+		t.Fatal("C cannot also be a required ingress holder")
+	}
+	for _, mutate := range []func(*capture.CopyReceipt){
+		func(r *capture.CopyReceipt) { r.Target = ids[0] },
+		func(r *capture.CopyReceipt) { r.Target = ids[2] },
+		func(r *capture.CopyReceipt) { r.Generation = "previous" },
+		func(r *capture.CopyReceipt) { r.Verification = "other" },
+		func(r *capture.CopyReceipt) { r.ObservedUnix = 0 },
+	} {
+		bad := cp
+		bad.Copies = slices.Clone(cp.Copies)
+		mutate(&bad.Copies[0])
+		if _, err := asymmetricReadbackTimes(ids, bad); err == nil {
+			t.Fatal("accepted invalid checkpoint timing", bad.Copies[0])
+		}
+	}
+	if first, err := asymmetricFirstRestore(4, [3]time.Duration{7, 8, 9}); err != nil || first != 7 {
+		t.Fatal("expected the first successful restore, not follower completion", first, err)
+	}
+	for _, invalid := range [][3]time.Duration{{7, 8, 0}, {3, 7, 8}, {7, 9, 8}} {
+		if _, err := asymmetricFirstRestore(4, invalid); err == nil {
+			t.Fatal("accepted invalid serial restore offsets", invalid)
+		}
+	}
+	retained := map[string]asymmetricExpected{"z": {}, "b": {}, "a": {}}
+	if got := asymmetricRecoveryOrder("z", retained); !slices.Equal(got, []string{"z", "a", "b"}) {
+		t.Fatal("current recovery must precede all retained history", got)
+	}
+}
+
 func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bool, expected asymmetricExpected) asymmetricResult {
 	t.Helper()
 	f := x.f
@@ -775,12 +853,19 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	}
 	// C has no server and no route to B or source. It was not running at
 	// provider release and now catches up by an authenticated pull from A.
+	var cObserved time.Duration
+	var cUpdatedUnix int64
 	stopC := runCaptureWorker(t, ctx, x.workers[2])
 	for {
 		state, err := x.workers[2].Status(ctx)
 		must(t, err)
 		job := control.Replication{Domain: f.grant.Trust.Domain, From: x.ids[0], To: x.ids[2], Mode: "pull", Epoch: 1, PeerRevision: 1}.Job(f.grant.Trust, r.Generation)
-		if state.Jobs[job.Operation].Phase == "COMPLETE" {
+		if done := state.Jobs[job.Operation]; done.Phase == "COMPLETE" {
+			cObserved = time.Since(started)
+			if state.Node != x.ids[2] || !reflect.DeepEqual(done.Job, job) || done.UpdatedUnix <= 0 {
+				t.Fatal("completion does not identify the assigned follower pull")
+			}
+			cUpdatedUnix = done.UpdatedUnix
 			break
 		}
 		select {
@@ -831,16 +916,25 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	if _, err := os.Stat(filepath.Join(f.tree, "private.bin")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("source input unexpectedly available during recovery")
 	}
-	for generationID, original := range x.retained {
+	readback, err := asymmetricReadbackTimes(x.ids, verified)
+	must(t, err)
+	// Measure the existing serial checks after catch-up, never publication time.
+	// Check this capture first so retained versions cannot inflate its timings.
+	var restored [3]time.Duration
+	for _, generationID := range asymmetricRecoveryOrder(r.Generation, x.retained) {
 		if x.deferRecoveries {
 			continue // mandatory fresh executable recovery remains pending
 		}
+		original := x.retained[generationID]
 		for n, dir := range x.dirs {
 			replica := filepath.Join(worker.DomainDirectory(dir, f.grant.Trust), "replica")
 			out := filepath.Join(f.base, "restore-"+r.Generation+"-"+generationID+"-"+string(rune('a'+n)))
 			_, err := generation.RecoverMaterialized(ctx, replica, generationID, f.grant.Trust, f.owner, generation.RecoverySelection{}, out)
 			must(t, err)
 			hash := original.verify(t, filepath.Join(out, "private.bin"))
+			if generationID == r.Generation {
+				restored[n] = time.Since(started)
+			}
 			if original.SHA256 == "" {
 				original.SHA256 = hash
 				x.retained[generationID] = original
@@ -863,6 +957,16 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	raw, err := json.Marshal(r)
 	must(t, err)
 	t.Logf("ASYMMETRIC_CAPTURE %s", raw)
+	if !x.deferRecoveries {
+		first, err := asymmetricFirstRestore(cObserved, restored)
+		must(t, err)
+		// All NS fields are monotonic offsets from capture start. The earliest
+		// successful check is an upper bound and depends on A/B/C reader order.
+		t.Logf("ASYMMETRIC_VERIFICATION_TIMING generation=%s aReadbackUnix=%d bReadbackUnix=%d cPullUpdatedUnix=%d cCompleteObservedNS=%d "+
+			"aRestoreVerifiedNS=%d bRestoreVerifiedNS=%d cRestoreVerifiedNS=%d firstRestoreVerifiedNS=%d",
+			r.Generation, readback[0], readback[1], cUpdatedUnix, cObserved.Nanoseconds(),
+			restored[0].Nanoseconds(), restored[1].Nanoseconds(), restored[2].Nanoseconds(), first.Nanoseconds())
+	}
 	if x.deferRecoveries {
 		t.Logf("ASYMMETRIC_RECOVERY_PENDING generation=%s bytes=%d retained=%d holders=3 mode=fresh-executable-required", r.Generation, expected.Bytes, len(x.retained))
 	}
