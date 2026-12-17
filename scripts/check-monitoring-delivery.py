@@ -18,6 +18,8 @@ from urllib.parse import urlencode
 
 
 MONITOR = "synthetic-primary"
+SPACE_MINIMUM = 10
+AUDIT_TARGET = "external"
 USER = "synthetic"
 PASSWORD = secrets.token_urlsafe(24)
 AUTH = "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
@@ -37,11 +39,13 @@ class Fixture:
         self.lock = threading.Lock()
         self.blocked = 0
         self.damaged = 0
+        self.samples = {"space_free_bytes": SPACE_MINIMUM, "external_audit_result": 1}
         self.report = None
         self.replay_report = False
         self.replayed_scrapes = 0
         self.last_heartbeat = None
         self.events = []
+        self.rejected_callbacks = 0
 
     def metrics(self, path):
         with self.lock:
@@ -50,13 +54,20 @@ class Fixture:
                 if self.replay_report:
                     self.replayed_scrapes += 1
                 else:
-                    self.report = (now, self.blocked, self.damaged)
-                observed, blocked, damaged = self.report
+                    self.report = (now, self.blocked, self.damaged, self.samples.copy())
+                observed, blocked, damaged, samples = self.report
                 scope = 'outpost_node="node",outpost_domain="domain"'
+                target = f'{scope},outpost_target="{AUDIT_TARGET}"'
                 return (
                     f"outpost_expected_telemetry_max_age_seconds{{{scope}}} 6\n"
                     f"outpost_report_observed_timestamp_seconds{{{scope}}} {observed} {observed * 1000}\n"
                     f"outpost_inventory_available{{{scope}}} 1 {observed * 1000}\n"
+                    f"outpost_expected_free_bytes{{{scope}}} {SPACE_MINIMUM}\n"
+                    f"outpost_space_free_bytes{{{scope}}} {samples['space_free_bytes']} {observed * 1000}\n"
+                    f"outpost_space_free_bytes_known{{{scope}}} 1 {observed * 1000}\n"
+                    f"outpost_external_audit_result{{{target}}} {samples['external_audit_result']} {observed * 1000}\n"
+                    f"outpost_external_audit_result_known{{{target}}} 1 {observed * 1000}\n"
+                    f"outpost_external_audit_expires_timestamp_seconds{{{target}}} {observed + 60} {observed * 1000}\n"
                     f"outpost_jobs_blocked{{{scope}}} {blocked} {observed * 1000}\n"
                     f"outpost_damaged_local_generations{{{scope}}} {damaged} {observed * 1000}\n"
                     f"outpost_damaged_local_generations_known{{{scope}}} 1 {observed * 1000}\n"
@@ -73,7 +84,10 @@ class Fixture:
         phase = message["status"]
         expected = {
             "/heartbeat": ("OutpostMonitorHeartbeat",),
-            "/primary": ("OutpostJobsBlocked", "OutpostTelemetryMissing", "OutpostLocalReplicaCorrupt"),
+            "/primary": (
+                "OutpostJobsBlocked", "OutpostTelemetryMissing", "OutpostLocalReplicaCorrupt",
+                "OutpostSpaceLow", "OutpostExternalAuditFailed",
+            ),
             "/watchdog": ("OutpostMonitoringDeliveryMissing",),
         }
         if alert not in expected.get(path, ()) or phase not in ("firing", "resolved"):
@@ -81,6 +95,9 @@ class Fixture:
         if labels.get("outpost_monitor") != MONITOR:
             return False
         if path == "/primary" and (labels.get("outpost_node"), labels.get("outpost_domain")) != ("node", "domain"):
+            return False
+        expected_target = AUDIT_TARGET if alert == "OutpostExternalAuditFailed" else None
+        if labels.get("outpost_target") != expected_target:
             return False
         with self.lock:
             if path == "/heartbeat" and phase == "firing":
@@ -115,8 +132,11 @@ def server_for(fixture):
                 length = int(self.headers["Content-Length"])
                 message = json.loads(self.rfile.read(length)) if 0 < length <= 16384 else {}
                 accepted = fixture.receive(self.path, message)
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, AttributeError):
                 accepted = False
+            if not accepted:
+                with fixture.lock:
+                    fixture.rejected_callbacks += 1
             self.send_response(204 if accepted else 400)
             self.end_headers()
 
@@ -200,24 +220,86 @@ def prometheus_args(data):
     return [f"--storage.tsdb.path={data}", "--rules.alert.resend-delay=1s"]
 
 
-def primary_scrapes_value(port, metric, expected):
-    query = (
-        f'{metric}{{outpost_node="node",outpost_domain="domain"}} '
-        'and on (job, instance) (up{job="fixture"} == 1)'
-    )
+def primary_query(port, query):
     connection = HTTPConnection("127.0.0.1", port, timeout=1)
     try:
         connection.request("GET", "/api/v1/query?" + urlencode({"query": query}))
         response = connection.getresponse()
         body = response.read(16385)
         if response.status != 200 or len(body) > 16384:
-            return False
-        result = json.loads(body)["data"]["result"]
-        return len(result) == 1 and float(result[0]["value"][1]) == expected
-    except (OSError, HTTPException, ValueError, KeyError, TypeError, IndexError):
-        return False
+            return None
+        reply = json.loads(body)
+        if reply["status"] == "success" and reply["data"]["resultType"] == "vector":
+            result = reply["data"]["result"]
+            if isinstance(result, list):
+                return result
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        pass
     finally:
         connection.close()
+    return None
+
+
+def matches_sample(result, expected, target):
+    try:
+        return (
+            result is not None and len(result) == 1
+            and result[0]["metric"].get("outpost_target") == target
+            and float(result[0]["value"][1]) == expected
+        )
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return False
+
+
+def primary_scrapes_value(port, metric, expected, target=None):
+    query = (
+        f'{metric}{{outpost_node="node",outpost_domain="domain"}} '
+        'and on (job, instance) (up{job="fixture"} == 1)'
+    )
+    return matches_sample(primary_query(port, query), expected, target)
+
+
+def check_primary_alert(fixture, port, alert, sample, fault, changed, target=None):
+    # The space rule need not preserve scrape labels. Check ALERTS independently
+    # from the raw sample, whose scrape must still be healthy.
+    active = (
+        f'ALERTS{{alertname="{alert}",alertstate="firing",'
+        'outpost_node="node",outpost_domain="domain"}'
+    )
+
+    def observed(value):
+        return primary_scrapes_value(port, f"outpost_{sample}", value, target)
+
+    def transition(value, firing, resolved):
+        with fixture.lock:
+            if (fixture.events.count((alert, "firing")), fixture.events.count((alert, "resolved"))) != (firing, resolved):
+                raise AssertionError(f"{alert} expected {firing} firing and {resolved} resolved notifications")
+            fixture.samples[sample] = value
+
+    with fixture.lock:
+        healthy = fixture.samples[sample]
+    wait_for(lambda: observed(healthy) and primary_query(port, active) == [], f"{alert} baseline missing")
+    transition(fault, 0, 0)
+    wait_for(
+        lambda: observed(fault) and matches_sample(primary_query(port, active), 1, target)
+        and fixture.count(alert, "firing") == 1,
+        f"{alert} was not active and delivered",
+    )
+    transition(changed, 1, 0)
+    wait_for(lambda: observed(changed), f"evaluator did not observe {sample}={changed}")
+    heartbeat = "OutpostMonitorHeartbeat"
+    before = fixture.count(heartbeat, "firing")
+    quiet_until = time.monotonic() + 4
+    wait_for(
+        lambda: time.monotonic() >= quiet_until and fixture.count(heartbeat, "firing") > before
+        and observed(changed) and matches_sample(primary_query(port, active), 1, target),
+        f"{alert} did not remain active during the quiet interval",
+    )
+    transition(healthy, 1, 0)
+    wait_for(
+        lambda: observed(healthy) and primary_query(port, active) == [] and fixture.count(alert, "resolved") == 1,
+        f"{alert} did not resolve after recovery",
+    )
 
 
 def test_delivery(prometheus, alertmanager, rules, work):
@@ -292,13 +374,20 @@ def test_delivery(prometheus, alertmanager, rules, work):
             if not primary_scrapes_value(primary_prom, "outpost_damaged_local_generations", 0):
                 raise AssertionError("local corruption resolved without the evaluator observing an explicit zero")
 
+            low = "OutpostSpaceLow"
+            audit = "OutpostExternalAuditFailed"
+            check_primary_alert(fixture, primary_prom, low, "space_free_bytes", 5, 4)
+            check_primary_alert(fixture, primary_prom, audit, "external_audit_result", 3, 2, AUDIT_TARGET)
+
             missing = "OutpostTelemetryMissing"
             if fixture.count(missing, "firing") != 0:
                 raise AssertionError("fresh reports triggered a telemetry outage before replay")
             with fixture.lock:
-                observed, blocked_jobs, damaged_generations = fixture.report
-                if blocked_jobs != 0 or damaged_generations != 0:
-                    raise AssertionError("retained fixture report should describe no blocked jobs or observed damage")
+                observed, blocked_jobs, damaged_generations, samples = fixture.report
+                if blocked_jobs or damaged_generations or samples != {
+                    "space_free_bytes": SPACE_MINIMUM, "external_audit_result": 1,
+                }:
+                    raise AssertionError("replay requires a healthy report including free space and a successful audit")
                 fixture.replay_report = True
             try:
                 wait_for(lambda: fixture.count(missing, "firing") == 1, "replayed stale telemetry was treated as fresh")
@@ -341,7 +430,19 @@ def test_delivery(prometheus, alertmanager, rules, work):
                 raise AssertionError("fresh reports did not stay quiet after recovery")
             if fixture.count(corrupt, "firing") != 1 or fixture.count(corrupt, "resolved") != 1:
                 raise AssertionError("local corruption did not stay quiet after recovery")
+            for alert in (low, audit):
+                if fixture.count(alert, "firing") != 1 or fixture.count(alert, "resolved") != 1:
+                    raise AssertionError(f"{alert} did not stay quiet after recovery")
+            with fixture.lock:
+                rejected = fixture.rejected_callbacks
+            if rejected:
+                raise AssertionError(f"receiver rejected {rejected} authenticated callbacks")
             return {
+                "rejectedCallbacks": rejected,
+                "spaceLowFiring": fixture.count(low, "firing"),
+                "spaceLowResolved": fixture.count(low, "resolved"),
+                "externalAuditFailedFiring": fixture.count(audit, "firing"),
+                "externalAuditFailedResolved": fixture.count(audit, "resolved"),
                 "blockedFiring": fixture.count(blocked, "firing"),
                 "blockedResolved": fixture.count(blocked, "resolved"),
                 "localCorruptionFiring": fixture.count(corrupt, "firing"),

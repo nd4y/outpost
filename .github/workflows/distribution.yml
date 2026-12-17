@@ -253,13 +253,13 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/domain-isolation-tests"
           export OUTPOST_TEST_ROOT="$TMPDIR"
           go test -count=1 -timeout=60s -run '^TestIndependentOwnerDomainsIdenticalInput$' -v ./internal/filekit
-      - name: Verify durable telemetry after a real transport outage
+      - name: Verify durable telemetry after a transport outage and a sender crash
         run: |
           mkdir -m 700 "$RUNNER_TEMP/telemetry-outage-tests"
           export TMPDIR="$RUNNER_TEMP/telemetry-outage-tests"
           export OUTPOST_TEST_ROOT="$TMPDIR"
           go test -count=1 -timeout=90s \
-            -run '^(TestTelemetryTCPOutageReopenAndSameTargetRecovery|TestTelemetrySIGKILLPreservesCursorAndUnknownAck|TestTelemetryTypedPayloadPrivacyAndUnknown)$' \
+            -run '^(TestTelemetryTCPOutageReopenAndSameTargetRecovery|TestTelemetrySIGKILLRetriesOnlyUnsettledSignal|TestTelemetrySIGKILLPreservesCursorAndUnknownAck|TestTelemetryTypedPayloadPrivacyAndUnknown)$' \
             -v ./internal/telemetry
       - name: Package allowlisted source-bound development candidate
         run: |

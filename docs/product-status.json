@@ -6706,6 +6706,10 @@
         {
           "path": "internal/telemetry/outage_linux_test.go",
           "name": "TestTelemetryTCPOutageReopenAndSameTargetRecovery"
+        },
+        {
+          "path": "internal/telemetry/inflight_linux_test.go",
+          "name": "TestTelemetrySIGKILLRetriesOnlyUnsettledSignal"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
