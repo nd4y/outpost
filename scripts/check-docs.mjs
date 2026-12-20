@@ -47,6 +47,16 @@ for (const item of product.requirements) {
       ["IN_DEVELOPMENT", "SEPARATE_PROFILE"].includes(item.state),
   );
   assert.deepEqual([...item.acceptance].sort(), [...requirement.acceptance].sort());
+  if (item.acceptance.includes("AT-03")) {
+    assert(
+      item.checks.some(
+        (check) =>
+          check.path === "internal/sourceagent/ingress_scale_linux_test.go" &&
+          check.name === "TestSourceIngressAT03RetainsEditedAndRenamedVersions",
+      ),
+      `Missing retained edit and rename check: ${item.id}`,
+    );
+  }
   for (const file of item.implementation) {
     assert(!path.isAbsolute(file) && !file.split("/").includes(".."));
     assert(fs.existsSync(path.join(root, file)), `Missing implementation: ${item.id} ${file}`);

@@ -58,6 +58,16 @@ try {
   );
   for (const [name, accepted, mutate] of [
     ["valid", true, () => {}],
+    ...["REQ-09", "REQ-44"].map((id) => [
+      `missing-retained-edits-${id}`,
+      false,
+      (v) => {
+        const item = v.requirements.find((r) => r.id === id);
+        item.checks = item.checks.filter(
+          (c) => c.name !== "TestSourceIngressAT03RetainsEditedAndRenamedVersions",
+        );
+      },
+    ]),
     [
       "missing-container-check",
       false,

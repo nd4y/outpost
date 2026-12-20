@@ -821,6 +821,10 @@
       "implementation": ["internal/filekit", "internal/generation", "internal/storage"],
       "checks": [
         {
+          "path": "internal/sourceagent/ingress_scale_linux_test.go",
+          "name": "TestSourceIngressAT03RetainsEditedAndRenamedVersions"
+        },
+        {
           "path": "internal/filekit/filekit_linux_test.go",
           "name": "TestIndependentVersionsAndAttributes"
         },
@@ -7064,6 +7068,10 @@
         "scripts/verify-release.py"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/ingress_scale_linux_test.go",
+          "name": "TestSourceIngressAT03RetainsEditedAndRenamedVersions"
+        },
         {
           "path": "internal/management/config_peer_volume_linux_test.go",
           "name": "TestManagementConfigurationPreviewUsesSignedPeerCatalog"
