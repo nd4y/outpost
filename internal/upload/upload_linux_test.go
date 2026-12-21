@@ -141,7 +141,11 @@ func (f *fixture) expiresUnix() int64 {
 	return time.Now().Add(max(time.Minute, 2*f.childTimeout)).Unix()
 }
 func (f *fixture) plan(t *testing.T, s *teststore.Server, workers int, slot int64) []byte {
-	p := Plan{Format: Format, Operation: storage.Hash([]byte(s.Endpoint() + "/" + f.id)), Profile: profile(s), AllowExternal: true, AllowedClasses: []string{"trusted"}, Workers: f.workers[:workers], StartMillis: time.Now().Add(200 * time.Millisecond).UnixMilli(), ExpiresUnix: f.expiresUnix(), SlotMillis: slot}
+	return f.assignmentPlan(t, s, workers, slot, "")
+}
+func (f *fixture) assignmentPlan(t *testing.T, s *teststore.Server, workers int, slot int64, assignment string) []byte {
+	t.Helper()
+	p := Plan{Assignment: assignment, Format: Format, Operation: storage.Hash([]byte(s.Endpoint() + "/" + f.id)), Profile: profile(s), AllowExternal: true, AllowedClasses: []string{"trusted"}, Workers: f.workers[:workers], StartMillis: time.Now().Add(200 * time.Millisecond).UnixMilli(), ExpiresUnix: f.expiresUnix(), SlotMillis: slot}
 	raw, e := Build(context.Background(), f.replicas[0], f.id, p, f.planner)
 	must(t, e)
 	return raw
@@ -310,6 +314,14 @@ func logUploadProfile(t *testing.T, phase string, s *teststore.Server, children 
 }
 
 func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
+	compareCloudRecovery(t, "")
+}
+
+func TestBalancedThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
+	compareCloudRecovery(t, BalancedAssignment)
+}
+
+func compareCloudRecovery(t *testing.T, assignment string) {
 	latency := 40 * time.Millisecond
 	profiled := os.Getenv("OUTPOST_UPLOAD_LATENCY_PROFILE") == "1"
 	if profiled {
@@ -325,7 +337,7 @@ func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
 			f.childTimeout = 120 * time.Second
 			const slotMillis = 180000
 			baseline := f.server(t, kind, latency, nil)
-			singleRaw := f.plan(t, baseline, 1, slotMillis)
+			singleRaw := f.assignmentPlan(t, baseline, 1, slotMillis, assignment)
 			single := f.prepare(t, baseline, singleRaw, 0)
 			if profiled {
 				logUploadProfile(t, kind+"-before-single", baseline, nil)
@@ -339,7 +351,7 @@ func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
 				logUploadProfile(t, kind+"-after-single", baseline, []*child{single})
 			}
 			target := f.server(t, kind, latency, nil)
-			raw := f.plan(t, target, 3, slotMillis)
+			raw := f.assignmentPlan(t, target, 3, slotMillis, assignment)
 			children := []*child{}
 			for i := 0; i < 3; i++ {
 				children = append(children, f.prepare(t, target, raw, i))
@@ -428,7 +440,7 @@ func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
 			// untrusted marker; both retained versions must then recover alone.
 			f.id = next
 			f.version = nextVersion
-			nextRaw := f.plan(t, target, 3, slotMillis)
+			nextRaw := f.assignmentPlan(t, target, 3, slotMillis, assignment)
 			secondWorkers := []*child{}
 			for i := 0; i < 3; i++ {
 				secondWorkers = append(secondWorkers, f.prepare(t, target, nextRaw, i))
@@ -456,6 +468,13 @@ func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
 			must(t, e)
 			verifiedNext, e := Verify(nextRaw, f.authority)
 			must(t, e)
+			verifiedSingle, e := Verify(singleRaw, f.authority)
+			must(t, e)
+			for _, plan := range []Plan{verifiedSingle, verifiedPlan, verifiedNext} {
+				if plan.Assignment != assignment {
+					t.Fatal("upload assignment differs from requested comparison")
+				}
+			}
 			knownPlans := map[string]Plan{storage.Hash(raw): verifiedPlan, storage.Hash(nextRaw): verifiedNext}
 			claims := 0
 			for _, entry := range entries {
@@ -485,14 +504,18 @@ func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
 	}
 }
 func TestWorkerSIGKILLReassignmentAndRestart(t *testing.T) {
-	testWorkerSIGKILLReassignment(t, 0)
+	testWorkerSIGKILLReassignment(t, 0, "")
 }
 
 func TestWeightedWorkerSIGKILLReassignmentAndRestart(t *testing.T) {
-	testWorkerSIGKILLReassignment(t, MaxWorkerWeight)
+	testWorkerSIGKILLReassignment(t, MaxWorkerWeight, "")
 }
 
-func testWorkerSIGKILLReassignment(t *testing.T, weight int) {
+func TestBalancedWorkerSIGKILLReassignmentAndRestart(t *testing.T) {
+	testWorkerSIGKILLReassignment(t, 0, BalancedAssignment)
+}
+
+func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) {
 	t.Helper()
 	for _, kind := range []string{"s3", "webdav"} {
 		t.Run(kind, func(t *testing.T) {
@@ -510,7 +533,7 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int) {
 				}
 				return false
 			})
-			raw := f.plan(t, target, 3, 1000)
+			raw := f.assignmentPlan(t, target, 3, 1000, assignment)
 			children := []*child{}
 			for i := 0; i < 3; i++ {
 				children = append(children, f.prepare(t, target, raw, i))

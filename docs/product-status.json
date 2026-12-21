@@ -3477,6 +3477,30 @@
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
         {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedWorkerSIGKILLReassignmentAndRestart"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedAssignmentCycle"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedSlotsDeterministicGroups"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedAssignmentPolicy"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedAssignmentRejectsDelegatedOverride"
+        },
+        {
           "path": "internal/peer/peer_linux_test.go",
           "name": "TestParallelObjectTransferIsBounded"
         },
@@ -3784,6 +3808,30 @@
       "state": "IN_DEVELOPMENT",
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedWorkerSIGKILLReassignmentAndRestart"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedAssignmentCycle"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedSlotsDeterministicGroups"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedAssignmentPolicy"
+        },
+        {
+          "path": "internal/upload/balanced_linux_test.go",
+          "name": "TestBalancedAssignmentRejectsDelegatedOverride"
+        },
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestPlanPolicyIdentityAndDurableBinding"
@@ -9619,6 +9667,10 @@
         "internal/policy"
       ],
       "checks": [
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"
+        },
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestThreeProcessesAndIndependentCloudRecovery"

@@ -44,6 +44,8 @@ func Identity(key ed25519.PublicKey) string {
 }
 
 type Plan struct {
+	Assignment     string `json:"assignment,omitempty"`
+	slots          map[string]int
 	Format         string          `json:"format"`
 	Operation      string          `json:"operationId"`
 	Generation     string          `json:"generation"`
@@ -71,6 +73,9 @@ type Task struct {
 }
 
 func (p Plan) policy() error {
+	if p.Assignment != "" && (p.Assignment != BalancedAssignment || p.Format != Format) {
+		return ErrDenied
+	}
 	if p.ExpiresUnix > (int64(^uint64(0)>>1)-300000)/1000 {
 		return ErrDenied
 	}
@@ -90,7 +95,7 @@ func (p Plan) policy() error {
 	seen := map[string]bool{}
 	for _, w := range p.Workers {
 		if !storage.ID(w.ID) || Identity(w.PublicKey) != w.ID || seen[w.ID] || !allowed[w.Class] ||
-			w.Weight < 0 || w.Weight > MaxWorkerWeight || w.Class == "untrusted" && p.Profile.CredentialScope != "namespace" {
+			w.Weight < 0 || w.Weight > MaxWorkerWeight || p.Assignment == BalancedAssignment && w.Weight > 1 || w.Class == "untrusted" && p.Profile.CredentialScope != "namespace" {
 			return ErrDenied
 		}
 		seen[w.ID] = true
@@ -254,6 +259,13 @@ func Verify(raw []byte, a Authority) (Plan, error) {
 	if e = p.validate(a); e != nil {
 		return p, e
 	}
+	if p.Assignment == BalancedAssignment {
+		tasks, err := p.Tasks()
+		if err != nil {
+			return p, err
+		}
+		p.slots = balancedSlots(tasks, len(p.Workers))
+	}
 	return p, nil
 }
 func (p Plan) worker(id string) (Worker, bool) {
@@ -272,6 +284,14 @@ func (p Plan) round(now time.Time) (int64, time.Time) {
 	return round, time.UnixMilli(p.StartMillis + (round+1)*p.SlotMillis)
 }
 func (p Plan) owner(object string, round int64) string {
+	// Publication remains a single independent assignment for the catalog.
+	if p.Assignment == BalancedAssignment && object != "publication" {
+		slot, ok := p.slots[object]
+		if !ok || round < 0 || slot >= len(p.Workers) {
+			return ""
+		}
+		return p.Workers[(slot+int(round%int64(len(p.Workers))))%len(p.Workers)].ID
+	}
 	type rankedWorker struct {
 		id, rank string
 		weight   int
