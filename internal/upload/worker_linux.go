@@ -339,18 +339,19 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 					}
 				}
 			}
-			if e == nil {
-				round, end = j.plan.round(time.Now())
-				if j.plan.owner(task.Part.ID, round) != j.worker {
-					continue
-				}
+			// A local guard or admission callback may itself report a missing
+			// resource. Only the remote read below can establish a missing part.
+			if e != nil {
+				return result, e
+			}
+			round, end = j.plan.round(time.Now())
+			if j.plan.owner(task.Part.ID, round) != j.worker {
+				continue
 			}
 			bounded, stop := context.WithDeadline(ctx, end)
 			lastLeaseEnd = end
 			sent := int64(0)
-			if e == nil {
-				_, e = b.ReadPart(bounded, task.Part)
-			}
+			_, e = b.ReadPart(bounded, task.Part)
 			if storage.Missing(e) {
 				claimed := claims.round == round && claims.ready[task.Part.ID]
 				if !budget.start(round, time.Until(end), claimed) {

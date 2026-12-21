@@ -93,6 +93,8 @@ When retrying an already prepared part, the worker checks its current volume gua
 
 The [polling receipt](../upload-idle-evidence.json) records38/39 original versus5/5 candidate marker GETs per2.1s, real idle-process restart and cancellation, and ordinary old/new cloud restoration on both protocols. The unchanged12s rotation/lost-part test fails on both original and candidate binaries while sharing the HDD with a full-size job, including without race instrumentation. That regression and the150ms throughput profile remain unaccepted; no identical retry or relaxed assertion is used.
 
+A failed local journal or capacity check stops the attempt before a claim or part write. Only a response from the target can establish that a part is absent. The source stays pinned until verification succeeds.
+
 After a missing-part response the worker estimates the time to record a new claim separately from the time to read and upload a part. A claim already confirmed for the current batch and slot costs no additional request. A late attempt can wait for the next eligible slot. The worker then tries once under the new deadline even if earlier delays predicted a longer wait. A slot change during a journal flush causes the worker to check its new assignment before publication.
 
 Completed immutable parts remain completed when assignment slots rotate. If a publication read discovers an absent part, only that part loses its local completion mark. Other verified progress survives. This prevents a slow executor from repeatedly restarting its completed prefix while preserving full publication checks. A delayed-slot test also physically removes an acknowledged fixture part and requires its independent reupload before recovery.
