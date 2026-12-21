@@ -139,6 +139,14 @@ func (j *Journal) readTargetClosure(ctx context.Context, b *storage.Backend, aud
 }
 func (j *Journal) publish(ctx context.Context, b *storage.Backend) error {
 	for _, blob := range j.plan.Blobs {
+		// A peer or a partial previous publication may have sealed this
+		// descriptor. Reuse only the exact part map. Publish below still
+		// reads and verifies every referenced payload before the marker.
+		if e := checkDescriptor(ctx, b, blob); e == nil {
+			continue
+		} else if !storage.Missing(e) {
+			return e
+		}
 		if e := b.SealBlob(ctx, blob); e != nil {
 			return e
 		}
@@ -261,6 +269,7 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		return nil
 	}
 	var budget partSlotBudget
+	immediateCheckUsed := false
 	slot := time.Duration(j.plan.SlotMillis) * time.Millisecond
 	idleDelay := 50 * time.Millisecond
 	previousRound := int64(-1)
@@ -446,6 +455,13 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 				e = audit.publish(ctx, j.plan.Catalog, j.authority.Generation)
 			} else {
 				e = j.publish(ctx, b)
+			}
+			if e == nil && !immediateCheckUsed {
+				// Publication finished. Verify the target immediately instead of
+				// sleeping through the tail of the old assignment.
+				immediateCheckUsed = true
+				idleDelay = 50 * time.Millisecond
+				continue
 			}
 			madeProgress = madeProgress || e == nil
 			if e != nil && !storage.Missing(e) && !errors.Is(e, storage.ErrUnavailable) && !errors.Is(e, context.DeadlineExceeded) && !errors.Is(e, context.Canceled) {

@@ -1476,6 +1476,10 @@
           "name": "TestLocalIntentFailureDoesNotAuthorizeUpload"
         },
         {
+          "path": "internal/upload/publication_retry_linux_test.go",
+          "name": "TestPublicationRetryVerifiesExistingDescriptors"
+        },
+        {
           "path": "internal/upload/slot_budget_linux_test.go",
           "name": "TestPartSlotBudget"
         },
@@ -9806,6 +9810,10 @@
         {
           "path": "internal/upload/intent_failure_linux_test.go",
           "name": "TestLocalIntentFailureDoesNotAuthorizeUpload"
+        },
+        {
+          "path": "internal/upload/publication_retry_linux_test.go",
+          "name": "TestPublicationRetryVerifiesExistingDescriptors"
         },
         {
           "path": "internal/upload/slot_budget_linux_test.go",
