@@ -1488,6 +1488,14 @@
           "name": "TestPublicationRetryVerifiesExistingDescriptors"
         },
         {
+          "path": "internal/upload/lost_part_linux_test.go",
+          "name": "TestCloudMissingPartRevokesSharedObjectEvidence"
+        },
+        {
+          "path": "internal/upload/journal_batch_linux_test.go",
+          "name": "TestMissingPartResetsOnlyItsAcknowledgement"
+        },
+        {
           "path": "internal/upload/audit_assignment_linux_test.go",
           "name": "TestAuditDefersPublicationUntilAssignedPartsFinish"
         },
@@ -9834,6 +9842,14 @@
         {
           "path": "internal/upload/publication_retry_linux_test.go",
           "name": "TestPublicationRetryVerifiesExistingDescriptors"
+        },
+        {
+          "path": "internal/upload/lost_part_linux_test.go",
+          "name": "TestCloudMissingPartRevokesSharedObjectEvidence"
+        },
+        {
+          "path": "internal/upload/journal_batch_linux_test.go",
+          "name": "TestMissingPartResetsOnlyItsAcknowledgement"
         },
         {
           "path": "internal/upload/audit_assignment_linux_test.go",

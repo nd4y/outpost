@@ -125,16 +125,33 @@ func (a *cloudAudit) invalidate(ctx context.Context, id string) error {
 	return a.invalidateProgress(ctx, id, true)
 }
 func (a *cloudAudit) invalidateProgress(ctx context.Context, id string, force bool) error {
-	_, hadProof := a.proofs[id]
-	oldKey := a.keys[id]
-	delete(a.proofs, id)
-	delete(a.skipChecked, id)
-	delete(a.verified, id)
+	return a.invalidateObjects(ctx, []string{id}, force)
+}
+
+// One physical part can occur in several objects. Retire the corresponding
+// proof keys and partial hash windows together under the cache lock.
+func (a *cloudAudit) invalidateObjects(ctx context.Context, ids []string, force bool) error {
+	refs := make([]generation.Object, len(ids))
+	hadProof := make([]bool, len(ids))
+	for i, id := range ids {
+		_, hadProof[i] = a.proofs[id]
+		refs[i] = a.keys[id]
+		delete(a.proofs, id)
+		delete(a.skipChecked, id)
+		delete(a.verified, id)
+	}
 	// Known loss must survive cancellation of the network attempt. This bounded
 	// local-only write is joined before returning; failed persistence blocks work.
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
-	if e := a.cache.InvalidateChecked(save, []generation.Object{oldKey}, time.Now(), func() error { return a.invalidateEpochLocked(id, force, hadProof) }); e != nil {
+	if e := a.cache.InvalidateChecked(save, refs, time.Now(), func() error {
+		for i, id := range ids {
+			if e := a.invalidateEpochLocked(id, force, hadProof[i]); e != nil {
+				return e
+			}
+		}
+		return nil
+	}); e != nil {
 		return ErrConflict
 	}
 	return nil
@@ -207,7 +224,16 @@ func (a *cloudAudit) verify(ctx context.Context, id string, seal bool) error {
 		progress, reused, readErr := a.readParts(ctx, id, !absent)
 		if e = readErr; e != nil {
 			if storage.Missing(e) || errors.Is(e, storage.ErrIntegrity) {
-				if x := a.invalidate(ctx, id); x != nil {
+				ids := []string{id}
+				var lost *storage.MissingPart
+				if errors.As(e, &lost) {
+					for other, candidate := range a.blobs {
+						if other != id && slices.Contains(candidate.Parts, lost.Part) {
+							ids = append(ids, other)
+						}
+					}
+				}
+				if x := a.invalidateObjects(ctx, ids, true); x != nil {
 					return x
 				}
 			}

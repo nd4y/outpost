@@ -205,3 +205,71 @@ func TestJournalBatchSIGKILLRechecksUncommittedAcknowledgement(t *testing.T) {
 		t.Fatal("worker did not write its accepted receipt")
 	}
 }
+
+func TestMissingPartResetsOnlyItsAcknowledgement(t *testing.T) {
+	ctx := t.Context()
+	f := fixtureBytes(t, 256<<10)
+	raw := f.plan(t, f.server(t, "s3", 0, nil), 1, 10000)
+	dir := filepath.Join(f.base, "reset-ack")
+	must(t, os.Mkdir(dir, 0700))
+	j, err := Open(dir, raw, f.workers[0].ID, f.authority, true)
+	must(t, err)
+	defer func() {
+		if j != nil {
+			j.Close()
+		}
+	}()
+	tasks, err := j.plan.Tasks()
+	must(t, err)
+	if len(tasks) < 3 {
+		t.Fatal("need three planned parts")
+	}
+	a, b, c := tasks[0].Part, tasks[1].Part, tasks[2].Part
+	must(t, j.beginParts(ctx, []string{a.ID, b.ID, c.ID}, 0))
+	must(t, j.doneParts(ctx, []partAcknowledgement{{id: a.ID, submitted: 7}}))
+	prepared := map[string]bool{a.ID: true, b.ID: true, c.ID: true}
+	overlay := map[string]bool{b.ID: true, c.ID: true}
+	pending := []partAcknowledgement{{id: b.ID, submitted: 11}, {id: c.ID, submitted: 13}}
+	state, err := j.Status(ctx)
+	must(t, err)
+	reset := func(cause error) error {
+		var e error
+		pending, e = j.resetMissingPart(ctx, cause, state, prepared, overlay, pending)
+		return e
+	}
+	must(t, reset(storage.ErrNotFound))
+	must(t, reset(storage.ErrUnavailable))
+	j.Guard = func(context.Context) error { return storage.ErrDenied }
+	if !errors.Is(reset(&storage.MissingPart{Part: b}), storage.ErrDenied) {
+		t.Fatal("ignored guard")
+	}
+	j.Guard = nil
+	current, err := j.Status(ctx)
+	must(t, err)
+	if current.Revision != state.Revision || len(pending) != 2 || len(overlay) != 2 || len(prepared) != 3 {
+		t.Fatal("generic error or denied reset changed progress")
+	}
+	must(t, reset(&storage.MissingPart{Part: b}))
+	if prepared[b.ID] || overlay[b.ID] || !overlay[c.ID] || len(pending) != 1 || pending[0].id != c.ID ||
+		state.Parts[b.ID].Complete || state.Parts[b.ID].SubmittedBytes != 11 || !state.Parts[a.ID].Complete {
+		t.Fatal("wrong pending acknowledgement reset")
+	}
+	must(t, reset(&storage.MissingPart{Part: a}))
+	if prepared[a.ID] || !prepared[c.ID] || state.Parts[a.ID].Complete {
+		t.Fatal("lost durable part still prepared")
+	}
+	must(t, j.doneParts(ctx, pending))
+	j.Close()
+	j, err = Open(dir, raw, f.workers[0].ID, f.authority, false)
+	must(t, err)
+	current, err = j.Status(ctx)
+	must(t, err)
+	for id, submitted := range map[string]int64{a.ID: 7, b.ID: 11, c.ID: 13} {
+		p := current.Parts[id]
+		if p.Attempts != 1 || p.Complete != (id == c.ID) || p.SubmittedBytes != submitted {
+			t.Fatal("reopened progress", p)
+		}
+	}
+	// An acknowledgement reset grants no write, even to the next owner.
+	must(t, j.beginParts(ctx, []string{a.ID, b.ID}, 1))
+}

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -179,6 +180,60 @@ func (c *sourceObjectCache) read(ctx context.Context, source *generation.Replica
 	return c.data, nil
 }
 
+// resetMissingPart handles an exact loss observed either while reading a
+// remote completion marker or while publishing. It never authorizes a write.
+// The next attempt still needs a valid local intent, assignment and claim.
+func (j *Journal) resetMissingPart(ctx context.Context, observed error, state State, prepared, pendingComplete map[string]bool, pending []partAcknowledgement) ([]partAcknowledgement, error) {
+	var absent *storage.MissingPart
+	if !errors.As(observed, &absent) {
+		return pending, nil
+	}
+	id := absent.Part.ID
+	// An unfinished peer part has no local acknowledgement to revoke.
+	if !state.Parts[id].Complete && !pendingComplete[id] {
+		return pending, nil
+	}
+	index := slices.IndexFunc(pending, func(p partAcknowledgement) bool { return p.id == id })
+	if !j.tasks[id] || pendingComplete[id] != (index >= 0) {
+		return pending, ErrConflict
+	}
+	if j.Guard != nil {
+		if err := j.Guard(ctx); err != nil {
+			return pending, err
+		}
+	}
+	var reset Progress
+	err := j.edit(ctx, func(s *State) error {
+		p, ok := s.Parts[id]
+		if !ok || p.Complete != (index < 0) {
+			return ErrConflict
+		}
+		if index >= 0 {
+			// Keep traffic accounting without ever committing the lost
+			// acknowledgement, even if we crash before the next flush.
+			ack := pending[index]
+			if ack.round < 0 || ack.submitted < 0 || p.SubmittedBytes > int64(^uint64(0)>>1)-ack.submitted {
+				return ErrDenied
+			}
+			p.Round = ack.round
+			p.SubmittedBytes += ack.submitted
+		}
+		p.Complete = false
+		s.Parts[id], reset = p, p
+		return nil
+	})
+	if err != nil {
+		return pending, err
+	}
+	state.Parts[id] = reset
+	delete(prepared, id)
+	if index >= 0 {
+		pending = slices.Delete(pending, index, index+1)
+		delete(pendingComplete, id)
+	}
+	return pending, nil
+}
+
 // assignmentReady is a scheduling hint, never evidence of publication.
 // An audit must not invalidate a partial readback because we are still
 // uploading the very part it would report as missing. Only skip objects whose
@@ -330,7 +385,12 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		} else if !storage.Missing(e) && !errors.Is(e, storage.ErrUnavailable) {
 			return result, e
 		}
+		observed := e
 		state, e := j.Status(ctx)
+		if e != nil {
+			return result, e
+		}
+		pending, e = j.resetMissingPart(ctx, observed, state, prepared, pendingComplete, pending)
 		if e != nil {
 			return result, e
 		}
@@ -498,22 +558,9 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			if e != nil && !storage.Missing(e) && !errors.Is(e, storage.ErrUnavailable) && !errors.Is(e, context.DeadlineExceeded) && !errors.Is(e, context.Canceled) {
 				return result, e
 			}
-			// If previously acknowledged parts disappeared, retrying their immutable
-			// uploads is safe. Never clear source pins or claim COMPLETE on this path.
-			var absent *storage.MissingPart
-			// An unfinished peer part has no local completion to revoke.
-			// Preserve any durable intent and avoid a no-op journal sync.
-			if errors.As(e, &absent) && state.Parts[absent.Part.ID].Complete {
-				if e = j.edit(ctx, func(s *State) error {
-					if p, ok := s.Parts[absent.Part.ID]; ok {
-						p.Complete = false
-						s.Parts[absent.Part.ID] = p
-					}
-					return nil
-				}); e != nil {
-					return result, e
-				}
-				delete(prepared, absent.Part.ID)
+			pending, e = j.resetMissingPart(ctx, e, state, prepared, pendingComplete, pending)
+			if e != nil {
+				return result, e
 			}
 		}
 		// Workers waiting for peers must not poll the target at the active-work
