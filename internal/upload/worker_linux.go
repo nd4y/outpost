@@ -179,6 +179,23 @@ func (c *sourceObjectCache) read(ctx context.Context, source *generation.Replica
 	return c.data, nil
 }
 
+// assignmentReady is a scheduling hint, never evidence of publication.
+// An audit must not invalidate a partial readback because we are still
+// uploading the very part it would report as missing. Only skip objects whose
+// exact descriptor was checked and whose saved observation has not expired.
+func (j *Journal) assignmentReady(tasks []Task, state State, audit *cloudAudit, round int64) bool {
+	for _, task := range tasks {
+		if state.Parts[task.Part.ID].Complete || j.plan.owner(task.Part.ID, round) != j.worker {
+			continue
+		}
+		if audit != nil && audit.skipChecked[task.Object.ID] && audit.usable(task.Object.ID) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // Run consumes a cached signed plan. Each worker has its own journal, complete
 // keyless replica and identity key. No controller or peer RPC is needed at run time.
 func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storage.Backend, key ed25519.PrivateKey) (result Result, err error) {
@@ -192,8 +209,9 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		return result, e
 	}
 	defer unlock()
+	var book *storage.MoveBook
 	if j.plan.Profile.WriteMode == storage.WebDAVMoveMode {
-		book, e := j.openMoveBook(ctx)
+		book, e = j.openMoveBook(ctx)
 		if e != nil {
 			return result, e
 		}
@@ -231,6 +249,28 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			return result, e
 		}
 		return j.completeTarget(ctx, source, b, pin, nil)
+	}
+	// A small, single-owner MOVE plan needs a known set of journal
+	// buckets. Prepare those local files together before network traffic.
+	// This grants no attempt and creates no staging names. Large and shared
+	// plans still allocate lazily so work stays local to the assigned parts.
+	if book != nil && len(j.plan.Workers) == 1 && j.Readback.MaxAgeSeconds == 0 {
+		keys := []string{"layout", "plan-" + j.plan.Operation, "blob-" + j.plan.Generation, "complete-" + j.plan.Generation}
+		for _, blob := range j.plan.Blobs {
+			if len(keys)+1+len(blob.Parts) > maxProgressBatch {
+				keys = nil
+				break
+			}
+			keys = append(keys, "blob-"+blob.Object.ID)
+			for _, part := range blob.Parts {
+				keys = append(keys, "part-"+part.ID)
+			}
+		}
+		if len(keys) > 0 {
+			if e = book.PrepareKeys(ctx, keys); e != nil {
+				return result, e
+			}
+		}
 	}
 	if e = b.Probe(ctx); e != nil {
 		return result, e
@@ -424,21 +464,8 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		if round != previousRound {
 			idleDelay, previousRound = 50*time.Millisecond, round
 		}
-		readyToPublish := true
-		if audit == nil {
-			// A short assignment slot may end before our own parts finish.
-			// Auditing their already completed prefix cannot publish this
-			// generation yet, and repeated audits consume the next slot too.
-			// Remote completion is still checked above; final publication and
-			// readback remain mandatory after the assigned work is done.
-			for _, task := range tasks {
-				if !state.Parts[task.Part.ID].Complete && j.plan.owner(task.Part.ID, round) == j.worker {
-					readyToPublish = false
-					break
-				}
-			}
-		}
-		if readyToPublish {
+		readyToPublish := j.assignmentReady(tasks, state, audit, round)
+		if readyToPublish || audit != nil {
 			// A part slot's end does not invalidate verified immutable bytes.
 			// Expose our completed assignment durably even while another worker
 			// owns publication. No publication or COMPLETE precedes this flush.

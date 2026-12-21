@@ -97,7 +97,11 @@ A failed local journal or capacity check stops the attempt before a claim or par
 
 When a previous attempt or another worker has already written a descriptor, ordinary publication compares it with the exact planned object and part list. An exact match avoids a duplicate descriptor write. Before writing the completion marker the worker still reads and verifies all referenced data. After publication it immediately checks the target again before recording success.
 
+For a small WebDAV MOVE plan with a single worker and verification reuse disabled, the worker can prepare the local journal files for up to 32 known keys in one group. Larger plans and shared assignments continue to create these files on demand. Preparation does not start a remote write. The worker still records each attempt and checks the final bytes before reporting publication.
+
 WebDAV MOVE also requires the local record for each staged descriptor. If the worker stops after the server moves the object but before it replies, the next publication attempt checks the recorded operation and reads the final object. When the bytes match, it marks the attempt as published without moving the same descriptor again.
+
+A worker defers publication while any part assigned to it is unfinished. When verification reuse is enabled, an object may also qualify if the worker has checked its exact descriptor and the observation is still current. This scheduling decision preserves partial progress. Publication still checks the evidence and its original age.
 
 After a missing-part response the worker estimates the time to record a new claim separately from the time to read and upload a part. A claim already confirmed for the current batch and slot costs no additional request. A late attempt can wait for the next eligible slot. The worker then tries once under the new deadline even if earlier delays predicted a longer wait. A slot change during a journal flush causes the worker to check its new assignment before publication.
 

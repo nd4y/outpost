@@ -122,12 +122,20 @@
           "name": "TestLocalIntentFailureDoesNotAuthorizeUpload"
         },
         {
+          "path": "internal/storage/move_batch_linux_test.go",
+          "name": "TestMoveBookPreparesBoundedKeysCrashSafely"
+        },
+        {
           "path": "internal/upload/descriptor_move_linux_test.go",
           "name": "TestDescriptorMoveRetryReconcilesStagedAttempt"
         },
         {
           "path": "internal/upload/publication_retry_linux_test.go",
           "name": "TestPublicationRetryVerifiesExistingDescriptors"
+        },
+        {
+          "path": "internal/upload/audit_assignment_linux_test.go",
+          "name": "TestAuditDefersPublicationUntilAssignedPartsFinish"
         },
         {
           "path": "internal/upload/slot_budget_linux_test.go",
