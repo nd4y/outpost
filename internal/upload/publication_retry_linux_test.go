@@ -81,7 +81,15 @@ func TestPublicationRetryVerifiesExistingDescriptors(t *testing.T) {
 
 			// Keep the valid descriptor but remove one part from the test store.
 			lost := first.Parts[0]
-			must(t, os.Remove(target.Path("part-"+lost.ID)))
+			path := target.Path("part-" + lost.ID)
+			corrupt := append([]byte(nil), data[:lost.Bytes]...)
+			corrupt[0] ^= 1
+			must(t, os.WriteFile(path, corrupt, 0600))
+			if err := j.publish(ctx, b); !errors.Is(err, storage.ErrIntegrity) {
+				t.Fatal("unchanged descriptor hid corrupt content", err)
+			}
+			check(0)
+			must(t, os.Remove(path))
 			if err := j.publish(ctx, b); !errors.As(err, &missing) || missing.Part != lost {
 				t.Fatal("publication did not identify the lost payload", err)
 			}

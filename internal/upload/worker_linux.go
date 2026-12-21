@@ -142,10 +142,14 @@ func (j *Journal) publish(ctx context.Context, b *storage.Backend) error {
 		// A peer or a partial previous publication may have sealed this
 		// descriptor. Reuse only the exact part map. Publish below still
 		// reads and verifies every referenced payload before the marker.
-		if e := checkDescriptor(ctx, b, blob); e == nil {
-			continue
-		} else if !storage.Missing(e) {
-			return e
+		// MOVE must also reopen its per-key attempt record. SealBlob
+		// reconciles a durable MOVE whose reply was lost before PUBLISHED.
+		if j.plan.Profile.WriteMode != storage.WebDAVMoveMode {
+			if e := checkDescriptor(ctx, b, blob); e == nil {
+				continue
+			} else if !storage.Missing(e) {
+				return e
+			}
 		}
 		if e := b.SealBlob(ctx, blob); e != nil {
 			return e
