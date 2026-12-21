@@ -99,6 +99,8 @@ When a previous attempt or another worker has already written a descriptor, ordi
 
 When a worker detects a missing data part during publication or while checking a completion marker, it reopens that part for repair. It keeps the bytes already sent in its traffic counters. The worker discards saved checks and partial reads for every object in the plan containing that part. A missing catalog alone cannot trigger this repair. Assignment and claim checks still apply before a write.
 
+A worker records a pending revocation before updating multiple objects. If it stops between updates, the next reader discards earlier checks for the entire affected cache scope and reads the data again. A completed revocation preserves unrelated checks.
+
 For a small WebDAV MOVE plan with a single worker and verification reuse disabled, the worker can prepare the local journal files for up to 32 known keys in one group. Larger plans and shared assignments continue to create these files on demand. Preparation does not start a remote write. The worker still records each attempt and checks the final bytes before reporting publication.
 
 WebDAV MOVE also requires the local record for each staged descriptor. If the worker stops after the server moves the object but before it replies, the next publication attempt checks the recorded operation and reads the final object. When the bytes match, it marks the attempt as published without moving the same descriptor again.

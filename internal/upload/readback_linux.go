@@ -33,6 +33,7 @@ type cloudAudit struct {
 	keys         map[string]generation.Object
 	baseKeys     map[string]generation.Object
 	epochs       map[string]uint64
+	group        uint64
 	proofs       map[string]blobEvidence
 	skipChecked  map[string]bool
 	verified     map[string]bool
@@ -145,10 +146,21 @@ func (a *cloudAudit) invalidateObjects(ctx context.Context, ids []string, force 
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 	if e := a.cache.InvalidateChecked(save, refs, time.Now(), func() error {
+		if e := a.checkGroup(); e != nil {
+			return e
+		}
+		if len(ids) > 1 {
+			if e := a.writeGroup(true); e != nil {
+				return e
+			}
+		}
 		for i, id := range ids {
 			if e := a.invalidateEpochLocked(id, force, hadProof[i]); e != nil {
 				return e
 			}
+		}
+		if len(ids) > 1 {
+			return a.writeGroup(false)
 		}
 		return nil
 	}); e != nil {

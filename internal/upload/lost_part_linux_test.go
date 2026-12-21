@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -14,7 +16,7 @@ import (
 
 func TestCloudMissingPartRevokesSharedObjectEvidence(t *testing.T) {
 	f := fixtureBytes(t, 4<<10)
-	for _, name := range []string{"cached", "partial"} {
+	for _, name := range []string{"cached", "partial", "interrupted"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			target := f.server(t, "webdav", 0, nil)
@@ -55,7 +57,8 @@ func TestCloudMissingPartRevokesSharedObjectEvidence(t *testing.T) {
 				t.Fatal("need two distinct objects with a shared first part")
 			}
 			shared := a.Parts[0]
-			dir := teststore.Root(t)
+			dir := filepath.Join(teststore.Root(t), "private-journal")
+			must(t, os.Mkdir(dir, 0700))
 			withAudit := func(initialize bool, run func(*cloudAudit)) {
 				t.Helper()
 				journal, err := Open(dir, plan, f.workers[0].ID, f.authority, initialize)
@@ -76,7 +79,7 @@ func TestCloudMissingPartRevokesSharedObjectEvidence(t *testing.T) {
 			}
 
 			withAudit(true, func(audit *cloudAudit) {
-				if name == "cached" {
+				if name != "partial" {
 					must(t, audit.verify(ctx, a.Object.ID, false))
 					return
 				}
@@ -86,7 +89,7 @@ func TestCloudMissingPartRevokesSharedObjectEvidence(t *testing.T) {
 				}
 			})
 			withAudit(false, func(audit *cloudAudit) {
-				if name == "cached" {
+				if name != "partial" {
 					reuse, err := audit.reusable(ctx, a.Object.ID)
 					must(t, err)
 					if !reuse || !audit.proofs[a.Object.ID].Reused {
@@ -101,7 +104,26 @@ func TestCloudMissingPartRevokesSharedObjectEvidence(t *testing.T) {
 				}
 				// Both descriptors remain intact. Only B observes the loss.
 				must(t, os.Remove(target.Path("part-"+shared.ID)))
-				expectMissing(audit.verify(ctx, b.Object.ID, false))
+				if name == "interrupted" {
+					writes := 0
+					must(t, audit.cache.Store.SetAdmission(ctx, func(key string, _ int) (func(bool) error, error) {
+						if strings.HasPrefix(key, "readback-epoch-") {
+							writes++
+							if writes == 2 {
+								return nil, storage.ErrCapacity
+							}
+						}
+						return func(bool) error { return nil }, nil
+					}))
+					if err := audit.verify(ctx, b.Object.ID, false); !errors.Is(err, ErrConflict) || writes != 2 {
+						t.Fatal("expected refusal on second epoch", err, writes)
+					}
+					if err := audit.checkEpochs(ctx, a.Object.ID); !errors.Is(err, storage.ErrUnavailable) {
+						t.Fatal("pending group admitted old evidence", err)
+					}
+				} else {
+					expectMissing(audit.verify(ctx, b.Object.ID, false))
+				}
 				if audit.usable(a.Object.ID) || audit.skipChecked[a.Object.ID] {
 					t.Error("first object retained evidence after observed loss")
 				}
@@ -112,10 +134,22 @@ func TestCloudMissingPartRevokesSharedObjectEvidence(t *testing.T) {
 				if reuse {
 					t.Fatal("reopened audit reused revoked evidence")
 				}
+				if (name == "interrupted" && audit.group != 1) || (name != "interrupted" && audit.group != 0) {
+					t.Fatal("unexpected recovery revision", audit.group)
+				}
 				expectMissing(audit.verify(ctx, a.Object.ID, false))
 				must(t, backend.PutPart(ctx, shared, prefix))
 				must(t, audit.verify(ctx, a.Object.ID, false))
 				must(t, audit.verify(ctx, b.Object.ID, false))
+			})
+			withAudit(false, func(audit *cloudAudit) {
+				for _, id := range []string{a.Object.ID, b.Object.ID} {
+					reuse, err := audit.reusable(ctx, id)
+					must(t, err)
+					if !reuse {
+						t.Fatal("repaired object not reusable after reopening")
+					}
+				}
 			})
 		})
 	}
