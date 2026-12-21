@@ -164,6 +164,7 @@ type child struct {
 	cmd    *exec.Cmd
 	log    bytes.Buffer
 	done   chan error
+	onExit func(error)
 	config childConfig
 	path   string
 }
@@ -192,7 +193,13 @@ func (c *child) start(t *testing.T) {
 	c.cmd.Stderr = &c.log
 	c.done = make(chan error, 1)
 	must(t, c.cmd.Start())
-	go func() { c.done <- c.cmd.Wait() }()
+	go func() {
+		err := c.cmd.Wait()
+		if c.onExit != nil {
+			c.onExit(err)
+		}
+		c.done <- err
+	}()
 	t.Cleanup(func() {
 		if c.cmd.Process != nil {
 			_ = c.cmd.Process.Kill()
@@ -525,18 +532,31 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) 
 			var once sync.Once
 			var enabled atomic.Bool
 			enabled.Store(true)
-			target := f.server(t, kind, time.Millisecond, func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
+			var timing failoverTiming
+			before := func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
 				if enabled.Load() && actor == f.workers[0].ID && r.Method == "PUT" && strings.HasPrefix(key, "part-") {
-					once.Do(func() { blocked <- key })
+					once.Do(func() {
+						timing.lost.Store(&key)
+						blocked <- key
+					})
 					<-r.Context().Done()
 					return true
 				}
+				if actor != f.workers[0].ID {
+					timing.attempt(r.Method, key)
+				}
 				return false
+			}
+			target := f.externalServer(t, teststore.Options{
+				Kind: kind, Delay: time.Millisecond, Before: before, AfterWrite: timing.watchPublication(f.id),
 			})
 			raw := f.assignmentPlan(t, target, 3, 1000, assignment)
 			children := []*child{}
 			for i := 0; i < 3; i++ {
 				children = append(children, f.prepare(t, target, raw, i))
+			}
+			for i, c := range children[1:] {
+				c.onExit = timing.watchExit(i)
 			}
 			for _, c := range children {
 				c.start(t)
@@ -552,11 +572,15 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) 
 			}
 			failedAt := time.Now()
 			must(t, children[0].cmd.Process.Kill())
-			children[0].wait(t, false)
-			enabled.Store(false)
-			children[1].wait(t, true)
-			children[2].wait(t, true)
-			elapsed := time.Since(failedAt)
+			elapsed := func() time.Duration {
+				// Report on failure too, outside the measured interval and before restart.
+				defer timing.report(t, target, raw, f.authority, failedAt)
+				children[0].wait(t, false)
+				enabled.Store(false)
+				children[1].wait(t, true)
+				children[2].wait(t, true)
+				return time.Since(failedAt)
+			}()
 			if elapsed > 10*time.Second {
 				t.Fatal("bounded reassignment exceeded", elapsed)
 			}

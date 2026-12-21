@@ -1472,6 +1472,10 @@
           "name": "TestWorkerPreparedUploadCapacityRechecksGuardAfterBudget"
         },
         {
+          "path": "internal/upload/slot_budget_linux_test.go",
+          "name": "TestPartSlotBudget"
+        },
+        {
           "path": "internal/upload/claim_slot_linux_test.go",
           "name": "TestSlowClaimRespectsSlotEvenWithLongerOperation"
         },
@@ -9794,6 +9798,10 @@
         {
           "path": "internal/upload/queue_window_linux_test.go",
           "name": "TestLongQueueAttemptKeepsPlanExpiryAndParentCancellation"
+        },
+        {
+          "path": "internal/upload/slot_budget_linux_test.go",
+          "name": "TestPartSlotBudget"
         },
         {
           "path": "internal/upload/claim_slot_linux_test.go",

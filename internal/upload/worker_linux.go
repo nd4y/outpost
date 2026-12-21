@@ -260,7 +260,8 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		clear(pendingComplete)
 		return nil
 	}
-	var wireWindow time.Duration
+	var budget partSlotBudget
+	slot := time.Duration(j.plan.SlotMillis) * time.Millisecond
 	idleDelay := 50 * time.Millisecond
 	previousRound := int64(-1)
 	for {
@@ -346,23 +347,24 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			}
 			bounded, stop := context.WithDeadline(ctx, end)
 			lastLeaseEnd = end
-			wireStart := time.Now()
 			sent := int64(0)
 			if e == nil {
 				_, e = b.ReadPart(bounded, task.Part)
 			}
 			if storage.Missing(e) {
-				// A late start can repeatedly spend a whole short slot on claims
-				// without finishing a payload request. Learn only from this Run's
-				// actual wire time and wait for a fresh original slot. Readback of
-				// an already durable part remains available even in a short tail.
-				if wireWindow > 0 && time.Until(end) < wireWindow {
+				claimed := claims.round == round && claims.ready[task.Part.ID]
+				if !budget.start(round, time.Until(end), claimed) {
 					waitUntil = end
 					stop()
 					break
 				}
+				started := time.Now()
 				e = claims.ensure(bounded, b, j, tasks, state, task.Part, round, end, key)
+				if !claimed && (e == nil || bounded.Err() == context.DeadlineExceeded && ctx.Err() == nil) {
+					budget.claim = slotEstimate(budget.claim, time.Since(started), slot)
+				}
 				if e == nil {
+					started = time.Now()
 					var data []byte
 					data, e = cache.read(bounded, source, j.plan.Generation, task.Object)
 					if e == nil {
@@ -379,11 +381,10 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 							}
 						}
 					}
+					if e == nil || bounded.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+						budget.payload = slotEstimate(budget.payload, time.Since(started), slot)
+					}
 				}
-			}
-			if e == nil && sent > 0 || errors.Is(bounded.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-				observed := time.Since(wireStart)
-				wireWindow = max(wireWindow, min(observed+observed/4, time.Duration(j.plan.SlotMillis)*time.Millisecond*9/10))
 			}
 			if e == nil {
 				// A verified immutable acknowledgement remains valid after its
@@ -430,7 +431,12 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			if e = flushProgress(); e != nil {
 				return result, e
 			}
+			beforeFlush := round
 			round, end = j.plan.round(time.Now())
+			if round != beforeFlush {
+				// The new assignment may include unfinished parts.
+				continue
+			}
 		}
 		if readyToPublish && j.plan.owner("publication", round) == j.worker {
 			// Full-generation audit may outlive a part slot. A successor can
@@ -447,7 +453,9 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			// If previously acknowledged parts disappeared, retrying their immutable
 			// uploads is safe. Never clear source pins or claim COMPLETE on this path.
 			var absent *storage.MissingPart
-			if errors.As(e, &absent) {
+			// An unfinished peer part has no local completion to revoke.
+			// Preserve any durable intent and avoid a no-op journal sync.
+			if errors.As(e, &absent) && state.Parts[absent.Part.ID].Complete {
 				if e = j.edit(ctx, func(s *State) error {
 					if p, ok := s.Parts[absent.Part.ID]; ok {
 						p.Complete = false
