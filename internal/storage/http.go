@@ -107,6 +107,7 @@ type Backend struct {
 	base        *url.URL
 	client      *http.Client
 	gate        *RequestGate
+	sharedGate  bool
 	account     *RequestGate
 	bodyBudget  *HTTPBodyBudget
 }
@@ -140,11 +141,14 @@ func New(p Profile, c Credentials, roots *x509.CertPool) (*Backend, error) {
 	if e != nil {
 		return nil, e
 	}
-	if c.Access == "" || c.Secret == "" || strings.ContainsAny(c.Access+c.Secret+c.SessionToken, "\r\n") || c.ExpiresUnix <= time.Now().Unix() {
+	if c.Access == "" || c.Secret == "" || strings.ContainsAny(c.Access+c.Secret+c.SessionToken, "\r\n") || c.ExpiresUnix <= 0 {
 		return nil, ErrDenied
 	}
 	if p.Kind == "webdav" && (strings.Contains(c.Access, ":") || c.SessionToken != "") {
 		return nil, ErrDenied
+	}
+	if c.ExpiresUnix <= time.Now().Unix() {
+		return nil, ErrCredentialsExpired
 	}
 	u, _ := origin(p.Endpoint)
 	var ca *x509.CertPool
@@ -166,6 +170,7 @@ func (b *Backend) WithRequestGate(g *RequestGate) (*Backend, error) {
 	}
 	bound := *b
 	bound.gate = g
+	bound.sharedGate = true
 	return &bound, nil
 }
 
@@ -332,7 +337,7 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 		}
 	}
 	if time.Now().Unix() >= b.credentials.ExpiresUnix {
-		return nil, 0, ErrDenied
+		return nil, 0, ErrCredentialsExpired
 	}
 	ctx, timeout := context.WithTimeout(ctx, time.Duration(b.profile.TimeoutMillis)*time.Millisecond)
 	defer timeout()
@@ -352,7 +357,7 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 	traffic := b.requestTraffic(ctx, method, key, options)
 	for attempt := 0; attempt < attempts; attempt++ {
 		if time.Now().Unix() >= b.credentials.ExpiresUnix {
-			return nil, 0, ErrDenied
+			return nil, 0, ErrCredentialsExpired
 		}
 		if e := b.gate.admit(ctx, b.account); e != nil {
 			return nil, 0, e
@@ -430,10 +435,10 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 					return nil, last, ErrCapacity
 				case 409, 429, 500, 502, 503, 504:
 					if raw := res.Header.Get("Retry-After"); raw != "" {
-						remaining := max(time.Duration(0), time.Until(time.Unix(b.credentials.ExpiresUnix, 0)))
+						remaining := b.retryWindow(ctx)
 						if seconds, e := strconv.ParseUint(raw, 10, 64); e == nil || errors.Is(e, strconv.ErrRange) {
 							delay = remaining
-							if e == nil && seconds < uint64(remaining/time.Second) {
+							if e == nil && seconds <= uint64(remaining/time.Second) {
 								delay = time.Duration(seconds) * time.Second
 							}
 						} else if date, e := http.ParseTime(raw); e == nil {
@@ -514,7 +519,11 @@ func (b *Backend) Probe(ctx context.Context) error {
 	other := append([]byte(nil), data...)
 	other[0] ^= 1
 	_, status, e := b.request(ctx, http.MethodPut, key, other)
-	if !errors.Is(e, ErrConflict) || status != 412 {
+	// Only a conclusive conditional-write result describes target capability.
+	if e != nil && !errors.Is(e, ErrConflict) && !errors.Is(e, ErrNotFound) {
+		return e
+	}
+	if !errors.Is(e, ErrConflict) || status != http.StatusPreconditionFailed {
 		return ErrUnsupported
 	}
 	got, e := b.Get(ctx, key)

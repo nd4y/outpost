@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -452,7 +451,7 @@ func queueError(e error) (string, bool) {
 	switch {
 	case errors.Is(e, storage.ErrUnavailable):
 		return "UNAVAILABLE", true
-	case errors.Is(e, context.DeadlineExceeded):
+	case errors.Is(e, context.DeadlineExceeded), errors.Is(e, storage.ErrCredentialsExpired):
 		return "DEADLINE", true
 	case errors.Is(e, context.Canceled):
 		return "CANCELLED", true
@@ -506,11 +505,10 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 	defer cancel()
 	results := make(chan queueResult, q.limits.Parallel)
 	active := map[string]bool{}
-	backends := map[string]*storage.Backend{}
-	var backendMu sync.Mutex
+	backends := map[string]*backendSlot{}
 	defer func() {
 		for _, b := range backends {
-			b.Close()
+			b.close()
 		}
 	}()
 	// All state transitions happen on this goroutine. Cancellation joins attempts.
@@ -643,39 +641,26 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 			// It cannot outlive the plan while a larger operation budget is active.
 			attempt, stop := context.WithDeadline(work, deadline)
 			active[op] = true
+			id := p.Profile.ID()
+			slot := backends[id]
+			if slot == nil {
+				slot = newBackendSlot()
+				backends[id] = slot
+			}
 			go func(op string, job QueueJob, profile storage.Profile, attempt context.Context, stop context.CancelFunc) {
 				defer stop()
 				r := queueResult{op: op}
 				attempt, observe := q.startHTTPAttempt(attempt, op, job, profile)
-				backendMu.Lock()
-				b := backends[profile.ID()]
-				backendMu.Unlock()
-				if b == nil {
-					fresh, err := resolve(attempt, profile)
-					if err == nil && (fresh == nil || fresh.Profile().ID() != profile.ID()) {
-						err = ErrDenied
-					}
-					if err != nil {
-						if fresh != nil {
-							fresh.Close()
-						}
-						r.err = err
-						observe(err)
-						results <- r
-						return
-					}
-					backendMu.Lock()
-					b = backends[profile.ID()]
-					if b == nil {
-						b = fresh
-						backends[profile.ID()] = b
-					} else {
-						fresh.Close()
-					}
-					backendMu.Unlock()
+				b, err := slot.get(attempt, profile, resolve, time.Now)
+				if err != nil {
+					r.err = err
+					observe(err)
+					results <- r
+					return
 				}
 				journal, err := q.journal(job, false)
 				if err == nil {
+					attempt = storage.WithRetryHorizon(attempt, time.Unix(journal.plan.ExpiresUnix, 0))
 					r.result, err = journal.Run(attempt, source, b, key)
 					journal.Close()
 				}

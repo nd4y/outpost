@@ -1,5 +1,7 @@
 # Outpost
 
+The [upload queue](docs/en/upload-queue.md) can fetch fresh credentials for the same target after local expiry. It preserves server throttling across rotation. HTTP 401 and 403 still block the job.
+
 Two [source](docs/en/asymmetric-source.md) and [external upload](docs/en/external-upload.md) checks now distinguish successful recovery from ciphertext verification and measure how long three workers actually overlap on distinct part writes. Existing measurements cover earlier versions of the checks.
 
 New [direct upload plans](docs/en/external-upload.md) can use `plan.assignment` set to `balanced-v1` to distribute unique data parts evenly among equal-weight workers. Omit the field to keep the original assignment policy. Workers reuse confirmed batch claims only within the signed slot and recheck their assignments after a slot change. A publication retry can reuse matching descriptors and still checks the full generation. WebDAV MOVE retries also reconcile the local staging journal. Small single-worker MOVE jobs prepare local journal files in batches. If a shared data part disappears, the worker revokes saved checks for every affected object in the plan. An interrupted revocation forces fresh reads within that cache scope.

@@ -24,6 +24,14 @@ Create one queue in an explicitly admitted persistent directory. Its identity bi
 
 Completion is persisted with `CleanupPending` before releasing queue/worker pins. A crash after receipt storage therefore allows local pin release to finish on reopening. Releasing a pin does not itself remove any data; G2 maintenance still requires separate authority. Expiry, cancellation and blocked work retain pins. Error classes are stable bounded codes, not raw endpoint errors that could expose credentials. Operator `Retry` only requeues a blocked, still-valid plan after its cause is corrected; it cannot change the plan or revive expiry. Terminal duplicate admission performs no upload.
 
+## Credential rotation during a job
+
+Each running queue reuses one client per target profile while its credentials are valid. At expiry the next attempt calls the original local resolver. Concurrent attempts share one successful refresh. A changed profile, shared request gate, account budget or link budget is refused. Rotation keeps the target's request limit and pending cooldown. Credentials stay outside the journal.
+
+A request using an expired local key stops. The job retries with backoff while the signed plan remains valid, even if the local file still holds a well-formed expired key. A missing or malformed key needs operator attention. The same error rules apply to the second conditional write that checks whether a target prevents overwrites. A server response of HTTP 401 or 403 still leaves the job in `BLOCKED` with code `AUTH`, no receipt and the source pinned. Correct the local access configuration before an explicit retry. An expired signed plan needs new authority.
+
+For queued uploads a server's `Retry-After` can extend past the current key's expiry. The queue persists the next attempt time up to the signed plan deadline. Reopening the queue with a new key preserves that wait. The request itself remains bounded by its original deadlines.
+
 ## Abandon an expired upload locally
 
 On the admitted worker, generate an unsigned request with `outpost worker-upload-abandon-preview --bootstrap FILE --domain ID --operation ID --output NEW_PRIVATE_REQUEST`. Review the node, domain, epoch, queue instance, generation and exact signed plan digest. A missing or corrupt worker journal, a known successful upload, or a plan within its signed window blocks abandonment.

@@ -335,12 +335,20 @@ func TestQueueThrottleDeadlineSurvivesReopen(t *testing.T) {
 		return true
 	})
 	q, dir := queueFor(t, f, queueLimits())
-	raw := f.plan(t, target, 1, 1000)
+	raw := changePlan(t, f, f.plan(t, target, 1, 1000), func(p *Plan) {
+		p.ExpiresUnix = time.Now().Add(2 * time.Minute).Unix()
+	})
 	op := planOperation(t, raw, f.authority)
 	must(t, q.Enqueue(context.Background(), f.replicas[0], raw))
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
-	if e := q.Run(ctx, f.replicas[0], f.resolve(t, target), f.keys[0]); !errors.Is(e, context.DeadlineExceeded) {
+	// The server cooldown outlives this key. Reopening the queue with a
+	// new key must not bypass the original Retry-After.
+	shortLived := func(_ context.Context, p storage.Profile) (*storage.Backend, error) {
+		id := f.workers[0].ID
+		return storage.New(p, storage.Credentials{Access: id, Secret: target.Options.Logins[id].Secret, ExpiresUnix: time.Now().Add(10 * time.Second).Unix()}, target.Roots)
+	}
+	if e := q.Run(ctx, f.replicas[0], shortLived, f.keys[0]); !errors.Is(e, context.DeadlineExceeded) {
 		t.Fatal(e)
 	}
 	state, e := q.Status(context.Background())

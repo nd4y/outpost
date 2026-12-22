@@ -42,6 +42,22 @@
       "remaining": "Automatic plan delivery/renewal, abandoned job and claim collection, large-history and account-wide overload admission",
       "tests": [
         {
+          "path": "internal/upload/credential_refresh_linux_test.go",
+          "name": "TestBackendSlotRefreshesOnceAtCredentialExpiry"
+        },
+        {
+          "path": "internal/upload/credential_refresh_linux_test.go",
+          "name": "TestQueueWaitsForReplacementOfExpiredLocalKey"
+        },
+        {
+          "path": "internal/upload/credential_refresh_linux_test.go",
+          "name": "TestBackendSlotCancellationSkipsResolver"
+        },
+        {
+          "path": "internal/upload/credential_refresh_linux_test.go",
+          "name": "TestBackendSlotRefreshPreservesRetryAfter"
+        },
+        {
           "path": "internal/storage/move_book_linux_test.go",
           "name": "TestMoveStagingInspectionPreservesUncertainAndPublishedAttempts"
         },
@@ -408,6 +424,22 @@
       "remaining": "Upstream per-file policy compiler and multiple real target/category admission",
       "tests": [
         {
+          "path": "internal/upload/credential_refresh_linux_test.go",
+          "name": "TestBackendSlotRejectsForeignAndExpiredReplacements"
+        },
+        {
+          "path": "internal/upload/credential_refresh_linux_test.go",
+          "name": "TestQueueProviderForbiddenBlocksWithoutCredentialRefresh"
+        },
+        {
+          "path": "internal/storage/credential_expiry_test.go",
+          "name": "TestCredentialExpiryDoesNotMaskHTTPDenial"
+        },
+        {
+          "path": "internal/storage/credential_expiry_test.go",
+          "name": "TestConditionalProbePreservesSecondPutFailure"
+        },
+        {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestPlanPolicyIdentityAndDurableBinding"
         },
@@ -459,6 +491,14 @@
       "scope": "Controlled one-versus-three process timing, actual failover delay, local request/queue/backoff bounds and explicit accounting limitations; retained-job/parallel-attempt admission, explicit blocked states and persisted throttling across restart",
       "remaining": "Full wire/metadata/readback cost, real resource/capacity profiles, heavy delta and operational acceptance",
       "tests": [
+        {
+          "path": "internal/storage/credential_expiry_test.go",
+          "name": "TestCredentialRotationKeepsServerThrottle"
+        },
+        {
+          "path": "internal/storage/credential_expiry_test.go",
+          "name": "TestCredentialRotationCannotChangeSharedBudgets"
+        },
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestThreeProcessesAndIndependentCloudRecovery"
