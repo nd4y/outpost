@@ -662,7 +662,7 @@ func TestCLIWholeReplicaAndDetachedKitAfterPayloadLoss(t *testing.T) {
 	}
 }
 
-func offlineReader(t *testing.T, dir string, result any, args ...string) {
+func offlineReader(t *testing.T, dir string, result any, args ...string) string {
 	t.Helper()
 	reader := os.Getenv("OUTPOST_FLOW_CURRENT_CLI")
 	hash, revision := os.Getenv("OUTPOST_FLOW_CURRENT_SHA256"), os.Getenv("OUTPOST_FLOW_REVISION")
@@ -672,13 +672,13 @@ func offlineReader(t *testing.T, dir string, result any, args ...string) {
 			if !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("expected missing payload", err)
 			}
-			return
+			return ""
 		}
 		containerMust(t, err)
 		raw, err := json.Marshal(value)
 		containerMust(t, err)
 		containerMust(t, json.Unmarshal(raw, result))
-		return
+		return ""
 	}
 	rev, err := hex.DecodeString(revision)
 	resolved, pathErr := filepath.EvalSymlinks(reader)
@@ -708,9 +708,9 @@ func offlineReader(t *testing.T, dir string, result any, args ...string) {
 			denied.Format != "outpost-cli-1" || denied.Error.ExitCode != exit.ExitCode() ||
 			!(denied.Error.Code == "INCOMPLETE_OR_CORRUPT" && exit.ExitCode() == 4 ||
 				denied.Error.Code == "UNAVAILABLE" && exit.ExitCode() == 7) {
-			t.Fatal("missing payload did not return a recovery failure", err)
+			t.Fatal("offline reader did not return a recovery failure", err)
 		}
-		return
+		return denied.Error.Code
 	}
 	containerMust(t, err)
 	var envelope struct {
@@ -722,4 +722,5 @@ func offlineReader(t *testing.T, dir string, result any, args ...string) {
 		t.Fatal("wrong reader revision or command format")
 	}
 	containerMust(t, json.Unmarshal(envelope.Result, result))
+	return ""
 }

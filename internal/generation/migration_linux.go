@@ -107,12 +107,9 @@ func migrateLocalAt(parent *os.Root, ctx context.Context, dir string, t Trust, a
 			return e
 		}
 		if s, err := r.load(); err == nil {
-			for id := range s.Generations {
-				if _, _, err = r.get(&s, id, true); err != nil {
-					return err
-				}
-			}
-			return nil
+			// A crash can leave a durable index without a migration result.
+			// Recheck all complete generations without writing damage records.
+			return r.verifyIndexContents(ctx, &s)
 		} else if !errors.Is(err, ErrMigrationRequired) {
 			return err
 		}

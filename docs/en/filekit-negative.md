@@ -18,3 +18,7 @@ The confidentiality fixture places a synthetic plaintext marker at the beginning
 The receipt binds the frozen test source, test executable, exact named results, log digests and container limits. Compilation, vetting and tests use the dedicated HDD. The public record contains synthetic measurements and hashes, without owner keys, plaintext copies, private host paths or endpoint credentials.
 
 These tests establish rejection and marker absence only for the stated corpus. They do not prove privacy of every real source, cloud access log or intermediary disk. Placement policy, hostile mounts, unavailable storage cleanup, power loss, 100 GiB recovery and the real infrastructure profile remain separate acceptance boundaries. No production format or runtime behavior changed in this increment.
+
+## Selected CLI and damaged kits
+
+The native distribution workflow selects the executable, manifest SHA-256 for that executable and source revision for `TestCLIDetachedKitRejectsDamageWithoutOutput`. A successful restore of the intact kit is the control. Each negative case uses its own damaged copy and empty output parent. The command must report failure and leave neither a published destination nor partial plaintext in that parent. CI requires an explicit pass on each architecture and rejects a skipped test. The earlier library receipt above does not cover this executable check.

@@ -42,6 +42,8 @@ Local state format `outpost-replica-state-2` keeps a compact sequence/size/compl
 
 Existing state requires explicit `outpost replica-migrate --bootstrap FILE --domain ID`. Stop that worker first; the command refuses a busy worker lease and uses its existing quota. Migration verifies complete payloads, preserves exact old state in `state.v1.json`, durably writes catalogs and atomically switches the index. Cancellation or a process crash before that switch retains the old state and permits retry. Wire catalogs, encrypted objects and independent file kits keep their formats. `outpost replica-rollback --bootstrap FILE --domain ID` restores the old state only before any new state mutation and after rechecking payloads. The migration backup is not a perpetual retention root or permission to discard subsequent generations, pins or maintenance receipts. Keep it on private admitted storage and account for its space.
 
+If a process stops after the new index reaches disk but before the command returns, run the migration again with the worker stopped. On an existing v2 index, the command rereads signed catalogs and verifies the objects of each complete, undamaged generation. A missing object fails this check even if a newer generation remains intact. This check leaves the index and its v1 backup unchanged. A retry can read the entire retained history, so allow time for disk I/O.
+
 On an authorized Linux test filesystem, with Go pinned by `go.mod`:
 
 ```sh

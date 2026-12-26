@@ -38,6 +38,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Check runtime identity validation
+        run: python3 scripts/test_container_versions.py
       - name: Build selected artifacts and native synthetic fixture
         run: |
           python3 scripts/build-release.py --revision "$SOURCE_COMMIT" --output "$RUNNER_TEMP/current" > "$RUNNER_TEMP/current-receipt.json"
@@ -62,7 +64,7 @@ jobs:
             --manifest-sha256 "$current_hash" --previous-root "$RUNNER_TEMP/previous" \
             --previous-manifest-sha256 "$previous_hash" --fixture-binary "$RUNNER_TEMP/container-fixture.test" \
             --work "$RUNNER_TEMP/container-checks"
-      - name: Rebuild a lost node dataset with the selected native CLI
+      - name: Check dataset rebuild and damaged kits with the selected native CLI
         run: |
           mkdir -m 700 "$RUNNER_TEMP/dataset-rebuild-tests"
           export TMPDIR="$RUNNER_TEMP/dataset-rebuild-tests"
@@ -71,6 +73,14 @@ jobs:
           export OUTPOST_DATASET_REBUILD_REVISION="$SOURCE_COMMIT"
           export OUTPOST_DATASET_REBUILD_SHA256="$(python3 -c 'import json,os; m=json.load(open(os.environ["RUNNER_TEMP"]+"/current/manifest.json")); print(m["files"]["linux_"+os.environ["NATIVE_ARCHITECTURE"]+"/outpost"]["sha256"])')"
           go test -count=1 -timeout=300s -run '^TestReplacementDatasetRebuildActualCLI$' -v ./internal/worker
+          export OUTPOST_FLOW_CURRENT_CLI="$OUTPOST_DATASET_REBUILD_CLI"
+          export OUTPOST_FLOW_CURRENT_SHA256="$OUTPOST_DATASET_REBUILD_SHA256"
+          export OUTPOST_FLOW_REVISION="$SOURCE_COMMIT"
+          kit_log="$RUNNER_TEMP/kit-rejection.log"
+          go test -count=1 -timeout=180s -run '^TestCLIDetachedKitRejectsDamageWithoutOutput$' -v ./cmd/outpost > "$kit_log" || { cat "$kit_log"; exit 1; }
+          cat "$kit_log"
+          grep -q '^--- PASS: TestCLIDetachedKitRejectsDamageWithoutOutput ' "$kit_log"
+          if grep -q -- '--- SKIP:' "$kit_log"; then exit 1; fi
       - name: Generate binary-bound CycloneDX inventories
         env:
           ARCHITECTURE: ${{ matrix.architecture }}

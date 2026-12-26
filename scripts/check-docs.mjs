@@ -39,7 +39,35 @@ assert.equal(product.schemaVersion, 1);
 assert.equal(product.specVersion, catalog.specVersion);
 assert.deepEqual(product.requirements.map((r) => r.id).sort(), requireIds);
 assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
+// These checks exercise the executable, restart boundary or operator workflow.
+// A lower-level library symbol alone cannot cover the same scenario.
+const requiredFlows = [
+  [
+    ["REQ-10", "REQ-11", "REQ-46"],
+    "cmd/outpost/detached_negative_linux_test.go",
+    "TestCLIDetachedKitRejectsDamageWithoutOutput",
+  ],
+  [
+    ["REQ-44", "REQ-50"],
+    "internal/generation/index_migration_linux_test.go",
+    "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/browser/check.mjs",
+    "audit cursors and keyboard focus in English and Russian",
+  ],
+  [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
+];
 for (const item of product.requirements) {
+  for (const [ids, path, name] of requiredFlows) {
+    if (ids.includes(item.id)) {
+      assert(
+        item.checks.some((check) => check.path === path && check.name === name),
+        `Missing flow check ${item.id}: ${name}`,
+      );
+    }
+  }
   const requirement = catalog.requirements.find((r) => r.id === item.id);
   assert(
     item.workstream &&

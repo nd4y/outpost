@@ -58,6 +58,22 @@ try {
   );
   for (const [name, accepted, mutate] of [
     ["valid", true, () => {}],
+    ...[
+      ["REQ-10", "TestCLIDetachedKitRejectsDamageWithoutOutput"],
+      ["REQ-11", "TestCLIDetachedKitRejectsDamageWithoutOutput"],
+      ["REQ-46", "TestCLIDetachedKitRejectsDamageWithoutOutput"],
+      ["REQ-44", "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory"],
+      ["REQ-50", "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory"],
+      ["REQ-49", "audit cursors and keyboard focus in English and Russian"],
+      ["REQ-51", "test_image_and_enforced_isolation"],
+    ].map(([id, name]) => [
+      `missing-flow-${id}`,
+      false,
+      (v) => {
+        const item = v.requirements.find((r) => r.id === id);
+        item.checks = item.checks.filter((c) => c.name !== name);
+      },
+    ]),
     ...["REQ-09", "REQ-44"].map((id) => [
       `missing-retained-edits-${id}`,
       false,

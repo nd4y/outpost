@@ -147,33 +147,42 @@ func TestIndexMigrationCrashChild(t *testing.T) {
 	ok(t, e)
 	var trust Trust
 	ok(t, json.Unmarshal(raw, &trust))
+	cut := os.Getenv("OUTPOST_INDEX_POINT")
 	e = migrateLocal(ctx, dir, trust, nil, func(point string) error {
-		if point == "migration-before-switch" {
+		if point == cut {
+			fmt.Println("migration boundary", point)
 			return syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		}
 		return nil
 	})
 	t.Fatalf("kill not reached: %v", e)
 }
-func TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState(t *testing.T) {
-	dir, trust, id, old := legacyFixture(t)
+
+func killIndexMigration(t *testing.T, dir string, trust Trust, point string) {
+	t.Helper()
 	raw, e := json.Marshal(trust)
 	ok(t, e)
 	ok(t, os.WriteFile(filepath.Join(filepath.Dir(dir), "trust.json"), raw, 0600))
 	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	command := exec.CommandContext(bounded, os.Args[0], "-test.run=^TestIndexMigrationCrashChild$", "-test.timeout=10s")
-	command.Env = append(os.Environ(), "OUTPOST_INDEX_CHILD=1", "OUTPOST_INDEX_DIR="+dir)
+	command.Env = append(os.Environ(), "OUTPOST_INDEX_CHILD=1", "OUTPOST_INDEX_DIR="+dir, "OUTPOST_INDEX_POINT="+point)
 	log, e := command.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(e, &exit) {
 		t.Fatalf("not killed: %v %s", e, log)
 	}
 	wait, yes := exit.Sys().(syscall.WaitStatus)
-	if !yes || !wait.Signaled() || wait.Signal() != syscall.SIGKILL {
-		t.Fatalf("wrong exit: %v %s", e, log)
+	if bounded.Err() != nil || !yes || !wait.Signaled() || wait.Signal() != syscall.SIGKILL ||
+		!bytes.Contains(log, []byte("migration boundary "+point+"\n")) {
+		t.Fatalf("wrong exit at %s: %v %s", point, e, log)
 	}
-	raw, e = os.ReadFile(filepath.Join(dir, "state.json"))
+}
+
+func TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState(t *testing.T) {
+	dir, trust, id, old := legacyFixture(t)
+	killIndexMigration(t, dir, trust, "migration-before-switch")
+	raw, e := os.ReadFile(filepath.Join(dir, "state.json"))
 	ok(t, e)
 	if !bytes.Equal(raw, old) {
 		t.Fatal("old state lost")
@@ -184,6 +193,76 @@ func TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState(t *testing.T) {
 	defer r.Close()
 	ok(t, r.VerifyComplete(ctx, id))
 }
+
+func TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory(t *testing.T) {
+	for _, scenario := range []string{"intact", "missing-old-object"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir, trust, id, old := legacyFixture(t)
+			killIndexMigration(t, dir, trust, "state-durable")
+			var legacy legacyState
+			ok(t, json.Unmarshal(old, &legacy))
+			current, e := os.ReadFile(filepath.Join(dir, "state.json"))
+			ok(t, e)
+			var index state
+			ok(t, json.Unmarshal(current, &index))
+			if index.Format != StateFormat || index.Latest != legacy.Latest || index.Latest == id ||
+				!index.Generations[id].Complete || !index.Generations[index.Latest].Complete {
+				t.Fatal("crash did not leave both generations in the published index")
+			}
+			checkState := func(want []byte) {
+				t.Helper()
+				for name, expected := range map[string][]byte{"state.json": want, "state.v1.json": old} {
+					got, err := os.ReadFile(filepath.Join(dir, name))
+					ok(t, err)
+					if !bytes.Equal(got, expected) {
+						t.Fatal("unexpected state bytes", name)
+					}
+				}
+			}
+			checkState(current)
+			noWrite := func(string, int) (func(bool) error, error) {
+				t.Fatal("migration retry attempted a write")
+				return nil, ErrInvalid
+			}
+			missing := scenario == "missing-old-object"
+			if missing {
+				c, err := VerifyCatalog(legacy.Generations[id].Catalog, trust)
+				ok(t, err)
+				ok(t, os.Remove(filepath.Join(dir, "objects", c.Kits[0].Objects[0].ID)))
+			}
+			e = MigrateLocal(ctx, dir, trust, noWrite)
+			if missing {
+				if !errors.Is(e, ErrIncomplete) {
+					t.Fatalf("lost historical payload accepted: %v", e)
+				}
+				if err := RollbackLocal(ctx, dir, trust, noWrite); !errors.Is(err, ErrIncomplete) {
+					t.Fatalf("rollback accepted incomplete history: %v", err)
+				}
+			} else {
+				ok(t, e)
+			}
+			checkState(current)
+			r, e := Open(dir, trust, false)
+			ok(t, e)
+			status, e := r.Status(ctx)
+			ok(t, e)
+			if status.Revision != legacy.Revision || status.LatestComplete != legacy.Latest ||
+				len(status.Pins) != 1 || status.Pins[Hash([]byte("pin"))] != (Pin{Generation: id, Kind: "restore"}) {
+				t.Fatal("retry changed the revision, latest generation or restore pin")
+			}
+			ok(t, r.VerifyComplete(ctx, legacy.Latest))
+			if !missing {
+				ok(t, r.VerifyComplete(ctx, id))
+			}
+			ok(t, r.Close())
+			if !missing {
+				ok(t, RollbackLocal(ctx, dir, trust, nil))
+				checkState(old)
+			}
+		})
+	}
+}
+
 func TestCatalogCacheCannotHideTamperingFromCompletionOrMaintenance(t *testing.T) {
 	trust, key, maintenance := trust(t)
 	dir := filepath.Join(temp(t), "replica")

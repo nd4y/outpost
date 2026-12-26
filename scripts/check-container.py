@@ -27,6 +27,9 @@ spec.loader.exec_module(verifier)
 MEMORY = 768 << 20
 TMPFS = "/tmp:rw,nosuid,nodev,noexec,size=67108864,mode=1777"
 LABEL = "org.outpost.synthetic-check"
+REVISION_LABEL = "org.opencontainers.image.revision"
+CLI_FORMAT = "outpost-cli-1"
+KIT_FORMAT = "outpost-filekit-1"
 
 
 def command(args, timeout=45, env=None):
@@ -41,6 +44,44 @@ def write_json(path, value):
         os.chmod(path, 0o600)
         json.dump(value, output, sort_keys=True)
         output.write("\n")
+
+
+def verify_upgrade_pair(current, previous, arch):
+    for selected in (current, previous):
+        if arch not in selected["architectures"]:
+            raise ValueError("selected distribution lacks native architecture")
+        # CI builds the previous checkout with a source-bound development revision.
+        if selected["revision"].startswith("dev-") and selected["revision"] != "dev-" + selected["sourceDigest"]:
+            raise ValueError("development revision differs from selected sources")
+    if current["sourceDigest"] == previous["sourceDigest"] or current["revision"] == previous["revision"]:
+        raise ValueError("upgrade requires distinct selected source versions")
+
+
+def verify_image_revision(config, revision):
+    labels = config.get("Labels")
+    if not isinstance(labels, dict) or labels.get(REVISION_LABEL) != revision:
+        raise ValueError("OCI revision differs from selected manifest")
+
+
+def outpost_result(stdout, revision, operation):
+    report = json.loads(stdout, object_pairs_hook=verifier.unique)
+    if (not isinstance(report, dict) or report.get("format") != CLI_FORMAT
+            or report.get("revision") != revision or not isinstance(report.get("result"), dict)):
+        raise ValueError(f"unexpected outpost {operation} report or revision")
+    result = report["result"]
+    if operation == "version" and (result.get("revision") != revision or result.get("cli") != CLI_FORMAT
+                                    or result.get("fileKit") != KIT_FORMAT):
+        raise ValueError("unexpected outpost version or supported formats")
+    return result
+
+
+def verify_kit_restore(stdout, revision, size):
+    report = json.loads(stdout, object_pairs_hook=verifier.unique)
+    if (not isinstance(report, dict) or report.get("format") != KIT_FORMAT
+            or report.get("operation") != "restore" or report.get("revision") != revision
+            or not isinstance(report.get("result"), dict) or type(report["result"].get("size")) is not int
+            or report["result"]["size"] != size):
+        raise ValueError("unexpected outpost-kit restore report or revision")
 
 
 class Suite:
@@ -61,8 +102,7 @@ class Suite:
         if hashlib.sha256(raw).hexdigest() != args.manifest_sha256:
             raise ValueError("selected manifest changed")
         self.payloads = json.loads(raw)["files"]
-        if self.current["sourceDigest"] == self.previous["sourceDigest"]:
-            raise ValueError("upgrade requires distinct selected source versions")
+        verify_upgrade_pair(self.current, self.previous, self.arch)
         verifier.builder.verify_elf(args.fixture_binary, self.arch)
         os.mkdir(self.work, 0o700)
         self.token = uuid.uuid4().hex
@@ -78,16 +118,19 @@ class Suite:
         (helper / "Dockerfile").write_text("FROM scratch\nCOPY --chmod=0555 fixture /fixture\nUSER 65532:65532\nENTRYPOINT [\"/fixture\"]\n", encoding="utf-8")
         self.helper_image = self.docker_build(helper, "fixture")
 
-    def docker_build(self, root, name, extra=()):
+    def docker_build(self, root, name, extra=(), revision=None):
         output = command(["docker", "build", "--quiet", "--network=none", "--pull=false", "--platform", "linux/" + self.arch,
                           "--label", LABEL + "=" + self.token, *extra, str(root)], timeout=90).strip().splitlines()[-1]
         info = json.loads(command(["docker", "image", "inspect", output]))[0]
         assert info["Architecture"] == self.arch and info["Os"] == "linux"
+        if revision is not None:
+            verify_image_revision(info["Config"], revision)
         write_json(self.work / (name + "-image.json"), {"id": info["Id"], "architecture": info["Architecture"], "config": info["Config"]})
         return info["Id"]
 
     def build_image(self, root, manifest, name):
-        image = self.docker_build(root, name, ["--build-arg", "TARGETARCH=" + self.arch, "--build-arg", "REVISION=" + manifest["revision"]])
+        image = self.docker_build(root, name, ["--build-arg", "TARGETARCH=" + self.arch,
+                                               "--build-arg", "REVISION=" + manifest["revision"]], revision=manifest["revision"])
         verifier.verify(root, manifest["manifestSHA256"])
         return image
 
@@ -140,6 +183,20 @@ class Suite:
                          [operation, *([] if old else ["--require-isolation"]), "--bootstrap", "/run/outpost/worker.json", *extra],
                          expected=expected, user=str(self.uid) + ":" + str(self.gid), mounts=kwargs.pop("mounts", self.worker_mounts()), **kwargs)
 
+    def restore_kit(self, image, revision, meta, *, persistent=False):
+        # The standalone kit has kit.json, not the versions/ tree used by inspect.
+        # Each stage has a fresh bounded tmpfs. Only the final recovery persists.
+        mounts = [(self.fixture / "standalone-kit", "/kit", True),
+                  (self.fixture / "recovery-private", "/run/recovery", True)]
+        destination = "/tmp/standalone"
+        if persistent:
+            mounts.append((self.fixture / "restored", "/restored", False))
+            destination = "/restored/standalone"
+        result, _ = self.once(image, ["restore", "--owner", "/run/recovery/owner.json", "--store", "/kit",
+                                      "--version", meta["version"], "--dest", destination],
+                              entrypoint="/outpost-kit", user=str(self.uid) + ":" + str(self.gid), mounts=mounts)
+        verify_kit_restore(result.stdout, revision, meta["bytes"])
+
     def cleanup(self):
         for name in reversed(self.containers):
             # No wildcard, general pruning, shared image removal or host change.
@@ -149,7 +206,7 @@ class Suite:
 
 def test_image_and_enforced_isolation(s):
     result, name = s.once(s.image, ["runtime-check"])
-    observation = json.loads(result.stdout)["result"]
+    observation = outpost_result(result.stdout, s.current["revision"], "runtime-check")
     assert observation["uid"] == 65532 and observation["effectiveUid"] == 65532
     assert observation["violations"] == [] and not observation["runtimeAcceptance"]
     assert observation["networkNamespace"] != os.stat("/proc/self/ns/net").st_ino
@@ -221,10 +278,15 @@ def test_cached_start_upgrade_stop_and_rollback(s):
     before = closure()
     assert before
     for stage, old, revision in (("previous", True, 1), ("current", False, 2), ("rollback", True, 2)):
+        image = s.old_image if old else s.image
+        expected = (s.previous if old else s.current)["revision"]
+        result, _ = s.once(image, ["version"])
+        outpost_result(result.stdout, expected, "version")
+        s.restore_kit(image, expected, meta)
         if stage == "current":
             s.worker("config-apply", ["--input", "/run/outpost/policy-next.json"])
         prior = state_path.stat()
-        name = s.create(s.old_image if old else s.image, ["worker-run", *([] if old else ["--require-isolation"]), "--bootstrap", "/run/outpost/worker.json"],
+        name = s.create(image, ["worker-run", *([] if old else ["--require-isolation"]), "--bootstrap", "/run/outpost/worker.json"],
                         user=str(s.uid) + ":" + str(s.gid), mounts=s.worker_mounts())
         command(["docker", "start", name])
         deadline = time.monotonic() + 45
@@ -245,7 +307,9 @@ def test_cached_start_upgrade_stop_and_rollback(s):
         mounts = {(m["Destination"], m["RW"]) for m in running["Mounts"] if m["Type"] == "bind"}
         assert mounts == {("/var/lib/outpost", True), ("/run/outpost", False)}
         result, _ = s.worker("worker-status", old=old)
-        status = json.loads(result.stdout)["result"]
+        if running["Image"] != image:
+            raise ValueError(f"{stage} worker started from the wrong image")
+        status = outpost_result(result.stdout, expected, "worker-status")
         assert status["phase"] == "ACTIVE" and status["configurationRevision"] == revision and status["node"] == meta["node"]
         command(["docker", "stop", "--time", "10", name], timeout=15)
         stopped = s.inspect(name)["State"]
@@ -289,12 +353,11 @@ def test_independent_recovery_after_source_removal(s):
     meta = json.loads((s.fixture / "metadata.json").read_text())
     receipt = json.loads((s.fixture / "seed-receipt.json").read_text())
     mounts = [(s.fixture / "data", "/var/lib/outpost", True), (s.fixture / "recovery-private", "/run/recovery", True), (s.fixture / "restored", "/restored", False)]
-    s.once(s.image, ["restore-replica", "--require-isolation", "--store", meta["replica"], "--generation", receipt["generation"],
-                    "--key", "/run/recovery/owner.json", "--trust", "/run/recovery/trust.json", "--output", "/restored/replica"],
-           user=str(s.uid) + ":" + str(s.gid), mounts=mounts)
-    s.once(s.image, ["restore", "--owner", "/run/recovery/owner.json", "--store", "/kit", "--version", meta["version"], "--dest", "/restored/standalone"],
-           entrypoint="/outpost-kit", user=str(s.uid) + ":" + str(s.gid),
-           mounts=[(s.fixture / "standalone-kit", "/kit", True), *mounts[1:]])
+    result, _ = s.once(s.image, ["restore-replica", "--require-isolation", "--store", meta["replica"], "--generation", receipt["generation"],
+                                "--key", "/run/recovery/owner.json", "--trust", "/run/recovery/trust.json", "--output", "/restored/replica"],
+                       user=str(s.uid) + ":" + str(s.gid), mounts=mounts)
+    outpost_result(result.stdout, s.current["revision"], "restore-replica")
+    s.restore_kit(s.image, s.current["revision"], meta, persistent=True)
     for name in ("replica", "standalone"):
         restored = s.fixture / "restored" / name / "sample.txt"
         assert restored.stat().st_size == meta["bytes"] and verifier.builder.digest_file(restored) == meta["digest"]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck complete generations on migration retry. Check the installed revision through rollback and reject damaged kits with the selected native CLI.
+
 - Checkpoint verified parts before short single-worker attempts expire even without a readback cache.
 
 - Rescan changed assignments after journal preparation and reduce small checkpoint writes during initial single-worker audits.

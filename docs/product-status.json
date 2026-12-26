@@ -883,6 +883,10 @@
       "implementation": ["internal/filekit", "internal/generation", "internal/storage"],
       "checks": [
         {
+          "path": "cmd/outpost/detached_negative_linux_test.go",
+          "name": "TestCLIDetachedKitRejectsDamageWithoutOutput"
+        },
+        {
           "path": "internal/filekit/filekit_linux_test.go",
           "name": "TestIndependentVersionsAndAttributes"
         },
@@ -920,6 +924,10 @@
       "state": "IN_DEVELOPMENT",
       "implementation": ["internal/filekit", "internal/generation", "internal/storage"],
       "checks": [
+        {
+          "path": "cmd/outpost/detached_negative_linux_test.go",
+          "name": "TestCLIDetachedKitRejectsDamageWithoutOutput"
+        },
         {
           "path": "internal/filekit/filekit_linux_test.go",
           "name": "TestRepackAndRetirePreserveKits"
@@ -7149,6 +7157,10 @@
       ],
       "checks": [
         {
+          "path": "internal/generation/index_migration_linux_test.go",
+          "name": "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory"
+        },
+        {
           "path": "internal/sourceagent/ingress_scale_linux_test.go",
           "name": "TestSourceIngressAT03RetainsEditedAndRenamedVersions"
         },
@@ -8021,6 +8033,10 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "cmd/outpost/detached_negative_linux_test.go",
+          "name": "TestCLIDetachedKitRejectsDamageWithoutOutput"
+        },
         {
           "path": "scripts/check-container.py",
           "name": "test_independent_recovery_after_source_removal"
@@ -9166,6 +9182,10 @@
       ],
       "checks": [
         {
+          "path": "scripts/browser/check.mjs",
+          "name": "audit cursors and keyboard focus in English and Russian"
+        },
+        {
           "path": "internal/management/registry_linux_test.go",
           "name": "TestManagementReportsBecomeStaleWhenAnotherNodeAdvancesDomainEpoch"
         },
@@ -9475,6 +9495,10 @@
       ],
       "checks": [
         {
+          "path": "internal/generation/index_migration_linux_test.go",
+          "name": "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory"
+        },
+        {
           "path": "internal/management/registry_journal_linux_test.go",
           "name": "TestManagementRegistryJournalInitialCopyResumesExactBytes"
         },
@@ -9569,6 +9593,10 @@
         "scripts/package-browser-evidence.py"
       ],
       "checks": [
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_image_and_enforced_isolation"
+        },
         {
           "path": "scripts/check-release.py",
           "name": "test_selected_build_and_archives"

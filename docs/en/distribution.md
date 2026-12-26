@@ -6,6 +6,8 @@ The distribution is in development. Building an archive or image does not establ
 
 ## Build and verify before installation
 
+Run `python3 scripts/test_container_versions.py` to check the revision validator. During the isolated installation test, the selected manifest identifies the expected revision for each image. The test compares the OCI revision label and command output at the previous, upgraded and rolled-back stages. It checks the recovery commands as well as the restored bytes. A successful check applies only to the selected pair of builds and architecture.
+
 `scripts/build-release.py` uses the exact Go version in `go.mod`, with CGO disabled, stripped build paths and a fixed architecture baseline. It builds `outpost` and the independent `outpost-kit` reader for Linux amd64 and arm64. The known development compiler image is `golang@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5`; its Go and Python versions must still be checked in the selected environment. The script needs Python3.11+ and Go1.27.3. Prepare the checksum-pinned Go modules in the build environment before an offline run.
 
 ```sh
