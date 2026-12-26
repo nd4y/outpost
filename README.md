@@ -22,7 +22,7 @@ The [node picker](docs/en/management-ui.md) keeps the selected node while loadin
 
 The [owner export correction](docs/en/owner-export-mount.md) accepts the same enrolled source after a mount-namespace restart and pins a fresh observation during export. Its bounded HDD controls also cover all configured ingress receivers being unavailable. The prior 100 GiB run completed three captures but failed before recovery export; the [separate composed recovery workflow](docs/en/source-ingress-scale.md) now verifies both retained versions with four fresh offline restores.
 
-[AT-03](docs/en/source-ingress-scale.md#at-03) measures the cost of edits, a same-domain rename and an unchanged repeat. It checks five versions with the packaged reader.
+[AT-03](docs/en/source-ingress-scale.md#at-03) measures the cost of edits, a same-domain rename and an unchanged repeat. It checks five versions with the packaged reader. Its test grant and TLS certificates are valid for six days.
 
 The [verification work correction](docs/en/verification-batch.md) removes repeated prefix stamp scans while retaining the final publication sweep. Controlled HDD and race checks pass; the failed 36-hour full-size run remains unaccepted.
 

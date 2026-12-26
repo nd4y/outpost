@@ -2,6 +2,8 @@ package sourceagent
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -73,11 +75,14 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 	}
 	reserve := uint64(disk.Blocks) * uint64(disk.Bsize) / 5
 	free := uint64(disk.Bavail) * uint64(disk.Bsize)
+	authorityLifetime := 48 * time.Hour
 	sourceLimit, overlap, directory := size, 6*size, "source-ingress-scale"
 	if at03 {
 		if os.Getenv("OUTPOST_INGRESS_RESUME_LOG") != "" {
 			t.Fatal("AT-03 requires a fresh fixture and actual capture costs for every phase")
 		}
+		// Allow long AT-03 runs without renewing credentials mid-capture.
+		authorityLifetime = 6 * 24 * time.Hour
 		sourceLimit += ingressAT03Insertion
 		// Keep the original overlap allowance, two detached kits and three
 		// additional independently materialized versions in this fixture.
@@ -126,11 +131,11 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 		if prior != nil {
 			return reopenRetainedFixture(t, filepath.Join(root, "source-ingress-scale"), os.Getenv("OUTPOST_INGRESS_RESUME_CONTEXT_SHA256"))
 		}
-		return newFixtureWithOptions(t, int64((48*time.Hour)/time.Second), nil, nil, fixtureOptions{
+		return newFixtureWithOptions(t, int64(authorityLifetime/time.Second), nil, nil, fixtureOptions{
 			Directory:      filepath.Join(root, directory),
 			MaxSourceBytes: sourceLimit, MaxBytes: 128 << 30, MaxObjects: generation.MaxObjects,
 			Limits:              diskbudget.Limits{Capacity: 2 << 30, Reserve: 256 << 20, Spool: 1 << 30, Telemetry: 1 << 20},
-			CertificateLifetime: 48 * time.Hour,
+			CertificateLifetime: authorityLifetime,
 			RetainContext:       true,
 			InitialSource: func(t *testing.T, tree string) {
 				name := filepath.Join(tree, "private.bin")
@@ -145,6 +150,28 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 			},
 		})
 	}()
+	if at03 {
+		// newFixtureWithOptions backdates the grant by 10 seconds and TLS
+		// leaves by one minute. Measure both from their shared issue time.
+		issued := f.a.grant.NotBefore + 10
+		seconds := f.a.grant.ExpiresUnix - issued
+		if seconds != 518400 {
+			t.Fatal("unexpected AT-03 grant lifetime")
+		}
+		var tlsSeconds int64
+		for _, cert := range []tls.Certificate{f.a.cert, f.destination, f.replicaCertificate} {
+			if len(cert.Certificate) == 0 {
+				t.Fatal("missing AT-03 TLS certificate")
+			}
+			leaf, err := x509.ParseCertificate(cert.Certificate[0])
+			must(t, err)
+			tlsSeconds = leaf.NotAfter.Unix() - issued
+			if leaf.NotBefore.Add(time.Minute).Unix() != issued || tlsSeconds != seconds {
+				t.Fatal("unexpected AT-03 TLS lifetime")
+			}
+		}
+		t.Logf("INGRESS_AT03_AUTHORITY seconds=%d tls-seconds=%d", seconds, tlsSeconds)
+	}
 	if prior != nil {
 		original, err := os.Stat(filepath.Join(f.tree, "private.bin"))
 		must(t, err)

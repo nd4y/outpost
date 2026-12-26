@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Set and verify six-day grant and TLS lifetimes for both isolated AT-03 sizes. The ordinary scale test retains its 48-hour lifetime.
+
 - Refresh expired local upload credentials within the signed plan while preserving target and account limits, server backoff and explicit access refusals.
 
 - Add a durable multi-target upload queue: signed admission, per-instance source pins, bounded concurrency and automatic persisted retries/cooldown without a live control plane.
