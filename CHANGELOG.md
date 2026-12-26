@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck pending uploads on restart, reduce repeated binding writes and publication scans, and preserve focus inside audit results during updates.
+
 - Recheck complete generations on migration retry. Check the installed revision through rollback and reject damaged kits with the selected native CLI.
 
 - Checkpoint verified parts before short single-worker attempts expire even without a readback cache.

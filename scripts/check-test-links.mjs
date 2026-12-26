@@ -59,6 +59,13 @@ try {
   for (const [name, accepted, mutate] of [
     ["valid", true, () => {}],
     ...[
+      ["REQ-27", "TestPartSlotBudget"],
+      ["REQ-18", "TestLocalIntentFailureDoesNotAuthorizeUpload"],
+      ["REQ-27", "TestLocalIntentFailureDoesNotAuthorizeUpload"],
+      ["REQ-27", "TestEnsureBindingConditional"],
+      ["REQ-28", "TestEnsureBindingConditional"],
+      ["REQ-28", "TestEnsureBindingMoveRequiresBook"],
+      ["REQ-29", "TestPublicationHintRechecksMissingTail"],
       ["REQ-10", "TestCLIDetachedKitRejectsDamageWithoutOutput"],
       ["REQ-11", "TestCLIDetachedKitRejectsDamageWithoutOutput"],
       ["REQ-46", "TestCLIDetachedKitRejectsDamageWithoutOutput"],
@@ -67,7 +74,7 @@ try {
       ["REQ-49", "audit cursors and keyboard focus in English and Russian"],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
-      `missing-flow-${id}`,
+      `missing-flow-${id}-${name}`,
       false,
       (v) => {
         const item = v.requirements.find((r) => r.id === id);

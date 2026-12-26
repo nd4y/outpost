@@ -171,7 +171,9 @@ func TestJournalBatchSIGKILLRechecksUncommittedAcknowledgement(t *testing.T) {
 	mu.Lock()
 	key, reads := first, firstReads
 	mu.Unlock()
-	if key == "" || reads < 1 || state.Parts[strings.TrimPrefix(key, "part-")].Complete || state.Receipt != nil {
+	id := strings.TrimPrefix(key, "part-")
+	intent, ok := state.Parts[id]
+	if key == "" || reads < 1 || !ok || intent.Attempts == 0 || intent.Complete || state.Receipt != nil {
 		t.Fatal("volatile acknowledgement was exposed as durable completion")
 	}
 	pins, err := f.replicas[0].Status(t.Context())
@@ -194,6 +196,9 @@ func TestJournalBatchSIGKILLRechecksUncommittedAcknowledgement(t *testing.T) {
 	must(t, err)
 	if state.Phase != "COMPLETE" || state.Receipt == nil {
 		t.Fatal("recovered batch failed final publication")
+	}
+	if acknowledged := state.Parts[id]; !acknowledged.Complete || acknowledged.Attempts != intent.Attempts {
+		t.Fatal("reopened intent was rewritten before the remote recheck")
 	}
 	for _, part := range state.Parts {
 		if !part.Complete {

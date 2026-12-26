@@ -15,7 +15,7 @@ import (
 
 func TestLocalIntentFailureDoesNotAuthorizeUpload(t *testing.T) {
 	for _, kind := range []string{"s3", "webdav"} {
-		for _, stage := range []string{"guard", "prepared"} {
+		for _, stage := range []string{"guard", "prepared", "reopened"} {
 			t.Run(kind+"/"+stage, func(t *testing.T) {
 				f := fixtureBytes(t, 4096)
 				var refusals, reads, unexpected atomic.Int64
@@ -44,6 +44,14 @@ func TestLocalIntentFailureDoesNotAuthorizeUpload(t *testing.T) {
 				must(t, os.Mkdir(dir, 0700))
 				j, err := Open(dir, raw, f.workers[0].ID, f.authority, true)
 				must(t, err)
+				if stage == "reopened" {
+					tasks, err := j.plan.Tasks()
+					must(t, err)
+					must(t, j.beginParts(t.Context(), []string{tasks[0].Part.ID}, 0))
+					must(t, j.Close())
+					j, err = Open(dir, raw, f.workers[0].ID, f.authority, false)
+					must(t, err)
+				}
 				defer j.Close()
 				refuse := func() error {
 					refusals.Add(1)
@@ -62,8 +70,12 @@ func TestLocalIntentFailureDoesNotAuthorizeUpload(t *testing.T) {
 				}
 				state, err := j.Status(t.Context())
 				must(t, err)
-				prepared := stage == "prepared"
-				if (reads.Load() > 0) != prepared || (len(state.Parts) > 0) != prepared {
+				// Even the first remote part read after reopen needs fresh
+				// admission. The failed check cannot rewrite that one intent.
+				if stage == "reopened" && len(state.Parts) != 1 {
+					t.Fatal("reopen changed the pending batch before admission")
+				}
+				if (reads.Load() > 0) != (stage == "prepared") || (len(state.Parts) > 0) != (stage != "guard") {
 					t.Fatalf("wrong intent boundary: part reads=%d intents=%d", reads.Load(), len(state.Parts))
 				}
 				for _, part := range state.Parts {

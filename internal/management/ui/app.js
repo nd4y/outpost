@@ -97,6 +97,7 @@ const words = {
       "The service confirmed abandonment before publication. The original request and audit remain retained.",
     audit: "Audit",
     loadAudit: "Load audit",
+    auditDetails: "Details for audit entry",
     more: "Next page",
     previous: "Previous page",
     privacy: "No backup content or decryption keys are sent to this interface.",
@@ -335,6 +336,7 @@ const words = {
     resolutionDone: "Сервис подтвердил отказ до публикации. Исходный запрос и аудит сохранены.",
     audit: "Аудит",
     loadAudit: "Загрузить аудит",
+    auditDetails: "Подробности записи аудита",
     more: "Следующая страница",
     previous: "Предыдущая страница",
     privacy: "Содержимое резервных копий и ключи расшифрования в этот интерфейс не передаются.",
@@ -2094,11 +2096,13 @@ async function loadAudit(more = false) {
   }
 }
 function renderAudit() {
+  const audit = $("audit");
   const more = $("audit-more");
-  const moveFocus = !state.auditCursor && document.activeElement === more;
+  const active = document.activeElement;
+  const moveFocus = audit.contains(active) || (!state.auditCursor && active === more);
   more.hidden = !state.auditCursor;
   const region = table(
-    $("audit"),
+    audit,
     ["sequence", "operationId", "actor", "kind", "reason", "details"],
     (state.audit || []).map((a) => [
       a.sequence,
@@ -2108,7 +2112,9 @@ function renderAudit() {
       a.reason,
       () => {
         const d = el("details");
-        d.append(el("summary", tr("details")), el("pre", JSON.stringify(a, null, 2)));
+        const summary = el("summary", tr("details"));
+        summary.setAttribute("aria-label", `${tr("auditDetails")} ${text(a.sequence)}`);
+        d.append(summary, el("pre", JSON.stringify(a, null, 2)));
         return d;
       },
     ]),

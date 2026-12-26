@@ -18,6 +18,16 @@ After actual part readback, the current invocation may retain at most 32 acknowl
 
 The existing journal format and atomic file/rename/directory-flush contract remain unchanged. Guard or quota failure, cancellation and failed journal writes prevent completion and retain source pins. After SIGKILL, any remotely accepted part lacking a durable acknowledgement is read back again. Conditional creation and verified immutable bytes make this retry safe. Publication still checks the entire target closure. Pending metadata is never a substitute for target verification.
 
+## Retrying a transfer
+
+After restart the journal supplies only pending intents for this worker and plan. Before reading a part the worker checks the volume, quota and current assignment again. A new claim and its payload may together have taken longer than one slot. The scheduler caps their combined estimate at 90% of a slot so that it can try again near the start of the next slot. The signed deadline still bounds every request.
+
+For S3 and conditional WebDAV, the worker reads the layout and operation binding before attempting to create them. Identical bytes avoid a duplicate write. Only a missing key (HTTP 404) permits conditional creation, followed by full readback. A different value or denied access stops the transfer. The conditional-write probe and the WebDAV MOVE journal remain mandatory for their respective modes.
+
+If publication encounters a missing part during full verification, the next attempt can first read just that part. A second absence saves one scan of the preceding parts. The hint is consumed once. Finding the part always requires full verification before publication. This optimization does not apply to cached audits or MOVE.
+
+`TestLocalIntentFailureDoesNotAuthorizeUpload`, `TestPartSlotBudget`, `TestEnsureBindingConditional`, `TestEnsureBindingMoveRequiresBook` and `TestPublicationHintRechecksMissingTail` cover these decisions. Their results alone cannot establish the transfer rate or failover time.
+
 ## Checks and evidence boundaries
 
 `TestSignedClaimBatchesKeepLegacyAuthorityAndBounds` and `TestClaimBatchCacheRequiresActualReadbackAndCurrentLease` exercise the claim codec, canonical limits and cache. `TestPreparedPartRetryRechecksGuardAndCancelsQuotaReservation` checks live admission without a fabricated commit. `TestJournalBatchesAreBoundedAtomicAndAdmitted` covers transaction bounds, atomic refusal, guard/quota/cancellation, reopening and counter overflow. `TestJournalBatchSIGKILLRechecksUncommittedAcknowledgement` kills an actual worker between target readback and local acknowledgement, then checks real readback, one immutable write, source pins and independent recovery after restart.

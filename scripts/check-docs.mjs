@@ -42,6 +42,20 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // These checks exercise the executable, restart boundary or operator workflow.
 // A lower-level library symbol alone cannot cover the same scenario.
 const requiredFlows = [
+  [["REQ-27"], "internal/upload/slot_budget_linux_test.go", "TestPartSlotBudget"],
+  [
+    ["REQ-18", "REQ-27"],
+    "internal/upload/intent_failure_linux_test.go",
+    "TestLocalIntentFailureDoesNotAuthorizeUpload",
+  ],
+  [["REQ-27", "REQ-28"], "internal/storage/binding_test.go", "TestEnsureBindingConditional"],
+  [["REQ-28"], "internal/storage/binding_test.go", "TestEnsureBindingMoveRequiresBook"],
+  [
+    ["REQ-29"],
+    "internal/upload/publication_retry_linux_test.go",
+    "TestPublicationHintRechecksMissingTail",
+  ],
+
   [
     ["REQ-10", "REQ-11", "REQ-46"],
     "cmd/outpost/detached_negative_linux_test.go",

@@ -925,6 +925,66 @@ try {
         await contains(view, "#audit", "audit-final");
         assert(await more.isHidden());
         assert.equal(await view.locator(":focus").getAttribute("id"), "audit-refresh");
+
+        const details = locale === "ru" ? "Подробности записи аудита" : "Details for audit entry";
+        const empty =
+          locale === "ru" ? "В этом представлении нет записей." : "No records in this view.";
+        const entry = (number) => audit.getByLabel(`${details} ${number}`, { exact: true });
+        const focusedRegion = audit.locator(".table-wrap:focus-visible");
+        first = pageData(17, "audit-first", "cursor1");
+        first.items.push(...pageData(35, "audit-second").items);
+        const loadFirst = async () => {
+          await refresh.press("Enter");
+          await contains(view, "#audit", "audit-second");
+        };
+        await loadFirst();
+        const middle = pageData(56, "audit-middle", "cursor2");
+        const releaseMiddle = await holdNext({ json: middle });
+        await view.keyboard.press("Tab");
+        assert.equal(await focusedRegion.count(), 1);
+        await view.keyboard.press("Tab");
+        assert(await entry(17).evaluate((el) => el.matches("summary:focus-visible")));
+        await view.keyboard.press("Enter");
+        assert.match(await audit.locator("details[open] pre").innerText(), /audit-first/);
+        await view.keyboard.press("Space");
+        assert.equal(await audit.locator("details[open]").count(), 0);
+        await view.keyboard.press("Tab");
+        assert(await entry(35).evaluate((el) => el.matches("summary:focus-visible")));
+        await releaseMiddle();
+        await contains(view, "#audit", "audit-middle");
+        assert(await more.isVisible());
+        assert.equal(await focusedRegion.count(), 1);
+        await view.keyboard.press("Tab");
+        assert(await entry(56).evaluate((el) => el.matches("summary:focus-visible")));
+
+        // A still-visible Next button must keep focus when the rows change.
+        await loadFirst();
+        const releaseMore = await holdNext({ json: middle });
+        await releaseMore();
+        await contains(view, "#audit", "audit-middle");
+        assert(await more.evaluate((el) => el.matches(":focus-visible")));
+
+        await loadFirst();
+        const releaseFinal = await holdNext({ json: last });
+        await view.keyboard.press("Tab");
+        assert.equal(await focusedRegion.count(), 1);
+        await releaseFinal();
+        await contains(view, "#audit", "audit-final");
+        assert(await more.isHidden());
+        assert.equal(await focusedRegion.count(), 1);
+
+        for (const fromRegion of [true, false]) {
+          await loadFirst();
+          const releaseEmpty = await holdNext({ json: { ...last, items: [] } });
+          if (fromRegion) {
+            await view.keyboard.press("Tab");
+            assert.equal(await focusedRegion.count(), 1);
+          }
+          await releaseEmpty();
+          await contains(view, "#audit", empty);
+          assert(await more.isHidden());
+          assert(await refresh.evaluate((el) => el.matches(":focus-visible")));
+        }
       } finally {
         for (const reply of delayed) reply.resolve();
         await session.close();

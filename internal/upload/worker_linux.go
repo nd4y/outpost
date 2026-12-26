@@ -337,7 +337,7 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		Generation string `json:"generation"`
 		Target     string `json:"target"`
 	}{j.planID, j.plan.Operation, j.plan.Generation, j.plan.Profile.ID()})
-	if e = b.Put(ctx, "plan-"+j.plan.Operation, binding); e != nil {
+	if e = b.EnsureBinding(ctx, "plan-"+j.plan.Operation, binding); e != nil {
 		return result, e
 	}
 	audit, e := j.newAudit(ctx, b)
@@ -349,12 +349,24 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 	if e != nil {
 		return result, e
 	}
-	if e = j.edit(ctx, func(s *State) error { s.Phase = "TRANSFERRING"; return nil }); e != nil {
+	prepared := map[string]bool{}
+	if e = j.edit(ctx, func(s *State) error {
+		// The journal already binds these intents to the signed plan and
+		// worker. Reopening must recheck admission and read the actual
+		// target under a current lease. No claim or ACK is inferred here.
+		for id, progress := range s.Parts {
+			if !progress.Complete {
+				prepared[id] = true
+			}
+		}
+		s.Phase = "TRANSFERRING"
+		return nil
+	}); e != nil {
 		return result, e
 	}
 	var cache sourceObjectCache
 	var claims partClaimCache
-	prepared := map[string]bool{}
+	var hint publicationHint
 	pending := make([]partAcknowledgement, 0, maxProgressBatch)
 	pendingComplete := map[string]bool{}
 	clearProgress := func() {
@@ -491,7 +503,7 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			_, e = b.ReadPart(bounded, task.Part)
 			if storage.Missing(e) {
 				claimed := claims.round == round && claims.ready[task.Part.ID]
-				if !budget.start(round, time.Until(end), claimed) {
+				if !budget.start(round, time.Until(end), slot, claimed) {
 					waitUntil = end
 					stop()
 					break
@@ -580,7 +592,7 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			if audit != nil {
 				e = audit.publish(ctx, j.plan.Catalog, j.authority.Generation)
 			} else {
-				e = j.publish(ctx, b)
+				e = hint.publish(ctx, j, b)
 			}
 			if e == nil && !immediateCheckUsed {
 				// Publication finished. Verify the target immediately instead of

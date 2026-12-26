@@ -3517,6 +3517,18 @@
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
         {
+          "path": "internal/storage/binding_test.go",
+          "name": "TestEnsureBindingConditional"
+        },
+        {
+          "path": "internal/upload/intent_failure_linux_test.go",
+          "name": "TestLocalIntentFailureDoesNotAuthorizeUpload"
+        },
+        {
+          "path": "internal/upload/slot_budget_linux_test.go",
+          "name": "TestPartSlotBudget"
+        },
+        {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"
         },
@@ -3731,6 +3743,14 @@
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
         {
+          "path": "internal/storage/binding_test.go",
+          "name": "TestEnsureBindingMoveRequiresBook"
+        },
+        {
+          "path": "internal/storage/binding_test.go",
+          "name": "TestEnsureBindingConditional"
+        },
+        {
           "path": "internal/upload/listing_linux_test.go",
           "name": "TestExternalRecoveryUsesSignedNamesDespiteIncompleteListings"
         },
@@ -3848,6 +3868,10 @@
       "state": "IN_DEVELOPMENT",
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
+        {
+          "path": "internal/upload/publication_retry_linux_test.go",
+          "name": "TestPublicationHintRechecksMissingTail"
+        },
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"

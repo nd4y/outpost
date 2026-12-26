@@ -501,6 +501,24 @@ func (b *Backend) Put(ctx context.Context, key string, data []byte) error {
 	return ErrUnavailable
 }
 
+// EnsureBinding reuses an immutable layout or operation binding only after
+// exact readback. MOVE must also reconcile the durable attempt record.
+func (b *Backend) EnsureBinding(ctx context.Context, key string, data []byte) error {
+	if id, ok := strings.CutPrefix(key, "plan-"); key != "layout" && (!ok || len(id) != 64 || !ID(id)) {
+		return ErrDenied
+	}
+	if b.profile.WriteMode == WebDAVMoveMode {
+		return b.Put(ctx, key, data)
+	}
+	if len(data) < 1 || len(data) > b.profile.MaxObjectBytes {
+		return ErrCapacity
+	}
+	if err := b.exact(ctx, key, data); !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return b.Put(ctx, key, data)
+}
+
 // Probe checks create-only behavior and readback with one immutable diagnostic
 // object per namespace. Retries and independent workers use identical public,
 // nonsensitive bytes, so a no-delete profile cannot accumulate a new probe on
@@ -542,5 +560,5 @@ func (b *Backend) checkLayout(ctx context.Context) error {
 		Format       string `json:"format"`
 		MaxPartBytes int    `json:"maxPartBytes"`
 	}{BlobFormat, b.profile.MaxObjectBytes})
-	return b.Put(ctx, "layout", layout)
+	return b.EnsureBinding(ctx, "layout", layout)
 }
