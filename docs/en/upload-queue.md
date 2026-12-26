@@ -10,6 +10,8 @@ A clean start leaves the queue revision unchanged. An interrupted attempt still 
 
 A worker can commit a full batch of 32 verified part acknowledgements together with up to 32 new intents in one journal replacement. The sets must be disjoint. The worker checks the current owner and lease again before network access. The final flush before publication and the separate checkpoints for audited transfers remain mandatory.
 
+If local preparation crosses a slot boundary in a multi-worker plan, the worker scans the new assignment from the start. In a single-worker audit with no saved proofs, a partial batch can cross two slot boundaries. On the third rotation, or when the next slot would reach the attempt deadline, the worker checkpoints verified progress. The limit of 32 acknowledgements, publication checks and cancellation rules still apply. After interruption the worker reads any uncommitted parts from the target again.
+
 Small single-worker WebDAV MOVE plans can prepare the local journal buckets for the capability probe and catalog parts in the same bounded group as the payload keys. Larger groups allocate buckets on demand. Preparation grants no permission to write an object.
 
 For a verified object, the worker prepares the cache page and checks the evidence epoch under one lock. If cancellation arrives after it seals the hash checkpoint, it finishes that one local page write. A write failure takes precedence over cancellation. A successful write still returns the cancellation to the caller. The record keeps the original observation time. An interrupted write or a missing page can still require another read. No remote request is authorized by finishing the local write.

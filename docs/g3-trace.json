@@ -51,6 +51,10 @@
         },
         {
           "path": "internal/upload/journal_coalesce_linux_test.go",
+          "name": "TestColdAuditCheckpointBoundaries"
+        },
+        {
+          "path": "internal/upload/journal_coalesce_linux_test.go",
           "name": "TestJournalCoalescedProgressIsAtomicAndRechecksLease"
         },
         {

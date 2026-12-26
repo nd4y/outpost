@@ -292,6 +292,11 @@ func (p Plan) owner(object string, round int64) string {
 		}
 		return p.Workers[(slot+int(round%int64(len(p.Workers))))%len(p.Workers)].ID
 	}
+	// A validated unbalanced plan with one worker cannot rotate.
+	// Balanced plans above must still reject objects absent from the slot map.
+	if len(p.Workers) == 1 {
+		return p.Workers[0].ID
+	}
 	type rankedWorker struct {
 		id, rank string
 		weight   int

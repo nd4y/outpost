@@ -258,6 +258,17 @@ func (j *Journal) currentPartLease(id string, now time.Time) (int64, time.Time, 
 	return round, end, j.plan.owner(id, round) == j.worker
 }
 
+// A cold audit cannot skip or read any descriptor in reusable. One worker
+// keeps the same assignment across slots, so a partially filled batch can
+// survive a short slot rotation. Leave a full slot to checkpoint before the
+// attempt expires and bound work lost on interruption even on slow media.
+func auditCheckpoint(a *cloudAudit, workers int, first, round int64, end, deadline time.Time, slot time.Duration) bool {
+	if a == nil {
+		return false
+	}
+	return workers != 1 || len(a.proofs) != 0 || round < first || round-first >= 3 || !end.Add(slot).Before(deadline)
+}
+
 // Run consumes a cached signed plan. Each worker has its own journal, complete
 // keyless replica and identity key. No controller or peer RPC is needed at run time.
 func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storage.Backend, key ed25519.PrivateKey) (result Result, err error) {
@@ -461,8 +472,14 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			if e != nil {
 				return result, e
 			}
-			var owned bool
-			round, end, owned = j.currentPartLease(task.Part.ID, time.Now())
+			nextRound, nextEnd, owned := j.currentPartLease(task.Part.ID, time.Now())
+			if nextRound != round && len(j.plan.Workers) > 1 {
+				// Starting midway through a new assignment skips the prefix
+				// just handed to us. Rescan without sleeping on the old slot.
+				lastLeaseEnd = end
+				break
+			}
+			round, end = nextRound, nextEnd
 			if !owned {
 				continue
 			}
@@ -540,7 +557,8 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			idleDelay, previousRound = 50*time.Millisecond, round
 		}
 		readyToPublish := j.assignmentReady(tasks, state, audit, round)
-		if readyToPublish || audit != nil {
+		deadline, _ := ctx.Deadline() // Run always installs the signed plan deadline.
+		if readyToPublish || len(pending) > 0 && auditCheckpoint(audit, len(j.plan.Workers), pending[0].round, round, end, deadline, slot) {
 			// A part slot's end does not invalidate verified immutable bytes.
 			// Expose our completed assignment durably even while another worker
 			// owns publication. No publication or COMPLETE precedes this flush.

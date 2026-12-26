@@ -31,20 +31,51 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 			var descriptors map[string]bool
 			var firstDescriptor time.Time
 			var partGETs int
+			type transferCounts struct {
+				getKeys, putKeys                             map[string]bool
+				partPUTs, claimPUTs, markerGETs, uncommitted int
+			}
+			var counts *transferCounts
+			committed := map[string]bool{}
 			s := f.server(t, kind, 0, func(_ http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
+				mu.Lock()
+				defer mu.Unlock()
 				if r.Method == "GET" {
-					mu.Lock()
 					reads[key]++
 					if strings.HasPrefix(key, "part-") {
 						partGETs++
+						if counts != nil {
+							counts.getKeys[key] = true
+							// The before hook cannot observe HTTP status. Count GETs
+							// before confirmed writes, including repeats across attempts.
+							if !committed[key] {
+								counts.uncommitted++
+							}
+						}
+					} else if counts != nil && strings.HasPrefix(key, "complete-") {
+						counts.markerGETs++
 					}
 					if descriptors[key] && firstDescriptor.IsZero() {
 						firstDescriptor = time.Now()
 					}
-					mu.Unlock()
+				} else if counts != nil && r.Method == "PUT" {
+					if strings.HasPrefix(key, "part-") {
+						counts.partPUTs++
+						counts.putKeys[key] = true
+					} else if strings.HasPrefix(key, "claim-") {
+						counts.claimPUTs++
+					}
 				}
 				return false
 			})
+			s.Options.AfterWrite = func(_ http.ResponseWriter, _ *http.Request, _, key string, _ []byte) bool {
+				if strings.HasPrefix(key, "part-") {
+					mu.Lock()
+					committed[key] = true
+					mu.Unlock()
+				}
+				return false
+			}
 			cacheDir := filepath.Join(f.base, "readback")
 			cache, e := statefile.Open(cacheDir, readback.MaxPage, true)
 			must(t, e)
@@ -56,7 +87,16 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 				must(t, err)
 				started := time.Now()
 				must(t, q.Enqueue(ctx, f.replicas[0], raw))
+				trace := stage == "initial" || stage == "delta"
+				var priorEvents, priorRequests int
+				if trace {
+					prior := s.Snapshot()
+					priorEvents, priorRequests = len(prior.Events), prior.Requests
+				}
 				mu.Lock()
+				if trace {
+					counts = &transferCounts{getKeys: map[string]bool{}, putKeys: map[string]bool{}}
+				}
 				descriptors = make(map[string]bool, len(plan.Blobs))
 				for _, blob := range plan.Blobs {
 					descriptors["blob-"+blob.Object.ID] = true
@@ -73,13 +113,39 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 				if !firstDescriptor.IsZero() {
 					firstMS = firstDescriptor.Sub(drain).Milliseconds()
 				}
-				gets := partGETs
+				gets, transfer := partGETs, counts
+				counts = nil
 				mu.Unlock()
 				t.Logf("readback stage=%s drain-ms=%d objects=%d first-payload-descriptor-get-ms=%d part-gets=%d", stage, elapsed.Milliseconds(), len(plan.Blobs), firstMS, gets)
+				var total, longest, maxGap time.Duration
+				var requests, durable int
+				if transfer != nil {
+					after := s.Snapshot()
+					requests = after.Requests - priorRequests
+					var previous time.Time
+					for _, event := range after.Events[priorEvents:] {
+						if event.Start.Before(drain) || event.End.After(drain.Add(elapsed)) {
+							continue
+						}
+						durable++
+						duration := event.End.Sub(event.Start)
+						total += duration
+						longest = max(longest, duration)
+						if !previous.IsZero() {
+							maxGap = max(maxGap, event.Start.Sub(previous))
+						}
+						previous = event.End
+					}
+				}
+				state, se := q.Status(ctx)
+				must(t, se)
+				job := state.Jobs[planOperation(t, raw, f.authority)]
+				if transfer != nil {
+					t.Logf("readback transfer stage=%s attempts=%d requests=%d unique-part-get=%d part-puts=%d unique-part-put=%d claim-puts=%d part-get-before-write=%d marker-gets=%d durable-part-puts=%d put-total=%s put-max=%s gap-max=%s",
+						stage, job.Attempts, requests, len(transfer.getKeys), transfer.partPUTs, len(transfer.putKeys),
+						transfer.claimPUTs, transfer.uncommitted, transfer.markerGETs, durable, total, longest, maxGap)
+				}
 				if runErr != nil {
-					state, se := q.Status(ctx)
-					must(t, se)
-					job := state.Jobs[planOperation(t, raw, f.authority)]
 					j, se := q.journal(job, false)
 					must(t, se)
 					journalState, se := j.Status(ctx)
@@ -122,10 +188,8 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 					j.Close()
 					t.Fatalf("cloud operation failed: %v, attempts=%d phase=%s error=%s completeParts=%d recordedParts=%d objectProofs=%d plannedParts=%d", runErr, job.Attempts, job.Phase, job.ErrorCode, complete, len(journalState.Parts), proofs, len(j.tasks))
 				}
-				state, e := q.Status(ctx)
-				must(t, e)
 				t.Logf("operation finished in %s", time.Since(started))
-				return *state.Jobs[planOperation(t, raw, f.authority)].Receipt
+				return *job.Receipt
 			}
 			raw := f.plan(t, s, 1, 500)
 			raw = changePlan(t, f, raw, func(p *Plan) { p.ExpiresUnix = time.Now().Add(5 * time.Minute).Unix() })

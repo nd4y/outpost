@@ -106,6 +106,34 @@ func TestJournalCoalescedProgressIsAtomicAndRechecksLease(t *testing.T) {
 	}
 }
 
+func TestColdAuditCheckpointBoundaries(t *testing.T) {
+	end := time.Unix(100, 0)
+	slot := 500 * time.Millisecond
+	cold := &cloudAudit{}
+	warm := &cloudAudit{proofs: map[string]blobEvidence{"object": {}}}
+	for _, c := range []struct {
+		audit     *cloudAudit
+		workers   int
+		round     int64
+		remaining time.Duration
+		want      bool
+	}{
+		{nil, 2, 13, slot, false},
+		{cold, 1, 10, slot + 1, false},
+		{cold, 1, 12, 2 * slot, false},
+		{cold, 1, 13, 2 * slot, true},
+		{cold, 1, 9, 2 * slot, true},
+		{cold, 1, 10, slot, true},
+		{cold, 1, 10, -slot, true},
+		{cold, 2, 10, 2 * slot, true},
+		{warm, 1, 10, 2 * slot, true},
+	} {
+		if auditCheckpoint(c.audit, c.workers, 10, c.round, end, end.Add(c.remaining), slot) != c.want {
+			t.Fatalf("unexpected checkpoint at round %d for %d worker(s), time remaining %v, want %t", c.round, c.workers, c.remaining, c.want)
+		}
+	}
+}
+
 func TestJournalWorkerCoalescesOnlyAdjacentFullBatches(t *testing.T) {
 	f := fixtureBytes(t, 2<<20)
 	target := f.server(t, "s3", 0, nil)

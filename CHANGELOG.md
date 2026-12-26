@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rescan changed assignments after journal preparation and reduce small checkpoint writes during initial single-worker audits.
+
 - Preserve keyboard focus across table and audit pages. Ignore stale audit responses and check immutable object contents across worker restarts in the failover tests.
 
 - Finish a verified readback page if cancellation arrives after sealing. Skip idle upload queue rewrites, combine adjacent journal updates and prepare WebDAV MOVE probe and catalog keys with the other small-plan keys.
