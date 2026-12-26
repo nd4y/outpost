@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Checkpoint verified parts before short single-worker attempts expire even without a readback cache.
+
 - Rescan changed assignments after journal preparation and reduce small checkpoint writes during initial single-worker audits.
 
 - Preserve keyboard focus across table and audit pages. Ignore stale audit responses and check immutable object contents across worker restarts in the failover tests.

@@ -159,6 +159,25 @@ func TestQueueSlowResolverAndCancellation(t *testing.T) {
 	a, b := f.plan(t, slow, 1, 1000), f.plan(t, healthy, 1, 1000)
 	must(t, q.Enqueue(context.Background(), f.replicas[0], a))
 	must(t, q.Enqueue(context.Background(), f.replicas[0], b))
+	healthyOp := planOperation(t, b, f.authority)
+	// Report only aggregate counters for the healthy target. Record them in
+	// memory and format outside the cancellation window.
+	var mu sync.Mutex
+	var transfers []HTTPAttempt
+	q.ObserveHTTPAttempt = func(_ context.Context, a HTTPAttempt) {
+		if a.Operation == healthyOp && a.Counts != nil {
+			mu.Lock()
+			transfers = append(transfers, a)
+			mu.Unlock()
+		}
+	}
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, a := range transfers {
+			t.Logf("healthy attempt=%d elapsed-ms=%d outcome=%s gets=%d puts=%d object-bytes=%d incomplete=%t", a.Attempt, a.FinishedMillis-a.StartedMillis, a.Outcome, a.Counts.GetRequests, a.Counts.PutRequests, a.Counts.ObjectRequestBytes, a.Counts.Incomplete)
+		}
+	}()
 	normal := f.resolve(t, healthy)
 	entered := make(chan struct{})
 	var once sync.Once
@@ -175,7 +194,7 @@ func TestQueueSlowResolverAndCancellation(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- q.Run(ctx, f.replicas[0], resolver, f.keys[0]) }()
 	<-entered
-	waitQueue(t, q, func(s QueueState) bool { return s.Jobs[planOperation(t, b, f.authority)].Phase == "COMPLETE" })
+	waitQueue(t, q, func(s QueueState) bool { return s.Jobs[healthyOp].Phase == "COMPLETE" })
 	cancel()
 	select {
 	case e := <-done:

@@ -262,11 +262,13 @@ func (j *Journal) currentPartLease(id string, now time.Time) (int64, time.Time, 
 // keeps the same assignment across slots, so a partially filled batch can
 // survive a short slot rotation. Leave a full slot to checkpoint before the
 // attempt expires and bound work lost on interruption even on slow media.
-func auditCheckpoint(a *cloudAudit, workers int, first, round int64, end, deadline time.Time, slot time.Duration) bool {
-	if a == nil {
-		return false
+func checkpointAtSlot(a *cloudAudit, workers int, first, round int64, end, deadline time.Time, slot time.Duration) bool {
+	// Without an audit a short attempt can also expire before a batch
+	// fills. Save the verified prefix while the context still permits it.
+	if workers == 1 && !end.Add(slot).Before(deadline) {
+		return true
 	}
-	return workers != 1 || len(a.proofs) != 0 || round < first || round-first >= 3 || !end.Add(slot).Before(deadline)
+	return a != nil && (workers != 1 || len(a.proofs) != 0 || round < first || round-first >= 3)
 }
 
 // Run consumes a cached signed plan. Each worker has its own journal, complete
@@ -558,7 +560,7 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		}
 		readyToPublish := j.assignmentReady(tasks, state, audit, round)
 		deadline, _ := ctx.Deadline() // Run always installs the signed plan deadline.
-		if readyToPublish || len(pending) > 0 && auditCheckpoint(audit, len(j.plan.Workers), pending[0].round, round, end, deadline, slot) {
+		if readyToPublish || len(pending) > 0 && checkpointAtSlot(audit, len(j.plan.Workers), pending[0].round, round, end, deadline, slot) {
 			// A part slot's end does not invalidate verified immutable bytes.
 			// Expose our completed assignment durably even while another worker
 			// owns publication. No publication or COMPLETE precedes this flush.

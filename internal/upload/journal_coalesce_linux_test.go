@@ -119,6 +119,10 @@ func TestColdAuditCheckpointBoundaries(t *testing.T) {
 		want      bool
 	}{
 		{nil, 2, 13, slot, false},
+		{nil, 1, 10, slot + 1, false},
+		{nil, 1, 10, slot, true},
+		{nil, 1, 10, -slot, true},
+		{nil, 1, 13, 2 * slot, false},
 		{cold, 1, 10, slot + 1, false},
 		{cold, 1, 12, 2 * slot, false},
 		{cold, 1, 13, 2 * slot, true},
@@ -128,7 +132,7 @@ func TestColdAuditCheckpointBoundaries(t *testing.T) {
 		{cold, 2, 10, 2 * slot, true},
 		{warm, 1, 10, 2 * slot, true},
 	} {
-		if auditCheckpoint(c.audit, c.workers, 10, c.round, end, end.Add(c.remaining), slot) != c.want {
+		if checkpointAtSlot(c.audit, c.workers, 10, c.round, end, end.Add(c.remaining), slot) != c.want {
 			t.Fatalf("unexpected checkpoint at round %d for %d worker(s), time remaining %v, want %t", c.round, c.workers, c.remaining, c.want)
 		}
 	}
