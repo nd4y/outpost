@@ -379,8 +379,32 @@ try {
   await test("bounded table pages preserve measured unknown progress", async () => {
     assert.equal(await page.locator("#jobs tbody tr").count(), 50);
     assert.match(await page.locator("#jobs").innerText(), /Unknown \/ Unknown/);
-    await page.locator("#jobs").getByRole("button", { name: "Next page", exact: true }).click();
-    assert.equal(await page.locator("#jobs tbody tr").count(), 11);
+    const jobs = page.locator("#jobs");
+    for (const [locale, title, next, back] of [
+      ["ru", "Страница", "Следующая страница", "Предыдущая страница"],
+      ["en", "Page", "Next page", "Previous page"],
+    ]) {
+      await page.locator("#language").selectOption(locale);
+      const forward = jobs.getByRole("button", { name: next, exact: true });
+      const previous = jobs.getByRole("button", { name: back, exact: true });
+      const focused = jobs.locator(".table-wrap:focus-visible");
+      await forward.press("Enter");
+      assert.equal(await jobs.locator("tbody tr").count(), 11);
+      assert((await focused.getAttribute("aria-label")).startsWith(title + " 2 / 2, "));
+      assert(await forward.isDisabled());
+      await page.keyboard.press("Tab");
+      assert(await previous.evaluate((button) => button.matches(":focus-visible")));
+      await page.keyboard.press("Enter");
+      assert.equal(await jobs.locator("tbody tr").count(), 50);
+      assert((await focused.getAttribute("aria-label")).startsWith(title + " 1 / 2, "));
+      assert(await previous.isDisabled());
+      await page.keyboard.press("Tab");
+      assert(await forward.evaluate((button) => button.matches(":focus-visible")));
+      await page.locator("#language").focus();
+      await forward.evaluate((button) => button.click());
+      assert.equal(await jobs.locator("tbody tr").count(), 11);
+      assert.equal(await page.locator(":focus").getAttribute("id"), "language");
+    }
   });
   await test("English keyboard navigation and automated accessibility", async () => {
     await page.reload();
@@ -816,6 +840,96 @@ try {
     assert.equal(retained.type, "command");
     assert.equal(retained.node, meta.node);
     assert.deepEqual(retained.body, commandBody);
+  });
+  await test("audit cursors and keyboard focus in English and Russian", async () => {
+    for (const locale of ["en", "ru"]) {
+      const session = await context("owner");
+      const view = await session.newPage();
+      const refresh = view.locator("#audit-refresh");
+      const more = view.locator("#audit-more");
+      const audit = view.locator("#audit");
+      const pageData = (sequence, reason, nextCursor) => ({
+        format: "outpost-management-audit-1",
+        revision: 1,
+        items: [{ sequence, operationId: "1".repeat(64), actor: "owner", action: "read", reason }],
+        nextCursor,
+      });
+      let first = pageData(1, "audit-start", "cursor1");
+      const last = pageData(2, "audit-final");
+      const delayed = new Set();
+      let intercept;
+      await view.route(
+        (url) => url.pathname.endsWith("/audit"),
+        async (route) => {
+          const cursor = new URL(route.request().url()).searchParams.get("cursor");
+          if (cursor === null) return route.fulfill({ json: first });
+          assert.equal(cursor, "cursor1");
+          if (!intercept) return route.fulfill({ json: last });
+          const reply = intercept;
+          intercept = null;
+          await reply.promise;
+          return route.fulfill(reply.response);
+        },
+      );
+      const holdNext = async (response) => {
+        const reply = Promise.withResolvers();
+        delayed.add(reply);
+        intercept = { ...reply, response };
+        const sent = view.waitForRequest(
+          (req) => new URL(req.url()).searchParams.get("cursor") === "cursor1",
+          { timeout: 5000 },
+        );
+        await more.press("Enter");
+        const request = await sent;
+        return async () => {
+          const finished = view.waitForEvent("requestfinished", {
+            predicate: (req) => req === request,
+            timeout: 5000,
+          });
+          reply.resolve();
+          await finished;
+          await view.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+        };
+      };
+      try {
+        await view.goto(meta.url);
+        await selectScope(view, meta);
+        await view.locator("#language").selectOption(locale);
+        await refresh.press("Enter");
+        await contains(view, "#audit", "audit-start");
+        const releaseOld = await holdNext({ json: pageData(2, "audit-old", "cursor2") });
+        await more.press("Enter");
+        await contains(view, "#audit", "audit-final");
+        assert(await more.isHidden());
+        assert.equal(await audit.locator(".table-wrap:focus-visible").count(), 1);
+        await releaseOld();
+        assert.match(await audit.innerText(), /audit-final/);
+        assert(await more.isHidden());
+        assert.equal(await audit.locator(".table-wrap:focus-visible").count(), 1);
+
+        await refresh.press("Enter");
+        await contains(view, "#audit", "audit-start");
+        const releaseConflict = await holdNext({ status: 409, json: { code: "CONFLICT" } });
+        const notice = await view.locator("#notice").innerText();
+        // The refreshed page has the same cursor. The older failure is still obsolete.
+        first = pageData(1, "audit-renewed", "cursor1");
+        await refresh.press("Enter");
+        await contains(view, "#audit", "audit-renewed");
+        await releaseConflict();
+        assert.match(await audit.innerText(), /audit-renewed/);
+        assert.equal(await view.locator("#notice").innerText(), notice);
+        const releaseLast = await holdNext({ json: last });
+        await view.keyboard.press("Shift+Tab");
+        assert.equal(await view.locator(":focus").getAttribute("id"), "audit-refresh");
+        await releaseLast();
+        await contains(view, "#audit", "audit-final");
+        assert(await more.isHidden());
+        assert.equal(await view.locator(":focus").getAttribute("id"), "audit-refresh");
+      } finally {
+        for (const reply of delayed) reply.resolve();
+        await session.close();
+      }
+    }
   });
   await test("stale owner preview cannot overwrite a concurrent signed policy", async () => {
     await page.locator("#config-file").setInputFiles(meta.futureConfig);

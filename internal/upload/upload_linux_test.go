@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -584,9 +585,20 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) 
 			if elapsed > 10*time.Second {
 				t.Fatal("bounded reassignment exceeded", elapsed)
 			}
+			snapshot := target.Snapshot()
+			published := timing.publication.Load()
+			if published == nil || published.After(failedAt.Add(elapsed)) || snapshot.Writes["complete-"+f.id] != 1 {
+				t.Fatal("survivors did not durably publish the generation before exit")
+			}
 			found := false
-			for _, event := range target.Snapshot().Events {
-				if event.Key == part && event.Actor != f.workers[0].ID {
+			for _, event := range snapshot.Events {
+				if event.End.Before(event.Start) || event.End.After(*published) {
+					t.Fatal("part was not durably written before publication")
+				}
+				if event.Key == part && (event.Actor == f.workers[1].ID || event.Actor == f.workers[2].ID) {
+					if event.Start.Before(failedAt) {
+						t.Fatal("replacement write started before the cut")
+					}
 					found = true
 				}
 			}
@@ -594,13 +606,37 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) 
 				t.Fatal("failed assignment was not completed by another worker")
 			}
 			t.Logf("actual SIGKILL; durable completion by surviving workers within %s", elapsed)
+			beforeRestart := failoverObjectHashes(t, target, snapshot.Writes)
 			restarted := &child{config: children[0].config, path: children[0].path}
 			restarted.start(t)
 			restarted.wait(t, true)
+			if !maps.Equal(beforeRestart, failoverObjectHashes(t, target, target.Snapshot().Writes)) {
+				t.Fatal("restart changed the published object set or its bytes")
+			}
 			recoverBytes(t, f, target, f.id, f.version, f.data)
 		})
 	}
 }
+
+// The conditional-write fixture only records durable, immutable keys in Writes.
+// Exclude claims, probes and temporary files. Read after the workers have exited.
+func failoverObjectHashes(t *testing.T, target *teststore.Server, writes map[string]int) map[string]string {
+	t.Helper()
+	hashes := make(map[string]string)
+	for key, count := range writes {
+		if !strings.HasPrefix(key, "part-") && !strings.HasPrefix(key, "blob-") && !strings.HasPrefix(key, "complete-") {
+			continue
+		}
+		if count != 1 {
+			t.Fatal("unexpected repeat write to an immutable object")
+		}
+		data, err := os.ReadFile(target.Path(key))
+		must(t, err)
+		hashes[key] = storage.Hash(data)
+	}
+	return hashes
+}
+
 func TestPlanPolicyIdentityAndDurableBinding(t *testing.T) {
 	f := newFixture(t)
 	target := f.server(t, "s3", 0, nil)

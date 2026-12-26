@@ -576,6 +576,7 @@ const state = {
   config: null,
   audit: null,
   auditCursor: "",
+  auditRequest: 0,
   busy: false,
   loading: false,
 };
@@ -794,7 +795,11 @@ function table(container, headers, rows, start = 0) {
   const wrap = el("div", undefined, "table-wrap");
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "region");
-  wrap.setAttribute("aria-label", headers.map(tr).join(", "));
+  const page =
+    rows.length > 50
+      ? `${tr("page")} ${Math.floor(start / 50) + 1} / ${Math.ceil(rows.length / 50)}`
+      : "";
+  wrap.setAttribute("aria-label", [page, ...headers.map(tr)].filter(Boolean).join(", "));
   const grid = el("table"),
     head = el("thead"),
     hr = el("tr");
@@ -819,19 +824,22 @@ function table(container, headers, rows, start = 0) {
   grid.append(body);
   wrap.append(grid);
   container.append(wrap);
-  if (rows.length > 50) {
+  if (page) {
     const pager = el("div", undefined, "pager");
-    const back = button("previous", () => table(container, headers, rows, start - 50));
+    const turn = (control, offset) => {
+      if (!container.contains(control)) return;
+      const moveFocus = document.activeElement === control;
+      const region = table(container, headers, rows, start + offset);
+      if (moveFocus) region?.focus();
+    };
+    const back = button("previous", () => turn(back, -50));
     back.disabled = start === 0;
-    const next = button("more", () => table(container, headers, rows, start + 50));
+    const next = button("more", () => turn(next, 50));
     next.disabled = start + 50 >= rows.length;
-    pager.append(
-      back,
-      el("span", `${tr("page")} ${Math.floor(start / 50) + 1} / ${Math.ceil(rows.length / 50)}`),
-      next,
-    );
+    pager.append(back, el("span", page), next);
     container.append(pager);
   }
+  return wrap;
 }
 function button(key, action) {
   const b = el("button", tr(key));
@@ -2048,17 +2056,35 @@ async function loadAudit(more = false) {
   const tenant = $("tenant").value,
     epoch = state.epoch;
   if (!ID.test(tenant)) throw new Error("INVALID");
+  const cursor = more ? state.auditCursor : "";
+  if (more && !cursor) return;
+  const request = ++state.auditRequest;
+  const current = () =>
+    request === state.auditRequest &&
+    epoch === state.epoch &&
+    tenant === $("tenant").value &&
+    (!more || cursor === state.auditCursor);
   try {
     const page = await api(
-      `/api/v1/tenants/${tenant}/audit?limit=50${more && state.auditCursor ? `&cursor=${encodeURIComponent(state.auditCursor)}` : ""}`,
+      `/api/v1/tenants/${tenant}/audit?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      { signal: state.abort?.signal },
     );
-    if (epoch !== state.epoch) return;
-    if (!Array.isArray(page.items) || page.items.length > 50) throw new Error("INVALID");
+    if (!current()) return;
+    const next = page.nextCursor ?? "";
+    if (
+      page.format !== "outpost-management-audit-1" ||
+      !Array.isArray(page.items) ||
+      page.items.length > 50 ||
+      typeof next !== "string" ||
+      next.length > 512 ||
+      (more && next === cursor)
+    )
+      throw new Error("INVALID");
     state.audit = page.items;
-    state.auditCursor = page.nextCursor || "";
+    state.auditCursor = next;
     renderAudit();
   } catch (e) {
-    if (epoch !== state.epoch) return;
+    if (!current()) return;
     if (e.message === "CONFLICT") {
       state.audit = null;
       state.auditCursor = "";
@@ -2068,8 +2094,10 @@ async function loadAudit(more = false) {
   }
 }
 function renderAudit() {
-  $("audit-more").hidden = !state.auditCursor;
-  table(
+  const more = $("audit-more");
+  const moveFocus = !state.auditCursor && document.activeElement === more;
+  more.hidden = !state.auditCursor;
+  const region = table(
     $("audit"),
     ["sequence", "operationId", "actor", "kind", "reason", "details"],
     (state.audit || []).map((a) => [
@@ -2085,6 +2113,7 @@ function renderAudit() {
       },
     ]),
   );
+  if (moveFocus) (region || $("audit-refresh")).focus();
 }
 function on(id, event, action) {
   $(id).addEventListener(event, (e) => {

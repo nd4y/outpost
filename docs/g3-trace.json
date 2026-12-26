@@ -323,7 +323,19 @@
         },
         {
           "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
           "name": "TestWorkerSIGKILLReassignmentAndRestart"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestWeightedWorkerSIGKILLReassignmentAndRestart"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedWorkerSIGKILLReassignmentAndRestart"
         },
         {
           "path": "internal/upload/upload_linux_test.go",
@@ -476,6 +488,10 @@
           "name": "TestThreeProcessesAndIndependentCloudRecovery"
         },
         {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"
+        },
+        {
           "path": "internal/upload/move_linux_test.go",
           "name": "TestWebDAVMoveProcessesResumeAndRestoreBothGenerations"
         },
@@ -530,6 +546,10 @@
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestThreeProcessesAndIndependentCloudRecovery"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"
         },
         {
           "path": "internal/upload/upload_linux_test.go",

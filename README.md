@@ -18,6 +18,8 @@ In the [operation journal](docs/en/management-ui.md#interactive-keyboard-review)
 
 The [node picker](docs/en/management-ui.md) keeps the selected node while loading further pages.
 
+Keyboard navigation between table pages moves focus to the new page. The audit view ignores late replies from older requests.
+
 [Source](docs/en/source-agent.md) and [worker](docs/en/peer-transfer.md) HTTP body limits are configured locally. [File-kit repack and export](docs/en/file-kit-format.md) check peak extra allocation before writing and support an optional free-space reserve.
 
 The [owner export correction](docs/en/owner-export-mount.md) accepts the same enrolled source after a mount-namespace restart and pins a fresh observation during export. Its bounded HDD controls also cover all configured ingress receivers being unavailable. The prior 100 GiB run completed three captures but failed before recovery export; the [separate composed recovery workflow](docs/en/source-ingress-scale.md) now verifies both retained versions with four fresh offline restores.
