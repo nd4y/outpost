@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/teststore"
 )
@@ -121,15 +123,132 @@ func TestWebDAVMoveProcessesResumeAndRestoreBothGenerations(t *testing.T) {
 	t.Log("three distinct processes, two actual SIGKILL boundaries around MOVE, retained attempt restored without a repeated PUT, and both generations independently restored")
 }
 
+func TestWebDAVMovePreparationKeys(t *testing.T) {
+	const limit = 64 << 10
+	catalog := append(bytes.Repeat([]byte{1}, limit), 2)
+	blob := storage.Blob{
+		Object: generation.Object{ID: storage.Hash([]byte("payload"))},
+		Parts:  []generation.Object{{ID: storage.Hash([]byte("first part"))}},
+	}
+	p := Plan{
+		Workers:   []Worker{{}},
+		Profile:   storage.Profile{Kind: "webdav", WriteMode: storage.WebDAVMoveMode, Namespace: storage.Hash([]byte("target")), MaxObjectBytes: limit},
+		Operation: storage.Hash([]byte("operation")), Catalog: catalog, Generation: storage.Hash(catalog), Blobs: []storage.Blob{blob},
+	}
+	j := &Journal{plan: p}
+	keys, err := j.movePreparationKeys()
+	must(t, err)
+	probe := []byte(storage.Hash([]byte("outpost-webdav-move-probe-1/" + p.Profile.Namespace)))
+	want := []string{
+		"move-probe-" + storage.Hash(probe), "layout", "plan-" + p.Operation,
+		"blob-" + p.Generation, "complete-" + p.Generation,
+		"blob-" + blob.Object.ID, "part-" + blob.Parts[0].ID,
+		"part-" + storage.Hash(catalog[:limit]), "part-" + storage.Hash(catalog[limit:]),
+	}
+	slices.Sort(keys)
+	slices.Sort(want)
+	if !slices.Equal(keys, want) {
+		t.Fatalf("unexpected MOVE preparation keys: got %v, want %v", keys, want)
+	}
+	skip := func(j *Journal) {
+		t.Helper()
+		got, err := j.movePreparationKeys()
+		if err != nil || len(got) != 0 {
+			t.Fatalf("expected lazy MOVE allocation, got %d keys, error %v", len(got), err)
+		}
+	}
+	j.Readback.MaxAgeSeconds = 1
+	skip(j)
+	j.Readback.MaxAgeSeconds = 0
+	j.plan.Workers = append(p.Workers, Worker{})
+	skip(j)
+	j.plan.Workers = p.Workers
+	j.plan.Generation = storage.Hash([]byte("different catalog"))
+	if _, err := j.movePreparationKeys(); !errors.Is(err, storage.ErrIntegrity) {
+		t.Fatal("mismatched catalog accepted", err)
+	}
+	j.plan.Generation = p.Generation
+
+	// Count both catalog parts toward the same 32-key preparation limit.
+	for i := len(want); i < 32; i++ {
+		part := generation.Object{ID: storage.Hash([]byte{byte(i)})}
+		j.plan.Blobs[0].Parts = append(j.plan.Blobs[0].Parts, part)
+	}
+	keys, err = j.movePreparationKeys()
+	must(t, err)
+	if len(keys) != 32 {
+		t.Fatal("unexpected MOVE preparation boundary", len(keys))
+	}
+	j.plan.Blobs[0].Parts = append(j.plan.Blobs[0].Parts, generation.Object{ID: storage.Hash([]byte("overflow"))})
+	skip(j)
+}
+
+func logMoveQueueFailure(t *testing.T, q *Queue, op string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	state, err := q.Status(ctx)
+	if err != nil {
+		t.Logf("MOVE queue diagnostics unavailable: %v", err)
+		return
+	}
+	job, ok := state.Jobs[op]
+	if !ok {
+		t.Log("MOVE queue operation missing")
+		return
+	}
+	t.Logf("MOVE queue phase=%s attempts=%d error=%s cleanup=%t", job.Phase, job.Attempts, job.ErrorCode, job.CleanupPending)
+	journal, err := q.journal(job, false)
+	if err != nil {
+		t.Logf("MOVE journal unavailable: %v", err)
+		return
+	}
+	defer journal.Close()
+	inner, err := journal.Status(ctx)
+	if err != nil {
+		t.Logf("MOVE journal state unavailable: %v", err)
+		return
+	}
+	complete := 0
+	for _, part := range inner.Parts {
+		if part.Complete {
+			complete++
+		}
+	}
+	t.Logf("MOVE journal phase=%s bookReady=%t completedParts=%d recordedParts=%d", inner.Phase, inner.MoveBookReady, complete, len(inner.Parts))
+}
+
 func TestWebDAVMoveQueueReopensWithDurableAttemptBook(t *testing.T) {
 	f := fixtureBytes(t, 192<<10)
 	target := f.externalServer(t, teststore.Options{Kind: "webdav", MoveOnly: true})
 	plan := f.plan(t, target, 1, 60000)
 	q, dir := queueFor(t, f, queueLimits())
+	// This fixture has a single job. Run joins its attempts before returning.
+	var attempts []HTTPAttempt
+	q.ObserveHTTPAttempt = func(_ context.Context, a HTTPAttempt) {
+		if a.Counts != nil {
+			attempts = append(attempts, a)
+		}
+	}
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	must(t, q.Enqueue(ctx, f.replicas[0], plan))
-	must(t, q.Run(ctx, f.replicas[0], f.resolve(t, target), f.keys[0]))
+	enqueued := time.Now()
+	runErr := q.Run(ctx, f.replicas[0], f.resolve(t, target), f.keys[0])
+	finished := time.Now()
+	defer func() {
+		t.Logf("MOVE queue enqueue=%s run=%s total=%s", enqueued.Sub(started), finished.Sub(enqueued), finished.Sub(started))
+		for _, a := range attempts {
+			t.Logf("MOVE attempt=%d elapsedMillis=%d outcome=%s get=%d put=%d move=%d incomplete=%t",
+				a.Attempt, a.FinishedMillis-a.StartedMillis, a.Outcome, a.Counts.GetRequests,
+				a.Counts.PutRequests, a.Counts.MoveRequests, a.Counts.Incomplete)
+		}
+	}()
+	if runErr != nil {
+		logMoveQueueFailure(t, q, planOperation(t, plan, f.authority))
+		t.Fatal(runErr)
+	}
 	must(t, q.Close())
 	q, err := OpenQueue(dir, f.workers[0].ID, f.authority, queueLimits(), false)
 	must(t, err)

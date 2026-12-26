@@ -251,6 +251,13 @@ func (j *Journal) assignmentReady(tasks []Task, state State, audit *cloudAudit, 
 	return true
 }
 
+// A committed local intent may have crossed a slot boundary. Only the
+// current assignment can authorize subsequent network IO.
+func (j *Journal) currentPartLease(id string, now time.Time) (int64, time.Time, bool) {
+	round, end := j.plan.round(now)
+	return round, end, j.plan.owner(id, round) == j.worker
+}
+
 // Run consumes a cached signed plan. Each worker has its own journal, complete
 // keyless replica and identity key. No controller or peer RPC is needed at run time.
 func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storage.Backend, key ed25519.PrivateKey) (result Result, err error) {
@@ -305,27 +312,8 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		}
 		return j.completeTarget(ctx, source, b, pin, nil)
 	}
-	// A small, single-owner MOVE plan needs a known set of journal
-	// buckets. Prepare those local files together before network traffic.
-	// This grants no attempt and creates no staging names. Large and shared
-	// plans still allocate lazily so work stays local to the assigned parts.
-	if book != nil && len(j.plan.Workers) == 1 && j.Readback.MaxAgeSeconds == 0 {
-		keys := []string{"layout", "plan-" + j.plan.Operation, "blob-" + j.plan.Generation, "complete-" + j.plan.Generation}
-		for _, blob := range j.plan.Blobs {
-			if len(keys)+1+len(blob.Parts) > maxProgressBatch {
-				keys = nil
-				break
-			}
-			keys = append(keys, "blob-"+blob.Object.ID)
-			for _, part := range blob.Parts {
-				keys = append(keys, "part-"+part.ID)
-			}
-		}
-		if len(keys) > 0 {
-			if e = book.PrepareKeys(ctx, keys); e != nil {
-				return result, e
-			}
-		}
+	if e = j.prepareMoveKeys(ctx, book); e != nil {
+		return result, e
 	}
 	if e = b.Probe(ctx); e != nil {
 		return result, e
@@ -356,6 +344,10 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 	prepared := map[string]bool{}
 	pending := make([]partAcknowledgement, 0, maxProgressBatch)
 	pendingComplete := map[string]bool{}
+	clearProgress := func() {
+		pending = pending[:0]
+		clear(pendingComplete)
+	}
 	flushProgress := func() error {
 		if len(pending) == 0 {
 			return nil
@@ -363,8 +355,7 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 		if err := j.doneParts(ctx, pending); err != nil {
 			return err
 		}
-		pending = pending[:0]
-		clear(pendingComplete)
+		clearProgress()
 		return nil
 	}
 	var budget partSlotBudget
@@ -434,6 +425,12 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			// authorizes no remote IO: select and check the actual owner again
 			// after the journal is durable, before starting its network lease.
 			if prepared[task.Part.ID] {
+				// No new intents to combine. Flush before the next retry.
+				if len(pending) == maxProgressBatch {
+					if e = flushProgress(); e != nil {
+						return result, e
+					}
+				}
 				e = j.checkPreparedPart(ctx, task.Part.ID, round)
 			} else {
 				ids := []string{task.Part.ID}
@@ -445,7 +442,14 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 						ids = append(ids, next.Part.ID)
 					}
 				}
-				e = j.beginParts(ctx, ids, round)
+				if len(pending) == maxProgressBatch {
+					e = j.commitParts(ctx, pending, ids, round)
+					if e == nil {
+						clearProgress()
+					}
+				} else {
+					e = j.beginParts(ctx, ids, round)
+				}
 				if e == nil {
 					for _, id := range ids {
 						prepared[id] = true
@@ -457,8 +461,9 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 			if e != nil {
 				return result, e
 			}
-			round, end = j.plan.round(time.Now())
-			if j.plan.owner(task.Part.ID, round) != j.worker {
+			var owned bool
+			round, end, owned = j.currentPartLease(task.Part.ID, time.Now())
+			if !owned {
 				continue
 			}
 			bounded, stop := context.WithDeadline(ctx, end)
@@ -506,17 +511,27 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 				// and the signed plan deadline still bound the local write.
 				pending = append(pending, partAcknowledgement{id: task.Part.ID, round: round, submitted: sent})
 				pendingComplete[task.Part.ID] = true
-				if len(pending) == maxProgressBatch {
-					e = flushProgress()
+				// Audit reuse may perform IO before the next preparation.
+				// Otherwise keep a full batch only across local task selection.
+				if len(pending) == maxProgressBatch && audit != nil {
+					if e = flushProgress(); e != nil {
+						stop()
+						return result, e
+					}
 				}
-				madeProgress = madeProgress || e == nil
-				if e == nil {
-					progress.Complete = true
-					state.Parts[task.Part.ID] = progress
-				}
+				madeProgress = true
+				progress.Complete = true
+				state.Parts[task.Part.ID] = progress
 			}
 			stop()
 			if e != nil && !errors.Is(e, context.DeadlineExceeded) && !errors.Is(e, context.Canceled) && !errors.Is(e, storage.ErrUnavailable) {
+				return result, e
+			}
+		}
+		// Exhaustion or an expired lease must not carry a full batch into
+		// publication, a wait or the next target read.
+		if len(pending) == maxProgressBatch {
+			if e = flushProgress(); e != nil {
 				return result, e
 			}
 		}

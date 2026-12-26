@@ -478,6 +478,30 @@ type queueResult struct {
 	retryAt time.Time
 }
 
+// The caller holds runner.lock. The queue lock still protects the read and
+// any crash recovery, but a clean start needs no new revision or reservation.
+func (q *Queue) recoverRunning(ctx context.Context) error {
+	unchanged := errors.New("no interrupted attempts")
+	err := q.edit(ctx, func(s *QueueState) error {
+		changed := false
+		for op, job := range s.Jobs {
+			if job.Phase == "RUNNING" {
+				job.Phase = "RETRY_WAIT"
+				s.Jobs[op] = job
+				changed = true
+			}
+		}
+		if !changed {
+			return unchanged
+		}
+		return nil
+	})
+	if err == unchanged {
+		return nil
+	}
+	return err
+}
+
 // Run drains admitted work. Transient failures retry without control-plane access;
 // permanent failures/expiry remain visible and pinned. ErrBlocked is never success.
 // Resolver must honor its context and supplies fresh credentials out of band.
@@ -490,17 +514,10 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 		return e
 	}
 	defer unlock()
-	if e = q.edit(ctx, func(s *QueueState) error {
-		for op, j := range s.Jobs {
-			if j.Phase == "RUNNING" {
-				j.Phase = "RETRY_WAIT"
-				s.Jobs[op] = j
-			}
-		}
-		return nil
-	}); e != nil {
+	if e = q.recoverRunning(ctx); e != nil {
 		return e
 	}
+	var poll runnerPoll
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan queueResult, q.limits.Parallel)
@@ -560,7 +577,7 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 		if e = ctx.Err(); e != nil {
 			return e
 		}
-		s, e := q.Status(ctx)
+		s, e := poll.read(ctx, q)
 		if e != nil {
 			return e
 		}
@@ -578,7 +595,6 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 		pending, blocked := false, false
 		for _, op := range operations {
 			j := s.Jobs[op]
-			p, _ := Verify(j.Plan, q.authority)
 			if active[op] {
 				pending = true
 				continue
@@ -590,6 +606,10 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 					}
 				}
 				continue
+			}
+			p, err := Verify(j.Plan, q.authority)
+			if err != nil {
+				return ErrDenied
 			}
 			if time.Now().Unix() >= p.ExpiresUnix && j.Phase != "EXPIRED" {
 				if e = q.edit(ctx, func(s *QueueState) error {

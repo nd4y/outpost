@@ -1,6 +1,6 @@
 # Outpost
 
-The [upload queue](docs/en/upload-queue.md) can fetch fresh credentials for the same target after local expiry. It preserves server throttling across rotation. HTTP 401 and 403 still block the job.
+The [upload queue](docs/en/upload-queue.md) can fetch fresh credentials for the same target after local expiry. It preserves server throttling across rotation. HTTP 401 and 403 still block the job. During polling the queue rereads its state under lock. It reuses validation only for identical bytes within the same run.
 
 Two [source](docs/en/asymmetric-source.md) and [external upload](docs/en/external-upload.md) checks now distinguish successful recovery from ciphertext verification and measure how long three workers actually overlap on distinct part writes. Existing measurements cover earlier versions of the checks.
 

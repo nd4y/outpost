@@ -138,10 +138,20 @@ func (b *Backend) publishMove(ctx context.Context, tx MoveTransaction, attempt M
 	return tx.Transition(attempt.Nonce, "PUBLISHED")
 }
 
-func (b *Backend) probeMove(ctx context.Context) error {
+func (p Profile) moveProbe() (string, []byte) {
 	// Stable, public diagnostic bytes and names keep probe residue bounded.
-	data := []byte(Hash([]byte("outpost-webdav-move-probe-1/" + b.profile.Namespace)))
-	key := "move-probe-" + Hash(data)
+	data := []byte(Hash([]byte("outpost-webdav-move-probe-1/" + p.Namespace)))
+	return "move-probe-" + Hash(data), data
+}
+
+// MoveProbeKey is the canonical probe object used to prepare a MOVE journal.
+func (p Profile) MoveProbeKey() string {
+	key, _ := p.moveProbe()
+	return key
+}
+
+func (b *Backend) probeMove(ctx context.Context) error {
+	key, data := b.profile.moveProbe()
 	if err := b.Put(ctx, key, data); err != nil {
 		return err
 	}

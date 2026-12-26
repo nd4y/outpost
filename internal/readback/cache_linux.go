@@ -155,45 +155,82 @@ func (c Cache) RememberChecked(ctx context.Context, records map[string]Record, n
 			if e := ctx.Err(); e != nil {
 				return e
 			}
-			p, e := c.load(prefix, now.Unix())
+			raw, e := c.preparePage(prefix, objects, records, now.Unix())
 			if e != nil {
 				return e
-			}
-			for _, ref := range objects {
-				r := records[ref.ID]
-				old, ok := p.Records[ref.ID]
-				if ok && old.Bytes != r.Bytes {
-					return ErrInvalid
-				}
-				if !ok || r.ObservedUnix > old.ObservedUnix {
-					p.Records[ref.ID] = r
-				}
-			}
-			if len(p.Records) > maxEntries {
-				ids := make([]string, 0, len(p.Records))
-				for id := range p.Records {
-					ids = append(ids, id)
-				}
-				sort.Slice(ids, func(i, j int) bool {
-					a, b := p.Records[ids[i]], p.Records[ids[j]]
-					if a.ObservedUnix == b.ObservedUnix {
-						return ids[i] < ids[j]
-					}
-					return a.ObservedUnix < b.ObservedUnix
-				})
-				for _, id := range ids[:len(ids)-maxEntries] {
-					delete(p.Records, id)
-				}
-			}
-			raw, e := json.Marshal(p)
-			if e != nil || len(raw) > MaxPage {
-				return ErrInvalid
 			}
 			if e = c.Store.Write(c.name(prefix), raw); e != nil {
 				return e
 			}
 		}
 		return nil
+	})
+}
+
+// preparePage runs under the store lock. It does not publish evidence.
+func (c Cache) preparePage(prefix string, objects []generation.Object, records map[string]Record, now int64) ([]byte, error) {
+	p, e := c.load(prefix, now)
+	if e != nil {
+		return nil, e
+	}
+	for _, ref := range objects {
+		r := records[ref.ID]
+		old, ok := p.Records[ref.ID]
+		if ok && old.Bytes != r.Bytes {
+			return nil, ErrInvalid
+		}
+		if !ok || r.ObservedUnix > old.ObservedUnix {
+			p.Records[ref.ID] = r
+		}
+	}
+	if len(p.Records) > maxEntries {
+		ids := make([]string, 0, len(p.Records))
+		for id := range p.Records {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool {
+			a, b := p.Records[ids[i]], p.Records[ids[j]]
+			if a.ObservedUnix == b.ObservedUnix {
+				return ids[i] < ids[j]
+			}
+			return a.ObservedUnix < b.ObservedUnix
+		})
+		for _, id := range ids[:len(ids)-maxEntries] {
+			delete(p.Records, id)
+		}
+	}
+	raw, e := json.Marshal(p)
+	if e != nil || len(raw) > MaxPage {
+		return nil, ErrInvalid
+	}
+	return raw, nil
+}
+
+// RememberOneChecked prepares a single page before sealing a verified prefix.
+// The seal runs under the same lock and must recheck the evidence epoch without
+// network IO or reentering the lock. Once sealed, finish the one local write
+// even on cancellation. Report cancellation without authorizing further work.
+func (c Cache) RememberOneChecked(ctx context.Context, ref generation.Object, r Record, now time.Time, seal func() error) error {
+	if !c.valid() || !validObject(ref) || r.Bytes != ref.Bytes || r.ObservedUnix < 1 || r.ObservedUnix > now.Unix() || seal == nil {
+		return ErrInvalid
+	}
+	prefix := ref.ID[:2]
+	return c.Store.WithLock(ctx, func() error {
+		raw, err := c.preparePage(prefix, []generation.Object{ref}, map[string]Record{ref.ID: r}, now.Unix())
+		if err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if err = seal(); err != nil {
+			return err
+		}
+		// A refused or failed write must not become a retryable cancellation.
+		if err = c.Store.Write(c.name(prefix), raw); err != nil {
+			return err
+		}
+		return ctx.Err()
 	})
 }
 

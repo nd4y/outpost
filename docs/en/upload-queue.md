@@ -4,6 +4,16 @@
 
 `internal/upload.Queue` extends the [G3 external-upload library](external-upload.md) with persistent admission and autonomous execution of several cached signed plans. A temporarily unavailable target retries without another control-plane request. Independent targets can progress concurrently; a slow resolver or transfer consumes only its configured execution slot. This remains a Linux library candidate, with no installed service or automatic policy/credential delivery. Full G3 is **NOT_VERIFIED**.
 
+## Progress during retries
+
+A clean start leaves the queue revision unchanged. An interrupted attempt still moves from `RUNNING` to `RETRY_WAIT` in a durable transaction. Each poll locks the queue and reads its file. During one run, the worker can reuse its last validated snapshot of up to 256 KiB when the bytes match exactly. A missing, unreadable or damaged file stops the operation. Expiry and retry times are evaluated on every pass for pending work.
+
+A worker can commit a full batch of 32 verified part acknowledgements together with up to 32 new intents in one journal replacement. The sets must be disjoint. The worker checks the current owner and lease again before network access. The final flush before publication and the separate checkpoints for audited transfers remain mandatory.
+
+Small single-worker WebDAV MOVE plans can prepare the local journal buckets for the capability probe and catalog parts in the same bounded group as the payload keys. Larger groups allocate buckets on demand. Preparation grants no permission to write an object.
+
+For a verified object, the worker prepares the cache page and checks the evidence epoch under one lock. If cancellation arrives after it seals the hash checkpoint, it finishes that one local page write. A write failure takes precedence over cancellation. A successful write still returns the cancellation to the caller. The record keeps the original observation time. An interrupted write or a missing page can still require another read. No remote request is authorized by finishing the local write.
+
 ## Admission and crash recovery
 
 Create one queue in an explicitly admitted persistent directory. Its identity binds the worker, generation/planner public authority and resource limits. Each new queue also has a random persistent instance ID, so separate queue instances do not share source pins. The same signed operation is idempotent; changed plan bytes under an existing operation ID conflict. Secrets and worker private keys are never serialized into queue state. Do not clone a live queue directory or place its mutable state in a file-synchronization folder.

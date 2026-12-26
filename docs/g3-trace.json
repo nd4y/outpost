@@ -42,6 +42,26 @@
       "remaining": "Automatic plan delivery/renewal, abandoned job and claim collection, large-history and account-wide overload admission",
       "tests": [
         {
+          "path": "internal/upload/runner_poll_linux_test.go",
+          "name": "TestRunnerPollRequiresIdenticalQueueBytes"
+        },
+        {
+          "path": "internal/upload/runner_poll_linux_test.go",
+          "name": "TestRunnerStartupWritesOnlyForInterruptedAttempts"
+        },
+        {
+          "path": "internal/upload/journal_coalesce_linux_test.go",
+          "name": "TestJournalCoalescedProgressIsAtomicAndRechecksLease"
+        },
+        {
+          "path": "internal/upload/journal_coalesce_linux_test.go",
+          "name": "TestJournalWorkerCoalescesOnlyAdjacentFullBatches"
+        },
+        {
+          "path": "internal/upload/move_linux_test.go",
+          "name": "TestWebDAVMovePreparationKeys"
+        },
+        {
           "path": "internal/upload/credential_refresh_linux_test.go",
           "name": "TestBackendSlotRefreshesOnceAtCredentialExpiry"
         },
@@ -217,6 +237,14 @@
       "scope": "Separate per-target full-readback receipts and independent old/new byte/attribute recovery after source loss",
       "remaining": "Replica minimum/freshness coordination and future durability beyond observed availability",
       "tests": [
+        {
+          "path": "internal/upload/readback_linux_test.go",
+          "name": "TestCloudReadbackCancellationAfterSealPreservesAge"
+        },
+        {
+          "path": "internal/upload/readback_linux_test.go",
+          "name": "TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects"
+        },
         {
           "path": "internal/peer/peer_linux_test.go",
           "name": "TestFalseAcknowledgementCannotCompleteSenderJob"

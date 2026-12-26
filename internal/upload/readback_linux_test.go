@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,10 +28,19 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 			ctx := context.Background()
 			var mu sync.Mutex
 			reads := map[string]int{}
+			var descriptors map[string]bool
+			var firstDescriptor time.Time
+			var partGETs int
 			s := f.server(t, kind, 0, func(_ http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
 				if r.Method == "GET" {
 					mu.Lock()
 					reads[key]++
+					if strings.HasPrefix(key, "part-") {
+						partGETs++
+					}
+					if descriptors[key] && firstDescriptor.IsZero() {
+						firstDescriptor = time.Now()
+					}
 					mu.Unlock()
 				}
 				return false
@@ -40,12 +51,32 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 			defer func() { cache.Close() }()
 			q, dir := queueFor(t, f, queueLimits())
 			q.Readback = ReadbackOptions{Store: cache, MaxAgeSeconds: 3600}
-			run := func(raw []byte) Receipt {
+			run := func(stage string, raw []byte) Receipt {
+				plan, err := Verify(raw, f.authority)
+				must(t, err)
 				started := time.Now()
 				must(t, q.Enqueue(ctx, f.replicas[0], raw))
+				mu.Lock()
+				descriptors = make(map[string]bool, len(plan.Blobs))
+				for _, blob := range plan.Blobs {
+					descriptors["blob-"+blob.Object.ID] = true
+				}
+				partGETs, firstDescriptor = 0, time.Time{}
+				mu.Unlock()
+				drain := time.Now()
 				bounded, cancel := context.WithTimeout(ctx, 60*time.Second)
 				defer cancel()
-				if e := q.Run(bounded, f.replicas[0], f.resolve(t, s), f.keys[0]); e != nil {
+				runErr := q.Run(bounded, f.replicas[0], f.resolve(t, s), f.keys[0])
+				elapsed := time.Since(drain)
+				mu.Lock()
+				firstMS := int64(-1)
+				if !firstDescriptor.IsZero() {
+					firstMS = firstDescriptor.Sub(drain).Milliseconds()
+				}
+				gets := partGETs
+				mu.Unlock()
+				t.Logf("readback stage=%s drain-ms=%d objects=%d first-payload-descriptor-get-ms=%d part-gets=%d", stage, elapsed.Milliseconds(), len(plan.Blobs), firstMS, gets)
+				if runErr != nil {
 					state, se := q.Status(ctx)
 					must(t, se)
 					job := state.Jobs[planOperation(t, raw, f.authority)]
@@ -64,10 +95,32 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 					proofs := 0
 					if a != nil {
 						proofs = len(a.proofs)
+						unsealed, next, parts, sealedWithoutProof := 0, 0, 0, 0
+						se = a.cache.Store.WithLock(ctx, func() error {
+							for id, blob := range a.blobs {
+								if _, ok := a.proofs[id]; ok {
+									continue
+								}
+								p, err := a.hashWindow(id).load()
+								if err != nil {
+									return err
+								}
+								if p.Sealed {
+									sealedWithoutProof++
+									continue
+								}
+								unsealed++
+								next += p.Next
+								parts += len(blob.Parts)
+							}
+							return nil
+						})
 						a.close()
+						must(t, se)
+						t.Logf("readback unsealed-objects=%d unsealed-next=%d unsealed-parts=%d sealed-without-proof=%d", unsealed, next, parts, sealedWithoutProof)
 					}
 					j.Close()
-					t.Fatalf("cloud operation failed: %v, attempts=%d phase=%s error=%s completeParts=%d recordedParts=%d objectProofs=%d", e, job.Attempts, job.Phase, job.ErrorCode, complete, len(journalState.Parts), proofs)
+					t.Fatalf("cloud operation failed: %v, attempts=%d phase=%s error=%s completeParts=%d recordedParts=%d objectProofs=%d plannedParts=%d", runErr, job.Attempts, job.Phase, job.ErrorCode, complete, len(journalState.Parts), proofs, len(j.tasks))
 				}
 				state, e := q.Status(ctx)
 				must(t, e)
@@ -78,7 +131,7 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 			raw = changePlan(t, f, raw, func(p *Plan) { p.ExpiresUnix = time.Now().Add(5 * time.Minute).Unix() })
 			p, e := Verify(raw, f.authority)
 			must(t, e)
-			first := run(raw)
+			first := run("initial", raw)
 			initialState, e := q.Status(ctx)
 			must(t, e)
 			attempts := initialState.Jobs[p.Operation].Attempts
@@ -98,7 +151,7 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 			mu.Lock()
 			reads = map[string]int{}
 			mu.Unlock()
-			repeat := run(changePlan(t, f, raw, func(p *Plan) { p.Operation = storage.Hash([]byte("repeat")) }))
+			repeat := run("repeat", changePlan(t, f, raw, func(p *Plan) { p.Operation = storage.Hash([]byte("repeat")) }))
 			if repeat.Verification != "cached-target-readback" || repeat.ObservedUnix != first.ObservedUnix || repeat.ObservedUnix >= time.Now().Unix() {
 				t.Fatal("cache invented fresh evidence", repeat, first)
 			}
@@ -118,7 +171,7 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 			freshLimits := queueLimits()
 			freshLimits.AttemptMillis = 30000
 			q, _ = queueFor(t, f, freshLimits)
-			fresh := run(changePlan(t, f, raw, func(p *Plan) { p.Operation = storage.Hash([]byte("fresh-only")) }))
+			fresh := run("fresh", changePlan(t, f, raw, func(p *Plan) { p.Operation = storage.Hash([]byte("fresh-only")) }))
 			if fresh.Verification != "full-target-readback" || fresh.ObservedUnix <= repeat.ObservedUnix {
 				t.Fatal("fresh policy not applied", fresh)
 			}
@@ -161,7 +214,7 @@ func TestCloudReadbackReusePreservesAgeAndReadsOnlyChangedObjects(t *testing.T) 
 			mu.Lock()
 			reads = map[string]int{}
 			mu.Unlock()
-			delta := run(nextRaw)
+			delta := run("delta", nextRaw)
 			if delta.Verification != "cached-target-readback" || delta.ObservedUnix != expectedAge {
 				t.Fatal("delta lost old evidence age", delta)
 			}
@@ -303,5 +356,82 @@ func TestCloudReadbackRestartDescriptorBindingAndMissingDataInvalidation(t *test
 	must(t, e)
 	if string(kept) != "{}" {
 		t.Fatal("corrupt evidence overwritten")
+	}
+}
+
+func TestCloudReadbackCancellationAfterSealPreservesAge(t *testing.T) {
+	f := fixtureBytes(t, 128<<10)
+	var gets atomic.Int64
+	s := f.server(t, "webdav", 0, func(_ http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
+		if r.Method == http.MethodGet && strings.HasPrefix(key, "part-") {
+			gets.Add(1)
+		}
+		return false
+	})
+	ctx := t.Context()
+	b := f.backend(t, s, 0)
+	dir := filepath.Join(f.base, "seal-journal")
+	must(t, os.Mkdir(dir, 0700))
+	j, err := Open(dir, f.plan(t, s, 1, 500), f.workers[0].ID, f.authority, true)
+	must(t, err)
+	defer j.Close()
+	j.Readback.MaxAgeSeconds = 3600
+	blob := j.plan.Blobs[0]
+	id := blob.Object.ID
+	data, err := f.replicas[0].ReadObject(ctx, f.id, blob.Object)
+	must(t, err)
+	must(t, b.PutBlob(ctx, blob.Object, data))
+	a, err := j.newAudit(ctx, b)
+	must(t, err)
+	progress, _, err := a.readParts(ctx, id, true)
+	must(t, err)
+	// Model an older, fully read prefix without waiting for a clock tick.
+	w := a.hashWindow(id)
+	progress.ObservedUnix -= 10
+	progress, err = w.commit(ctx, progress)
+	must(t, err)
+	stopped, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Cancel immediately after the seal is durable, before the page write.
+	// This is the actual store admission callback, not a timer.
+	seals, pages := 0, 0
+	must(t, a.cache.Store.SetAdmission(ctx, func(name string, _ int) (func(bool) error, error) {
+		return func(committed bool) error {
+			if committed {
+				if name == w.name() {
+					seals++
+					cancel()
+				} else {
+					pages++
+				}
+			}
+			return nil
+		}, nil
+	}))
+	gets.Store(0)
+	err = a.verify(stopped, id, false)
+	if !errors.Is(err, context.Canceled) || seals != 1 || pages != 1 || a.verified[id] {
+		t.Fatal("cancelled verification committed incorrectly", err, seals, pages)
+	}
+	a.close()
+	reopened, err := j.newAudit(ctx, b)
+	must(t, err)
+	proof := reopened.proofs[id]
+	if !proof.Reused || proof.ObservedUnix != progress.ObservedUnix || proof.Bytes != blob.Object.Bytes {
+		t.Fatal("reopened evidence lost or refreshed")
+	}
+	must(t, reopened.verify(ctx, id, false))
+	if gets.Load() != 0 {
+		t.Fatal("verified prefix read again")
+	}
+	// A sealed prefix alone still cannot replace missing evidence.
+	must(t, reopened.cache.Invalidate(ctx, []generation.Object{reopened.keys[id]}, time.Now()))
+	reopened.close()
+	must(t, os.Remove(s.Path("part-"+blob.Parts[0].ID)))
+	withoutPage, err := j.newAudit(ctx, b)
+	must(t, err)
+	defer withoutPage.close()
+	if err = withoutPage.verify(ctx, id, false); !storage.Missing(err) || gets.Load() == 0 {
+		t.Fatal("sealed prefix hid missing payload", err)
 	}
 }

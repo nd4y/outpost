@@ -262,8 +262,11 @@ func (a *cloudAudit) verify(ctx context.Context, id string, seal bool) error {
 			}
 		}
 		r := readback.Record{Bytes: progress.Bytes, ObservedUnix: progress.ObservedUnix}
-		if e = a.cache.RememberChecked(ctx, map[string]readback.Record{a.keys[id].ID: r}, time.Now(), func() error {
+		if e = a.cache.RememberOneChecked(ctx, a.keys[id], r, time.Now(), func() error {
 			if e := a.checkEpoch(id); e != nil {
+				return e
+			}
+			if e := ctx.Err(); e != nil {
 				return e
 			}
 			return a.hashWindow(id).sealLocked(progress)

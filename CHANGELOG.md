@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Finish a verified readback page if cancellation arrives after sealing. Skip idle upload queue rewrites, combine adjacent journal updates and prepare WebDAV MOVE probe and catalog keys with the other small-plan keys.
+
 - Set and verify six-day grant and TLS lifetimes for both isolated AT-03 sizes. The ordinary scale test retains its 48-hour lifetime.
 
 - Refresh expired local upload credentials within the signed plan while preserving target and account limits, server backoff and explicit access refusals.
