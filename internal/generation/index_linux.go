@@ -65,14 +65,35 @@ func (r *Replica) catalogFile(id string, item entry) (*os.File, catalogStamp, er
 	}
 	return f, stamp, nil
 }
-func (r *Replica) readCatalog(f *os.File, stamp catalogStamp, id string, item entry) ([]byte, Catalog, map[string]Object, error) {
+
+// A receive call owns this authenticated input, including a private copy of
+// the signed bytes. No caller buffer, cache hit or object stamp can substitute
+// for reading and comparing the stored catalog on a fresh read.
+type receiveCatalog struct {
+	raw     []byte
+	trust   Trust
+	catalog Catalog
+	refs    map[string]Object
+}
+
+func (in *receiveCatalog) matches(raw []byte, t Trust, sequence uint64) bool {
+	return in.catalog.Sequence == sequence && in.trust.Domain == t.Domain &&
+		in.trust.Repository == t.Repository && in.trust.Epoch == t.Epoch &&
+		bytes.Equal(in.trust.Writer, t.Writer) && bytes.Equal(in.trust.Maintenance, t.Maintenance) &&
+		bytes.Equal(in.raw, raw)
+}
+
+func (r *Replica) readCatalog(f *os.File, stamp catalogStamp, id string, item entry, input *receiveCatalog) ([]byte, Catalog, map[string]Object, error) {
 	if e := r.point("catalog-content-read"); e != nil {
 		return nil, Catalog{}, nil, e
 	}
-	b, e := io.ReadAll(io.LimitReader(f, int64(item.Bytes)+1))
-	if e != nil {
+	// catalogFile already bounded item.Bytes. One extra byte detects growth.
+	b := make([]byte, item.Bytes+1)
+	n, e := io.ReadFull(f, b)
+	if e != nil && e != io.ErrUnexpectedEOF && e != io.EOF {
 		return nil, Catalog{}, nil, e
 	}
+	b = b[:n]
 	i, e := f.Stat()
 	if e != nil {
 		return nil, Catalog{}, nil, e
@@ -80,6 +101,15 @@ func (r *Replica) readCatalog(f *os.File, stamp catalogStamp, id string, item en
 	after, e := stampOf(i)
 	if e != nil || after != stamp || len(b) != item.Bytes || Hash(b) != id {
 		return nil, Catalog{}, nil, ErrInvalid
+	}
+	if input != nil {
+		if !input.matches(b, r.trust, item.Sequence) {
+			return nil, Catalog{}, nil, ErrInvalid
+		}
+		if e := r.point("catalog-input-match"); e != nil {
+			return nil, Catalog{}, nil, e
+		}
+		return b, input.catalog, input.refs, nil
 	}
 	c, refs, e := verifyCatalogWithRefs(b, r.trust)
 	if e != nil {
@@ -96,10 +126,14 @@ func (r *Replica) catalogRaw(id string, item entry) ([]byte, error) {
 		return nil, e
 	}
 	defer f.Close()
-	b, _, _, e := r.readCatalog(f, stamp, id, item)
+	b, _, _, e := r.readCatalog(f, stamp, id, item, nil)
 	return b, e
 }
 func (r *Replica) catalogEntry(id string, item entry, fresh bool) (Catalog, map[string]Object, error) {
+	return r.catalogEntryWithInput(id, item, fresh, nil)
+}
+
+func (r *Replica) catalogEntryWithInput(id string, item entry, fresh bool, input *receiveCatalog) (Catalog, map[string]Object, error) {
 	f, stamp, e := r.catalogFile(id, item)
 	if e != nil {
 		return Catalog{}, nil, e
@@ -107,7 +141,7 @@ func (r *Replica) catalogEntry(id string, item entry, fresh bool) (Catalog, map[
 	defer f.Close()
 	trust, _ := json.Marshal(r.trust)
 	key := r.root.Name() + "/" + id + "/" + Hash(trust)
-	if !fresh {
+	if !fresh && input == nil {
 		catalogCache.Lock()
 		element := catalogCache.entries[key]
 		if element != nil {
@@ -120,7 +154,7 @@ func (r *Replica) catalogEntry(id string, item entry, fresh bool) (Catalog, map[
 		}
 		catalogCache.Unlock()
 	}
-	b, c, refs, e := r.readCatalog(f, stamp, id, item)
+	b, c, refs, e := r.readCatalog(f, stamp, id, item, input)
 	if e != nil {
 		return c, nil, e
 	}

@@ -1,5 +1,7 @@
 # Outpost
 
+The [receiver](docs/en/catalog-publication.md) checks the stored catalog on each fresh read. Within a batch it can use the same verified dependency list after comparing the bytes. [AT-03](docs/en/source-ingress-scale.md) now reports server processing time by request type.
+
 The [installation checks](docs/en/distribution.md) cover a fresh volume and an upgrade on separate fixtures. For recovery evidence, see [capture timing](docs/en/asymmetric-source.md) and [external readback](docs/en/external-upload.md).
 
 See how [retention protects a restore](docs/en/generation-replicas.md) and [loss assessment](docs/en/integrity-repair.md) distinguishes an offline copy from a lost version. The [telemetry test](docs/en/telemetry.md) also restores a backup while the queue volume is full.

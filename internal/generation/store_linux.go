@@ -423,11 +423,15 @@ func (r *Replica) object(ref Object) ([]byte, error) {
 	return b, nil
 }
 func (r *Replica) get(s *state, id string, fresh bool) (Catalog, map[string]Object, error) {
+	return r.getWithInput(s, id, fresh, nil)
+}
+
+func (r *Replica) getWithInput(s *state, id string, fresh bool, input *receiveCatalog) (Catalog, map[string]Object, error) {
 	item, ok := s.Generations[id]
 	if !ok {
 		return Catalog{}, nil, ErrInvalid
 	}
-	c, refs, e := r.catalogEntry(id, item, fresh)
+	c, refs, e := r.catalogEntryWithInput(id, item, fresh, input)
 	if e != nil {
 		if mark := r.recordCatalogDamage(s, id); mark != nil {
 			return c, nil, mark
@@ -441,10 +445,14 @@ func (r *Replica) Begin(ctx context.Context, raw []byte) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	return r.beginCatalog(ctx, raw, c, nil)
+}
+
+func (r *Replica) beginCatalog(ctx context.Context, raw []byte, c Catalog, input *receiveCatalog) (string, error) {
 	id := Hash(raw)
-	e = r.locked(ctx, func(s *state) error {
+	e := r.locked(ctx, func(s *state) error {
 		if _, ok := s.Generations[id]; ok {
-			_, _, e := r.get(s, id, true)
+			_, _, e := r.getWithInput(s, id, true, input)
 			return e
 		}
 		if c.Sequence == s.HighestSequence && id != s.HighestID {

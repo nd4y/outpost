@@ -1005,6 +1005,14 @@
       "implementation": ["internal/generation", "internal/peer", "internal/upload"],
       "checks": [
         {
+          "path": "internal/generation/receive_catalog_linux_test.go",
+          "name": "TestReceiveCatalogRequiresExactBinding"
+        },
+        {
+          "path": "internal/generation/receive_catalog_linux_test.go",
+          "name": "TestReceiveBatchCatalogBoundaries"
+        },
+        {
           "path": "internal/upload/body_timeout_linux_test.go",
           "name": "TestExternalPublicationReadbackTimeoutResumesBothProtocols"
         },
@@ -2719,6 +2727,14 @@
         "internal/upload"
       ],
       "checks": [
+        {
+          "path": "internal/generation/receive_catalog_linux_test.go",
+          "name": "TestReceiveCatalogRequiresExactBinding"
+        },
+        {
+          "path": "internal/generation/receive_catalog_linux_test.go",
+          "name": "TestReceiveBatchCatalogBoundaries"
+        },
         {
           "path": "internal/generation/maintenance_restore_linux_test.go",
           "name": "TestMaintenancePreservesSharedPayloadDuringActiveRestore"
@@ -4579,6 +4595,10 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "internal/generation/receive_catalog_linux_test.go",
+          "name": "TestReceiveBatchCatalogBoundaries"
+        },
         {
           "path": "cmd/outpost/loss_scope_linux_test.go",
           "name": "TestCLIReplicaLossAcrossMaterializedHolders"
@@ -10088,6 +10108,14 @@
         "internal/peer"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/ingress_timing_linux_test.go",
+          "name": "TestIngressAT03HTTPHandlerTiming"
+        },
+        {
+          "path": "internal/generation/receive_catalog_linux_test.go",
+          "name": "TestReceiveBatchCatalogBoundaries"
+        },
         {
           "path": "internal/peer/ack_capacity_linux_test.go",
           "name": "TestPeerCompleteJournalFullTmpfsReopensWithoutFalseAck"

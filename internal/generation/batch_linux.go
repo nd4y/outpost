@@ -1,6 +1,7 @@
 package generation
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -269,11 +270,7 @@ func (r *Replica) ReceiveBatch(ctx context.Context, raw []byte, maxObjects int, 
 	if fetch == nil || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 {
 		return result, ErrInvalid
 	}
-	id, e := r.Begin(ctx, raw)
-	if e != nil {
-		return result, e
-	}
-	return r.receiveBatch(ctx, id, "", maxObjects, maxBytes, fetch, false, "", nil, nil)
+	return r.receiveOffered(ctx, raw, maxObjects, maxBytes, fetch, nil)
 }
 
 // ReceiveIngressBatch materializes at most one staged object. A contiguous
@@ -296,11 +293,27 @@ func (r *Replica) receiveIngressBatch(ctx context.Context, raw []byte, maxObject
 	if fetch == nil || baseOnly == nil {
 		return BatchResult{}, ErrInvalid
 	}
-	id, e := r.Begin(ctx, raw)
-	if e != nil {
-		return BatchResult{}, e
+	return r.receiveOffered(ctx, raw, maxObjects, MaxObject, fetch, baseOnly)
+}
+
+// Authenticate a private copy once per call. The offer can be backed by
+// caller memory that changes in fetch or baseOnly. All three disk checks
+// (admission, selection, commit) still check the stored bytes independently.
+func (r *Replica) receiveOffered(ctx context.Context, raw []byte, maxObjects int, maxBytes int64, fetch func(Object) ([]byte, error), baseOnly func(Object) bool) (BatchResult, error) {
+	if len(raw) == 0 || len(raw) > MaxCatalog {
+		return BatchResult{}, ErrInvalid
 	}
-	return r.receiveBatch(ctx, id, "", maxObjects, MaxObject, fetch, false, "", nil, baseOnly)
+	in := receiveCatalog{raw: bytes.Clone(raw), trust: r.Trust()}
+	var err error
+	in.catalog, in.refs, err = verifyCatalogWithRefs(in.raw, in.trust)
+	if err != nil {
+		return BatchResult{}, err
+	}
+	id, err := r.beginCatalog(ctx, in.raw, in.catalog, &in)
+	if err != nil {
+		return BatchResult{}, err
+	}
+	return r.receiveBatch(ctx, id, "", maxObjects, maxBytes, fetch, false, "", batchSource{input: &in, baseOnly: baseOnly})
 }
 
 // VerifyWindow reads bounded payload of an already admitted generation. The
@@ -311,7 +324,7 @@ func (r *Replica) VerifyWindow(ctx context.Context, id, window string, maxObject
 	if !validID(id) || !validID(window) || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 {
 		return BatchResult{}, ErrInvalid
 	}
-	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, nil, false, "", nil, nil)
+	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, nil, false, "", batchSource{})
 }
 
 // VerifyLocalWindow runs ordinary local verification in the same bounded durable
@@ -328,7 +341,7 @@ func (r *Replica) VerifyLocalWindow(ctx context.Context, id, window string, maxO
 		if e := beforeBatch(); e != nil {
 			return result, e
 		}
-		step, e := r.receiveBatch(ctx, id, window, maxObjects, maxBytes, nil, false, "", &local, nil)
+		step, e := r.receiveBatch(ctx, id, window, maxObjects, maxBytes, nil, false, "", batchSource{local: &local})
 		step.ReadBytes += result.ReadBytes
 		result = step
 		if e != nil || step.Complete || batch >= step.TotalObjects {
@@ -344,7 +357,7 @@ func (r *Replica) RepairWindow(ctx context.Context, id, window string, maxObject
 	if !validID(id) || !validID(window) || fetch == nil || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 {
 		return BatchResult{}, ErrInvalid
 	}
-	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, true, "", nil, nil)
+	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, true, "", batchSource{})
 }
 
 // RepairWindowFor binds every locked checkpoint to the same damage incarnation.
@@ -353,7 +366,7 @@ func (r *Replica) RepairWindowFor(ctx context.Context, id, window, token string,
 	if !validID(id) || !validID(window) || !validID(token) || maxObjects < 1 || maxObjects > 256 || maxBytes < MaxObject || maxBytes > 256<<20 {
 		return BatchResult{}, ErrInvalid
 	}
-	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, fetch != nil, token, nil, nil)
+	return r.receiveBatch(ctx, id, window, maxObjects, maxBytes, fetch, fetch != nil, token, batchSource{})
 }
 func verificationTime(v verificationState) int64 {
 	oldest := v.CompletedAt
@@ -371,7 +384,14 @@ type localVerification struct {
 	buffer  []byte
 }
 
-func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObjects int, maxBytes int64, fetch func(Object) ([]byte, error), repair bool, token string, local *localVerification, baseOnly func(Object) bool) (BatchResult, error) {
+type batchSource struct {
+	local    *localVerification
+	input    *receiveCatalog
+	baseOnly func(Object) bool
+}
+
+func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObjects int, maxBytes int64, fetch func(Object) ([]byte, error), repair bool, token string, source batchSource) (BatchResult, error) {
+	local, baseOnly := source.local, source.baseOnly
 	var result BatchResult
 	result.Generation = id
 	var todo []Object
@@ -383,7 +403,7 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 			}
 		}
 		freshCatalog := local == nil || local.ordered == nil
-		_, refs, e := r.get(s, id, freshCatalog)
+		_, refs, e := r.getWithInput(s, id, freshCatalog, source.input)
 		if e != nil {
 			return e
 		}
@@ -532,7 +552,7 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 				return e
 			}
 		}
-		c, refs, e := r.get(s, id, local == nil)
+		c, refs, e := r.getWithInput(s, id, local == nil, source.input)
 		if e != nil {
 			return e
 		}

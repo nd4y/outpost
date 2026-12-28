@@ -167,6 +167,13 @@ try {
       ["REQ-28", "TestExternalPublicationReadbackTimeoutResumesBothProtocols"],
       ["REQ-39", "test_current_clean_installation"],
       ["REQ-51", "test_current_clean_installation"],
+      ["REQ-13", "TestReceiveBatchCatalogBoundaries"],
+      ["REQ-22", "TestReceiveBatchCatalogBoundaries"],
+      ["REQ-34", "TestReceiveBatchCatalogBoundaries"],
+      ["REQ-53", "TestReceiveBatchCatalogBoundaries"],
+      ["REQ-13", "TestReceiveCatalogRequiresExactBinding"],
+      ["REQ-22", "TestReceiveCatalogRequiresExactBinding"],
+      ["REQ-53", "TestIngressAT03HTTPHandlerTiming"],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
       `missing-flow-${id}-${name}`,

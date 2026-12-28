@@ -240,6 +240,21 @@ const requiredFlows = [
     "TestExternalPublicationReadbackTimeoutResumesBothProtocols",
   ],
   [["REQ-39", "REQ-51"], "scripts/check-container.py", "test_current_clean_installation"],
+  [
+    ["REQ-13", "REQ-22", "REQ-34", "REQ-53"],
+    "internal/generation/receive_catalog_linux_test.go",
+    "TestReceiveBatchCatalogBoundaries",
+  ],
+  [
+    ["REQ-13", "REQ-22"],
+    "internal/generation/receive_catalog_linux_test.go",
+    "TestReceiveCatalogRequiresExactBinding",
+  ],
+  [
+    ["REQ-53"],
+    "internal/sourceagent/ingress_timing_linux_test.go",
+    "TestIngressAT03HTTPHandlerTiming",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

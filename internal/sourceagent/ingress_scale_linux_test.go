@@ -186,8 +186,9 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 	var payload, metadata atomic.Int64
 	var objectsMu sync.Mutex
 	objects := map[string]int64{}
+	var timing *ingressAT03HTTPTiming
 	f.registryMu.Lock()
-	f.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+	f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method == http.MethodPut {
 			counter := &metadata
 			var observe func(int)
@@ -197,6 +198,10 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 				observe = func(n int) { objectsMu.Lock(); objects[id] += int64(n); objectsMu.Unlock() }
 			}
 			r.Body = scaleCountedBody{r.Body, counter, observe}
+		}
+		if timing != nil {
+			timing.serve(f.registry, w, r)
+			return true
 		}
 		return false
 	}
@@ -261,6 +266,20 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 	}
 	captureOne := func(phase string) capture.Checkpoint {
 		t.Helper()
+		if at03 {
+			// The fixture holds registryMu for reading throughout each
+			// request. Drain returning handlers before reporting this phase.
+			f.registryMu.Lock()
+			timing = &ingressAT03HTTPTiming{}
+			f.registryMu.Unlock()
+			defer func() {
+				f.registryMu.Lock()
+				finished := timing
+				timing = nil
+				f.registryMu.Unlock()
+				t.Log(finished.line(phase))
+			}()
+		}
 		currentPhase.Store("capture-" + phase)
 		p, m, started := payload.Load(), metadata.Load(), time.Now()
 		resumed := prior != nil && phase == "patched"
