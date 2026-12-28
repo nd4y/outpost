@@ -432,6 +432,21 @@ func checkPeerCompleteJournalNoSpace(t *testing.T, journalDir string, admit stat
 	}
 	checkJob(f.a.journal, receive, 1, "TRANSFERRING", nil)
 	checkJob(f.b.journal, send, 1, "RETRYABLE", nil)
+	// Retrying Push acquires the same pin again. Inspect it before retry so
+	// that premature release cannot be concealed by a successful transfer.
+	must(t, f.b.replica.Close())
+	f.b.replica, err = generation.Open(filepath.Join(f.b.dir, "replica"), f.trust, false)
+	must(t, err)
+	checkPin := func(want bool) {
+		t.Helper()
+		s, err := f.b.replica.Status(testContext)
+		must(t, err)
+		pin, found := s.Pins[generation.Hash([]byte(Format+"/send/"+jobKey(send)))]
+		if found != want || found && (pin.Generation != second || pin.Kind != "generation") {
+			t.Fatalf("source pin after journal failure or recovery: found=%t want=%t", found, want)
+		}
+	}
+	checkPin(true)
 
 	server = f.endpoint(t, f.a, f.policy(f.a, f.b), nil)
 	client = f.client(t, f.b, f.a, server.URL, f.policy(f.b, f.a))
@@ -443,6 +458,7 @@ func checkPeerCompleteJournalNoSpace(t *testing.T, journalDir string, admit stat
 	}
 	checkJob(f.a.journal, receive, 2, "COMPLETE", result.TargetReceipt)
 	checkJob(f.b.journal, send, 2, "COMPLETE", &result.Receipt)
+	checkPin(false)
 	restore(t, f, f.a, first, v1, f.old)
 	restore(t, f, f.a, second, v2, changed)
 }
