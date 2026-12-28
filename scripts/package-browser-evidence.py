@@ -163,7 +163,10 @@ def package(root, output, archive, selected):
             with (output / name).open("xb") as target:
                 shutil.copyfileobj(source, target, 1 << 20)
         files[name] = verifier.distribution.measure(output / name)
-    source_files = ["scripts/browser/check.mjs", "scripts/browser/table-access.mjs", "scripts/browser/package.json", "scripts/browser/package-lock.json",
+    source_files = ["scripts/browser/check.mjs", "scripts/browser/table-access.mjs",
+                    "scripts/browser/maintenance-form.mjs", "scripts/browser/maintenance-journal.mjs",
+                    "internal/management/commands_linux_test.go", "internal/management/domain_policy_linux_test.go",
+                    "scripts/browser/package.json", "scripts/browser/package-lock.json",
                     "internal/management/ui_browser_linux_test.go", "scripts/package-browser-evidence.py"]
     source_files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "internal/management/ui").iterdir() if p.is_file())
     evidence = {"format": "outpost-browser-visual-evidence-1", **selected, "state": "AUTOMATED_PASS_VISUAL_REVIEW_PENDING",

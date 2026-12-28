@@ -74,7 +74,7 @@ The earlier component record at `bc29008` reports 31 passing browser scenarios. 
 
 At `b74586a`, browser CI passed the regression for late replies after the node pagination cursor advances. The Go suite passed the management regression that marks an old report as stale after another node advances the domain's writer epoch. The product trace links both checks to REQ-37 and REQ-49. [Browser workflow](https://github.com/nd4y/outpost/actions/runs/46332748894) · [Go workflow](https://github.com/nd4y/outpost/actions/runs/46332748896) · [Product trace](../product-status.json)
 
-The [browser suite](../../scripts/browser/check.mjs) defines 40 scenarios. These three keyboard checks use synthetic data in both languages.
+The [browser suite](../../scripts/browser/check.mjs) defines 42 scenarios. These three keyboard checks use synthetic data in both languages.
 
 - At 200% text size, check that navigation and scope have distinct names. Use the keyboard to reach row 51 in the generation and command result tables, keep the focused control visible and open and close the worker result.
 - Switch an open configuration preview from English to Russian and back. Check the translated labels and accessible names, unchanged data and visible focus on page 2 of 2. Count exactly one preview request.

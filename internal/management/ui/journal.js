@@ -5,6 +5,97 @@ const oversized = (raw) => raw.length > MAX || new TextEncoder().encode(raw).byt
 export const terminal = (record) =>
   ["COMPLETE", "FAILED", "ABANDONED"].includes(record.receipt?.state);
 const copy = (value) => structuredClone(value);
+const maintenance = (r) => r?.type === "command" && r.body?.kind === "maintenance";
+
+export async function hash(value) {
+  return Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        typeof value === "string" ? new TextEncoder().encode(value) : value,
+      ),
+    ),
+    (v) => v.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+// Match commandRequestDigest and the Go command.Request field order. Valid
+// maintenance requests only contain ASCII identifiers, fixed names, standard
+// base64 and safe integers. Preserve the request's original authority and expiry.
+async function maintenanceDigest(actor, record) {
+  const b = record.body;
+  return hash(
+    JSON.stringify({
+      Actor: actor,
+      Node: record.node,
+      Request: {
+        operationId: b.operationId,
+        reason: b.reason,
+        tenant: b.tenant,
+        domain: b.domain,
+        kind: b.kind,
+        expectedConfigurationRevision: b.expectedConfigurationRevision,
+        authority: b.authority,
+        maintenancePermit: b.maintenancePermit,
+        expiresUnix: b.expiresUnix,
+      },
+    }),
+  );
+}
+
+// The refusal has its own receipt. Both refusal routes use resolveDigest,
+// while the ABANDONED target retains the digest of the original command.
+async function resolutionDigest(actor, record, body) {
+  return hash(
+    JSON.stringify({
+      Actor: actor,
+      Tenant: record.tenant,
+      Target: record.operation,
+      Request: {
+        operationId: body.operationId,
+        targetRequestDigest: body.targetRequestDigest,
+        reason: body.reason,
+      },
+    }),
+  );
+}
+
+// A maintenance ID comes from a signed file, not browser randomness. A matching
+// ID alone must never substitute another operation, even across concurrent tabs.
+export function retainedMaintenance(records, candidate) {
+  const { operation, tenant, node, domain, fingerprint, body } = candidate;
+  const same = records.find((r) => r.operation === operation);
+  if (
+    !maintenance(candidate) ||
+    !body.maintenancePermit ||
+    body.operationId !== operation ||
+    body.tenant !== tenant ||
+    body.domain !== domain ||
+    records.some(
+      (r) =>
+        r.resolution?.body.operationId === operation ||
+        (r !== same &&
+          r.type === "command" &&
+          (r.fingerprint === fingerprint || r.body.maintenancePermit === body.maintenancePermit)),
+    )
+  )
+    throw new Error("CONFLICT");
+  if (!same) return null;
+  if (
+    !maintenance(same) ||
+    same.tenant !== tenant ||
+    same.node !== node ||
+    same.domain !== domain ||
+    same.fingerprint !== fingerprint ||
+    same.body.maintenancePermit !== body.maintenancePermit ||
+    same.body.expectedConfigurationRevision !== body.expectedConfigurationRevision ||
+    same.body.reason !== body.reason
+  )
+    throw new Error("CONFLICT");
+  if (terminal(same)) throw new Error("PERMIT_USED");
+  return same;
+}
+
 function recordsValid(records) {
   return (
     Array.isArray(records) &&
@@ -45,9 +136,27 @@ function recordsValid(records) {
 export class OperationJournal {
   constructor(actor, changed) {
     if (!ID.test(actor)) throw new Error("STORAGE");
+    this.actor = actor;
     this.key = `outpost-operations-2-${actor}`;
     this.legacy = `outpost-operations-1-${actor}`;
     this.changed = changed;
+  }
+  async checkMaintenanceTarget(record, target) {
+    if (maintenance(record) && (await maintenanceDigest(this.actor, record)) !== target)
+      throw new Error("CONFLICT");
+  }
+  async checkMaintenanceReceipt(record, receipt, resolution = null) {
+    if (!maintenance(record)) return;
+    if (
+      receipt.format !== "outpost-management-receipt-1" ||
+      receipt.operationId !== (resolution ? resolution.operationId : record.operation) ||
+      !["ADMITTED", "COMPLETE", "FAILED", "ABANDONED"].includes(receipt.state)
+    )
+      throw new Error("INVALID");
+    if (!resolution) return this.checkMaintenanceTarget(record, receipt.requestDigest);
+    await this.checkMaintenanceTarget(record, resolution.targetRequestDigest);
+    if ((await resolutionDigest(this.actor, record, resolution)) !== receipt.requestDigest)
+      throw new Error("CONFLICT");
   }
   read() {
     try {
@@ -77,9 +186,10 @@ export class OperationJournal {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      return await navigator.locks.request(this.key, { signal: controller.signal }, () => {
+      return await navigator.locks.request(this.key, { signal: controller.signal }, async () => {
         const value = this.read();
-        const result = fn(value);
+        // Keep the lock across local digest checks and the checked write.
+        const result = await fn(value);
         if (result.write) {
           if (!Number.isSafeInteger(value.revision + 1) || !recordsValid(value.records))
             throw new Error("STORAGE");
@@ -138,8 +248,14 @@ export class OperationJournal {
       } catch {
         throw new Error("STORAGE");
       }
-      await this.locked((value) => {
+      await this.locked(async (value) => {
         for (const record of records) {
+          if (record.receipt) await this.checkMaintenanceReceipt(record, record.receipt);
+          if (record.resolution) {
+            const { body, receipt } = record.resolution;
+            if (receipt) await this.checkMaintenanceReceipt(record, receipt, body);
+            else await this.checkMaintenanceTarget(record, body.targetRequestDigest);
+          }
           const old = value.records.find((r) => r.operation === record.operation);
           if (old) {
             for (const field of [
@@ -168,9 +284,13 @@ export class OperationJournal {
     }
     return this.snapshot();
   }
-  async admit(candidate) {
+  async admit(candidate, beforeSave) {
     return this.locked((value) => {
       const exact = value.records.find((r) => r.operation === candidate.operation);
+      if (maintenance(candidate) || maintenance(exact)) {
+        const retained = retainedMaintenance(value.records, candidate);
+        if (retained) return { value: retained };
+      }
       if (exact) return { value: exact };
       // A removed completed record must not be resurrected by a stale tab.
       if (candidate.saved) throw new Error("CONFLICT");
@@ -181,6 +301,9 @@ export class OperationJournal {
         return { value: latest };
       if (candidate.journalRevision !== value.revision) throw new Error("CONFLICT");
       if (value.records.length >= 16) throw new Error("LIMIT");
+      // Only a new request needs a live window. A concurrent tab may
+      // already have saved and submitted the exact request.
+      beforeSave?.();
       const { journalRevision, basedOn, freshDraft, ...record } = candidate;
       record.saved = true;
       value.records.push(record);
@@ -189,9 +312,10 @@ export class OperationJournal {
   }
   async receipt(operation, receipt) {
     if (receipt.operationId !== operation) throw new Error("INVALID");
-    return this.locked((value) => {
+    return this.locked(async (value) => {
       const old = value.records.find((r) => r.operation === operation);
       if (!old) return { value: receipt }; // A different tab removed a terminal record.
+      await this.checkMaintenanceReceipt(old, receipt);
       if (terminal(old)) return { value: old.receipt };
       old.receipt = receipt;
       return { write: true, value: receipt };
@@ -207,9 +331,10 @@ export class OperationJournal {
     });
   }
   async prepareResolution(operation, body) {
-    return this.locked((value) => {
+    return this.locked(async (value) => {
       const old = value.records.find((r) => r.operation === operation);
       if (!old) throw new Error("CONFLICT");
+      await this.checkMaintenanceTarget(old, body.targetRequestDigest);
       if (old.resolution) {
         if (old.resolution.body.targetRequestDigest !== body.targetRequestDigest)
           throw new Error("CONFLICT");
@@ -228,11 +353,12 @@ export class OperationJournal {
     });
   }
   async resolved(operation, receipt) {
-    return this.locked((value) => {
+    return this.locked(async (value) => {
       const old = value.records.find((r) => r.operation === operation);
       if (!old) return {};
       if (old.resolution?.body.operationId !== receipt.operationId || receipt.state !== "COMPLETE")
         throw new Error("INVALID");
+      await this.checkMaintenanceReceipt(old, receipt, old.resolution.body);
       if (old.resolution.receipt) return {};
       old.resolution.receipt = receipt;
       return { write: true };

@@ -1,4 +1,4 @@
-import { OperationJournal, terminal } from "./journal.js";
+import { OperationJournal, hash, retainedMaintenance, terminal } from "./journal.js";
 const $ = (id) => document.getElementById(id);
 const ID = /^[a-f0-9]{64}$/;
 const words = {
@@ -55,11 +55,12 @@ const words = {
     preset: "Local recovery preset",
     versions: "File-version identifiers, one per line (empty: whole generation)",
     permit: "Signed maintenance permit",
+    retireCount: "Generations selected for removal",
     reviewCommand: "Review operation",
     newCommand: "New operation",
     review: "Review",
     reviewHelp:
-      "Check the exact scope and identifiers. A maintenance permit can authorize deletion; its signed limits and identifiers are shown below.",
+      "Check the exact scope and identifiers. For maintenance, the worker verifies the permit signature and current protections before deletion.",
     send: "Submit reviewed operation",
     cancelReview: "Return to editing",
     configHelp:
@@ -189,7 +190,11 @@ const words = {
     restoreHelp:
       "Restore the exact selected generation into the locally admitted preset. Empty file-version selection means the whole generation. Existing paths are not silently overwritten.",
     maintenanceHelp:
-      "Maintenance may permanently delete data within its signed permit. Review the permit, target identifiers and limits before submission.",
+      "Maintenance can permanently delete data. Check the generation IDs and permit limits. Freed disk space is unknown until cleanup.",
+    permitWindow:
+      "The signed maintenance window does not overlap this command. Check the times in the permit and the policy.",
+    permitUsed:
+      "This permit already has an operation. Read its receipt in Activity. A new operation needs a new signed permit.",
     scrubHelp: "Scrub checks the selected generation. It does not prove plaintext recovery.",
     retryHelp: "Retry the named job under current policy. It does not renew expired authority.",
     reviewed: "Review ready. Nothing has been submitted.",
@@ -316,11 +321,12 @@ const words = {
     preset: "Локальный профиль восстановления",
     versions: "Идентификаторы версий файлов, по одному в строке (пусто: всё поколение)",
     permit: "Подписанный допуск обслуживания",
+    retireCount: "Поколений к удалению",
     reviewCommand: "Проверить операцию",
     newCommand: "Новая операция",
     review: "Проверка",
     reviewHelp:
-      "Проверьте точную область и идентификаторы. Допуск обслуживания может разрешать удаление; ниже показаны его подписанные ограничения и идентификаторы.",
+      "Проверьте область и идентификаторы. Перед удалением воркер проверяет подпись допуска и действующие ограничения на удаление.",
     send: "Отправить проверенную операцию",
     cancelReview: "Вернуться к редактированию",
     configHelp:
@@ -448,7 +454,11 @@ const words = {
     restoreHelp:
       "Восстановление точного выбранного поколения в локально разрешённый профиль. Пустой список версий означает всё поколение. Существующие пути не перезаписываются молча.",
     maintenanceHelp:
-      "Обслуживание может безвозвратно удалить данные в пределах подписанного допуска. Перед отправкой проверьте допуск, идентификаторы объектов и ограничения.",
+      "Обслуживание может безвозвратно удалить данные. Проверьте идентификаторы поколений и ограничения допуска. Объём освобождаемого места неизвестен до очистки.",
+    permitWindow:
+      "Окно обслуживания не пересекается со сроком действия команды. Проверьте сроки в допуске и политике.",
+    permitUsed:
+      "Для этого допуска уже есть операция. Прочитайте квитанцию в журнале. Для новой операции нужен новый подписанный допуск.",
     scrubHelp: "Проверка выбранного поколения. Она не доказывает восстановление открытых данных.",
     retryHelp:
       "Повтор указанного задания по текущей политике. Просроченные полномочия не продлеваются.",
@@ -700,7 +710,7 @@ async function currentAuthority(record, signal) {
   const session = await api("/api/v1/session", { signal });
   if (signal?.aborted) return;
   const previous = state.session;
-  if (!sessionValid(session) || session.actor !== previous.actor) {
+  if (!sessionValid(session) || session.actor !== previous?.actor) {
     state.session = null;
     state.journal = [];
     resetView();
@@ -730,6 +740,13 @@ function journalSnapshot() {
   if (state.storageInvalid || !journal) throw new Error("STORAGE");
   return journal.snapshot();
 }
+function currentJournal(source, epoch = state.epoch) {
+  return (
+    epoch === state.epoch &&
+    source === journal &&
+    (!source || source.actor === state.session?.actor)
+  );
+}
 window.addEventListener("storage", (event) => {
   if (!journal || (event.key !== null && event.key !== journal.key)) return;
   try {
@@ -751,6 +768,8 @@ function showError(e) {
   const keys = {
     DENIED: "denied",
     CONFLICT: "conflict",
+    PERMIT_USED: "permitUsed",
+    PERMIT_WINDOW: "permitWindow",
     CAPACITY: "capacityError",
     BUSY: "busy",
     UNAVAILABLE: "unavailable",
@@ -843,6 +862,10 @@ async function api(path, options = {}) {
           : "UNAVAILABLE",
       );
       error.status = response.status;
+      error.absent =
+        response.status === 404 &&
+        result.format === "outpost-management-error-1" &&
+        result.code === "UNAVAILABLE";
       throw error;
     }
     if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("INVALID");
@@ -996,10 +1019,12 @@ async function loadSession() {
     if (!sessionValid(value)) throw new Error("INVALID");
     state.session = value;
     try {
-      journal = new OperationJournal(value.actor, (records) => {
+      const source = new OperationJournal(value.actor, (records) => {
+        if (!currentJournal(source)) return;
         state.journal = records;
         renderOperations();
       });
+      journal = source;
       state.storageInvalid = false;
       await journal.open();
     } catch {
@@ -1662,17 +1687,6 @@ function invalidateCommand() {
   state.command = null;
   $("command-review").hidden = true;
 }
-async function hash(value) {
-  return Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-256",
-        typeof value === "string" ? new TextEncoder().encode(value) : value,
-      ),
-    ),
-    (v) => v.toString(16).padStart(2, "0"),
-  ).join("");
-}
 const newID = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
     v.toString(16).padStart(2, "0"),
@@ -1688,13 +1702,116 @@ async function fileBytes(input, max) {
   if (!file || file.size === 0 || file.size > max) throw new Error("INVALID");
   return new Uint8Array(await file.arrayBuffer());
 }
+// A replica revision is a uint64, independent of the command's configuration
+// revision. Keep a large value exact or refuse to present a rounded limit.
+function permitNumber(key, value, context) {
+  if (key !== "revision" || typeof value !== "number" || Number.isSafeInteger(value)) return value;
+  if (!/^[1-9]\d{0,19}$/.test(context?.source) || BigInt(context.source) >= 1n << 64n)
+    throw new Error("INVALID");
+  return BigInt(context.source);
+}
+
+// Only project fields needed to identify the effect. The worker verifies the
+// original signed bytes, including any retention witnesses, against its trust.
+function maintenanceSummary(bytes, s, policy) {
+  let permit;
+  try {
+    permit = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes), permitNumber);
+  } catch {
+    throw new Error("INVALID");
+  }
+  const { format, operation, domain, repository, epoch, revision, retire, window, coverage } =
+    permit ?? {};
+  const scheduled = format === "outpost-maintenance-permit-2";
+  const protectedCopies = format === "outpost-maintenance-permit-3";
+  const ids = retire === null ? [] : retire;
+  if (
+    (!scheduled && !protectedCopies && format !== "outpost-generation-1") ||
+    ![operation, domain, repository].every((v) => typeof v === "string" && ID.test(v)) ||
+    !Number.isSafeInteger(epoch) ||
+    epoch < 1 ||
+    (typeof revision !== "bigint" && !Number.isSafeInteger(revision)) ||
+    revision < 0 ||
+    typeof permit.signature !== "string" ||
+    !/^[A-Za-z0-9+/]{86}==$/.test(permit.signature) ||
+    !Array.isArray(ids) ||
+    ids.length > 256 ||
+    ids.some((v, i) => typeof v !== "string" || !ID.test(v) || (i > 0 && ids[i - 1] >= v)) ||
+    (scheduled || protectedCopies) !== (window !== undefined) ||
+    protectedCopies !== (coverage !== undefined)
+  )
+    throw new Error("INVALID");
+  if (domain !== s.domain || repository !== policy.repository || epoch !== policy.writerEpoch)
+    throw new Error("DENIED");
+  const summary = {
+    format,
+    operation,
+    domain,
+    repository,
+    epoch,
+    revision: typeof revision === "bigint" ? revision.toString() : revision,
+    retireCount: ids.length,
+    retire: ids,
+    physicalBytesFreed: null,
+  };
+  if (window !== undefined) {
+    const { node, startUnix, expiresUnix } = window ?? {};
+    if (
+      typeof node !== "string" ||
+      !ID.test(node) ||
+      !Number.isSafeInteger(startUnix) ||
+      !Number.isSafeInteger(expiresUnix) ||
+      startUnix <= 0 ||
+      expiresUnix > 2 ** 40 ||
+      expiresUnix <= startUnix ||
+      expiresUnix - startUnix > 86400
+    )
+      throw new Error("INVALID");
+    if (node !== s.node) throw new Error("DENIED");
+    summary.window = { node, startUnix, expiresUnix };
+  }
+  if (protectedCopies) {
+    const { minimumCopies, witnesses } = coverage ?? {};
+    if (
+      !Number.isInteger(minimumCopies) ||
+      minimumCopies < 1 ||
+      minimumCopies > 8 ||
+      !ids.length ||
+      !Array.isArray(witnesses) ||
+      witnesses.length < ids.length * minimumCopies ||
+      witnesses.length > 64
+    )
+      throw new Error("INVALID");
+    summary.coverage = { minimumCopies, witnessCount: witnesses.length };
+  }
+  return summary;
+}
+
+// A delayed start is valid if the worker has time to run before both
+// deadlines. Retries reuse their original bytes so a lost receipt can be read.
+function checkNewWindow(window, expiresUnix) {
+  if (
+    window &&
+    Math.max(window.startUnix, Math.floor(Date.now() / 1000)) >=
+      Math.min(window.expiresUnix, expiresUnix)
+  )
+    throw new Error("PERMIT_WINDOW");
+}
+
 async function reviewCommand() {
   if (commandsBlocked()) return;
   const edit = state.edit;
   const s = scope(),
     key = scopeKey(),
+    actor = state.session?.actor,
     p = state.policy,
     kind = $("kind").value;
+  const current = () =>
+    actor === state.session?.actor &&
+    p === state.policy &&
+    key === scopeKey() &&
+    edit === state.edit &&
+    !commandsBlocked();
   if (!p || p.configurationState !== "ACTIVE") throw new Error("DENIED");
   const capability = p.capabilities.find(
     (c) => c.kinds.includes(kind) && c.expiresUnix > Math.floor(Date.now() / 1000) + 5,
@@ -1724,31 +1841,29 @@ async function reviewCommand() {
   }
   let permitView = null;
   if (kind === "maintenance") {
-    const bytes = await fileBytes("permit", 1 << 20);
-    try {
-      permitView = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    } catch {
-      throw new Error("INVALID");
-    }
+    if (!state.session?.roles.includes("owner")) throw new Error("DENIED");
+    const bytes = await fileBytes("permit", 64 << 10);
+    if (!current()) return;
+    permitView = maintenanceSummary(bytes, s, p);
     body.maintenancePermit = base64(bytes);
   }
   const fingerprint = await hash(JSON.stringify({ node: s.node, ...body }));
+  if (!current()) return;
   const snapshot = journalSnapshot();
   const latest = snapshot.records.findLast(
     (r) => r.type === "command" && r.fingerprint === fingerprint,
   );
-  const existing =
-    latest && !(terminal(latest) && state.newAfter === latest.operation) ? latest : null;
-  const record = existing || {
+  const operation = permitView?.operation ?? newID();
+  const candidate = {
     ...s,
     type: "command",
-    operation: newID(),
+    operation,
     fingerprint,
     journalRevision: snapshot.revision,
     basedOn: latest?.operation,
     body: {
       ...body,
-      operationId: "",
+      operationId: operation,
       authority: capability.authority,
       expiresUnix: Math.min(
         capability.expiresUnix,
@@ -1757,9 +1872,35 @@ async function reviewCommand() {
       ),
     },
   };
-  if (!existing) record.body.operationId = record.operation;
-  if (key !== scopeKey() || edit !== state.edit || commandsBlocked()) return;
+  const existing = permitView
+    ? retainedMaintenance(snapshot.records, candidate)
+    : latest && !(terminal(latest) && state.newAfter === latest.operation)
+      ? latest
+      : null;
+  const record = existing || candidate;
+  // A removed local receipt or a different browser does not free a permit ID.
+  // Only an explicit absence permits a new draft. Admission still arbitrates races.
+  if (permitView && !existing) {
+    checkNewWindow(permitView.window, record.body.expiresUnix);
+    try {
+      const receipt = await api(`/api/v1/tenants/${s.tenant}/operations/${operation}`);
+      if (!current()) return;
+      if (receipt.operationId !== operation) throw new Error("INVALID");
+      throw new Error("PERMIT_USED");
+    } catch (e) {
+      if (!current()) return;
+      if (!e.absent) throw e;
+    }
+  }
+  if (!current()) return;
   state.command = record;
+  $("retire-count")?.remove();
+  if (permitView) {
+    const count = el("p");
+    count.id = "retire-count";
+    count.append(localized("span", "retireCount"), " " + permitView.retireCount);
+    $("command-summary").before(count);
+  }
   $("command-summary").textContent = JSON.stringify(
     {
       tenant: record.tenant,
@@ -1777,27 +1918,54 @@ async function reviewCommand() {
   $("send-command").focus();
   notice(existing ? "operationReused" : "reviewed");
 }
+// A rejected binding is a conflict, not a local storage or transport failure.
+async function saveResponse(write) {
+  try {
+    return await write;
+  } catch (e) {
+    if (e.message === "CONFLICT" || e.message === "INVALID") throw e;
+    throw new Error("STORAGE_AFTER");
+  }
+}
 async function submit(record, configBody) {
   // A scope change during admission also invalidates a journal retry for another domain.
   const epoch = state.epoch;
+  const source = journal;
   const interrupted = () =>
-    epoch !== state.epoch ||
+    !currentJournal(source, epoch) ||
     record.tenant !== $("tenant").value ||
     (commandInView(record) && commandsBlocked()) ||
     (record.type === "config" && state.config?.body !== configBody);
   if (state.busy || interrupted()) return;
+  // Old browsers assigned a random ID even for signed permits. Keep their
+  // records available for receipt lookup or refusal, never rewrite or resend them.
+  let newWindow;
+  if (record.type === "command" && record.body.kind === "maintenance") {
+    let permit;
+    try {
+      permit = JSON.parse(atob(record.body.maintenancePermit));
+    } catch {
+      throw new Error("INVALID");
+    }
+    if (permit?.operation !== record.operation) throw new Error("CONFLICT");
+    newWindow = permit.window;
+  }
   state.busy = true;
   $("send-command").disabled = true;
   $("apply-config").disabled = true;
   try {
-    await journal.dispatch(async () => {
+    await source.dispatch(async () => {
       if (interrupted()) return;
       if (state.storageInvalid) throw new Error("STORAGE");
       await currentAuthority(record);
       if (interrupted()) return;
       if (record.type === "config" && (!configBody || configBody.previewDigest !== record.digest))
         throw new Error("FILE");
-      record = await journal.admit(record); // Shared durable request precedes every remote effect.
+      let firstSubmission = false;
+      record = await source.admit(record, () => {
+        if (newWindow) checkNewWindow(newWindow, record.body.expiresUnix);
+        firstSubmission = true;
+      });
       if (interrupted()) return;
       await currentAuthority(record);
       if (interrupted()) return;
@@ -1806,25 +1974,33 @@ async function submit(record, configBody) {
           ? record.body
           : { ...configBody, operationId: record.operation, expectedRevision: record.expected };
       if (!body || body.operationId !== record.operation) throw new Error("FILE");
-      if (commandInView(record)) state.command = record;
+      if (firstSubmission) checkNewWindow(newWindow, body.expiresUnix);
+      if (commandInView(record) && state.command?.operation === record.operation)
+        state.command = record;
       let result;
       try {
         result = await api(
           `${nodePath(record)}/${record.type === "command" ? "commands" : "configuration"}`,
           { method: record.type === "command" ? "POST" : "PUT", body },
         );
+        if (result.operationId !== record.operation) throw new Error("INVALID");
+        await saveResponse(source.receipt(record.operation, result));
       } catch (e) {
+        if (!currentJournal(source, epoch)) return;
+        if (
+          e.message === "CONFLICT" &&
+          record.body?.kind === "maintenance" &&
+          state.command?.operation === record.operation
+        ) {
+          // Keep the original journal request for lookup or explicit resolution.
+          invalidateCommand();
+          if (document.activeElement === document.body) $("kind").focus();
+        }
         if (e.message === "OFFLINE" || e.message === "UNAVAILABLE") notice("uncertain", "error");
         else showError(e);
         return;
       }
-      if (result.operationId !== record.operation) throw new Error("INVALID");
-      try {
-        await journal.receipt(record.operation, result);
-      } catch {
-        throw new Error("STORAGE_AFTER");
-      }
-      if (epoch === state.epoch) notice("admitted");
+      if (currentJournal(source, epoch)) notice("admitted");
     });
   } finally {
     state.busy = false;
@@ -2111,19 +2287,15 @@ async function prepareConfigPreview(s, signal, current) {
   $("apply-config").focus();
   notice("configReady");
 }
-async function readReceipt(record, epoch = state.epoch) {
+async function readReceipt(record, epoch = state.epoch, source = journal) {
   if (!ID.test(record.tenant) || !ID.test(record.operation)) throw new Error("INVALID");
+  if (!currentJournal(source)) return;
+  const attach =
+    source && (record.saved || state.journal.some((r) => r.operation === record.operation));
   const result = await api(`/api/v1/tenants/${record.tenant}/operations/${record.operation}`);
   if (result.operationId !== record.operation) throw new Error("INVALID");
-  let confirmed = result;
-  if (state.journal.some((r) => r.operation === record.operation)) {
-    try {
-      confirmed = await journal.receipt(record.operation, result);
-    } catch {
-      throw new Error("STORAGE_AFTER");
-    }
-  }
-  if (epoch !== state.epoch) return;
+  const confirmed = attach ? await saveResponse(source.receipt(record.operation, result)) : result;
+  if (!currentJournal(source, epoch)) return;
   $("receipt-result").textContent = JSON.stringify(confirmed, null, 2);
   notice("admitted");
 }
@@ -2153,23 +2325,25 @@ const operationActions = new WeakMap();
 async function reviewResolution(record) {
   if (state.busy || !state.session?.roles.includes("owner")) throw new Error("DENIED");
   const epoch = state.epoch;
+  const source = journal;
   await currentAuthority(record);
-  if (epoch !== state.epoch) return;
+  if (!currentJournal(source, epoch)) return;
   if (!state.session.roles.includes("owner")) throw new Error("DENIED");
   let preview, original;
   try {
     preview = await api(resolutionPath(record));
   } catch (error) {
-    if (epoch !== state.epoch) return;
+    if (!currentJournal(source, epoch)) return;
+    if (record.body?.kind === "maintenance" && !error.absent) throw error;
     if (error.message !== "UNAVAILABLE" || error.status !== 404) throw error;
     original = await retainedUnseenRequest(record);
-    if (epoch !== state.epoch) return;
+    if (!currentJournal(source, epoch)) return;
     preview = await api(resolutionPath(record).replace(/resolution$/, "refusal-preview"), {
       method: "POST",
       body: original,
     });
   }
-  if (epoch !== state.epoch) return;
+  if (!currentJournal(source, epoch)) return;
   if (
     preview.format !== "outpost-management-resolution-preview-1" ||
     preview.operationId !== record.operation ||
@@ -2181,6 +2355,21 @@ async function reviewResolution(record) {
     throw new Error("INVALID");
   const retained = journalSnapshot().records.find((r) => r.operation === record.operation);
   if (!retained) throw new Error("CONFLICT");
+  if (retained.body?.kind === "maintenance") {
+    try {
+      await source.checkMaintenanceTarget(retained, preview.targetRequestDigest);
+      if (
+        retained.resolution &&
+        retained.resolution.body.targetRequestDigest !== preview.targetRequestDigest
+      )
+        throw new Error("CONFLICT");
+    } catch (e) {
+      if (!currentJournal(source, epoch)) return;
+      if (state.resolution?.record.operation === record.operation) closeResolution();
+      throw e;
+    }
+    if (!currentJournal(source, epoch)) return;
+  }
   const body = retained.resolution?.body || {
     operationId: newID(),
     targetRequestDigest: preview.targetRequestDigest,
@@ -2221,16 +2410,18 @@ async function submitResolution() {
   const review = state.resolution;
   if (!review?.allowed || state.busy) return;
   const epoch = state.epoch;
+  const source = journal;
+  const current = () => state.resolution === review && currentJournal(source, epoch);
   state.busy = true;
   $("confirm-resolution").disabled = true;
   try {
-    await journal.dispatch(async () => {
-      if (state.resolution !== review) return;
+    await source.dispatch(async () => {
+      if (!current()) return;
       await currentAuthority(review.record);
-      if (state.resolution !== review) return;
+      if (!current()) return;
       if (!state.session.roles.includes("owner")) throw new Error("DENIED");
-      const body = await journal.prepareResolution(review.record.operation, review.body);
-      if (state.resolution !== review) return;
+      const body = await source.prepareResolution(review.record.operation, review.body);
+      if (!current()) return;
       $("resolution-summary").textContent = JSON.stringify(
         { ...review.preview, resolutionOperationId: body.operationId },
         null,
@@ -2246,20 +2437,19 @@ async function submitResolution() {
           body: review.original ? { resolution: body, original: review.original } : body,
         });
       } catch (e) {
+        if (!current()) return;
+        if (e.message === "CONFLICT" && review.record.body?.kind === "maintenance")
+          closeResolution();
         if (["OFFLINE", "UNAVAILABLE"].includes(e.message)) notice("uncertain", "error");
         else showError(e);
         return;
       }
       if (result.operationId !== body.operationId || result.state !== "COMPLETE")
         throw new Error("INVALID");
-      try {
-        await journal.resolved(review.record.operation, result);
-      } catch {
-        throw new Error("STORAGE_AFTER");
-      }
+      await saveResponse(source.resolved(review.record.operation, result));
       // Always persist both receipts, but never render them in a newly selected scope.
-      await readReceipt(review.record, epoch);
-      if (state.resolution !== review) return;
+      await readReceipt(review.record, epoch, source);
+      if (!current()) return;
       closeResolution();
       notice("resolutionDone");
     });

@@ -1788,6 +1788,22 @@
       ],
       "checks": [
         {
+          "path": "internal/management/maintenance_admission_linux_test.go",
+          "name": "TestManagementDirectMaintenanceAdmissionAndReplay"
+        },
+        {
+          "path": "internal/management/maintenance_admission_linux_test.go",
+          "name": "TestManagementDirectMaintenanceWindowDuringPublication"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "signed maintenance keeps one request across tabs and journal upgrades"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews a signed permit and reconciles a lost maintenance reply"
+        },
+        {
           "path": "internal/worker/offline_resume_linux_test.go",
           "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
         },
@@ -4842,6 +4858,14 @@
       ],
       "checks": [
         {
+          "path": "internal/management/maintenance_admission_linux_test.go",
+          "name": "TestManagementDirectMaintenanceAdmissionAndReplay"
+        },
+        {
+          "path": "internal/management/maintenance_admission_linux_test.go",
+          "name": "TestManagementDirectMaintenanceWindowDuringPublication"
+        },
+        {
           "path": "internal/generation/maintenance_restore_linux_test.go",
           "name": "TestMaintenancePreservesSharedPayloadDuringActiveRestore"
         },
@@ -6024,6 +6048,10 @@
       ],
       "checks": [
         {
+          "path": "internal/management/maintenance_admission_linux_test.go",
+          "name": "TestManagementDirectMaintenanceAdmissionAndReplay"
+        },
+        {
           "path": "internal/management/registry_linux_test.go",
           "name": "TestManagementEnrollmentDurableIntentIdentityScopeAndFences"
         },
@@ -6707,6 +6735,10 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews a signed permit and reconciles a lost maintenance reply"
+        },
         {
           "path": "internal/worker/offline_resume_linux_test.go",
           "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
@@ -10119,6 +10151,14 @@
         "internal/management/ui/app.js"
       ],
       "checks": [
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "signed maintenance keeps one request across tabs and journal upgrades"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews a signed permit and reconciles a lost maintenance reply"
+        },
         {
           "path": "cmd/outpost/interrupt_linux_test.go",
           "name": "TestCLIInterruptOneShotReplicaStatus"

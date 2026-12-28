@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind owner maintenance to the signed operation in the interface and check the permit before publication. Keep the original command on retry and reject receipts for a different request under the same ID.
+
 - Require a complete serial transcript for each guest power-loss and volume-ordering phase. Check remote HTTP 413 at the advertised part size and confirm that the previous generation remains readable.
 
 - Restore a standalone kit written and exported by the preceding distribution with the downloaded reader. Verify the writer and reader revisions and the recovered 65,536 bytes on both native architectures.

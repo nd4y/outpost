@@ -21,8 +21,17 @@ import (
 
 func commandFixture(t *testing.T, f *fixture) (control.Config, command.Request, Principal) {
 	t.Helper()
+	return commandFixtureWithMaintenanceKey(t, f, nil)
+}
+
+func commandFixtureWithMaintenanceKey(t *testing.T, f *fixture, maintenance ed25519.PublicKey) (control.Config, command.Request, Principal) {
+	t.Helper()
 	f.enroll(t)
 	c := configFixture(t, f)
+	// The first configuration binds the maintenance key for this epoch.
+	if maintenance != nil {
+		c.Domains[0].Trust.Maintenance = maintenance
+	}
 	d := c.Domains[0].Trust
 	a := command.Authority{Format: command.AuthorityFormat, Service: f.options.Signer.Public().(ed25519.PublicKey), Node: c.Node, Tenant: f.e.Tenant, Domain: d.Domain, Repository: d.Repository, WriterEpoch: d.Epoch, AuthorityEpoch: 1, Kinds: []string{"pause", "resume", "retry", "scrub", "restore", "maintenance"}, NotBefore: c.NotBefore, ExpiresUnix: c.ExpiresUnix}
 	grant, e := command.SignAuthority(a, f.owner)

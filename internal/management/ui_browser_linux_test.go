@@ -2,6 +2,8 @@ package management
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -16,7 +18,59 @@ import (
 
 	"github.com/nd4y/outpost/internal/command"
 	"github.com/nd4y/outpost/internal/control"
+	"github.com/nd4y/outpost/internal/generation"
 )
+
+func browserMaintenancePolicy(t *testing.T, h *httpFixture) (control.Config, string, string, string) {
+	t.Helper()
+	pub, signer, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	defer clear(signer)
+	cfg := domainPolicyWithMaintenanceKey(t, h, pub)
+	f := h.f
+	trust := cfg.Domains[0].Trust
+	operation := id("browser-maintenance")
+	plan := generation.Permit{
+		Format: generation.PermitWindowFormat, Domain: trust.Domain, Repository: trust.Repository, Epoch: trust.Epoch,
+		Revision: 2, Operation: operation, Retire: []string{id("generation")},
+		Window: &generation.PermitWindow{Node: cfg.Node, StartUnix: cfg.NotBefore, ExpiresUnix: cfg.ExpiresUnix},
+	}
+	raw, err := generation.SignPermit(plan, signer)
+	must(t, err)
+	// A second independent profile reviewed a different revision using
+	// the same operation before either profile submitted its request.
+	plan.Revision++
+	other, err := generation.SignPermit(plan, signer)
+	must(t, err)
+
+	// Exercise the installed policy and owner admission checks without reserving
+	// the operation. Only the browser may submit it, and no worker runs here.
+	request := command.Request{
+		Operation: operation, Reason: "OWNER_MAINTENANCE", Tenant: f.e.Tenant, Domain: trust.Domain,
+		Kind: "maintenance", ExpectedRevision: cfg.Revision, Authority: cfg.Commands[0],
+		MaintenancePermit: raw, ExpiresUnix: time.Now().Unix() + 600,
+	}
+	ctx := t.Context()
+	must(t, f.r.store.WithLock(ctx, func() error {
+		if err := f.r.check(ctx); err != nil {
+			return err
+		}
+		state, err := f.r.load()
+		if err != nil {
+			return err
+		}
+		active, _, err := f.r.configuration(ctx, state, cfg.Node)
+		if err != nil {
+			return err
+		}
+		if _, err := active.MaintenancePermit(request); err != nil {
+			return err
+		}
+		_, _, err = f.r.admitCommandPolicy(ctx, state, f.p, f.e.Tenant, cfg.Node, request)
+		return err
+	}))
+	return cfg, string(raw), string(other), operation
+}
 
 // Opt-in loopback fixture for the isolated browser runner. This is not a
 // product server or a substitute for worker execution/restore acceptance.
@@ -35,7 +89,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 	f.r.journalCopy = true
 	must(t, f.r.store.WithLock(context.Background(), func() error { return f.r.enableRegistryJournal(context.Background()) }))
 	f.options.JournalCopy = true
-	cfg := domainPolicyFixture(t, h)
+	cfg, permit, other, operation := browserMaintenancePolicy(t, h)
 	pending := command.Request{Operation: id("browser-unpublished"), Reason: "OPERATOR_REQUEST", Tenant: f.e.Tenant, Domain: id("domain"), Kind: "pause", ExpectedRevision: cfg.Revision, Authority: cfg.Commands[0], ExpiresUnix: time.Now().Unix() + 600}
 	f.r.Fault = interruptAt("management-command-intent-durable")
 	if _, e := f.r.AdmitCommand(context.Background(), f.p, f.e.Tenant, f.e.Node, pending); e == nil {
@@ -93,6 +147,8 @@ func TestManagementBrowserFixture(t *testing.T) {
 		clients[name] = map[string]string{"certPath": certPath, "keyPath": keyPath}
 	}
 	meta := map[string]any{"url": h.server.URL, "clients": clients, "tenant": f.e.Tenant, "node": f.e.Node, "domain": id("domain"), "otherDomain": id("second-domain"), "generation": id("generation"), "preset": id("browser-recovery-preset"), "config": config, "futureConfig": future, "observedUnix": view.ObservedUnix, "pendingCommand": pending, "cloudTarget": id("browser-cloud-target"), "pendingTarget": id("browser-pending-target"), "cloudVerifiedUnix": view.ObservedUnix - 300, "otherTarget": cfg.Targets[1].ID}
+	meta["maintenancePermit"], meta["maintenanceOperation"] = permit, operation
+	meta["otherPermit"] = other
 	raw, e = json.Marshal(meta)
 	must(t, e)
 	must(t, os.WriteFile(filepath.Join(dir, "ready.json"), raw, 0600))

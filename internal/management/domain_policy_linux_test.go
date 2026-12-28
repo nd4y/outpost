@@ -20,13 +20,23 @@ import (
 )
 
 func domainPolicyFixture(t *testing.T, h *httpFixture) control.Config {
+	return domainPolicyWithMaintenanceKey(t, h, nil)
+}
+
+func domainPolicyWithMaintenanceKey(t *testing.T, h *httpFixture, maintenance ed25519.PublicKey) control.Config {
+	t.Helper()
 	f := h.f
 	f.e.Domains = append(f.e.Domains, DomainAdmission{id("second-domain"), id("second-repository"), 1})
-	cfg, _, _ := commandFixture(t, f)
+	cfg, _, _ := commandFixtureWithMaintenanceKey(t, f, maintenance)
 	cfg.Revision++
 	second := cfg.Domains[0]
 	second.Trust.Domain = id("second-domain")
 	second.Trust.Repository = id("second-repository")
+	if maintenance != nil {
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		must(t, err)
+		second.Trust.Maintenance = pub
+	}
 	cfg.Domains = append(cfg.Domains, second)
 	for i := range cfg.Domains {
 		d := &cfg.Domains[i]

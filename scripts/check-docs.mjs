@@ -43,6 +43,27 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // A lower-level library symbol alone cannot cover the same scenario.
 const requiredFlows = [
   [
+    ["REQ-19", "REQ-33", "REQ-38"],
+    "internal/management/maintenance_admission_linux_test.go",
+    "TestManagementDirectMaintenanceAdmissionAndReplay",
+  ],
+  [
+    ["REQ-19", "REQ-33"],
+    "internal/management/maintenance_admission_linux_test.go",
+    "TestManagementDirectMaintenanceWindowDuringPublication",
+  ],
+  [
+    ["REQ-19", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "signed maintenance keeps one request across tabs and journal upgrades",
+  ],
+  [
+    ["REQ-19", "REQ-40", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner reviews a signed permit and reconciles a lost maintenance reply",
+  ],
+
+  [
     ["REQ-13", "REQ-22", "REQ-28", "REQ-29"],
     "internal/storage/http_test.go",
     "TestPublicationRechecksSealedPartsBeforeMarker",

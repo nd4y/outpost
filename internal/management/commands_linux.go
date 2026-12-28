@@ -113,6 +113,12 @@ func (r *Registry) validateCommandState(s registryState) error {
 	return nil
 }
 func (r *Registry) admitCommandPolicy(ctx context.Context, s registryState, p Principal, tenant, node string, input command.Request) (Enrollment, string, error) {
+	return r.commandPublicationPolicy(ctx, s, p, tenant, node, input, nil)
+}
+
+// A direct permit has no plan in the registry. Carry its verified window end
+// through the durable writes without trusting or parsing a second document.
+func (r *Registry) commandPublicationPolicy(ctx context.Context, s registryState, p Principal, tenant, node string, input command.Request, directWindowEnd *int64) (Enrollment, string, error) {
 	var enrollment Enrollment
 	if p.Validate() != nil || input.Tenant != tenant || !p.Allows(tenant, input.Domain) || !commandRole(p, input.Kind) {
 		return enrollment, "", ErrDenied
@@ -150,7 +156,8 @@ func (r *Registry) admitCommandPolicy(ctx context.Context, s registryState, p Pr
 		input.ExpiresUnix <= now.Unix() || input.ExpiresUnix > cfg.DomainDeadlineUnix(input.Domain) || input.ExpiresUnix > now.Unix()+86400 {
 		return enrollment, "", ErrDenied
 	}
-	if plan, exists := s.RetentionPlans[input.Operation]; exists {
+	plan, planned := s.RetentionPlans[input.Operation]
+	if planned {
 		if hasPlannedClose(s, plan.Plan.Tenant, plan.Plan.Request.Preview) {
 			return enrollment, "", ErrConflict
 		}
@@ -180,6 +187,15 @@ func (r *Registry) admitCommandPolicy(ctx context.Context, s registryState, p Pr
 		}
 		if e = r.admitStagedRetentionStep(ctx, s, step); e != nil {
 			return enrollment, "", e
+		}
+	}
+	if input.Kind == "maintenance" && !planned {
+		permit, err := cfg.MaintenancePermit(input)
+		if err != nil || permit.Window != nil && permit.Window.ExpiresUnix <= max(time.Now().Unix(), s.ObservedUnix) {
+			return enrollment, "", ErrDenied
+		}
+		if directWindowEnd != nil && permit.Window != nil {
+			*directWindowEnd = permit.Window.ExpiresUnix
 		}
 	}
 	return enrollment, storage.Hash(raw), nil
@@ -241,9 +257,14 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 				return nil
 			}
 		}
-		enrollment, configuration, e := r.admitCommandPolicy(ctx, s, p, tenant, node, input)
+		var directWindowEnd int64
+		enrollment, configuration, e := r.commandPublicationPolicy(ctx, s, p, tenant, node, input, &directWindowEnd)
 		if e != nil {
 			return e
+		}
+		publishUntil := input.ExpiresUnix
+		if directWindowEnd != 0 {
+			publishUntil = min(publishUntil, directWindowEnd)
 		}
 		if !exists {
 			if registryIntentCount(s) >= maxOperations {
@@ -255,6 +276,9 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 				return e
 			}
 			now := time.Now().Unix()
+			if directWindowEnd != 0 && directWindowEnd <= now {
+				return ErrDenied
+			}
 			o = commandOperation{Node: node, NodeKey: enrollment.PublicKey, Request: requestID, Configuration: configuration, Receipt: Receipt{Format: "outpost-management-receipt-1", Operation: input.Operation, RequestDigest: digest, State: "ADMITTED", ObservedUnix: now}, Audit: Audit{Sequence: s.Revision + 1, Actor: p.Actor, Tenant: tenant, Domain: input.Domain, Operation: input.Operation, Reason: input.Reason, Action: "COMMAND_" + strings.ToUpper(input.Kind), State: "ADMITTED", ObservedUnix: now, RequestDigest: digest}}
 			if input.Kind == "retention" {
 				var grant generation.RetentionProtection
@@ -280,7 +304,7 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 		} else if configuration != o.Configuration {
 			return ErrConflict
 		}
-		if input.ExpiresUnix <= time.Now().Unix() {
+		if publishUntil <= time.Now().Unix() {
 			return ErrDenied
 		}
 		envelope := command.Envelope{Format: command.EnvelopeFormat, Actor: o.Audit.Actor, Service: identity(r.signer.Public().(ed25519.PublicKey)), Node: node, Sequence: o.Audit.Sequence, ConfigurationDigest: o.Configuration, AdmittedUnix: o.Audit.ObservedUnix, Request: input}
@@ -298,7 +322,7 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 		// A durable write can outlast the domain-bounded command or the
 		// retirement window. Keep the intent for closure, without exposing it.
 		now := time.Now().Unix()
-		if input.ExpiresUnix <= now || expiredRetirementWindow(s, input.Operation, now) {
+		if publishUntil <= now || expiredRetirementWindow(s, input.Operation, now) {
 			return ErrDenied
 		}
 		o.Envelope = envelopeID

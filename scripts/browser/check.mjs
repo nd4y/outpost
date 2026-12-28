@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
+import { checkMaintenanceForm } from "./maintenance-form.mjs";
+import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
 import { checkJobTableAccess, checkWorkerResultRead } from "./table-access.mjs";
 
 const binary = process.env.OUTPOST_BROWSER_BINARY;
@@ -1973,6 +1975,12 @@ try {
       await page.locator("#peer-operation").fill("");
     }
   });
+  await test("signed maintenance keeps one request across tabs and journal upgrades", async () => {
+    await checkMaintenanceJournal(page, meta);
+  });
+  await test("owner reviews a signed permit and reconciles a lost maintenance reply", async () => {
+    await checkMaintenanceForm({ meta, context, observePage, contains, selectScope });
+  });
   await test("owner signed policy preview and lost apply reply survive reload", async () => {
     await page.locator("#config-file").setInputFiles(meta.config);
     const preview = page
@@ -3255,7 +3263,9 @@ try {
   // Keep the caller of shared assertions too. Only allowlisted source
   // locations are retained, never selectors, response text or arguments.
   const source =
-    String(error?.stack).match(/\b(?:check|table-access)\.mjs:\d{1,5}:\d{1,5}\b/g) ?? [];
+    String(error?.stack).match(
+      /\b(?:check|table-access|maintenance-form|maintenance-journal)\.mjs:\d{1,5}:\d{1,5}\b/g,
+    ) ?? [];
   const location = source.slice(0, 3).join(", ") || "check.mjs";
   const failure = `BROWSER_FAIL ${activeCase} (${location})`;
   await fs.writeFile(

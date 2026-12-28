@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nd4y/outpost/internal/command"
+	"github.com/nd4y/outpost/internal/storage"
 )
 
 func TestManagementCommandHTTPSAdmissionPagingAckAndReservedLane(t *testing.T) {
@@ -299,6 +300,50 @@ func TestManagementCommandClientRejectsSubstitutedEnvelopeAndFalseReceipt(t *tes
 	}
 }
 
+// Before the registry verified standalone permits, an opaque 1 MiB payload
+// could be published under a valid envelope. Reopen that state to exercise the
+// byte limit with real signed documents, without relaxing current admission.
+func seedLegacyMaintenance(t *testing.T, f *fixture, req command.Request) {
+	t.Helper()
+	must(t, f.r.store.WithLock(t.Context(), func() error {
+		s, err := f.r.load()
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(req)
+		if err != nil {
+			return err
+		}
+		if err = f.r.commandBlob("request", req.Digest(), raw); err != nil {
+			return err
+		}
+		now := time.Now().Unix()
+		digest := commandRequestDigest(f.p, f.e.Node, req)
+		env := command.Envelope{
+			Format: command.EnvelopeFormat, Actor: f.p.Actor, Node: f.e.Node, Sequence: s.Revision + 1,
+			Service:             identity(f.options.Signer.Public().(ed25519.PublicKey)),
+			ConfigurationDigest: s.Configurations[f.e.Node].Digest, AdmittedUnix: now, Request: req,
+		}
+		document, err := command.SignEnvelope(env, f.options.Owner, f.options.Signer)
+		if err != nil {
+			return err
+		}
+		if err = f.r.commandBlob("envelope", storage.Hash(document), document); err != nil {
+			return err
+		}
+		if s.CommandOperations == nil {
+			s.CommandOperations = map[string]commandOperation{}
+		}
+		s.CommandOperations[req.Operation] = commandOperation{
+			Node: f.e.Node, NodeKey: f.e.PublicKey, Request: req.Digest(), Envelope: storage.Hash(document), Configuration: env.ConfigurationDigest,
+			Receipt: Receipt{Format: "outpost-management-receipt-1", Operation: req.Operation, RequestDigest: digest, State: "ADMITTED", ObservedUnix: now},
+			Audit: Audit{Operation: req.Operation, Sequence: env.Sequence, Actor: f.p.Actor, Tenant: f.e.Tenant, Domain: req.Domain,
+				Reason: req.Reason, Action: "COMMAND_MAINTENANCE", State: "ADMITTED", ObservedUnix: now, RequestDigest: digest},
+		}
+		return f.r.save(s)
+	}))
+}
+
 func TestManagementCommandPageBoundsAggregatePayload(t *testing.T) {
 	f := newFixture(t)
 	_, input, node := commandFixture(t, f)
@@ -308,8 +353,13 @@ func TestManagementCommandPageBoundsAggregatePayload(t *testing.T) {
 	input.MaintenancePermit = make([]byte, 1<<20)
 	for _, name := range []string{"a", "b", "c", "d"} {
 		input.Operation = id(name)
-		_, e := f.r.AdmitCommand(ctx, f.p, f.e.Tenant, f.e.Node, input)
-		must(t, e)
+		seedLegacyMaintenance(t, f, input)
+	}
+	f.reopen(t)
+	receipt, err := f.r.AdmitCommand(ctx, f.p, f.e.Tenant, f.e.Node, input)
+	must(t, err)
+	if receipt.Operation != input.Operation || receipt.State != "ADMITTED" {
+		t.Fatal("published legacy receipt lost after reopen")
 	}
 	page, e := f.r.CommandPage(ctx, node, f.e.Tenant, f.e.Node, 32, "", "commands")
 	must(t, e)
