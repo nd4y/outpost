@@ -255,6 +255,11 @@ const requiredFlows = [
     "internal/sourceagent/ingress_timing_linux_test.go",
     "TestIngressAT03HTTPHandlerTiming",
   ],
+  [
+    ["REQ-07", "REQ-38"],
+    "internal/worker/namespace_credentials_linux_test.go",
+    "TestBootstrapSameEndpointSeparatesNamespaceCredentials",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

@@ -174,6 +174,8 @@ try {
       ["REQ-13", "TestReceiveCatalogRequiresExactBinding"],
       ["REQ-22", "TestReceiveCatalogRequiresExactBinding"],
       ["REQ-53", "TestIngressAT03HTTPHandlerTiming"],
+      ["REQ-07", "TestBootstrapSameEndpointSeparatesNamespaceCredentials"],
+      ["REQ-38", "TestBootstrapSameEndpointSeparatesNamespaceCredentials"],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
       `missing-flow-${id}-${name}`,

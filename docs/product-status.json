@@ -646,6 +646,10 @@
         {
           "path": "internal/filekit/domain_isolation_linux_test.go",
           "name": "TestIndependentOwnerDomainsIdenticalInput"
+        },
+        {
+          "path": "internal/worker/namespace_credentials_linux_test.go",
+          "name": "TestBootstrapSameEndpointSeparatesNamespaceCredentials"
         }
       ],
       "acceptance": ["AT-01", "AT-06", "AT-20", "AT-21", "AT-27"],
@@ -5881,6 +5885,10 @@
         {
           "path": "internal/filekit/domain_isolation_linux_test.go",
           "name": "TestIndependentOwnerDomainsIdenticalInput"
+        },
+        {
+          "path": "internal/worker/namespace_credentials_linux_test.go",
+          "name": "TestBootstrapSameEndpointSeparatesNamespaceCredentials"
         }
       ],
       "acceptance": ["AT-27"],

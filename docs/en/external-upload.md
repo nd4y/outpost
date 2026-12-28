@@ -2,6 +2,8 @@
 
 [Русский](../ru/external-upload.md)
 
+The AT-27 test `TestBootstrapSameEndpointSeparatesNamespaceCredentials` targets one HTTPS collection with two namespaces. The same part ID needs a separate write in each. A foreign domain, a missing key and an expired key are rejected locally. A swapped key and a revoked key receive one denial each. A fresh client reads the replacement credential under the same profile ID while the other namespace remains readable. The fixture enforces prefix permissions. A live target needs its own permission checks. Existing open clients must resolve a new credential before reuse.
+
 The G3 candidate adds S3-compatible and WebDAV adapters in `internal/storage` and cached signed upload plans in `internal/upload`. Three independent Linux worker processes can upload different ciphertext parts of the same file, take over after a worker stops and publish a complete generation. No continuously available control plane or coordinator is required after plan delivery. The installed worker uses the same durable upload queue and backend adapters. Full G3 and M3 acceptance remain **NOT_VERIFIED**.
 
 The [durable upload queue](upload-queue.md) can admit and drain multiple signed plans with automatic retries, independent target progress and source protection across process restarts. Direct `Journal.Run` remains available for one operation.

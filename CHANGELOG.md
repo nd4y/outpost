@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Test two domains on one HTTPS endpoint with identical part IDs, separate credentials and one revoked key for both S3-compatible storage and WebDAV.
+
 - Keep table focus outlines in view during keyboard navigation and measure rendered contrast across the page boundary in both languages.
 
 - Authenticate an owned copy of each offered catalog once per receive batch. Keep the fresh file reads, integrity checks and final publication fence. Measure AT-03 server time by request type without recording paths.
