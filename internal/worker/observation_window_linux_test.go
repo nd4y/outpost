@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -33,7 +34,13 @@ func TestObservationWindowRenewsExpiredProofOnlyAfterNewContentRead(t *testing.T
 	replica, e := generation.Open(dir, f.domain.Trust, false)
 	must(t, e)
 	defer replica.Close()
-	v := &view{cfg: f.cfg, domains: map[string]*domainState{f.domain.Trust.Domain: {replica: replica}}}
+	// The local collector has a valid grant while the domain in the first
+	// signed revision is already offline. Renewal must still reread content.
+	f.cfg.Nodes[0].Endpoint = "https://collector.invalid"
+	f.cfg.Observations = []json.RawMessage{grant}
+	f.domain.Placement.Edges = nil
+	f.domain.OfflineUntilUnix = f.cfg.NotBefore + 1
+	v := &view{cfg: f.config(t, 0, nil), domains: map[string]*domainState{f.domain.Trust.Domain: {replica: replica}}}
 	catalog, e := replica.Catalog(ctx, f.generation)
 	must(t, e)
 	refs, e := generation.Dependencies(catalog, f.domain.Trust)
@@ -44,6 +51,17 @@ func TestObservationWindowRenewsExpiredProofOnlyAfterNewContentRead(t *testing.T
 	bad := bytes.Clone(original)
 	bad[0] ^= 1
 	must(t, os.WriteFile(victim, bad, 0600))
+	if e = w.observeOne(ctx, v, grant, g, f.generation); !errors.Is(e, observation.ErrDenied) {
+		t.Fatal("expired domain permitted observation refresh", e)
+	}
+	blocked, e := w.readObservation(ctx, grant, f.generation, w.node)
+	must(t, e)
+	if !bytes.Equal(blocked, old) {
+		t.Fatal("expired domain changed historical proof")
+	}
+	f.cfg.Revision++
+	f.domain.OfflineUntilUnix = 0
+	v.cfg = f.config(t, 0, nil)
 	if e = w.observeOne(ctx, v, grant, g, f.generation); !errors.Is(e, generation.ErrIncomplete) {
 		t.Fatal("renewal did not read corrupt payload", e)
 	}

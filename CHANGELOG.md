@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise observation renewal across signed domain expiry and reactivation. Verify that only a successful reread can replace the prior proof.
+
 - Record computed foreground and background colors for ordinary table text and check its unrounded contrast. Leave ambiguous, mixed and clipped content available for manual review.
 
 - Match Go subtests to the closest running parent when a sibling name contains a slash. A skipped sibling still marks the enclosing check as partial.

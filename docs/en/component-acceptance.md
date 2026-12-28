@@ -14,6 +14,8 @@ Match `commit` and `tree` to the actual checkout. For a pull request, the runner
 
 `skip` lists skipped top-level checks. `partial` lists passing checks with at least one skipped descendant. The remaining linked checks count as `pass`. A requirement with no Go checks has three zero counters. Review other tools, gated runs and manual results separately. The report cannot infer unexecuted branches or certify a whole scenario.
 
+The observation renewal test starts with a valid grant and an expired domain. The local collector must retain the old proof. After a signed renewal, the collector must detect the damaged object and keep the same proof until the object is repaired and read again. A pending generation stays unpublished throughout verification.
+
 The browser test for report recovery waits for the response to the exact delayed session request. Canceling the request or timing it out cannot demonstrate that the interface ignored a late authorization after a refresh.
 
 ## Downloaded installation and compatibility
