@@ -59,6 +59,13 @@ try {
   for (const [name, accepted, mutate] of [
     ["valid", true, () => {}],
     ...[
+      ["REQ-13", "TestOrdinaryIngressBatchPinnedParent"],
+      ["REQ-22", "TestOrdinaryIngressBatchPinnedParent"],
+      ["REQ-34", "TestOrdinaryIngressBatchPinnedParent"],
+      ["REQ-53", "TestOrdinaryIngressBatchPinnedParent"],
+      ["REQ-22", "TestHTTPCatalogDeltaProgress"],
+      ["REQ-23", "TestHTTPCatalogDeltaProgress"],
+      ["REQ-45", "TestHTTPCatalogDeltaProgress"],
       ["REQ-27", "TestPartSlotBudget"],
       ["REQ-18", "TestLocalIntentFailureDoesNotAuthorizeUpload"],
       ["REQ-27", "TestLocalIntentFailureDoesNotAuthorizeUpload"],

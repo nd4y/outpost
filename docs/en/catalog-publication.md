@@ -4,7 +4,13 @@
 
 A source sends the signed catalog after the encrypted closure is durably staged. Receiving a catalog does not make a generation complete. The receiver materializes and verifies the closure, saves its verification checkpoint, then publishes the complete generation and returns its bound receipt. The source retains its operation until that receipt is verified and saved.
 
-Each ordinary HTTPS publication step now processes at most 8 MiB of payload, with at most 256 objects. This matches the maximum size of one uploaded object. Staging-enabled workers keep their existing one-object bound. An incomplete response is HTTP 202; the source continues the same signed catalog using its authenticated continuation hint. The 30-second source request limit, signed authority, closure checks and final readback are unchanged.
+An ordinary HTTPS step can materialize up to 256 objects totaling at most 8 MiB. A staging-enabled worker materializes at most one object of up to 8 MiB per step. Direct `FinishBatch` calls retain the explicit object and byte limits.
+
+For an unfinished capture with the [exact parent pinned](source-ingress.md), both HTTPS handlers separate local parent checks from new writes. A parent-only step can check up to eight objects totaling at most 64 MiB. Ordinary HTTPS also retains its allowance for small parent objects, up to 256 totaling at most 8 MiB. The whole step must fit one of these limits. For example, 64 objects of 128 KiB fill an ordinary step. The 65th waits for the next request.
+
+HTTP 202 signals partial progress. The source continues the same signed catalog using its authenticated continuation hint. The 30-second source request limit, signed authority, closure checks and final readback are unchanged.
+
+`TestHTTPCatalogDeltaProgress` uses `NewServer` over mutual TLS. One case separates two new objects from the surrounding parent reads. Another checks two parent objects totaling 8 MiB plus two bytes in one step, then writes exactly 8 MiB and leaves two one-byte objects for the next step. `TestStagedCatalogDeltaProgress` checks the single-object write limit. Both tests also check an explicit one-object `FinishBatch` call. `TestOrdinaryIngressBatchPinnedParent` covers reopening, the 256-object and 8 MiB boundaries, and refusal to publish when a parent object is missing or corrupt. These tests specify batch behavior. Throughput and full-scale acceptance require separate measurements.
 
 After the receiver acknowledges partial progress, the client remembers the locally verified catalog digest and dependency count. Steps for the same digest reuse that count. A changed catalog goes through signature and intent validation before another request. Each step still checks current authority, and completion requires a receipt and exact catalog readback. The continuation test checks that changed bytes cannot use the saved hint.
 

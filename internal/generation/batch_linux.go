@@ -281,6 +281,18 @@ func (r *Replica) ReceiveBatch(ctx context.Context, raw []byte, maxObjects int, 
 // baseOnly is a selection hint under the replica lock. It must not perform I/O
 // and never substitutes for verifying the actual ciphertext.
 func (r *Replica) ReceiveIngressBatch(ctx context.Context, raw []byte, fetch func(Object) ([]byte, error), baseOnly func(Object) bool) (BatchResult, error) {
+	return r.receiveIngressBatch(ctx, raw, 1, fetch, baseOnly)
+}
+
+// ReceiveOrdinaryIngressBatch keeps the ordinary HTTP limit of 256 objects
+// and 8 MiB. A read-only batch of pinned parent objects may instead verify
+// up to eight objects totaling at most 64 MiB. The same baseOnly contract
+// as ReceiveIngressBatch applies.
+func (r *Replica) ReceiveOrdinaryIngressBatch(ctx context.Context, raw []byte, fetch func(Object) ([]byte, error), baseOnly func(Object) bool) (BatchResult, error) {
+	return r.receiveIngressBatch(ctx, raw, 256, fetch, baseOnly)
+}
+
+func (r *Replica) receiveIngressBatch(ctx context.Context, raw []byte, maxObjects int, fetch func(Object) ([]byte, error), baseOnly func(Object) bool) (BatchResult, error) {
 	if fetch == nil || baseOnly == nil {
 		return BatchResult{}, ErrInvalid
 	}
@@ -288,7 +300,7 @@ func (r *Replica) ReceiveIngressBatch(ctx context.Context, raw []byte, fetch fun
 	if e != nil {
 		return BatchResult{}, e
 	}
-	return r.receiveBatch(ctx, id, "", 1, MaxObject, fetch, false, "", nil, baseOnly)
+	return r.receiveBatch(ctx, id, "", maxObjects, MaxObject, fetch, false, "", nil, baseOnly)
 }
 
 // VerifyWindow reads bounded payload of an already admitted generation. The
@@ -397,6 +409,7 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 			}
 		}
 		var bytes int64
+		readingBase := false
 		for _, key := range ordered {
 			if e := ctx.Err(); e != nil {
 				return e
@@ -417,16 +430,21 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 				if len(todo) == 0 && base {
 					// No fallback to materialization if a local object vanishes.
 					fetch = nil
-					maxObjects, maxBytes = 8, 64<<20
-				} else if len(todo) != 0 && !base {
+					readingBase = true
+				} else if base != readingBase {
 					break
 				}
 			}
-			if len(todo) == maxObjects || bytes+int64(ref.Bytes) > maxBytes {
+			// Preserve the regular limit for small references. Only a
+			// homogeneous parent read may use the alternative byte budget.
+			next := bytes + int64(ref.Bytes)
+			withinBatch := len(todo) < maxObjects && next <= maxBytes
+			withinParentBatch := readingBase && len(todo) < 8 && next <= 64<<20
+			if !withinBatch && !withinParentBatch {
 				break
 			}
 			todo = append(todo, ref)
-			bytes += int64(ref.Bytes)
+			bytes = next
 		}
 		if len(todo) == 0 && len(v.Objects) == len(refs) && v.CompletedAt > 0 && s.Generations[id].Complete && !s.Generations[id].Damaged {
 			result.Complete = true

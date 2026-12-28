@@ -42,6 +42,16 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // These checks exercise the executable, restart boundary or operator workflow.
 // A lower-level library symbol alone cannot cover the same scenario.
 const requiredFlows = [
+  [
+    ["REQ-13", "REQ-22", "REQ-34", "REQ-53"],
+    "internal/generation/batch_work_linux_test.go",
+    "TestOrdinaryIngressBatchPinnedParent",
+  ],
+  [
+    ["REQ-22", "REQ-23", "REQ-45"],
+    "internal/ingress/catalog_continuation_linux_test.go",
+    "TestHTTPCatalogDeltaProgress",
+  ],
   [["REQ-27"], "internal/upload/slot_budget_linux_test.go", "TestPartSlotBudget"],
   [
     ["REQ-18", "REQ-27"],

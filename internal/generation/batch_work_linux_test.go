@@ -256,3 +256,119 @@ func TestIngressBatchNeverFetchesInvalidBase(t *testing.T) {
 		})
 	}
 }
+
+func pinnedIngressCatalog(t *testing.T, r *Replica, key ed25519.PrivateKey, prefix, writes, suffix, size int) ([]byte, []Object, map[string][]byte) {
+	t.Helper()
+	objects := make(map[string][]byte)
+	refs := make([]Object, prefix+writes+suffix)
+	for i := range refs {
+		data := make([]byte, size)
+		copy(data, fmt.Sprintf("ordinary ingress %04d", i))
+		refs[i] = Object{Hash(data), len(data)}
+		objects[refs[i].ID] = data
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].ID < refs[j].ID })
+
+	// Choose the changed run in dependency order, independent of the hashes.
+	root := []byte("parent kit")
+	objects[Hash(root)] = root
+	kit := Kit{File: Hash([]byte("ordinary file")), Version: Hash([]byte("parent")), Root: Object{Hash(root), len(root)}}
+	kit.Objects = append(append([]Object(nil), refs[:prefix]...), refs[prefix+writes:]...)
+	c := Catalog{Format: Format, Domain: r.trust.Domain, Repository: r.trust.Repository, Epoch: r.trust.Epoch,
+		Sequence: 1, SnapshotUnix: 1, Policy: 1, KitFormat: KitFormat, Kits: []Kit{kit}}
+	parent, err := SignCatalog(c, key)
+	ok(t, err)
+	id, err := r.Receive(ctx, parent, fetch(objects))
+	ok(t, err)
+	ok(t, r.Pin(ctx, Hash([]byte("ordinary parent pin")), id, "generation"))
+
+	c.Sequence, c.Parent = 2, id
+	c.Kits[0].Version = Hash([]byte("child"))
+	c.Kits[0].Root = refs[prefix]
+	c.Kits[0].Objects = append(append([]Object(nil), refs[:prefix]...), refs[prefix+1:]...)
+	raw, err := SignCatalog(c, key)
+	ok(t, err)
+	return raw, refs, objects
+}
+
+func TestOrdinaryIngressBatchPinnedParent(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		prefix, writes, suffix, size int
+		steps                        []int
+		damage                       string
+	}{
+		{"mixed-reopen", 10, 2, 9, 32, []int{10, 2, 9}, ""},
+		{"object-limit", 1, 257, 1, 32, []int{1, 256, 1, 1}, ""},
+		// 64 objects fill 8 MiB. A longer local run cannot add the second read budget.
+		{"byte-limit", 65, 65, 1, 128 << 10, []int{64, 1, 64, 1, 1}, ""},
+		{"missing-base", 10, 2, 9, 32, []int{10, 2}, "missing"},
+		{"corrupt-base", 10, 2, 9, 32, []int{10, 2}, "corrupt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt, key, _ := trust(t)
+			dir := filepath.Join(temp(t), "replica")
+			r := openTest(t, dir, tt)
+			raw, refs, objects := pinnedIngressCatalog(t, r, key, tc.prefix, tc.writes, tc.suffix, tc.size)
+			id := Hash(raw)
+			end := tc.prefix + tc.writes
+			baseOnly := func(ref Object) bool { return ref.ID < refs[tc.prefix].ID || ref.ID >= refs[end].ID }
+			fetched, done := 0, 0
+			load := func(ref Object) ([]byte, error) {
+				if fetched >= tc.writes || ref != refs[tc.prefix+fetched] {
+					t.Fatal("unexpected source fetch", fetched, ref)
+				}
+				fetched++
+				return objects[ref.ID], nil
+			}
+			for _, count := range tc.steps {
+				step, err := r.ReceiveOrdinaryIngressBatch(ctx, raw, load, baseOnly)
+				ok(t, err)
+				read := int64(count * tc.size)
+				var written int64
+				if !baseOnly(refs[done]) {
+					written = read
+				}
+				done += count
+				if step.Generation != id || step.TotalObjects != len(refs) || step.VerifiedObjects != done ||
+					step.ReadBytes != read || step.WrittenBytes != written || step.Complete != (done == len(refs)) {
+					t.Fatal("unexpected ordinary ingress batch", done, step)
+				}
+				if done == tc.prefix || done == end {
+					ok(t, r.Close())
+					r, err = Open(dir, tt, false)
+					ok(t, err)
+					defer r.Close()
+				}
+			}
+			if fetched != tc.writes {
+				t.Fatal("missing source writes", fetched)
+			}
+			if tc.damage == "" {
+				ok(t, r.VerifyComplete(ctx, id))
+				return
+			}
+			victim := refs[end+1]
+			path := filepath.Join(dir, "objects", victim.ID)
+			if tc.damage == "missing" {
+				ok(t, os.Remove(path))
+			} else {
+				data := append([]byte(nil), objects[victim.ID]...)
+				data[0] ^= 1
+				ok(t, os.WriteFile(path, data, 0600))
+			}
+			step, err := r.ReceiveOrdinaryIngressBatch(ctx, raw, load, baseOnly)
+			if !errors.Is(err, ErrIncomplete) || step.Complete || step.ReadBytes != int64(refs[end].Bytes) || step.WrittenBytes != 0 {
+				t.Fatal("invalid pinned object accepted or replaced", step, err)
+			}
+			status, err := r.Status(ctx)
+			ok(t, err)
+			if status.LatestComplete == id {
+				t.Fatal("invalid child became the complete head", status)
+			}
+			if _, err := r.Catalog(ctx, id); !errors.Is(err, ErrIncomplete) {
+				t.Fatal("invalid child became available", err)
+			}
+		})
+	}
+}

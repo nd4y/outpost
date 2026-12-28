@@ -27,14 +27,14 @@ One capture occupies a receiver's domain slot. Its durable fence prevents replay
 
 The source-side capture-progress contract uses a private append-only encrypted log bound to domain, file, operation, source identity and capture options. A record names only packs already durably accepted by the receiver. Records carry sequence and previous-record digest; authenticated complete-record corruption stops resume, while an incomplete final record may be removed and its pack retried. Resume may reread source bytes while reusing accepted encrypted blocks. This local log is not a recovery kit, a complete generation or permission to release a snapshot. Provider/job integration and source-read costs need separate acceptance.
 
-Presence alone is not completeness. The default HTTP handler verifies up to 256 objects and 8 MiB of payload per request. It saves each verified file’s identity and modification stamps. Publication requires the full closure, unchanged stamps and valid signed lineage. This records a verification window, not immunity to future corruption. Fresh scrub still rereads all bytes.
+The receiver saves each verified file's identity and modification stamps. Publication requires all dependencies, unchanged stamps and valid signed lineage. A fresh scrub still rereads every byte to detect later damage.
 
-A receiver configured to materialize one staged object of at most 8 MiB per `PUT catalog` can group reads during an unfinished capture with a pinned parent generation. The receiver chooses one kind of work per step.
+During an unfinished capture, the receiver can group local checks if it has pinned the exact parent named in the signed intent. Each reference must match the parent's object ID and size and have no staged copy. The receiver reads and hashes the local ciphertext. A missing or corrupt object fails the step without fetching a replacement. A `PUT catalog` step stops when the next pending reference switches between parent reads and new objects.
 
-- For a local read, each reference must match the parent's object ID and size and have no staged copy. The receiver reads and hashes up to eight such objects, at most 64 MiB in total. It stops before the next object that requires a write. A missing or corrupt local object fails this step without fetching a replacement.
-- For a write, the receiver materializes at most one object of up to 8 MiB.
+- Ordinary HTTPS handles up to 256 objects totaling at most 8 MiB per step. A step that only reads the pinned parent can instead check up to eight objects totaling at most 64 MiB. The two limits cannot be combined.
+- With staging enabled, a step materializes at most one object of up to 8 MiB or checks up to eight parent objects totaling at most 64 MiB.
 
-Both paths retain the catalog and publication checks. The read allowance applies only to this HTTP handler. It leaves direct `FinishBatch` calls, acknowledgement cleanup and [peer verification limits](verification-windows.md) unchanged.
+Direct `FinishBatch` calls keep the caller's limits. Acknowledgement cleanup and [peer verification limits](verification-windows.md) are unchanged. See [catalog publication](catalog-publication.md) for the boundary and recovery tests.
 
 A receipt identifies operation, ingress, tenant/domain, generation, new bytes/objects and original verification time. Lost replies preserve that time. After the receipt is durable, an exact retry checks the existing publication and returns the stored receipt without rewriting the completed session solely to repeat it. Advances of the clock fence still persist. The client confirms the exact published catalog. Body counters include attempted sends and reads; they are not TCP/TLS wire counters. A compromised receiver can lie about persistence, so report verification level and observation age.
 

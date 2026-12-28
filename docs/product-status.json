@@ -1074,6 +1074,10 @@
         },
         {
           "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestOrdinaryIngressBatchPinnedParent"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestBatchedFinalStampInvalidationIsDurableBeforePublication"
         }
       ],
@@ -2756,6 +2760,10 @@
         },
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
+          "name": "TestHTTPCatalogDeltaProgress"
+        },
+        {
+          "path": "internal/ingress/catalog_continuation_linux_test.go",
           "name": "TestCatalogContinuationRejectsMissingChangedAndAmbiguousCandidate"
         },
         {
@@ -2821,6 +2829,10 @@
         {
           "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestIngressBatchNeverFetchesInvalidBase"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestOrdinaryIngressBatchPinnedParent"
         },
         {
           "path": "internal/generation/batch_work_linux_test.go",
@@ -3193,6 +3205,10 @@
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
           "name": "TestStagedCatalogDeltaProgress"
+        },
+        {
+          "path": "internal/ingress/catalog_continuation_linux_test.go",
+          "name": "TestHTTPCatalogDeltaProgress"
         },
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
@@ -4429,6 +4445,10 @@
         {
           "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestIngressBatchNeverFetchesInvalidBase"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestOrdinaryIngressBatchPinnedParent"
         },
         {
           "path": "internal/generation/loss_linux_test.go",
@@ -8021,6 +8041,10 @@
         },
         {
           "path": "internal/ingress/catalog_continuation_linux_test.go",
+          "name": "TestHTTPCatalogDeltaProgress"
+        },
+        {
+          "path": "internal/ingress/catalog_continuation_linux_test.go",
           "name": "TestCatalogContinuationRejectsMissingChangedAndAmbiguousCandidate"
         },
         {
@@ -9946,6 +9970,10 @@
         {
           "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestIngressBatchSeparatesBaseReadsFromWrites"
+        },
+        {
+          "path": "internal/generation/batch_work_linux_test.go",
+          "name": "TestOrdinaryIngressBatchPinnedParent"
         },
         {
           "path": "internal/sourceagent/unavailable_linux_test.go",

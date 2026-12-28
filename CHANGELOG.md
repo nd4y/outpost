@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Group local checks of pinned parent objects during ordinary HTTPS catalog publication. Keep the 8 MiB write limit and separate parent reads from new objects in both HTTPS modes.
+
 - Recheck pending uploads on restart, reduce repeated binding writes and publication scans, and preserve focus inside audit results during updates.
 
 - Recheck complete generations on migration retry. Check the installed revision through rollback and reject damaged kits with the selected native CLI.
@@ -46,6 +48,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- При обычной публикации каталога по HTTPS приёмник может проверять локальные объекты закреплённого родительского поколения группами. В обоих режимах HTTPS чтение объектов родителя отделено от записи новых данных. Лимит записи остаётся равным 8 МиБ за шаг.
 
 - Добавлена постоянная очередь нескольких целей: подписанный приём, закрепления отдельных экземпляров, ограниченный параллелизм и автоматические сохранённые повторы/задержки без доступного control plane.
 - Проверены независимое продвижение целей, настоящий SIGKILL/рестарт очереди, блокировка по сроку/ёмкости и прерывание приёма/снятия закреплений после завершения. Допуск реальных целей, тяжёлая и производственная приёмка сохраняются открытыми.

@@ -81,15 +81,14 @@ func (r *Replica) readCatalog(f *os.File, stamp catalogStamp, id string, item en
 	if e != nil || after != stamp || len(b) != item.Bytes || Hash(b) != id {
 		return nil, Catalog{}, nil, ErrInvalid
 	}
-	c, e := VerifyCatalog(b, r.trust)
+	c, refs, e := verifyCatalogWithRefs(b, r.trust)
 	if e != nil {
 		return nil, c, nil, e
 	}
 	if c.Sequence != item.Sequence {
 		return nil, c, nil, ErrInvalid
 	}
-	refs, e := closure(c)
-	return b, c, refs, e
+	return b, c, refs, nil
 }
 func (r *Replica) catalogRaw(id string, item entry) ([]byte, error) {
 	f, stamp, e := r.catalogFile(id, item)

@@ -160,27 +160,35 @@ func SignCatalog(c Catalog, key ed25519.PrivateKey) ([]byte, error) {
 	return b, err
 }
 func VerifyCatalog(raw []byte, t Trust) (Catalog, error) {
+	c, _, err := verifyCatalogWithRefs(raw, t)
+	return c, err
+}
+
+// verifyCatalogWithRefs returns the closure built during this verification
+// only after the signed catalog has passed every check.
+func verifyCatalogWithRefs(raw []byte, t Trust) (Catalog, map[string]Object, error) {
 	var c Catalog
 	if !t.valid() {
-		return c, ErrInvalid
+		return c, nil, ErrInvalid
 	}
 	if err := canonical(raw, &c, MaxCatalog); err != nil {
-		return c, err
+		return c, nil, err
 	}
-	if _, err := closure(c); err != nil {
-		return c, err
+	refs, err := closure(c)
+	if err != nil {
+		return c, nil, err
 	}
 	if c.Domain != t.Domain || c.Repository != t.Repository || c.Epoch != t.Epoch {
-		return c, ErrRollback
+		return c, nil, ErrRollback
 	}
 	sig := c.Signature
 	c.Signature = nil
 	unsigned, _ := json.Marshal(c)
 	c.Signature = sig
 	if !ed25519.Verify(t.Writer, append([]byte(Format+"\x00catalog\x00"), unsigned...), sig) {
-		return c, ErrInvalid
+		return c, nil, ErrInvalid
 	}
-	return c, nil
+	return c, refs, nil
 }
 
 type Permit struct {

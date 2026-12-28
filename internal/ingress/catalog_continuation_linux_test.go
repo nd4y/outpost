@@ -340,8 +340,53 @@ func TestCatalogContinuationRejectsExpiredIntent(t *testing.T) {
 	}
 }
 
+type catalogDeltaStep struct {
+	verified      int
+	read, written int64
+}
+
+func smallCatalogDelta() [][]byte {
+	bodies := make([][]byte, 21)
+	for i := range bodies {
+		bodies[i] = []byte{byte(i)}
+	}
+	return bodies
+}
+
 func TestStagedCatalogDeltaProgress(t *testing.T) {
-	ctx := context.Background()
+	testCatalogDeltaProgress(t, true, smallCatalogDelta(), 10, 12, []catalogDeltaStep{
+		{9, 8, 0}, {10, 1, 0}, {11, 1, 1}, {12, 1, 1}, {20, 8, 0}, {21, 1, 0},
+	})
+}
+
+func TestHTTPCatalogDeltaProgress(t *testing.T) {
+	t.Run("small", func(t *testing.T) {
+		testCatalogDeltaProgress(t, false, smallCatalogDelta(), 10, 12, []catalogDeltaStep{
+			{10, 9, 0}, {12, 2, 2}, {21, 9, 0},
+		})
+	})
+	t.Run("byte-boundary", func(t *testing.T) {
+		const half = 4 << 20
+		body := func(size int, marker byte) []byte {
+			b := make([]byte, size)
+			b[0] = marker
+			return b
+		}
+		// In digest order: root, two parent objects, four new objects,
+		// then a final parent object. Only parent reads may exceed 8 MiB.
+		bodies := [][]byte{
+			{3}, body(half+1, 3), body(half+1, 2),
+			body(half, 3), body(half, 2), {2}, {4}, {5},
+		}
+		testCatalogDeltaProgress(t, false, bodies, 3, 7, []catalogDeltaStep{
+			{3, 8<<20 + 2, 0}, {5, 8 << 20, 8 << 20}, {7, 2, 2}, {8, 1, 0},
+		})
+	})
+}
+
+func testCatalogDeltaProgress(t *testing.T, staged bool, bodies [][]byte, firstNew, endNew int, steps []catalogDeltaStep) {
+	t.Helper()
+	ctx := t.Context()
 	ca := newCA(t)
 	source, receiver := ca.node(t), ca.node(t)
 	f := setupIDs(t, certID(t, source), certID(t, receiver))
@@ -350,11 +395,10 @@ func TestStagedCatalogDeltaProgress(t *testing.T) {
 	must(t, f.session.Close())
 	f.session = nil
 
-	// Keep two adjacent dependencies out of the parent in verification order.
-	refs := make([]generation.Object, 21)
+	// Keep the contiguous new dependencies out of the signed parent.
+	refs := make([]generation.Object, len(bodies))
 	data := map[string][]byte{}
-	for i := range refs {
-		b := []byte{byte(i)}
+	for i, b := range bodies {
 		refs[i] = generation.Object{ID: storage.Hash(b), Bytes: len(b)}
 		data[refs[i].ID] = b
 	}
@@ -370,7 +414,7 @@ func TestStagedCatalogDeltaProgress(t *testing.T) {
 		must(t, err)
 		return raw
 	}
-	parent := sign(append(refs[1:10:10], refs[12:]...))
+	parent := sign(append(refs[1:firstNew:firstNew], refs[endNew:]...))
 	id, err := f.options.Replica.Receive(ctx, parent, func(ref generation.Object) ([]byte, error) { return data[ref.ID], nil })
 	must(t, err)
 	f.intent.Operation = storage.Hash([]byte("delta"))
@@ -381,9 +425,31 @@ func TestStagedCatalogDeltaProgress(t *testing.T) {
 	f.options.Directory = filepath.Join(f.base, "delta")
 	f.session, err = OpenSession(ctx, f.options)
 	must(t, err)
-	for _, ref := range refs[10:12] {
-		_, err = f.session.Write(ctx, filekit.Object{ID: ref.ID, Bytes: ref.Bytes}, data[ref.ID])
+	limits := httpLimits
+	var wire *http.Server
+	if staged {
+		wire, err = newServer(f.session, receiver, ca.roots, limits, 1, generation.MaxObject)
+	} else {
+		limits.Timeout = 30 * time.Second
+		wire, err = NewServer(f.session, receiver, ca.roots, limits)
+	}
+	must(t, err)
+	server := httptest.NewUnstartedServer(wire.Handler)
+	server.TLS = wire.TLSConfig
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client, err := NewClient(server.URL, f.options.Authority, f.options.Intent, f.options.Owner, source, ca.roots, limits)
+	must(t, err)
+	t.Cleanup(client.Close)
+
+	var newBytes int64
+	for _, ref := range refs[firstNew:endNew] {
+		created, err := client.Write(ctx, filekit.Object{ID: ref.ID, Bytes: ref.Bytes}, data[ref.ID])
 		must(t, err)
+		if !created {
+			t.Fatal("new dependency already present in parent")
+		}
+		newBytes += int64(ref.Bytes)
 	}
 	raw := sign(refs[1:])
 	first, _, err := f.session.FinishBatch(ctx, raw, 1, generation.MaxObject)
@@ -392,31 +458,20 @@ func TestStagedCatalogDeltaProgress(t *testing.T) {
 		t.Fatal("explicit batch limit changed", first)
 	}
 
-	wire, err := newServer(f.session, receiver, ca.roots, httpLimits, 1, generation.MaxObject)
-	must(t, err)
-	server := httptest.NewUnstartedServer(wire.Handler)
-	server.TLS = wire.TLSConfig
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	client, err := NewClient(server.URL, f.options.Authority, f.options.Intent, f.options.Owner, source, ca.roots, httpLimits)
-	must(t, err)
-	t.Cleanup(client.Close)
-
 	previous := first.VerifiedObjects
-	for _, want := range []int{9, 10, 11, 12, 20, 21} {
+	for _, step := range steps {
 		p, receipt, err := client.FinishStep(ctx, raw)
 		must(t, err)
-		var writes int64
-		if want == 11 || want == 12 {
-			writes = 1
+		if p.TotalObjects != len(refs) || p.VerifiedObjects != step.verified || p.VerifiedObjects <= previous ||
+			p.ReadBytes != step.read || p.WrittenBytes != step.written || p.Complete != (step.verified == len(refs)) || (receipt != nil) != p.Complete {
+			t.Fatal("unexpected catalog progress", previous, step, p, receipt)
 		}
-		if p.TotalObjects != len(refs) || p.VerifiedObjects != want || p.VerifiedObjects <= previous ||
-			p.ReadBytes != int64(want-previous) || p.WrittenBytes != writes || p.Complete != (want == len(refs)) || (receipt != nil) != p.Complete {
-			t.Fatal("unexpected catalog progress", previous, want, p, receipt)
-		}
-		if receipt != nil && (!client.ValidReceipt(*receipt) || receipt.NewObjects != 2 || receipt.NewBytes != 2) {
+		if receipt != nil && (!client.ValidReceipt(*receipt) || receipt.NewObjects != endNew-firstNew || receipt.NewBytes != newBytes) {
 			t.Fatal("invalid delta receipt", receipt)
 		}
-		previous = want
+		previous = step.verified
+	}
+	if previous != len(refs) {
+		t.Fatal("missing final catalog step", previous)
 	}
 }
