@@ -1238,7 +1238,22 @@ try {
         });
       });
       try {
-        await Promise.all([page.waitForRequest(report), refresh.press("Enter")]);
+        // Start with the focused button at the top and the old status entirely
+        // above the viewport. Only the application may move it after Enter.
+        await refresh.focus();
+        assert(
+          await refresh.evaluate((button) => {
+            button.scrollIntoView({ block: "start", behavior: "instant" });
+            const box = button.getBoundingClientRect();
+            return (
+              button === document.activeElement &&
+              box.top >= 0 &&
+              box.bottom <= innerHeight &&
+              document.getElementById("notice").getBoundingClientRect().bottom <= 0
+            );
+          }),
+        );
+        await Promise.all([page.waitForRequest(report), page.keyboard.press("Enter")]);
         await contains(page, notice, ru ? "Загрузка…" : "Loading…");
         assert(await page.locator("#command-form button[type=submit]").isDisabled());
         assert.equal(await page.locator("#refresh:focus-visible").count(), 1);

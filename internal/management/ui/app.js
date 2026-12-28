@@ -761,8 +761,22 @@ window.addEventListener("storage", (event) => {
 function notice(key, level = "info") {
   state.noticeKey = key;
   state.noticeLevel = level;
-  $("notice").textContent = tr(key);
-  $("notice").dataset.level = level;
+  const status = $("notice");
+  const button = $("refresh");
+  // A late reply must not scroll an operator back from the job list.
+  const before = button.matches(":focus-visible") && button.getBoundingClientRect();
+  status.textContent = tr(key);
+  status.dataset.level = level;
+  if (!before) return;
+  const height = document.documentElement.clientHeight;
+  if (before.bottom <= 0 || before.top >= height) return;
+  const margin = 8; // Include the complete focus ring and its outer surface.
+  const { top, bottom } = button.getBoundingClientRect();
+  const heading = status.getBoundingClientRect().top;
+  const start = bottom - heading <= height - 2 * margin ? heading : top;
+  if (start < margin) window.scrollBy({ top: Math.floor(start - margin), behavior: "instant" });
+  else if (bottom > height - margin)
+    window.scrollBy({ top: Math.ceil(bottom - height + margin), behavior: "instant" });
 }
 function showError(e) {
   const keys = {

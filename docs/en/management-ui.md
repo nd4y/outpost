@@ -88,6 +88,8 @@ Explicit confirmation first saves the same resolution identifier inside the exis
 
 ## Interactive keyboard review
 
+When **Refresh** has keyboard focus, a status change keeps the message and the focus outline in view together when they fit. In a short window the button takes priority. If you have scrolled away from the button, a late reply leaves your reading position alone.
+
 The [scoped keyboard receipt](../manual-keyboard-evidence.json) supplements the automated browser checks with observed keyboard use of the recorded frontend: skip-to-content, node/domain selection, language switching, exact restore review and return to editing in English and Russian. The final English and 320px Russian confirmation frames showed a visible focus ring; the narrow button text wrapped without page-level horizontal overflow. No operation was submitted in this sample.
 
 This uses synthetic data through a fixed loopback test-client adapter with verified upstream mTLS; it does not certify product authentication or worker execution. The first controller reached its unchanged time budget and retained exit1; cleanup still closed the owned processes/listeners. A separate short control verified normal owner-requested stop, process join and tunnel closure without changing the helper or deadline. Native screenshots stay in the review chat; the receipt records measured DOM observations and five frontend hashes. Screen-reader use, signed-policy upload and wider device coverage remain separate.

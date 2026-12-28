@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep keyboard refresh feedback and focus visible together when space permits. Respect a reader who scrolls away while the response is pending.
+
 - Return HTTP 503 when the receiver loses its bound volume, including a missing marker before the capture receipt. Check replay and restore over HTTPS after rebinding the original volume.
 - Include all retained boot images and logs in the power-loss fixture budget. Enforce file limits before writing and recheck the remaining reserve before each boot.
 

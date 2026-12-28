@@ -246,6 +246,23 @@ export async function checkPaintedContrast(page, locale, state, row) {
       "table did not reach the bottom",
       "below threshold",
     ].find((code) => String(error?.message).includes("painted contrast: " + code));
+    const margins = await page
+      .evaluate((jobs) => {
+        const edges = (selector) => {
+          const rect = document.querySelector(selector)?.getBoundingClientRect();
+          return (
+            rect &&
+            [rect.left, rect.top, innerWidth - rect.right, innerHeight - rect.bottom].map(
+              Math.floor,
+            )
+          );
+        };
+        return {
+          focus: edges(jobs ? "#jobs .table-wrap" : "#refresh"),
+          label: edges(jobs ? "#jobs thead th" : "#notice"),
+        };
+      }, state === "jobs")
+      .catch(() => undefined);
     console.log(
       "PAINTED_FAILURE",
       JSON.stringify({
@@ -254,6 +271,7 @@ export async function checkPaintedContrast(page, locale, state, row) {
         row,
         ...page.viewportSize(),
         delta,
+        margins,
         reason: reason ?? "measurement unavailable",
       }),
     );

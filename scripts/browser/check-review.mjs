@@ -124,13 +124,51 @@ try {
     stage = mode;
     await el("sample-mode").selectOption(mode);
     await el("refresh").press("Enter");
-    if (mode === "delayed") await contains("notice", "Loading");
+    if (mode === "delayed") {
+      await contains("notice", "Loading");
+      await page.evaluate(() =>
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }),
+      );
+      assert(
+        await el("refresh").evaluate(
+          (btn) => btn.matches(":focus-visible") && btn.getBoundingClientRect().bottom <= 0,
+        ),
+      );
+    }
     await contains("notice", notice);
+    if (mode === "delayed")
+      assert(
+        await el("refresh").evaluate(
+          (btn) => btn.matches(":focus-visible") && btn.getBoundingClientRect().bottom <= 0,
+        ),
+      );
     await contains("report-state", state);
     assert.equal(await el("kind").isDisabled(), blocked);
     if (mode === "forbidden" || mode === "empty")
       assert.equal(await page.locator("#generations tbody tr").count(), 0);
   }
+  stage = "short viewport";
+  await page.setViewportSize({ width: 320, height: 240 });
+  await el("sample-mode").selectOption("offline");
+  await el("refresh").focus();
+  await el("refresh").evaluate((btn) =>
+    btn.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
+  await page.keyboard.press("Enter");
+  await contains("notice", "Connection unavailable");
+  assert(
+    await el("refresh").evaluate((btn) => {
+      const rect = btn.getBoundingClientRect();
+      const label = document.getElementById("notice").getBoundingClientRect();
+      return (
+        btn.matches(":focus-visible") &&
+        rect.bottom - label.top > innerHeight &&
+        rect.top >= 7.5 &&
+        rect.bottom <= innerHeight - 7.5
+      );
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
   stage = "blocked writes";
   assert.deepEqual(
     await page.evaluate(
