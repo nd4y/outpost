@@ -4011,6 +4011,14 @@
           "name": "TestExternalScaleCountsConcurrentWritersPerPhase"
         },
         {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestScaleRendezvousRequiresThreeActualPartRequests"
+        },
+        {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestScaleRendezvousIgnoresLateCancellation"
+        },
+        {
           "path": "internal/upload/progress_linux_test.go",
           "name": "TestWorkerScanStaggersWithoutChangingAssignments"
         },
@@ -4393,6 +4401,14 @@
         {
           "path": "internal/upload/scale_linux_test.go",
           "name": "TestExternalScaleCountsConcurrentWritersPerPhase"
+        },
+        {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestScaleRendezvousRequiresThreeActualPartRequests"
+        },
+        {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestScaleRendezvousIgnoresLateCancellation"
         },
         {
           "path": "internal/storage/http_test.go",
@@ -10789,6 +10805,14 @@
         {
           "path": "internal/upload/scale_linux_test.go",
           "name": "TestExternalScaleCountsConcurrentWritersPerPhase"
+        },
+        {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestScaleRendezvousRequiresThreeActualPartRequests"
+        },
+        {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestScaleRendezvousIgnoresLateCancellation"
         },
         {
           "path": "internal/upload/upload_linux_test.go",

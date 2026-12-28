@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,13 +165,15 @@ func newExternalScaleRendezvous() *externalScaleRendezvous {
 // The normal temporary-file/fsync/immutable-create path still follows.
 func (b *externalScaleRendezvous) arrive(w http.ResponseWriter, r *http.Request, actor, _ string, _ []byte) bool {
 	b.mu.Lock()
+	if len(b.actors) == 3 {
+		// Once released, cancellation of a later part belongs to the normal
+		// endpoint path. It must not compete with the closed ready channel.
+		b.mu.Unlock()
+		return false
+	}
 	b.actors[actor] = true
 	if len(b.actors) == 3 {
-		select {
-		case <-b.ready:
-		default:
-			close(b.ready)
-		}
+		close(b.ready)
 	}
 	b.mu.Unlock()
 	deadline := time.NewTimer(15 * time.Second)
@@ -268,6 +271,42 @@ func TestExternalScaleCountsConcurrentWritersPerPhase(t *testing.T) {
 	disjoint, ok := externalScalePhaseWriters(at(12), at(18), events, first, workers)
 	if !ok || disjoint.actors != 3 || disjoint.peak != 2 || disjoint.active[3] != 0 || disjoint.concurrentBase(3, true) {
 		t.Fatal("three early requests certified non-overlapping successful writes")
+	}
+}
+
+type scaleCancellationProbe struct {
+	context.Context
+	checked bool
+}
+
+func (c *scaleCancellationProbe) Done() <-chan struct{} {
+	c.checked = true
+	return c.Context.Done()
+}
+
+func TestScaleRendezvousIgnoresLateCancellation(t *testing.T) {
+	barrier := newExternalScaleRendezvous()
+	done := make(chan bool, 3)
+	for _, actor := range []string{"a", "b", "c"} {
+		go func() {
+			done <- barrier.arrive(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/", nil), actor, "", nil)
+		}()
+	}
+	for range 3 {
+		if <-done {
+			t.Fatal("initial request failed to pass the rendezvous")
+		}
+	}
+	if !barrier.complete() {
+		t.Fatal("initial rendezvous incomplete")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	probe := &scaleCancellationProbe{Context: ctx}
+	request := httptest.NewRequest(http.MethodPut, "/", nil).WithContext(probe)
+	// A select evaluates Done even when it happens to choose the ready case.
+	if barrier.arrive(httptest.NewRecorder(), request, "a", "", nil) || probe.checked || !barrier.complete() {
+		t.Fatal("later cancelled request re-entered the completed rendezvous")
 	}
 }
 

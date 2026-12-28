@@ -36,7 +36,9 @@ Retained-traffic checks use physical part IDs from the verified upload plan, inc
 
 `TestScaleUnchangedPartsSeparateSignedCatalog` measures a signed multipart catalog larger than 64 KiB over HTTPS. It checks that all catalog attempts stay in the total and that retained or unknown parts, oversized dependency traffic and incorrect catalog part lengths are rejected.
 
-In `base`, the endpoint holds the first authenticated part request from each worker at a 15-second barrier. A missing participant or cancellation fails the check. The usual temporary file, fsync, immutable publication and readback steps follow the barrier. A separate HTTP test verifies that two waiting workers create no part files, the third releases all three writes and cancellation leaves the parts unwritten.
+In `base`, the endpoint holds the first authenticated part request from each worker at a 15-second barrier. A missing participant or a cancellation while waiting fails the check. The usual temporary file, fsync, immutable publication and readback steps follow the barrier. A separate HTTP test verifies that two waiting workers create no part files, the third releases all three writes and cancellation leaves the parts unwritten.
+
+After all three workers join, later requests bypass the barrier. A cancellation at this point follows the normal endpoint path and cannot retroactively change the outcome of the first three requests. The checks are `TestScaleRendezvousRequiresThreeActualPartRequests` and `TestScaleRendezvousIgnoresLateCancellation`.
 
 For AT-14, `EXTERNAL_SCALE_CAPTURE` reports `actors` and `peak` separately for `base`, `patched` and `unchanged` on each target. Both fields use only successful part writes. `actors` counts distinct workers from the signed plan that wrote at least one part. `peak` is the largest number of distinct writers active together for a positive duration. Only `base` requires `active-3-ns > 0` in addition to the barrier and a request peak of three. `TestExternalScaleCountsConcurrentWritersPerPhase` covers empty and single-part phases and intervals that only touch.
 
