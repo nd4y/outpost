@@ -506,6 +506,104 @@ for (const stream of [
 ])
   await assert.rejects(sqliteReport(stream), /SQLite recovery/);
 
+const operating = {
+  Package: sqlite.Package,
+  Test: "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance",
+};
+const operatingMatrix = encode([
+  {
+    id: "REQ-53",
+    checks: [
+      { path: "internal/sourceagent/operational_profile_linux_test.go", name: operating.Test },
+    ],
+  },
+]);
+const operatingReport = (stream) => goTestReport(stream, operatingMatrix, commit, tree);
+const operatingEvents = (lines, end = "pass") =>
+  [
+    { Package: operating.Package, Action: "start" },
+    { ...operating, Action: "run" },
+    ...lines.map((line) => output(operating, line)),
+    { ...operating, Action: end },
+    { Package: operating.Package, Action: "pass" },
+  ].map((event) => JSON.stringify(event));
+const firstPull =
+  "    operational_profile_linux_test.go:104: OPERATIONAL_FOLLOWER_PASS expected=1 firstAttemptObservedNS=100 completeObservedNS=210\n";
+const nextPull =
+  "OPERATIONAL_FOLLOWER_PASS expected=2 firstAttemptObservedNS=300 completeObservedNS=300\n";
+const operationalRow =
+  "    operational_profile_linux_test.go:124: OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=1 sourceReopens=1 removedObjectsB=2 followerBytes=32768 restores=6 rowsPerRestore=512 baseBytes=712704 nextBytes=712704 exportNS=250 baseNS=338 nextNS=1530 firstPullNS=210 maintenanceNS=47 isolatedRestoreNS=60 catchUpNS=300 finalRestoresNS=787\n";
+const operationalLines = [firstPull, nextPull, operationalRow];
+const emitted = operatingEvents(operationalLines);
+const joined = await operatingReport(emitted);
+assert.equal(joined.operationalSQLite.removedObjectsB, 2);
+assert.equal(joined.operationalSQLite.restores, 6);
+assert.equal(joined.fullAcceptance, false);
+assert.deepEqual(joined.operationalSQLite.followers, [
+  { firstAttemptObservedNS: 100, completeObservedNS: 210 },
+  { firstAttemptObservedNS: 300, completeObservedNS: 300 },
+]);
+assert(!Object.hasOwn(dbProof, "operationalSQLite"));
+for (const lines of [
+  [],
+  [firstPull, nextPull],
+  [operationalRow],
+  [firstPull, operationalRow, nextPull],
+  [nextPull, firstPull, operationalRow],
+  [firstPull, firstPull, operationalRow],
+  [...operationalLines, operationalRow],
+  [...operationalLines, nextPull],
+  [firstPull.replace("=100 ", "=211 "), nextPull, operationalRow],
+  [
+    firstPull.replace("=100 ", "=60000000001 ").replace("=210", "=60000000002"),
+    nextPull,
+    operationalRow.replace("NS=210", "NS=60000000002"),
+  ],
+  [firstPull.replace("profile_linux_test", "wrong_linux_test"), nextPull, operationalRow],
+])
+  await assert.rejects(operatingReport(operatingEvents(lines)), /operational/);
+for (const [field, bad] of [
+  ["captures", 1],
+  ["holders", 2],
+  ["refusedPuts", 0],
+  ["sourceReopens", 2],
+  ["removedObjectsB", "01"],
+  ["followerBytes", 0],
+  ["restores", 5],
+  ["rowsPerRestore", 513],
+  ["baseBytes", 8 * 1024 * 1024 + 1],
+  ["nextBytes", "03"],
+  ["exportNS", 0],
+  ["baseNS", 1.3],
+  ["nextNS", Number.MAX_SAFE_INTEGER + 1],
+  ["firstPullNS", 300],
+  ["maintenanceNS", 0],
+  ["isolatedRestoreNS", 0],
+  ["catchUpNS", 210],
+  ["finalRestoresNS", "5 trailing"],
+]) {
+  const badRow = operationalRow.replace(new RegExp(" " + field + "=\\d+"), " " + field + "=" + bad);
+  assert.notEqual(badRow, operationalRow);
+  await assert.rejects(
+    operatingReport(operatingEvents([firstPull, nextPull, badRow])),
+    /operational/,
+  );
+}
+for (const stream of [
+  operatingEvents(operationalLines, "skip"),
+  emitted.map((e) => e.replace(operating.Package, p + "peer")),
+  emitted.map((e, i) => (i === 4 ? e.replace(operating.Test, operating.Test + "/child") : e)),
+  [emitted[0], emitted[2], emitted[1], ...emitted.slice(3)],
+  [
+    ...emitted.slice(0, 4),
+    JSON.stringify({ ...operating, Action: "pause" }),
+    emitted[4],
+    JSON.stringify({ ...operating, Action: "cont" }),
+    ...emitted.slice(5),
+  ],
+])
+  await assert.rejects(operatingReport(stream), /operational/);
+
 const worker = { Package: p + "worker" };
 const link = { ...worker, Test: "TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic" };
 const linkMatrix = encode([

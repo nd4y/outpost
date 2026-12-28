@@ -162,6 +162,10 @@
         {
           "path": "internal/capture/btrfs_measured_integration_linux_test.go",
           "name": "TestNativeBtrfsMeasuredBudgetAndReplay"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-02", "AT-23", "AT-30"],
@@ -595,6 +599,10 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -2762,6 +2770,10 @@
         {
           "path": "internal/worker/receipt_recovery_linux_test.go",
           "name": "TestWorkerIngressVolumeLossBeforeReceipt"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -2884,6 +2896,10 @@
         {
           "path": "internal/ingress/catalog_conflict_linux_test.go",
           "name": "TestIngressCoverageAuthenticatesCatalogForkBeforePublication"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-20"],
@@ -3307,6 +3323,10 @@
         {
           "path": "internal/ingress/catalog_conflict_linux_test.go",
           "name": "TestRegistryCatalogConflictFencesAdmissionAndKeepsReceiptReplay"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -3869,6 +3889,10 @@
         {
           "path": "internal/worker/domain_transfer_linux_test.go",
           "name": "TestReceiverDomainRenewalLetsTheOriginalPushRetry"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-24"],
@@ -4019,6 +4043,10 @@
         {
           "path": "internal/peer/offline_history_linux_test.go",
           "name": "TestOfflineHistoryAcrossMaintenanceAndPolicyChange"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -5020,6 +5048,10 @@
         {
           "path": "internal/filekit/maintenance_bytes_linux_test.go",
           "name": "TestMaintenanceBytesRequireDurableGC"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -5592,6 +5624,10 @@
         {
           "path": "cmd/outpost/cli_flow_linux_test.go",
           "name": "TestCLIProcessFlowSelectionRefusesBeforeFixture"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-24"],
@@ -11173,6 +11209,18 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
+        },
+        {
+          "path": "internal/sourceagent/prepared_application_linux_test.go",
+          "name": "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites"
+        },
+        {
+          "path": "internal/peer/offline_history_linux_test.go",
+          "name": "TestOfflineHistoryAcrossMaintenanceAndPolicyChange"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

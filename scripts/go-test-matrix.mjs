@@ -21,6 +21,7 @@ const handoffCases = new Map([
 const historyPackage = modulePath + "internal/peer";
 const historyTest = "TestOfflineHistoryAcrossMaintenanceAndPolicyChange";
 const sqlitePackage = modulePath + "internal/sourceagent";
+const operationalTest = "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance";
 const sqliteTest = "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites";
 const historyFields = [
   "updates",
@@ -99,6 +100,65 @@ function sqliteMeasurement(output, expectedVersion) {
     "inconsistent SQLite recovery",
   );
   return { version, rows: 512, bytes, exportNS, recoveryNS, sha256Matched: true };
+}
+
+// Admit only timing and count fields from the joined application scenario.
+function operationalFollower(output, expected) {
+  const m =
+    /^[ \t]*(?:operational_(?:follower|profile)_linux_test\.go:[1-9]\d*: )?OPERATIONAL_FOLLOWER_PASS expected=([12]) firstAttemptObservedNS=([1-9]\d{0,10}) completeObservedNS=([1-9]\d{0,15})(?:\r?\n)?$/.exec(
+      output,
+    );
+  assert(m && Number(m[1]) === expected, "invalid operational follower order");
+  const firstAttemptObservedNS = Number(m[2]),
+    completeObservedNS = Number(m[3]);
+  assert(
+    firstAttemptObservedNS <= 60_000_000_000 &&
+      firstAttemptObservedNS <= completeObservedNS &&
+      Number.isSafeInteger(completeObservedNS),
+    "invalid operational follower time",
+  );
+  return { firstAttemptObservedNS, completeObservedNS };
+}
+
+const applicationFields = [
+  "refusedPuts",
+  "sourceReopens",
+  "removedObjectsB",
+  "followerBytes",
+  "restores",
+  "rowsPerRestore",
+  "baseBytes",
+  "nextBytes",
+  "exportNS",
+  "baseNS",
+  "nextNS",
+  "firstPullNS",
+  "maintenanceNS",
+  "isolatedRestoreNS",
+  "catchUpNS",
+  "finalRestoresNS",
+];
+const applicationLine = new RegExp(
+  "^[ \\t]*(?:operational_profile_linux_test\\.go:[1-9]\\d*: )?OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 " +
+    applicationFields.map((name) => name + "=([1-9]\\d{0,15})").join(" ") +
+    "(?:\\r?\\n)?$",
+);
+function operationalMeasurement(output, followers) {
+  const match = applicationLine.exec(output);
+  assert(match && followers.length === 2, "malformed operational SQLite measurement");
+  const values = Object.fromEntries(applicationFields.map((key, i) => [key, Number(match[i + 1])]));
+  assert(
+    Object.values(values).every(Number.isSafeInteger) &&
+      values.sourceReopens === 1 &&
+      values.restores === 6 &&
+      values.rowsPerRestore === 512 &&
+      values.baseBytes <= 8 * 1024 * 1024 &&
+      values.nextBytes <= 8 * 1024 * 1024 &&
+      values.firstPullNS === followers[0].completeObservedNS &&
+      values.catchUpNS === followers[1].completeObservedNS,
+    "inconsistent operational SQLite measurement",
+  );
+  return { captures: 2, holders: 3, ...values, followers };
 }
 
 function independentLinkMeasurement(output) {
@@ -213,6 +273,9 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   let historyMaintenance;
   let sqliteActive = false;
   const sqliteRecovery = [];
+  let operationalActive = false;
+  let operationalSQLite;
+  const followers = [];
   let activeProtocol;
   let active = false;
   let timing;
@@ -230,6 +293,23 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
     const fromHistory = event.Package === historyPackage && event.Test === historyTest;
     if (fromHistory && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
       historyActive = event.Action === "run" || event.Action === "cont";
+    const fromOperational = event.Package === sqlitePackage && event.Test === operationalTest;
+    if (fromOperational && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
+      operationalActive = event.Action === "run" || event.Action === "cont";
+    if (event.Action === "output" && event.Output.includes("OPERATIONAL_FOLLOWER_PASS")) {
+      assert(
+        fromOperational && operationalActive && !operationalSQLite && followers.length < 2,
+        "unexpected operational follower",
+      );
+      followers.push(operationalFollower(event.Output, followers.length + 1));
+    }
+    if (event.Action === "output" && event.Output.includes("OUTPOST_OPERATIONAL_SQLITE")) {
+      assert(
+        fromOperational && operationalActive && !operationalSQLite,
+        "unexpected operational SQLite measurement",
+      );
+      operationalSQLite = operationalMeasurement(event.Output, followers);
+    }
     const fromSQLite = event.Package === sqlitePackage && event.Test === sqliteTest;
     if (fromSQLite && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
       sqliteActive = event.Action === "run" || event.Action === "cont";
@@ -313,6 +393,14 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
     report.offlineHistory = offlineHistory;
     report.historyMaintenance = historyMaintenance;
   }
+  const operational = sqlitePackage + "#" + operationalTest;
+  if (results.has(operational)) {
+    assert(
+      results.get(operational) === "pass" && operationalSQLite,
+      "missing successful operational SQLite run",
+    );
+    report.operationalSQLite = operationalSQLite;
+  }
   const sqlite = sqlitePackage + "#" + sqliteTest;
   if (results.has(sqlite)) {
     assert(
@@ -348,6 +436,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     "missing offline history test in full suite",
   );
   assert(result.sqliteRecovery, "missing SQLite recovery test in full suite");
+  assert(result.operationalSQLite, "missing operational SQLite test in full suite");
   assert(result.bridgeResume, "missing bridge test in full suite");
   assert(result.queueHandoff, "missing queue handoff test in full suite");
   console.log("GO_CHECK_REPORT", JSON.stringify(result));

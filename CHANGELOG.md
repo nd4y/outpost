@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise two SQLite generations across an upload outage, source restart, separately signed retirement and automatic catch-up. Check all six restores against the committed data.
+
 - Record the time spent on replica maintenance and two independently opened SQLite backups. Check progress after reconnecting and keyboard navigation in both languages in the offline exercise.
 
 - Isolate replica and kit readers during installation checks. Match both outputs to the original sample and pin the prepared export through a receiver outage and two restarts.

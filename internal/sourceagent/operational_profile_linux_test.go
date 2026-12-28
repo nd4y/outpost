@@ -1,0 +1,153 @@
+package sourceagent
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"net/http"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nd4y/outpost/internal/capture"
+	"github.com/nd4y/outpost/internal/control"
+	"github.com/nd4y/outpost/internal/filekit"
+	"github.com/nd4y/outpost/internal/generation"
+	"github.com/nd4y/outpost/internal/ingress"
+	"github.com/nd4y/outpost/internal/observation"
+	"github.com/nd4y/outpost/internal/storage"
+)
+
+// Exercise one lineage across an application export, a receiver outage,
+// restricted local maintenance and a returning outbound-only holder.
+// Each reader must open its own committed SQLite version with the source down.
+func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T) {
+	t.Setenv("PYTHONOPTIMIZE", "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
+	defer cancel()
+	owner, err := filekit.NewOwner()
+	must(t, err)
+	writer, key, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	public, maintenance, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	epoch := &fixtureEpoch{owner: owner, writer: key, trust: generation.Trust{
+		Domain: owner.Domain, Repository: storage.Hash([]byte("operational SQLite lineage")), Epoch: 1, Writer: writer, Maintenance: public,
+	}}
+	x := newAsymmetricFixtureOptions(t, epoch, false, 2*time.Hour, time.Hour, fixtureOptions{
+		MaxSourceBytes: 8 << 20, MaxBytes: 64 << 20, MaxObjects: 4096, InitialSource: func(*testing.T, string) {},
+	}, control.Limits{Parallel: 2, AttemptMillis: 30000, PollSeconds: 1, CapacityBytes: 256 << 20, ReserveBytes: 16 << 20, SpoolBytes: 64 << 20, TelemetryBytes: 1 << 20})
+	f := x.f
+	signing := openOperationalProducer(t, ctx, x)
+	x.proof.Store(true)
+	var unavailable atomic.Bool
+	var refused atomic.Int32
+	x.beforeSourcePut = func(node string, w http.ResponseWriter, r *http.Request) bool {
+		if !unavailable.Load() {
+			return false
+		}
+		if (node != x.ids[0] && node != x.ids[1]) || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+			t.Error("unexpected caller or target in isolated upload")
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return true
+		}
+		refused.Add(1)
+		http.Error(w, "test receiver unavailable", http.StatusServiceUnavailable)
+		return true
+	}
+	captureVersion := func(sequence int, previous []byte) (operationalSQLite, []byte, time.Duration) {
+		t.Helper()
+		v := exportOperationalSQLite(t, ctx, x, signing, sequence)
+		x.traffic.begin()
+		began := time.Now()
+		must(t, f.a.Next(ctx))
+		before, err := f.a.Status(ctx)
+		must(t, err)
+		if before.Phase != "PREPARING" || before.Operation == "" || before.Sequence != uint64(sequence-1) {
+			t.Fatal("wrong prepared operation", sequence, before.Phase, before.Sequence)
+		}
+		if sequence == 2 {
+			// Refuse the new application's object PUTs before either receiver can
+			// acknowledge the new generation. The old checkpoint must survive restart.
+			unavailable.Store(true)
+			err = f.a.Run(ctx)
+			if !errors.Is(err, ingress.ErrUnavailable) || refused.Load() == 0 {
+				t.Fatal("second capture did not hit the receiver outage", err)
+			}
+			f.reopen(t)
+			pending, err := f.a.Status(ctx)
+			must(t, err)
+			saved, err := f.a.Checkpoint(ctx)
+			must(t, err)
+			if pending.Phase != "ACTIVE" || pending.Operation != before.Operation || pending.Sequence != 1 || pending.Generation != before.Generation || !bytes.Equal(saved, previous) || pending.Prepared == nil || pending.Prepared.ProducerSequence != 2 || pending.Milestones == nil || pending.Milestones.ProviderReleaseUnix != 0 {
+				t.Fatal("receiver outage moved the source checkpoint or released the export")
+			}
+			unavailable.Store(false)
+		}
+		for {
+			err = f.a.Run(ctx)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, capture.ErrCopies) && !errors.Is(err, observation.ErrPending) {
+				t.Fatal("application capture failed", sequence, err)
+			}
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+		status, err := f.a.Status(ctx)
+		must(t, err)
+		checkpoint, err := f.a.Checkpoint(ctx)
+		must(t, err)
+		saved, err := capture.VerifyCheckpoint(checkpoint, f.grant.Trust)
+		must(t, err)
+		if status.Phase != "COMPLETE" || status.Operation != before.Operation || status.Sequence != uint64(sequence) || status.Prepared == nil || status.Prepared.ProducerSequence != uint64(sequence) || status.Prepared.Attestation != "producer-signed" ||
+			saved.Sequence != status.Sequence || saved.Operation != status.Operation || saved.Generation != status.Generation || len(saved.Copies) != 2 || saved.Copies[0].Target == saved.Copies[1].Target ||
+			!slices.Contains(x.ids[:2], saved.Copies[0].Target) || !slices.Contains(x.ids[:2], saved.Copies[1].Target) {
+			t.Fatal("expected independently verified A and B for the same signed export", sequence)
+		}
+		checkReplicaMilestones(t, status.Milestones, saved.Copies)
+		if status.Milestones.ProviderReleaseUnix == 0 || x.traffic.snapshot().transfers[x.ids[2]] != 0 {
+			t.Fatal("export release must finish without the optional holder")
+		}
+		v.generation = status.Generation
+		return v, checkpoint, time.Since(began)
+	}
+	first, checkpoint, baseTime := captureVersion(1, nil)
+	initialPull := catchUpOperationalFollower(t, ctx, x, first.generation, 1)
+	second, _, patchTime := captureVersion(2, checkpoint)
+	if first.generation == second.generation || first.checksum == second.checksum {
+		t.Fatal("second export did not advance the application")
+	}
+	must(t, f.a.Close())
+	f.a = nil
+	hideOperationalProducer(t, x)
+	x.stopB()
+	removed, maintenanceTime := retireOperationalBase(t, ctx, x, maintenance, first.generation, second.generation)
+	isolated := restoreOperationalSQLite(t, ctx, x, 2, first, "offline-c-before-pull")
+	if x.traffic.snapshot().transfers[x.ids[2]] != 0 {
+		t.Fatal("holder C received data while stopped")
+	}
+	catchup := catchUpOperationalFollower(t, ctx, x, second.generation, 2)
+	transfer := x.traffic.snapshot().transfers[x.ids[2]]
+	if transfer <= 0 {
+		t.Fatal("missing authenticated PULL traffic for C")
+	}
+	x.stopA()
+	var recoveryTime time.Duration
+	for _, sample := range []struct {
+		holder  int
+		version operationalSQLite
+		path    string
+	}{{0, first, "a-first"}, {0, second, "a-second"}, {1, second, "b-second"}, {2, first, "c-first"}, {2, second, "c-second"}} {
+		recoveryTime += restoreOperationalSQLite(t, ctx, x, sample.holder, sample.version, sample.path)
+	}
+	t.Logf("OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=%d sourceReopens=1 removedObjectsB=%d followerBytes=%d restores=6 rowsPerRestore=512 baseBytes=%d nextBytes=%d exportNS=%d baseNS=%d nextNS=%d firstPullNS=%d maintenanceNS=%d isolatedRestoreNS=%d catchUpNS=%d finalRestoresNS=%d",
+		refused.Load(), removed, transfer, first.size, second.size, (first.exportTime + second.exportTime).Nanoseconds(), baseTime.Nanoseconds(), patchTime.Nanoseconds(), initialPull.Nanoseconds(), maintenanceTime.Nanoseconds(), isolated.Nanoseconds(), catchup.Nanoseconds(), recoveryTime.Nanoseconds())
+}
