@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def axe_summary(path):
     _, axe = verifier.document(path, 16 << 20)
-    if not isinstance(axe, dict) or set(axe) != {"violations", "incomplete"} or axe["violations"] != []:
+    if not isinstance(axe, dict) or set(axe) != {"violations", "incomplete", "tableTargets"} or axe["violations"] != []:
         raise ValueError("expected a sanitized browser accessibility result without violations")
     counts = axe["incomplete"]
     fields = ("rules", "nodes", "colorContrastNodes")
@@ -36,7 +36,25 @@ def axe_summary(path):
     other_rules = counts["rules"] - int(contrast > 0)
     if other_rules > remaining or (other_rules == 0) != (remaining == 0):
         raise ValueError("inconsistent incomplete rule totals")
-    return {name: counts[name] for name in fields}
+    targets = axe["tableTargets"]
+    if not isinstance(targets, dict) or set(targets) != {"unlocated", "cells"}:
+        raise ValueError("invalid table target fields")
+    unlocated, cells = targets["unlocated"], targets["cells"]
+    if (type(unlocated) is not int or not 0 <= unlocated <= contrast <= 4096
+            or not isinstance(cells, list) or len(cells) + unlocated != contrast):
+        raise ValueError("inconsistent table target counts")
+    seen = set()
+    for cell in cells:
+        # Only the descendant index may be zero, indicating the cell itself.
+        if (not isinstance(cell, list) or len(cell) != 4
+                or any(type(value) is not int or not 1 <= value <= 65535 for value in cell[:3])
+                or type(cell[3]) is not int or not 0 <= cell[3] <= 65535):
+            raise ValueError("invalid table target coordinates")
+        key = tuple(cell)
+        if key in seen:
+            raise ValueError("repeated table target")
+        seen.add(key)
+    return {name: counts[name] for name in fields}, {"unlocated": unlocated, "cells": cells}
 
 
 def browser_measurements(result):
@@ -76,7 +94,9 @@ def package(root, output, archive, selected):
             or not 1 <= len(names) <= 128 or len(set(names)) != len(names)):
         raise ValueError("browser result does not cover the current declared journeys")
     measurements = browser_measurements(result)
-    incomplete = {lang: axe_summary(root / ("axe-" + lang + ".json")) for lang in ("en", "ru")}
+    incomplete, table_targets = {}, {}
+    for lang in ("en", "ru"):
+        incomplete[lang], table_targets[lang] = axe_summary(root / ("axe-" + lang + ".json"))
     output.mkdir(mode=0o700)
     files = {}
     dimensions = {}
@@ -98,7 +118,7 @@ def package(root, output, archive, selected):
     source_files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "internal/management/ui").iterdir() if p.is_file())
     evidence = {"format": "outpost-browser-visual-evidence-1", **selected, "state": "AUTOMATED_PASS_VISUAL_REVIEW_PENDING",
                 "cases": names, **measurements, "axeViolations": {"en": 0, "ru": 0}, "axeIncomplete": incomplete,
-                "screenshots": files, "dimensions": dimensions,
+                "axeTableTargets": table_targets, "screenshots": files, "dimensions": dimensions,
                 "source": {name: verifier.distribution.measure(ROOT / name)["sha256"] for name in source_files},
                 "manualKeyboardAcceptance": False, "productAcceptance": False}
     raw = (json.dumps(evidence, indent=2, sort_keys=True) + "\n").encode()
@@ -108,7 +128,8 @@ def package(root, output, archive, selected):
     packager.write_archive(output, SCREENSHOTS | {"visual-evidence.json"}, archive)
     return {"format": evidence["format"], **selected, "manifestSHA256": hashlib.sha256(raw).hexdigest(),
             "archiveSHA256": verifier.distribution.measure(archive)["sha256"], "cases": len(names),
-            **measurements, "axeIncomplete": incomplete, "manualAcceptance": False}
+            **measurements, "axeIncomplete": incomplete, "axeTableTargets": table_targets,
+            "manualAcceptance": False}
 
 
 def main():

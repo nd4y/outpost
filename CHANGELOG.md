@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the first keyboard focus outline inside the viewport in both languages and identify table cells that still require a human contrast check by their positions in the synthetic page.
+
 - Allow each signed domain to stop transfers and new remote commands before the node policy expires. Preserve interrupted work for renewal and show the effective window in both operator languages.
 
 - Check the live requirements matrix before collecting Go results. Remove a duplicate link in REQ-33 without dropping any test.

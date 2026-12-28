@@ -199,9 +199,15 @@ def browser_fixture(work):
     (folder / "result.json").write_text(json.dumps({"state": "PASS", "cases": names, "privateExtra": "SYNTHETIC_PRIVATE_SENTINEL",
                                                    "browser": "141.0.7390.54", "focusContrast": focus,
                                                    "url": "https://synthetic-private.invalid", "html": "<p>PRIVATE_DOM</p>"}))
-    for language, counts in (("en", {"rules": 2, "nodes": 7, "colorContrastNodes": 3}),
-                             ("ru", {"rules": 1, "nodes": 4, "colorContrastNodes": 4})):
-        (folder / ("axe-" + language + ".json")).write_text(json.dumps({"violations": [], "incomplete": counts}))
+    for language, counts, targets in (
+        ("en", {"rules": 2, "nodes": 7, "colorContrastNodes": 3},
+         {"unlocated": 1, "cells": [[1, 1, 1, 0], [1, 1, 1, 1]]}),
+        ("ru", {"rules": 1, "nodes": 4, "colorContrastNodes": 4},
+         {"unlocated": 0, "cells": [[1, 1, 1, 0], [1, 1, 2, 0], [2, 51, 3, 1], [65535, 65535, 65535, 65535]]}),
+    ):
+        (folder / f"axe-{language}.json").write_text(json.dumps({
+            "violations": [], "incomplete": counts, "tableTargets": targets,
+        }))
     # One-pixel public PNGs are packaging inputs only, never UI acceptance.
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3U8AAAAASUVORK5CYII=")
     for name in module.SCREENSHOTS: (folder / name).write_bytes(png)
@@ -233,15 +239,22 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
         "en": {"rules": 2, "nodes": 7, "colorContrastNodes": 3},
         "ru": {"rules": 1, "nodes": 4, "colorContrastNodes": 4},
     }
+    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == {
+        lang: json.loads((folder / f"axe-{lang}.json").read_text())["tableTargets"] for lang in ("en", "ru")
+    }
 
     # Even an empty manual-review queue from axe cannot certify the keyboard journey.
     empty = {"rules": 0, "nodes": 0, "colorContrastNodes": 0}
+    no_targets = {"unlocated": 0, "cells": []}
     for lang in ("en", "ru"):
-        (folder / f"axe-{lang}.json").write_text(json.dumps({"violations": [], "incomplete": empty}))
+        (folder / f"axe-{lang}.json").write_text(json.dumps({
+            "violations": [], "incomplete": empty, "tableTargets": no_targets,
+        }))
     output = work / "visual-no-incomplete"
     receipt = module.package(folder, output, work / "visual-no-incomplete.tar.gz", select(root))
     evidence = json.loads((output / "visual-evidence.json").read_text())
     assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {"en": empty, "ru": empty}
+    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == {"en": no_targets, "ru": no_targets}
     assert evidence["state"] == "AUTOMATED_PASS_VISUAL_REVIEW_PENDING"
     assert receipt["manualAcceptance"] is False
     assert evidence["manualKeyboardAcceptance"] is False and evidence["productAcceptance"] is False
@@ -272,6 +285,22 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
         reject(lambda: module.package(folder, output, archive, select(root)))
         assert not output.exists() and not archive.exists()
 
+    # A full contrast review queue must retain all eight focus measurements.
+    path.write_text(json.dumps(initial))
+    full = {"rules": 1, "nodes": 4096, "colorContrastNodes": 4096}
+    targets = {"en": {"unlocated": 4096, "cells": []},
+               "ru": {"unlocated": 0, "cells": [[1, row, 1, 0] for row in range(1, 4097)]}}
+    for lang, values in targets.items():
+        (folder / f"axe-{lang}.json").write_text(json.dumps({
+            "violations": [], "incomplete": full, "tableTargets": values,
+        }))
+    output = work / "visual-full-queue"
+    receipt = module.package(folder, output, work / "visual-full-queue.tar.gz", select(root))
+    evidence = json.loads((output / "visual-evidence.json").read_text())
+    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == targets
+    assert evidence["focusContrast"] == receipt["focusContrast"] == focus
+    assert evidence["manualKeyboardAcceptance"] is False and receipt["manualAcceptance"] is False
+
 
 def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest, work):
     for i, kind in enumerate(("failed", "stale", "link")):
@@ -286,25 +315,54 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
         reject(lambda: module.package(folder, work / ("bad-visual-" + str(i)), work / ("bad-visual-" + str(i) + ".tar.gz"), select(root)))
 
     counts = {"rules": 1, "nodes": 3, "colorContrastNodes": 3}
+    cell, child = [1, 2, 3, 0], [1, 2, 3, 2]
+    targets = {"unlocated": 1, "cells": [cell, child]}
+    valid = {"violations": [], "incomplete": counts, "tableTargets": targets}
     invalid = [
-        {"violations": [{"id": "color-contrast"}], "incomplete": counts},
-        {"violations": []},
-        {"violations": [], "incomplete": counts, "url": "https://synthetic-private.invalid"},
-        {"violations": [], "incomplete": {**counts, "html": "<p>PRIVATE_DOM</p>"}},
-        {"violations": [], "incomplete": [{"id": "color-contrast", "nodes": []}]},
-        {"violations": [], "incomplete": {"rules": 0, "nodes": 0}},
+        {**valid, "violations": [{"id": "color-contrast"}]},
+        {"violations": [], "tableTargets": targets},
+        {"violations": [], "incomplete": counts},
+        {"incomplete": counts, "tableTargets": targets},
+        {**valid, "url": "https://synthetic-private.invalid"},
+        {**valid, "incomplete": {**counts, "html": "<p>PRIVATE_DOM</p>"}},
+        {**valid, "incomplete": [{"id": "color-contrast", "nodes": []}]},
+        {**valid, "incomplete": {"rules": 0, "nodes": 0}, "tableTargets": {"unlocated": 0, "cells": []}},
+        {**valid, "incomplete": {"rules": 0, "nodes": 0, "colorContrastNodes": 0}, "tableTargets": {"unlocated": 0}},
+        {**valid, "incomplete": {"rules": 1, "nodes": 4097, "colorContrastNodes": 4097},
+         "tableTargets": {"unlocated": 4096, "cells": [cell]}},
     ]
     for patch in ({"rules": True}, {"colorContrastNodes": -1}, {"nodes": 3.0},
                   {"rules": 0}, {"rules": 4}, {"colorContrastNodes": 4},
                   {"colorContrastNodes": 2}, {"rules": 2}, {"rules": 3, "colorContrastNodes": 2}):
-        invalid.append({"violations": [], "incomplete": {**counts, **patch}})
-    for i, bad in enumerate(invalid):
+        broken = {**counts, **patch}
+        # Isolate count validation from the independent coordinate checks.
+        invalid.append({**valid, "incomplete": broken,
+                        "tableTargets": {"unlocated": max(0, broken["colorContrastNodes"]), "cells": []}})
+    for malformed in (
+        None, [], {}, {"cells": [cell, child, [2, 2, 3, 0]]}, {"unlocated": 3},
+        {**targets, "url": "SYNTHETIC_PRIVATE_SENTINEL"},
+        {"unlocated": -1, "cells": [cell, child, [2, 2, 3, 0], [2, 2, 3, 1]]},
+        {"unlocated": 4, "cells": []}, {"unlocated": 3, "cells": {}},
+        {**targets, "cells": [cell, cell]}, {**targets, "cells": [cell]},
+        {**targets, "cells": [cell, child, [2, 2, 3, 0]]},
+    ):
+        invalid.append({**valid, "tableTargets": malformed})
+    for value in (True, 1.0, "1", None):
+        invalid.append({**valid, "tableTargets": {**targets, "unlocated": value}})
+    bad_cells = [None, "1234", {"html": "SYNTHETIC_PRIVATE_SENTINEL"}, [], cell[:-1], [*cell, 1]]
+    for index in range(4):
+        for value in (-1, 65536, True, 1.0, "1", None, 0 if index < 3 else False):
+            bad_cells.append([*cell[:index], value, *cell[index + 1:]])
+    for value in bad_cells:
+        invalid.append({**valid, "tableTargets": {**targets, "cells": [value, child]}})
+    for lang in ("en", "ru"):
         module, folder = browser_fixture(work)
-        path = folder / ("axe-en.json" if i % 2 == 0 else "axe-ru.json")
-        path.write_text(json.dumps(bad))
-        output, archive = work / f"bad-axe-{i}", work / f"bad-axe-{i}.tar.gz"
-        reject(lambda: module.package(folder, output, archive, select(root)))
-        assert not output.exists() and not archive.exists()
+        path = folder / f"axe-{lang}.json"
+        for i, bad in enumerate(invalid):
+            path.write_text(json.dumps(bad))
+            output, archive = work / f"bad-axe-{lang}-{i}", work / f"bad-axe-{lang}-{i}.tar.gz"
+            reject(lambda: module.package(folder, output, archive, select(root)))
+            assert not output.exists() and not archive.exists()
 
 
 TESTS = [test_selected_candidate_and_archive_roundtrip, test_independent_commit_run_architecture_and_digest_selection,

@@ -146,13 +146,18 @@ legend {
 }
 .skip {
   position: absolute;
-  top: -100px;
+  top: 0;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  overflow-wrap: anywhere;
+  transform: translateY(-100%);
   padding: 0.6rem;
   background: #fff;
   z-index: 2;
 }
 .skip:focus {
-  top: 0.4rem;
+  top: 8px;
+  transform: none;
 }
 .muted {
   color: #4a5d6d;
@@ -246,9 +251,15 @@ footer {
   }
   header {
     align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  header > div {
+    flex: 1 1 8rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   header label {
-    max-width: 8rem;
+    max-width: min(100%, 8rem);
   }
   section {
     padding: 0.8rem;

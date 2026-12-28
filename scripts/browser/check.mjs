@@ -59,6 +59,50 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
+// Persist only ordinals. Keep selectors in the current page and never guess a cell
+// for a frame, a shadow tree, a repeated target or an ambiguous selector.
+async function locateContrastCells(page, nodes) {
+  assert(nodes.length <= 4096);
+  const selectors = nodes.map(({ target }) =>
+    Array.isArray(target) && target.length === 1 && typeof target[0] === "string"
+      ? target[0]
+      : null,
+  );
+  return page.evaluate((targets) => {
+    const tables = Array.from(document.querySelectorAll("table"));
+    const seen = new Set();
+    const cells = [];
+    for (const selector of targets) {
+      if (!selector) continue;
+      let elements;
+      try {
+        elements = document.querySelectorAll(selector);
+      } catch {
+        continue;
+      }
+      if (elements.length !== 1) continue;
+      const element = elements[0];
+      const cell = element.closest("td, th");
+      if (!cell || seen.has(element)) continue;
+      const table = cell.closest("table");
+      const row = cell.closest("tr");
+      if (!table || !row || row.closest("table") !== table) continue;
+      const descendant =
+        element === cell ? 0 : Array.from(cell.querySelectorAll("*")).indexOf(element) + 1;
+      if (element !== cell && !descendant) continue;
+      const key = [tables.indexOf(table) + 1, row.rowIndex + 1, cell.cellIndex + 1, descendant];
+      if (
+        key.some(
+          (value, i) => !Number.isInteger(value) || value < (i === 3 ? 0 : 1) || value > 65535,
+        )
+      )
+        continue;
+      seen.add(element);
+      cells.push(key);
+    }
+    return { cells, unlocated: targets.length - cells.length };
+  }, selectors);
+}
 async function checkAccessibility(page, locale) {
   assert.equal(await page.locator("html").getAttribute("lang"), locale);
   const results = await new AxeBuilder({ page })
@@ -74,9 +118,32 @@ async function checkAccessibility(page, locale) {
     incomplete.nodes += rule.nodes.length;
     if (rule.id === "color-contrast") incomplete.colorContrastNodes += rule.nodes.length;
   }
+  const targets = results.incomplete.find((rule) => rule.id === "color-contrast")?.nodes ?? [];
+  const tableTargets = await locateContrastCells(page, targets);
+  assert.equal(tableTargets.cells.length + tableTargets.unlocated, incomplete.colorContrastNodes);
+  // A known single cell, a repeated match, an ambiguous match, a non-table element,
+  // an invalid selector and a nested frame must not become six table entries.
+  const sample = "#generations tbody tr:first-child td:first-child";
+  const probe = await locateContrastCells(
+    page,
+    [[sample], [sample], ["td"], ["main"], ["["], ["iframe", sample]].map((target) => ({ target })),
+  );
+  assert.equal(probe.unlocated, 5);
+  assert.equal(probe.cells.length, 1);
+  assert.deepEqual(probe.cells[0].slice(1), [2, 1, 0]);
+  console.log(
+    "AXE_REVIEW",
+    locale,
+    "contrast",
+    incomplete.colorContrastNodes,
+    "table",
+    tableTargets.cells.length,
+    "unlocated",
+    tableTargets.unlocated,
+  );
   await fs.writeFile(
     path.join(root, `axe-${locale}.json`),
-    JSON.stringify({ violations: [], incomplete }, null, 2),
+    JSON.stringify({ violations: [], incomplete, tableTargets }, null, 2),
   );
 }
 async function checkClippedAction(page, panel, action) {
@@ -222,10 +289,96 @@ try {
     page = await owner.newPage();
   let pageErrors = 0;
   let remote = 0;
-  page.on("pageerror", () => pageErrors++);
-  page.on("request", (req) => {
-    if (!req.url().startsWith(meta.url + "/")) remote++;
-  });
+  const observePage = (view) => {
+    view.on("pageerror", () => pageErrors++);
+    view.on("request", (req) => {
+      if (!req.url().startsWith(meta.url + "/")) remote++;
+    });
+  };
+  observePage(page);
+  const checkFirstTab = async (locale) => {
+    // Inherit the chosen language but start with a fresh keyboard navigation order.
+    const view = await owner.newPage();
+    observePage(view);
+    try {
+      await view.setViewportSize({ width: 320, height: 800 });
+      await view.goto(meta.url);
+      await view.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
+      const savedLanguage = () => localStorage.getItem("outpost-language");
+      assert.equal(await page.evaluate(savedLanguage), locale);
+      assert.equal(await view.evaluate(savedLanguage), locale);
+      assert.equal(await view.locator("html").getAttribute("lang"), locale);
+      assert.equal(await view.locator("#language").inputValue(), locale);
+      await view.evaluate(() => {
+        document.documentElement.style.fontSize = "32px";
+      });
+      assert(
+        await view.locator("header").evaluate((header) => {
+          const frame = header.getBoundingClientRect();
+          const visible = (el) => {
+            const box = el.getBoundingClientRect();
+            return (
+              box.width > 0 &&
+              box.height > 0 &&
+              box.left >= frame.left &&
+              box.top >= frame.top &&
+              box.right <= frame.right &&
+              box.bottom <= frame.bottom &&
+              el.contains(
+                document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2),
+              )
+            );
+          };
+          return (
+            frame.left >= 0 &&
+            frame.top >= 0 &&
+            frame.right <= document.documentElement.clientWidth &&
+            frame.bottom <= document.documentElement.clientHeight &&
+            header.scrollWidth <= header.clientWidth &&
+            header.scrollHeight <= header.clientHeight &&
+            visible(header) &&
+            visible(header.querySelector(".brand")) &&
+            visible(header.querySelector("#language"))
+          );
+        }),
+      );
+      const name = locale === "ru" ? "Перейти к содержимому" : "Skip to content";
+      const link = view.getByRole("link", { name, exact: true });
+      assert(await link.evaluate((el) => el.getBoundingClientRect().bottom <= 0));
+      assert(await view.evaluate(() => document.activeElement === document.body));
+      await view.keyboard.press("Tab");
+      assert(
+        await link.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const width = parseFloat(style.outlineWidth);
+          const extent = width + parseFloat(style.outlineOffset);
+          return (
+            innerWidth === 320 &&
+            innerHeight === 800 &&
+            getComputedStyle(document.documentElement).fontSize === "32px" &&
+            el.scrollWidth <= el.clientWidth &&
+            el.matches(":focus-visible") &&
+            style.outlineStyle !== "none" &&
+            style.outlineColor !== "rgba(0, 0, 0, 0)" &&
+            width > 0 &&
+            extent >= width &&
+            box.left >= extent &&
+            box.top >= extent &&
+            box.right + extent <= document.documentElement.clientWidth &&
+            box.bottom + extent <= document.documentElement.clientHeight &&
+            el.contains(
+              document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2),
+            )
+          );
+        }),
+      );
+      await view.keyboard.press("Enter");
+      assert.equal(await view.evaluate(() => document.activeElement.id), "main");
+    } finally {
+      await view.close();
+    }
+  };
   await test("authenticated coverage retains original report age and unknown space", async () => {
     await page.goto(meta.url);
     await selectScope(page, meta);
@@ -551,6 +704,7 @@ try {
   });
   await test("English keyboard navigation and automated accessibility", async () => {
     await page.reload();
+    await checkFirstTab("en");
     await selectScope(page, meta);
     await page.keyboard.press("Control+Home");
     await page.locator(".skip").focus();
@@ -562,6 +716,7 @@ try {
   });
   await test("Russian narrow-screen layout and automated accessibility", async () => {
     await page.locator("#language").selectOption("ru");
+    await checkFirstTab("ru");
     assert.equal(await page.locator("html").getAttribute("lang"), "ru");
     assert.match(await page.locator("h1").innerText(), /Управление/);
     assert.match(await page.locator("#notice").innerText(), /Представление загружено/);
