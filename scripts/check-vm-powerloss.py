@@ -122,6 +122,11 @@ result=$?
     }
     members.update({"modules/" + p.name: (stat.S_IFREG | 0o644, p) for p in modules})
     members.update({"private/" + p.name: (stat.S_IFREG | 0o600, p) for p in private})
+    write_newc(path, members)
+
+
+def write_newc(path, members):
+    """Stream a bounded guest initramfs for either isolated VM harness."""
     with path.open("xb") as output, gzip.GzipFile(fileobj=output, mode="wb", compresslevel=1, mtime=0) as archive:
         def entry(index, name, mode, payload):
             encoded = name.encode() + b"\0"

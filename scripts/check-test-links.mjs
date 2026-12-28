@@ -210,6 +210,8 @@ try {
       ["REQ-44", "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"],
       ["REQ-48", "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"],
       ["REQ-49", "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"],
+      ["REQ-39", "TestVMUnlockFixture"],
+      ["REQ-51", "TestVMUnlockFixture"],
       ["REQ-04", "TestAsymmetricDeferredTimingScope"],
       ["REQ-05", "TestAsymmetricDeferredTimingScope"],
       ["REQ-42", "TestAsymmetricDeferredTimingScope"],

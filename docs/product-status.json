@@ -6503,6 +6503,10 @@
         {
           "path": "internal/storage/move_book_linux_test.go",
           "name": "TestMoveBookInitializationFaultsPreserveIntentAndQuotaRefusal"
+        },
+        {
+          "path": "internal/worker/vm_unlock_linux_test.go",
+          "name": "TestVMUnlockFixture"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -10476,6 +10480,10 @@
         {
           "path": "scripts/check-downloaded-install.py",
           "name": "test_downloaded_candidate_install"
+        },
+        {
+          "path": "internal/worker/vm_unlock_linux_test.go",
+          "name": "TestVMUnlockFixture"
         }
       ],
       "acceptance": ["AT-34"],

@@ -43,3 +43,31 @@ The guest uses ext4 with a 60-second periodic commit interval; explicit fsync re
 Evidence must identify the helper tree/binary, controller hash, selected CLI revision, kernel/modules, tool packages, resource observations, individual phase logs and failed controls. A skipped Go test, successful boot or source symbol is not acceptance. This bounded corpus does not replace 100 GiB, asymmetric ingress, cloud throughput or real profile gates.
 
 The [recorded bounded run](../vm-powerloss-evidence.json) passed all 14 phases: setup, four cuts with four recovery boots, and five volume-ordering boots. Peak memory was 609,734,656 bytes under a 768 MiB cap, with zero swap or OOM events. Failed observer controls are retained with their causes. These measurements certify only the scope described above.
+
+## Separate disposable storage checks
+
+[check-guest-storage.py](../../scripts/check-guest-storage.py) runs one experimental profile per invocation. For each profile use a fresh, isolated Linux amd64 container under the limits above with Python assertions enabled. QEMU uses single-threaded TCG, one vCPU, 384 MiB and no network. Never run the guest `/init` scripts on the host, install host packages, attach devices or existing images, supply real keys or change infrastructure.
+
+### Prepare one profile
+
+Set `outputParent` to a separate temporary directory per run. It needs an absolute path, controller ownership, mode `0700` and more than 20 percent of the filesystem plus 4 GiB free. The controller creates a fresh `guest-btrfs` or `guest-unlock` directory and a 2 GiB raw data file. Only the two unlock boots share disk images.
+
+Use only the fields listed here in the private JSON (up to 256 KiB). Set `schema` to 1, `mode` to the profile name, `outputParent` as above and `commit` to the exact helper and CLI revision (40 lowercase hex digits). Each file reference contains only `path` (absolute, regular, no symlinks, 1 byte to 160 MiB) and `sha256` (64 lowercase hex digits).
+
+- Supply `qemu`, `kernel` and `bios` file references. `firmwareDir` must contain exactly `linuxboot.bin`, `linuxboot_dma.bin` and `kvmvapic.bin`. Map these names to their file references in `roms`.
+- In `modules` list 1 to 64 uniquely named `.ko` file references in dependency order. Include kernel-matched virtio, filesystem and encryption dependencies for the profile. In `libraries` map 1 to 80 guest destinations under `lib/x86_64-linux-gnu/` or at `lib64/ld-linux-x86-64.so.2` to file references. Guest tools, modules and libraries must total less than 128 MiB.
+- Map exactly the following names to file references in `tools`. For `btrfs` use `busybox`, `capture.test` from `./internal/capture`, `btrfs` and `mkfs.btrfs`. For `unlock` use `busybox`, `worker.test` from `./internal/worker`, `outpost`, `mke2fs` and `cryptsetup`.
+
+Check SHA-256 against independent pins for the configuration, scripts and every input, including firmware, loaders and libraries. Keep inputs read-only. The controller checks file references but only validates directory paths in `qemuLibraryDirs` (1 to 4 directories). Verify the QEMU loader and resolved dependencies separately. Set `PRIVATE_CONFIG` to the absolute JSON path and `CONFIG_SHA256` to its approved digest.
+
+```sh
+python3 scripts/check-guest-storage.py --config "$PRIVATE_CONFIG" \
+  --config-sha256 "$CONFIG_SHA256" --allow-disposable-guest
+```
+
+### Read the result
+
+- `btrfs` runs `TestNativeBtrfsMeasuredBudgetAndReplay` with a 64 MiB source qgroup limit and matching snapshot budget. Expect `ADMISSIBLE`, one signed export, then `SNAPSHOT_LIMIT` despite a free count slot. A second allocation must fail and replay must reuse the first snapshot and identical signed manifest.
+- `unlock-enroll` creates a guest-only [LUKS2 volume](https://manpages.debian.org/trixie/cryptsetup-bin/cryptsetup-luksFormat.8.en.html) and initializes the worker on mounted ext4. A separate 64 MiB identity image holds the disposable key. `unlock-cold` boots a new kernel with that image read-only. `TestVMUnlockFixture` requires CLI refusal without fallback state while locked and again after [unlocking](https://manpages.debian.org/trixie/cryptsetup-bin/cryptsetup-open.8.en.html) before mount. After mount the enrolled identity must match.
+
+Require `GUEST_STORAGE_PASS` for the selected mode and `summary.json` in format `outpost-guest-storage-1`. Match the configuration digest, revision, distinct boot IDs, test order, exit codes, log and initramfs hashes and cgroup observations. Each boot has a 720-second console deadline and an 8 MiB log limit. Skips, failed controls, incomplete output, swap use or OOM invalidate the run. Keep logs and images private. The earlier 14-phase receipt covers neither profile. These checks cannot establish physical-host boot, production unlocking, sustained snapshot growth or site admission.

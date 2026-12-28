@@ -330,6 +330,7 @@ const requiredFlows = [
     "cmd/outpost/btrfs_capacity_linux_test.go",
     "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests",
   ],
+  [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
     ["REQ-04", "REQ-05", "REQ-42"],
     "internal/sourceagent/asymmetric_linux_test.go",

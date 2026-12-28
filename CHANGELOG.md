@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional isolated guest tests for measured Btrfs quotas and two independent LUKS2 boots. Verify that the worker refuses both a locked disk and an unlocked disk before it is mounted.
+
 - Check the referenced bytes and potential growth of retained Btrfs snapshots before creating another one. Keep exact retries available when space runs low.
 
 - Keep an unavailable report distinct from an empty view, invalidate stale policy previews, exercise keyboard selection of file versions and check restoration before a holder switches generations.
@@ -90,6 +92,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Добавлены отдельные гостевые проверки квот Btrfs и холодного старта с LUKS2. Проверяем отказ запуска с заблокированным томом и после разблокировки до монтирования.
 
 - Перед созданием снимка Btrfs можно проверить объём данных в сохранённых снимках и запас на их рост. При нехватке места остаётся доступен повтор уже выполненной операции.
 

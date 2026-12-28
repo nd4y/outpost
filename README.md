@@ -254,6 +254,8 @@ The [replacement dataset check](docs/dataset-rebuild-evidence.json) exercises a 
 
 The [guest-kernel evidence](docs/vm-powerloss-evidence.json) records four actual virtual power cuts and five cold volume-ordering cases using independently selected recovery CLIs. All 14 phases passed in a bounded networkless guest; physical host power loss, real disk unlocking and full-scale acceptance remain separate.
 
+An [isolated guest check](docs/en/virtual-powerloss.md#separate-disposable-storage-checks) exercises Btrfs quotas or starts a worker twice with a disposable LUKS2 volume. It verifies refusal before unlock and before mounting, then checks the original node identity.
+
 The [catalog publication evidence](docs/catalog-publication-evidence.json) records the original100GiB catalog timeout and its exact partial batch, followed by a bounded8MiB publication fix,48 ordinary ingress regressions, a cancellation-bound race control and128MiB two-version recovery through fresh independently selected CLI consumers. The corrected100GiB and G3 quantitative gates remain open; see [publication behavior](docs/en/catalog-publication.md).
 
 [Cold receiver volume transition](docs/en/runtime-volume.md#cold-disk-transition-on-one-host) is available for a separately enrolled receiver on one host. Its host authority fences the previous disk's writable epoch before the prepared copy can start. Physical acceptance requires a site test.
