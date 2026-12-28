@@ -18,7 +18,7 @@ Set `OUTPOST_FULL_EXTERNAL_SCALE=1`, `OUTPOST_FULL_EXTERNAL_INPUT` to the immuta
 
 The scenario refuses existing fixture roots and requires a 20 percent reserve plus a conservative fourteen-times-source overlap and 1 GiB. It retains its owned data and logs after failure. Use the private execution profile for CPU, memory, swap and deadlines; do not run it concurrently with another heavy fixture.
 
-The recorded small functional rehearsal used a separately admitted exception: 0.5 CPU and 512 MiB alongside one existing source capture. Its consumer stage used 0.5 CPU and 384 MiB. Fresh admission checked both jobs and system reserve. These shared intervals belong in the source timing record and provide no throughput guarantee. The 100 GiB external scenario still requires an idle test runtime and a separate cost review.
+The recorded small functional rehearsal used a separately admitted exception: 0.5 CPU and 512 MiB alongside one existing source capture. Its consumer stage used 0.5 CPU and 384 MiB. Fresh admission checked both jobs and system reserve. These shared intervals belong in the source timing record and provide no throughput guarantee. The separate 100 GiB run is documented below. Before a repeat, confirm that the test runtime is idle and reassess the cost.
 
 Readback reuse is a separate, explicitly selected profile of the existing [owner policy](readback-reuse.md). `OUTPOST_FULL_EXTERNAL_READBACK_MAX_AGE_SECONDS` defaults to zero, preserving fresh-only verification. The harness also admits 3600 seconds for its small rehearsal or 86400 seconds for the large profile. Each worker keeps its own bounded cache across the three generations. Records for retained objects keep their original observation times. A receipt reports the oldest supporting time for its current dependencies and uses `cached-target-readback` when it reuses evidence. Removing the oldest object can change that minimum without refreshing retained records. The unchanged phase must not fetch retained payload parts. This does not make a historical observation a current persistence guarantee. The later adapter downloads and all independent reader/oracle restores always read actual bytes and never use this cache. Record its selected age and costs separately from the accepted fresh-only control.
 
@@ -26,7 +26,7 @@ Each disk-backed HTTPS protocol fixture admits 8 MiB objects and a disclosed 10 
 
 The checks require:
 
-- Three distinct concurrent uploaders and immutable target keys written physically once.
+- Successful part writes by three distinct uploaders overlap for a positive duration in `base`. Each immutable target key is physically written once across all phases.
 - Complete base, replacement and unchanged generations on each target, with refusal of the incomplete replacement before upload.
 - At most 128 MiB of received PUT bodies for the 8 MiB replacement, conservatively including its negative publication check. HTTP responses and TCP/TLS overhead are separate costs.
 - No retransmission of retained dependency parts during the unchanged phase, and at most 64 KiB of new dependency part bodies for this corpus. Measure newly signed catalog parts separately by their exact physical IDs and body sizes. Include both classes in the total HTTP byte count. The producer's independent zero file-payload observation remains part of the combined evidence.
@@ -36,7 +36,11 @@ Retained-traffic checks use physical part IDs from the verified upload plan, inc
 
 `TestScaleUnchangedPartsSeparateSignedCatalog` measures a signed multipart catalog larger than 64 KiB over HTTPS. It checks that all catalog attempts stay in the total and that retained or unknown parts, oversized dependency traffic and incorrect catalog part lengths are rejected.
 
-The endpoint holds the first authenticated part request from each identity at a bounded 15-second rendezvous before any of those payloads is written. All three must arrive; cancellation or a missing participant fails the check. The ordinary temporary-file, fsync, immutable creation and readback follow this barrier. This controls request concurrency rather than claiming simultaneous physical disk operations or throughput. A separate real-HTTP check proves that two waiting participants create no part files and that a third releases three actual writes; cancellation keeps them unwritten.
+In `base`, the endpoint holds the first authenticated part request from each worker at a 15-second barrier. A missing participant or cancellation fails the check. The usual temporary file, fsync, immutable publication and readback steps follow the barrier. A separate HTTP test verifies that two waiting workers create no part files, the third releases all three writes and cancellation leaves the parts unwritten.
+
+For AT-14, `EXTERNAL_SCALE_CAPTURE` reports `actors` and `peak` separately for `base`, `patched` and `unchanged` on each target. Both fields use only successful part writes. `actors` counts distinct workers from the signed plan that wrote at least one part. `peak` is the largest number of distinct writers active together for a positive duration. Only `base` requires `active-3-ns > 0` in addition to the barrier and a request peak of three. `TestExternalScaleCountsConcurrentWritersPerPhase` covers empty and single-part phases and intervals that only touch.
+
+`successful part writes phase=<protocol>-<phase>` reports `per-worker-parts` and `per-worker-bytes` in signed plan order. `active-0-ns` through `active-3-ns` divide the worker run by the number of simultaneous writers. Each successful interval runs from receipt of the body through directory sync, including the barrier wait and artificial delay. These intervals measure request overlap. Disk throughput needs separate measurement. The `seconds` field covers the entire phase, including setup and final checks.
 
 ## Independent consumers and completion
 
@@ -57,7 +61,7 @@ The [source-bound receipt](../full-external-rehearsal-evidence.json) records a s
 | WebDAV        | 8 MiB replacement |                   12916415 |                    1514988402 |  196.70 |
 | WebDAV        | Unchanged         |                      25548 |                    1544421911 |  205.19 |
 
-Each unchanged phase created 7644 bytes of encrypted metadata parts and retransmitted no retained part. The low PUT count does not describe total traffic: fresh verification reads are substantial. Response counts above sum the three workers; parent checks, subsequent downloads and TCP/TLS framing add separate costs. Review this measured read amplification before admitting the large run or advertising transfer costs.
+Each unchanged phase created 7644 bytes of encrypted metadata parts and retransmitted no retained part. The low PUT count does not describe total traffic: fresh verification reads are substantial. Response counts above sum the three workers; parent checks, subsequent downloads and TCP/TLS framing add separate costs. Review this measured read amplification before repeating the large run or advertising transfer costs.
 
 The uploader's 512 MiB cgroup recorded a 538292224-byte peak and 5468 memory-limit events, with no OOM or swap. This is memory pressure, not evidence of headroom. All seven reader peaks were below their 384 MiB caps. The original delay-only WebDAV profile failed with peak concurrency two; the declared rendezvous profile does not change that result. A rejected noncanonical input and a rejected race invocation outside the admitted temporary root also remain recorded. No verifier or filesystem guard was weakened. Earlier short-deadline HDD failures and the asymmetric ingress, physical failure-domain and production gates remain open.
 
@@ -80,7 +84,9 @@ The earlier comparison with the base generation's aggregate minimum was invalid 
 
 ## Recorded physical 100 GiB result
 
-The [full-size receipt](../full-external-100gib-evidence.json) binds the isolated S3-compatible and WebDAV run to implementation commit `d94229181d1b5c982e81cd4aaf195555665b2dd7`. Three uploader processes published each target's base, edited and unchanged generation. The 8 MiB edit used 35,144,625 received PUT body bytes per target. Each unchanged pass sent 3,930,210 bytes of signed catalog parts and zero bytes of dependency parts. Both adapters downloaded all three generations using 29,121 GETs and 107,433,933,291 response body bytes per target.
+The [full-size receipt](../full-external-100gib-evidence.json) binds the isolated S3-compatible and WebDAV run to implementation commit `d94229181d1b5c982e81cd4aaf195555665b2dd7`. Each target retained the base, edited and unchanged generations. The harness launched three uploader processes per phase. The 8 MiB edit used 35,144,625 received PUT body bytes per target. Each unchanged pass sent 3,930,210 bytes of signed catalog parts and zero bytes of dependency parts. Both adapters downloaded all three generations using 29,121 GETs and 107,433,933,291 response body bytes per target.
+
+The historical `actors` and `peak` accumulated across phases on each target. Both `unchanged` records show `parts=1`, `actors=3` and `peak=3`. The three processes and cumulative counters do not establish three successful concurrent writers in every phase. The receipt contains no phase-specific overlap durations.
 
 The pinned offline reader restored the latest data independently from each of three holders and the original and edited bytes from both protocol downloads. Each of the seven restores produced 100 GiB of physically allocated data with the expected SHA-256 and attributes. The workflow resumed from actual remote terminal results after local SSH interruptions. It continued only the undispatched WebDAV group and kept the prior failed test and partial logs.
 

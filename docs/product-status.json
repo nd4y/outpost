@@ -1570,6 +1570,14 @@
       ],
       "checks": [
         {
+          "path": "internal/peer/ack_capacity_linux_test.go",
+          "name": "TestPeerCompleteJournalFullTmpfsReopensWithoutFalseAck"
+        },
+        {
+          "path": "internal/peer/peer_linux_test.go",
+          "name": "TestPeerCompleteJournalNoSpaceReopensWithoutFalseAck"
+        },
+        {
           "path": "internal/upload/hash_progress_linux_test.go",
           "name": "TestInitialSealRechecksEvidenceEpochDuringRead"
         },
@@ -3581,6 +3589,10 @@
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
         {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestExternalScaleCountsConcurrentWritersPerPhase"
+        },
+        {
           "path": "internal/upload/progress_linux_test.go",
           "name": "TestWorkerScanStaggersWithoutChangingAssignments"
         },
@@ -3944,6 +3956,10 @@
       "state": "IN_DEVELOPMENT",
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
+        {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestExternalScaleCountsConcurrentWritersPerPhase"
+        },
         {
           "path": "internal/storage/http_test.go",
           "name": "TestPublicationRechecksSealedPartsBeforeMarker"
@@ -7273,9 +7289,22 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "internal/peer"
       ],
       "checks": [
+        {
+          "path": "internal/peer/ack_capacity_linux_test.go",
+          "name": "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct"
+        },
+        {
+          "path": "internal/peer/ack_capacity_linux_test.go",
+          "name": "TestPeerCompleteJournalFullTmpfsReopensWithoutFalseAck"
+        },
+        {
+          "path": "internal/peer/peer_linux_test.go",
+          "name": "TestPeerCompleteJournalNoSpaceReopensWithoutFalseAck"
+        },
         {
           "path": "internal/upload/queue_linux_test.go",
           "name": "TestDuplicateEnqueuePreservesDurableRevision"
@@ -8295,9 +8324,14 @@
         "cmd/outpost/main_linux.go",
         "internal/filekit/crypto.go",
         ".github/workflows/distribution.yml",
-        "scripts/testdata/registry/predecessor_linux_test.go"
+        "scripts/testdata/registry/predecessor_linux_test.go",
+        "internal/peer"
       ],
       "checks": [
+        {
+          "path": "internal/peer/ack_capacity_linux_test.go",
+          "name": "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct"
+        },
         {
           "path": "internal/management/unseen_linux_test.go",
           "name": "TestManagementUnseenPredecessorRequiresExecutionProof"
@@ -9926,9 +9960,19 @@
         "docs/requirements.json",
         "scripts/check-docs.mjs",
         "internal/control",
-        "internal/policy"
+        "internal/policy",
+        "internal/upload",
+        "internal/peer"
       ],
       "checks": [
+        {
+          "path": "internal/peer/ack_capacity_linux_test.go",
+          "name": "TestPeerCompleteJournalFullTmpfsReopensWithoutFalseAck"
+        },
+        {
+          "path": "internal/upload/scale_linux_test.go",
+          "name": "TestExternalScaleCountsConcurrentWritersPerPhase"
+        },
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestBalancedThreeProcessesAndIndependentCloudRecovery"

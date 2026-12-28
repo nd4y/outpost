@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -78,7 +79,7 @@ func fail(w http.ResponseWriter, e error) {
 	switch {
 	case errors.Is(e, ErrDenied):
 		status = http.StatusForbidden
-	case errors.Is(e, ErrCapacity):
+	case errors.Is(e, ErrCapacity), errors.Is(e, syscall.ENOSPC), errors.Is(e, syscall.EDQUOT):
 		status = http.StatusInsufficientStorage
 	case errors.Is(e, ErrConflict), errors.Is(e, generation.ErrConflict), errors.Is(e, generation.ErrRollback), errors.Is(e, generation.ErrProtected):
 		status = http.StatusConflict

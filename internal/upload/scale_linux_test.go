@@ -194,6 +194,83 @@ func (b *externalScaleRendezvous) complete() bool {
 	return len(b.actors) == 3 && !b.failed
 }
 
+type externalScaleWriters struct {
+	uploadWindow
+	actors, peak int
+}
+
+// The server retains successful part events across generations. Slice the
+// existing snapshot at the previous phase boundary, without copying its history.
+func externalScalePhaseWriters(start, end time.Time, events []teststore.Event, first int, workers []Worker) (w externalScaleWriters, ok bool) {
+	if !start.Before(end) || first < 0 || first > len(events) || len(workers) != 3 {
+		return w, false
+	}
+	if first == len(events) {
+		w.active[0] = end.Sub(start)
+		return w, true
+	}
+	w.uploadWindow, ok = measurePartWrites(start, end, events[first:], workers)
+	if !ok {
+		return w, false
+	}
+	for _, parts := range w.perWorkerParts {
+		if parts > 0 {
+			w.actors++
+		}
+	}
+	for n, elapsed := range w.active {
+		if elapsed > 0 {
+			w.peak = n
+		}
+	}
+	return w, true
+}
+
+func (w externalScaleWriters) concurrentBase(peakRequests int, rendezvous bool) bool {
+	return rendezvous && peakRequests == 3 && w.actors == 3 && w.active[3] > 0
+}
+
+func TestExternalScaleCountsConcurrentWritersPerPhase(t *testing.T) {
+	origin := time.Unix(100, 0)
+	at := func(seconds int) time.Time { return origin.Add(time.Duration(seconds) * time.Second) }
+	part := func(actor, key string, start, end int) teststore.Event {
+		return teststore.Event{Actor: actor, Key: key, Bytes: 17, Start: at(start), End: at(end)}
+	}
+	workers := []Worker{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	events := []teststore.Event{part("c", "third", 3, 4), part("a", "first", 1, 5), part("b", "second", 2, 6)}
+	base, ok := externalScalePhaseWriters(at(0), at(7), events, 0, workers)
+	if !ok || !base.concurrentBase(3, true) || base.peak != 3 || base.active[3] != time.Second ||
+		base.concurrentBase(2, true) || base.concurrentBase(3, false) {
+		t.Fatal("base requires both the request barrier and three successful overlapping writes")
+	}
+	first := len(events)
+	empty, ok := externalScalePhaseWriters(at(7), at(9), events, first, workers)
+	if !ok || empty.actors != 0 || empty.peak != 0 || empty.active != [4]time.Duration{2 * time.Second} ||
+		empty.concurrentBase(3, true) {
+		t.Fatal("empty phase inherited successful writes from the base")
+	}
+	events = append(events, part("b", "catalog", 10, 11))
+	one, ok := externalScalePhaseWriters(at(9), at(12), events, first, workers)
+	if !ok || one.actors != 1 || one.peak != 1 || one.perWorkerParts != [3]int{0, 1, 0} ||
+		one.perWorkerBytes != [3]int{0, 17, 0} || one.active != [4]time.Duration{2 * time.Second, time.Second} {
+		t.Fatal("single catalog part inherited earlier actors or bytes")
+	}
+	for _, offset := range []int{-1, 0, len(events) + 1} {
+		if _, ok := externalScalePhaseWriters(at(9), at(12), events, offset, workers); ok {
+			t.Fatal("accepted a stale or invalid phase boundary", offset)
+		}
+	}
+
+	// All three requests could have reached the barrier even if only
+	// retries succeeded. The two later successful intervals only touch.
+	first = len(events)
+	events = append(events, part("a", "fourth", 13, 17), part("b", "fifth", 14, 15), part("c", "sixth", 15, 16))
+	disjoint, ok := externalScalePhaseWriters(at(12), at(18), events, first, workers)
+	if !ok || disjoint.actors != 3 || disjoint.peak != 2 || disjoint.active[3] != 0 || disjoint.concurrentBase(3, true) {
+		t.Fatal("three early requests certified non-overlapping successful writes")
+	}
+}
+
 func TestScaleRendezvousRequiresThreeActualPartRequests(t *testing.T) {
 	for _, third := range []bool{false, true} {
 		t.Run(fmt.Sprint(third), func(t *testing.T) {
@@ -669,6 +746,7 @@ func TestFullGenerationExternalScale(t *testing.T) {
 			defer backend.Close()
 			priorEvidence := make([]map[string]readback.Record, len(f.workers))
 			retainedParts := map[string]int{}
+			firstEvent := 0
 			for phase, name := range []string{"base", "patched", "unchanged"} {
 				started := time.Now()
 				traffic.reset()
@@ -711,7 +789,9 @@ func TestFullGenerationExternalScale(t *testing.T) {
 					must(t, os.WriteFile(path, data, 0600))
 					children[n] = &child{config: cfg, path: path}
 				}
+				workersStarted := time.Now()
 				externalScaleRunChildren(t, children, f.childTimeout)
+				workersFinished := time.Now()
 				putBytes, partBytes, partPUTs := traffic.snapshot()
 				if phase == 1 && putBytes > 128<<20 {
 					t.Fatalf("8MiB replacement exceeded128MiB received PUT bodies: %d", putBytes)
@@ -731,13 +811,16 @@ func TestFullGenerationExternalScale(t *testing.T) {
 					t.Logf("EXTERNAL_SCALE_UNCHANGED_PARTS protocol=%s catalog-body-bytes=%d dependency-body-bytes=%d total-part-body-bytes=%d", kind, catalogBytes, dependencyBytes, partBytes)
 				}
 				snapshot := target.Snapshot()
-				actors := map[string]bool{}
-				for _, event := range snapshot.Events {
-					actors[event.Actor] = true
+				writers, ok := externalScalePhaseWriters(workersStarted, workersFinished, snapshot.Events, firstEvent, verifiedPlan.Workers)
+				if !ok {
+					t.Fatal("invalid successful part interval or worker for phase", name)
 				}
-				if phase == 0 && (len(actors) != 3 || snapshot.PeakWorkers != 3 || !rendezvous.complete()) {
-					t.Fatal("three distinct concurrent durable uploaders missing", len(actors), snapshot.PeakWorkers)
+				firstEvent = len(snapshot.Events)
+				writers.log(t, kind+"-"+name)
+				if phase == 0 && !writers.concurrentBase(snapshot.PeakWorkers, rendezvous.complete()) {
+					t.Fatal("three distinct concurrent durable uploaders missing", writers.actors, writers.peak, snapshot.PeakWorkers)
 				}
+				// Immutable keys remain protected across every generation.
 				for key, count := range snapshot.Writes {
 					if count != 1 {
 						t.Fatal("immutable target key physically rewritten", key, count)
@@ -777,7 +860,7 @@ func TestFullGenerationExternalScale(t *testing.T) {
 				parentCounts, err := json.Marshal(externalScaleMeter(t, phaseMeter))
 				must(t, err)
 				t.Logf("EXTERNAL_SCALE_HTTP protocol=%s phase=%s worker=parent counts=%s", kind, name, parentCounts)
-				t.Logf("EXTERNAL_SCALE_CAPTURE protocol=%s phase=%s source-bytes=%d received-put-body-bytes=%d part-body-bytes=%d parts=%d actors=%d peak=%d seconds=%.6f", kind, name, source.SourceBytes, putBytes, partBytes, len(partPUTs), len(actors), snapshot.PeakWorkers, time.Since(started).Seconds())
+				t.Logf("EXTERNAL_SCALE_CAPTURE protocol=%s phase=%s source-bytes=%d received-put-body-bytes=%d part-body-bytes=%d parts=%d actors=%d peak=%d seconds=%.6f", kind, name, source.SourceBytes, putBytes, partBytes, len(partPUTs), writers.actors, writers.peak, time.Since(started).Seconds())
 				retainedParts = externalScalePhysicalParts(verifiedPlan)
 			}
 			// A fresh materialized store is downloaded through the actual adapter.

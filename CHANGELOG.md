@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Return HTTP 507 when a peer runs out of storage or quota at receipt commit. Test the same operation across a restart and measure successful cloud writers independently for each generation.
+
 - Require a pinned previous reader to open registry2 and reject registry3 without modifying either file. Check the exact child test result and registry digest in the amd64 distribution job.
 
 - Exercise clipped row actions by keyboard in both languages and retain separate accessibility review counts in the browser evidence. Reject missing or inconsistent counts before packaging.

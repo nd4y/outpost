@@ -1,5 +1,7 @@
 # Outpost
 
+When a [receiving peer](docs/en/peer-transfer.md) cannot save a receipt because storage or quota is exhausted, it returns HTTP 507. Restore space and retry with the same operation ID. The [scale check](docs/en/full-external-scale.md) now measures simultaneous successful writes for each generation.
+
 Cloud workers start at different positions in the [part list](docs/en/upload-checkpoints.md). Each worker still needs its current assignment. The initial seal groups [readback checkpoints](docs/en/verification-windows.md) for a new object. A restart rereads every part after the last durable checkpoint.
 
 On restart, the [upload worker](docs/en/upload-checkpoints.md) rechecks pending parts against the target and avoids rewriting matching bindings. The [audit view](docs/en/management-ui.md) keeps keyboard focus when a delayed response replaces the current rows.

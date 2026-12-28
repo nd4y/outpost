@@ -20,11 +20,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
+	"github.com/nd4y/outpost/internal/statefile"
 )
 
 var testContext = context.Background()
@@ -312,6 +314,137 @@ func TestFalseAcknowledgementCannotCompleteSenderJob(t *testing.T) {
 	lie.Store(false)
 	_, e = client.Push(testContext, op, id, f.b.replica)
 	must(t, e)
+}
+
+func TestPeerCompleteJournalNoSpaceReopensWithoutFalseAck(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  syscall.Errno
+	}{{"ENOSPC", syscall.ENOSPC}, {"EDQUOT", syscall.EDQUOT}} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPeerCompleteJournalNoSpace(t, "", func(name string, size int) (func(bool) error, error) {
+				return nil, &os.PathError{Op: "write", Path: name, Err: tc.err}
+			})
+		})
+	}
+}
+
+// An isolated filesystem fixture may supply its own empty receiver journal
+// directory and release its reservation in the admission's finish callback.
+func checkPeerCompleteJournalNoSpace(t *testing.T, journalDir string, admit statefile.Admission) {
+	t.Helper()
+	f := newFixture(t)
+	if journalDir == "" {
+		journalDir = filepath.Join(f.a.dir, "journal")
+	} else {
+		if !filepath.IsAbs(journalDir) {
+			t.Fatal("absolute receiver journal directory required")
+		}
+		journal, err := OpenJournal(journalDir, f.a.id, f.trust, true)
+		must(t, err)
+		must(t, f.a.journal.Close())
+		f.a.journal = journal
+	}
+
+	first, v1 := f.seal(t, 1, "")
+	changed := bytes.Clone(f.old)
+	changed[len(changed)/2] ^= 1
+	must(t, os.WriteFile(f.input, changed, 0640))
+	second, v2 := f.seal(t, 2, first)
+	op := generation.Hash([]byte("journal full at completion"))
+
+	// Only the final journal write of the second push may fail. Intermediate
+	// verification windows return 202 without committing a receipt.
+	var completing atomic.Bool
+	var faults, refusals atomic.Int32
+	f.a.journal.Admit = func(name string, size int) (func(bool) error, error) {
+		if !completing.Load() || name != "jobs.json" {
+			return func(bool) error { return nil }, nil
+		}
+		faults.Add(1)
+		return admit(name, size)
+	}
+	server := f.endpoint(t, f.a, f.policy(f.a, f.b), func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.Header.Get("Outpost-Operation") != op || !strings.HasSuffix(r.URL.Path, "/"+second+"/complete") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rec := httptest.NewRecorder()
+			completing.Store(true)
+			next.ServeHTTP(rec, r)
+			completing.Store(false)
+			if rec.Code == http.StatusInsufficientStorage && strings.TrimSpace(rec.Body.String()) == http.StatusText(rec.Code) {
+				refusals.Add(1)
+			}
+			for k, values := range rec.Header() {
+				w.Header()[k] = values
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+		})
+	})
+	client := f.client(t, f.b, f.a, server.URL, f.policy(f.b, f.a))
+	client.limits.Attempts = 1
+	_, err := client.Push(testContext, generation.Hash([]byte("journal baseline")), first, f.b.replica)
+	must(t, err)
+	send := client.binding(op, second, "push")
+	receive := send
+	receive.Kind, receive.Peer, receive.Executor = "receive", f.b.id, f.a.id
+	failed, err := client.Push(testContext, op, second, f.b.replica)
+	client.Close()
+	server.Close()
+	if faults.Load() != 1 || refusals.Load() != 1 || !errors.Is(err, ErrCapacity) {
+		t.Fatalf("want one HTTP 507 at receipt commit: writes=%d refusals=%d err=%v", faults.Load(), refusals.Load(), err)
+	}
+	if failed.TargetReceipt != nil || failed.Receipt != (Receipt{}) {
+		t.Fatal("failed journal commit acknowledged")
+	}
+
+	must(t, f.a.replica.Close())
+	replica, err := generation.Open(filepath.Join(f.a.dir, "replica"), f.trust, false)
+	must(t, err)
+	f.a.replica = replica
+	reopen := func(n *node, dir string) {
+		t.Helper()
+		must(t, n.journal.Close())
+		journal, err := OpenJournal(dir, n.id, f.trust, false)
+		must(t, err)
+		n.journal = journal
+	}
+	reopen(f.a, journalDir)
+	reopen(f.b, filepath.Join(f.b.dir, "journal"))
+	// The replica is durable, but neither side has committed a receipt yet.
+	status, err := f.a.replica.Status(testContext)
+	must(t, err)
+	if status.LatestComplete != second {
+		t.Fatal("fault did not follow durable generation publication")
+	}
+	must(t, f.a.replica.VerifyComplete(testContext, first))
+	must(t, f.a.replica.VerifyComplete(testContext, second))
+	checkJob := func(j *Journal, binding Binding, attempt uint64, phase string, want *Receipt) {
+		t.Helper()
+		job, err := j.Read(testContext, binding)
+		must(t, err)
+		if job.Attempt != attempt || job.Phase != phase || (job.LastReceipt == nil) != (want == nil) || want != nil && *job.LastReceipt != *want {
+			t.Fatalf("%s journal: attempt=%d phase=%s receipt=%t", binding.Kind, job.Attempt, job.Phase, job.LastReceipt != nil)
+		}
+	}
+	checkJob(f.a.journal, receive, 1, "TRANSFERRING", nil)
+	checkJob(f.b.journal, send, 1, "RETRYABLE", nil)
+
+	server = f.endpoint(t, f.a, f.policy(f.a, f.b), nil)
+	client = f.client(t, f.b, f.a, server.URL, f.policy(f.b, f.a))
+	result, err := client.Push(testContext, op, second, f.b.replica)
+	must(t, err)
+	if result.TargetReceipt == nil || result.TargetReceipt.Verification != "target-window-read" || result.Receipt.Verification != "client-full-readback" ||
+		result.Counters.ObjectBytesSubmitted != 0 || result.Counters.ReadbackBytes == 0 || result.CleanupPending {
+		t.Fatal("retry must verify the published generation without resending objects")
+	}
+	checkJob(f.a.journal, receive, 2, "COMPLETE", result.TargetReceipt)
+	checkJob(f.b.journal, send, 2, "COMPLETE", &result.Receipt)
+	restore(t, f, f.a, first, v1, f.old)
+	restore(t, f, f.a, second, v2, changed)
 }
 
 func TestLostReplyRestartAndDuplicateTransfer(t *testing.T) {

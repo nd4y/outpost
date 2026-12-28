@@ -169,6 +169,26 @@ const requiredFlows = [
   ],
   [["REQ-50", "REQ-51"], "scripts/check-container.py", "test_explicit_installation"],
   [["REQ-50"], "scripts/check-container.py", "test_cached_start_upgrade_stop_and_rollback"],
+  [
+    ["REQ-27", "REQ-29", "REQ-53"],
+    "internal/upload/scale_linux_test.go",
+    "TestExternalScaleCountsConcurrentWritersPerPhase",
+  ],
+  [
+    ["REQ-19", "REQ-44"],
+    "internal/peer/peer_linux_test.go",
+    "TestPeerCompleteJournalNoSpaceReopensWithoutFalseAck",
+  ],
+  [
+    ["REQ-19", "REQ-44", "REQ-53"],
+    "internal/peer/ack_capacity_linux_test.go",
+    "TestPeerCompleteJournalFullTmpfsReopensWithoutFalseAck",
+  ],
+  [
+    ["REQ-44", "REQ-48"],
+    "internal/peer/ack_capacity_linux_test.go",
+    "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {
