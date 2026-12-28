@@ -1,6 +1,6 @@
 # Outpost
 
-The [parallel capture check](docs/en/asymmetric-source.md) measures delivery to each holder, including relayed objects. [Version recovery](docs/en/source-ingress-scale.md) now reports which file is being restored or verified.
+The [parallel capture check](docs/en/asymmetric-source.md) checks how many bytes reached each holder, including relayed objects. It also checks the size of the change and when the source was released. [Version recovery](docs/en/source-ingress-scale.md) now reports which file is being restored or verified.
 
 Native CI on amd64 and arm64 also [installs the downloaded candidate](docs/en/distribution.md). The report binds the archive selected by the run to the images and recovered bytes.
 

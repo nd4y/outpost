@@ -46,6 +46,27 @@ function fixture(change = () => {}) {
     const readers = [];
     const timings = [];
     for (const [i, phase] of ["base", "patched"].entries()) {
+      for (const operation of i ? ["mutate", "verify"] : ["generate"]) {
+        log.push(
+          "ASYMMETRIC_ORACLE operation=" +
+            operation +
+            " phase=" +
+            phase +
+            " result=" +
+            JSON.stringify({
+              operation,
+              phase,
+              bytesProcessed: operation === "mutate" ? 8 * MiB : size,
+              fileBytes: size,
+              allocatedBytes: size,
+              elapsedSeconds: 1,
+              maxRSSKiB: 1024,
+              attributesVerified: operation === "verify",
+              compressionRatio: operation === "generate" ? 1 : 0,
+              sha256: operation === "mutate" ? hash("") : contentSHA256[phase],
+            }),
+        );
+      }
       const generation = hash(name + phase);
       const start = Date.UTC(2026, 0, 1, 0, 2 * i);
       const utc = (s) => new Date(start + s * 1000).toISOString();
@@ -279,6 +300,48 @@ function alterProducer(row, change) {
 }
 
 for (const mutate of [
+  (d) =>
+    alterProducer(d.cases[0], (log) =>
+      log.replace("ASYMMETRIC_ORACLE operation=mutate", "MISSING"),
+    ),
+  (d) =>
+    alterProducer(d.cases[0], (log) =>
+      log.replace('"bytesProcessed":8388608', '"bytesProcessed":1'),
+    ),
+  (d) =>
+    alterProducer(d.cases[2], (log) =>
+      log.replace(contentSHA256.base, hash("wrong generation bytes")),
+    ),
+  (d) =>
+    alterProducer(d.cases[3], (log) =>
+      log.replace('"attributesVerified":true', '"attributesVerified":false'),
+    ),
+  (d) => alterProducer(d.cases[0], (log) => log.replace("bBytes=8389632", "bBytes=1024")),
+  (d) => alterProducer(d.cases[2], (log) => log.replace("bBytes=8389632", "bBytes=1024")),
+  (d) =>
+    alterProducer(d.cases[1], (log) =>
+      log.replace("caseArtifactsReadyNS=240000000000", "caseArtifactsReadyNS=120000000001"),
+    ),
+  (d) =>
+    alterProducer(d.cases[1], (log) =>
+      log.replace("caseArtifactsReadyNS=120000000000", "caseArtifactsReadyNS=45000000000"),
+    ),
+  (d) =>
+    alterProducer(d.cases[0], (log, r) => {
+      const m = r.Results.patched.Milestones;
+      m.providerReleaseUnix = m.firstReplicaVerifiedUnix - 1;
+      return log;
+    }),
+  (d) =>
+    alterProducer(d.cases[3], (log, r) => {
+      const m = r.Results.patched.Milestones;
+      m.providerReleaseUnix = m.firstReplicaVerifiedUnix + 1;
+      return log;
+    }),
+  (d) =>
+    alterProducer(d.cases[1], (log) =>
+      log.replace(/cPullUpdatedUnix=([0-9]+)/, (_, v) => "cPullUpdatedUnix=" + (Number(v) + 2)),
+    ),
   (d) => (d.fullProductAcceptance = true),
   (d) => (d.sourceBytes = 100 * 1024 * MiB),
   (d) => (d.fixtureEpochFingerprint = hash("wrong epoch")),

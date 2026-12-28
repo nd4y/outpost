@@ -69,6 +69,7 @@ function producerLog(text, name, size, epoch) {
     return matches;
   };
   return {
+    oracle: marker("ASYMMETRIC_ORACLE"),
     captures: pair("ASYMMETRIC_CAPTURE"),
     timing: pair("ASYMMETRIC_DEFERRED_TIMING"),
     bodies: pair("ASYMMETRIC_TARGET_BODIES"),
@@ -76,6 +77,33 @@ function producerLog(text, name, size, epoch) {
     budgets: pair("ASYMMETRIC_SCALE_BUDGET"),
     handoffs: pair("ASYMMETRIC_PRESEAL"),
   };
+}
+
+function checkSourceOracle(data, events) {
+  // The write-only mutation hashes no file content. The subsequent complete
+  // verification, not the mutation receipt, binds the patched file hash.
+  const steps = [
+    ["generate", "base"],
+    ["mutate", "patched"],
+    ["verify", "patched"],
+  ];
+  assert.equal(events.length, steps.length);
+  for (const [i, [operation, phase]] of steps.entries()) {
+    const prefix = "operation=" + operation + " phase=" + phase + " result=";
+    assert(events[i].startsWith(prefix));
+    const r = document(events[i].slice(prefix.length));
+    assert(r.operation === operation && r.phase === phase && r.fileBytes === data.sourceBytes);
+    assert(r.bytesProcessed === (operation === "mutate" ? data.changedBytes : data.sourceBytes));
+    assert(
+      positive(r.allocatedBytes) && r.allocatedBytes >= Math.floor((data.sourceBytes * 99) / 100),
+    );
+    assert(duration(r.elapsedSeconds) && positive(r.maxRSSKiB) && digest(r.sha256));
+    assert(r.attributesVerified === (operation === "verify"));
+    if (operation === "generate")
+      assert(Number.isFinite(r.compressionRatio) && r.compressionRatio >= 0.99);
+    else assert(r.compressionRatio === 0);
+    if (operation !== "mutate") assert.equal(r.sha256, data.contentSHA256[phase]);
+  }
 }
 
 function tags(line, keys) {
@@ -115,6 +143,7 @@ function traffic(r, log, i, name, phase) {
   const split = name.startsWith("split-");
   const initial = [0, 0];
   const largest = [0, 0];
+  const forwardedTo = [0, 0, 0];
   const end = [0n, 0n];
   const objects = new Set();
   let handoffs = 0;
@@ -142,6 +171,7 @@ function traffic(r, log, i, name, phase) {
     if (!split || assignedToA !== (n === 0)) {
       handoffs++;
       forwarded += put.Bytes;
+      forwardedTo[1 - n] += put.Bytes;
     }
   }
   assert.equal(overlap, r.LargeWriteOverlap);
@@ -179,7 +209,17 @@ function traffic(r, log, i, name, phase) {
   }
   const targets = [body.aBytes, body.bBytes, body.cBytes].map(count);
   assert(sent.every((n, k) => n >= initial[k]));
-  assert(targets.every((n, k) => n > 0 && n >= request[k] && n <= request[k] + response[k]));
+  // Every pre-seal handoff required a successful staged GET at the other
+  // holder. Request bodies alone cannot account for this delivery.
+  assert(
+    targets.every(
+      (n, k) =>
+        n > 0 &&
+        n >= request[k] + forwardedTo[k] &&
+        Number.isSafeInteger(request[k] + response[k]) &&
+        n <= request[k] + response[k],
+    ),
+  );
   const sourceBytes = sent[0] + sent[1];
   if (phase === "patched") {
     assert(
@@ -257,6 +297,15 @@ function capture(data, name, phase, r, log) {
   );
   assert(reads.every((n) => n >= m.snapshotUnix && n <= count(timing.cPullUpdatedUnix)));
   assert.equal(m.firstReplicaVerifiedUnix, Math.min(...reads));
+  // These observations use the same host clock, at whole-second precision.
+  // C cannot start until A and B have completed and the source is closed.
+  assert(
+    name.startsWith("split-")
+      ? m.providerReleaseUnix <= Math.min(...reads)
+      : m.providerReleaseUnix >= Math.max(...reads),
+  );
+  assert(m.providerReleaseUnix <= count(timing.cPullUpdatedUnix));
+  assert(BigInt(count(timing.cPullUpdatedUnix)) * 1_000_000_000n <= observed);
   assert(Array.isArray(m.replicas) && m.replicas.length === 2);
   reads.forEach((n, k) =>
     assert(m.replicas.some((v) => v.target === metrics.ids[k] && v.verifiedUnix === n)),
@@ -265,7 +314,11 @@ function capture(data, name, phase, r, log) {
 }
 
 function readerLog(readBytes, stage) {
-  assert(duration(stage.seconds) && positive(stage.memoryPeakBytes));
+  assert(
+    duration(stage.seconds) &&
+      positive(stage.memoryPeakBytes) &&
+      stage.memoryPeakBytes <= 768 * MiB,
+  );
   const [output, ...tail] = artifact(readBytes, stage.logSHA256).split("\n");
   assert(/^max (0|[1-9]\d*)$/.test(tail[6]));
   const expected = [
@@ -416,6 +469,7 @@ export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
       data.sourceBytes,
       data.fixtureEpochFingerprint,
     );
+    checkSourceOracle(data, log.oracle);
     fields(result.Results, phases);
     const [base, patched] = phases.map((phase) => {
       const r = result.Results[phase];
@@ -437,7 +491,12 @@ export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
         base.timing.generation !== patched.timing.generation,
     );
     assert(base.timing.caseArtifactsReadyUTC === patched.timing.caseArtifactsReadyUTC);
-    assert(count(base.timing.caseArtifactsReadyNS) > count(patched.timing.caseArtifactsReadyNS));
+    // Both elapsed times end at the same monotonic reading. Their difference
+    // must cover the whole first capture, including its follower.
+    const before = count(base.timing.caseArtifactsReadyNS);
+    const after = count(patched.timing.caseArtifactsReadyNS);
+    assert(before - after >= Math.round(result.Results.base.FollowerSeconds * 1e9));
+    assert(after >= Math.round(result.Results.patched.FollowerSeconds * 1e9));
     readers(data, row, result.Results, readBytes);
   }
   return {
