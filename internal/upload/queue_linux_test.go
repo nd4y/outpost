@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -149,6 +150,39 @@ func TestQueueTargetIsolationAndAutomaticRetry(t *testing.T) {
 		})
 	}
 }
+
+// These 3 MiB scenarios exercise several short attempts on a durable queue.
+// Repeated requests, retries, status updates and writes to the same key do
+// not buy extra time. Only a new committed object resets the stall timer.
+// The outer operation deadline stays below the signed one-minute lifetime.
+func waitForUploadedJob(ctx context.Context, q *Queue, op string, target *teststore.Server, idle time.Duration, ready func() bool) error {
+	last := time.Now()
+	committed := 0
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+		s, err := q.Status(ctx)
+		if err != nil {
+			return err
+		}
+		j := s.Jobs[op]
+		if j.Phase == "COMPLETE" && j.Receipt != nil && !j.CleanupPending && ready() {
+			return nil
+		}
+		if j.Phase == "BLOCKED" || j.Phase == "EXPIRED" || time.Since(last) >= idle {
+			return fmt.Errorf("upload stalled: phase=%s code=%s attempts=%d distinct-writes=%d", j.Phase, j.ErrorCode, j.Attempts, committed)
+		}
+		if count := len(target.Snapshot().Writes); count > committed {
+			last, committed = time.Now(), count
+		}
+	}
+}
+
 func TestQueueSlowResolverAndCancellation(t *testing.T) {
 	f := newFixture(t)
 	slow := f.server(t, "s3", 0, nil)
@@ -179,26 +213,26 @@ func TestQueueSlowResolverAndCancellation(t *testing.T) {
 		}
 	}()
 	normal := f.resolve(t, healthy)
-	entered := make(chan struct{})
-	var once sync.Once
+	var resolving atomic.Bool
 	resolver := func(ctx context.Context, p storage.Profile) (*storage.Backend, error) {
 		if p.Endpoint == slow.Endpoint() {
-			once.Do(func() { close(entered) })
+			resolving.Store(true)
+			defer resolving.Store(false)
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
 		return normal(ctx, p)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- q.Run(ctx, f.replicas[0], resolver, f.keys[0]) }()
-	<-entered
-	waitQueue(t, q, func(s QueueState) bool { return s.Jobs[healthyOp].Phase == "COMPLETE" })
+	waitErr := waitForUploadedJob(ctx, q, healthyOp, healthy, 10*time.Second, resolving.Load)
 	cancel()
 	select {
 	case e := <-done:
-		if !errors.Is(e, context.Canceled) {
+		must(t, waitErr)
+		if resolving.Load() || !errors.Is(e, context.Canceled) {
 			t.Fatal(e)
 		}
 	case <-time.After(2 * time.Second):
@@ -258,9 +292,29 @@ func TestQueueAdmissionBoundsBindingAndBlockedRetry(t *testing.T) {
 	if state.Jobs[op].ErrorCode != "CAPACITY" {
 		t.Fatal("missing capacity classification")
 	}
+	if state.Jobs[op].Phase != "BLOCKED" || state.Jobs[op].Receipt != nil || len(s.Snapshot().Writes) != 0 {
+		t.Fatal("507 was not a hard publication barrier")
+	}
+	cancel()
 	full.Store(false)
-	must(t, q.Retry(ctx, op))
-	must(t, q.Run(ctx, f.replicas[0], f.resolve(t, s), f.keys[0]))
+	retry, stop := context.WithTimeout(t.Context(), 45*time.Second)
+	defer stop()
+	must(t, q.Retry(retry, op))
+	done := make(chan error, 1)
+	resolve := f.resolve(t, s)
+	go func() { done <- q.Run(retry, f.replicas[0], resolve, f.keys[0]) }()
+	waitErr := waitForUploadedJob(retry, q, op, s, 12*time.Second, func() bool { return true })
+	if waitErr != nil {
+		stop()
+	}
+	runErr := <-done
+	must(t, waitErr)
+	must(t, runErr)
+	pins, e = f.replicas[0].Status(retry)
+	must(t, e)
+	if len(pins.Pins) != 0 {
+		t.Fatal("completed retry left its source pinned")
+	}
 	different := limits
 	different.Parallel = 1
 	if reopened, e := OpenQueue(dir, f.workers[0].ID, f.authority, different, false); e == nil {

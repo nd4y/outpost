@@ -346,6 +346,36 @@ const requiredFlows = [
     "cmd/outpost/replica_conflict_linux_test.go",
     "TestCLIReplicaConflictStatusReadsEnrolledDomain",
   ],
+  [
+    ["REQ-21", "REQ-50"],
+    "internal/generation/branch_history_linux_test.go",
+    "TestLegacyRetiredHeadSurvivesForwardAdmission",
+  ],
+  [
+    ["REQ-21", "REQ-50"],
+    "internal/generation/branch_history_linux_test.go",
+    "TestLegacyRetiredHeadDoesNotResolveOtherRetirements",
+  ],
+  [
+    ["REQ-21", "REQ-40"],
+    "internal/peer/fork_linux_test.go",
+    "TestHistoryAdmissionConflictResponses",
+  ],
+  [
+    ["REQ-19", "REQ-21"],
+    "internal/worker/recorded_conflict_linux_test.go",
+    "TestWorkerHistoryAdmissionRetryBoundary",
+  ],
+  [
+    ["REQ-21", "REQ-40", "REQ-50"],
+    "internal/worker/recorded_conflict_linux_test.go",
+    "TestWorkerLegacyHistoryBlocksWithoutRecordingFork",
+  ],
+  [
+    ["REQ-21", "REQ-50", "REQ-51"],
+    "scripts/check-container.py",
+    "test_branch_state_requires_current_reader",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

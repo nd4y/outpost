@@ -66,6 +66,159 @@ func TestLegacyRetirementBlocksAmbiguousHistoryOnly(t *testing.T) {
 	}
 }
 
+func reopenBranchHistory(t *testing.T, r *Replica, dir string) *Replica {
+	t.Helper()
+	tt := r.Trust()
+	ok(t, r.Close())
+	reopened, err := Open(dir, tt, false)
+	ok(t, err)
+	t.Cleanup(func() { reopened.Close() })
+	return reopened
+}
+
+// Reproduce the v5 index after actual signed retirement. The receipt and
+// frozen plan survive, but the only remaining sequence for the retired head
+// comes from the high-water mark. No additional binding is supplied.
+func retireLegacyHead(t *testing.T, r *Replica, dir string, permission []byte) *Replica {
+	t.Helper()
+	_, err := r.Maintain(ctx, permission)
+	ok(t, err)
+	ok(t, r.locked(ctx, func(s *state) error {
+		if _, live := s.Generations[s.HighestID]; live || len(s.GC) != 1 || s.Conflict != nil {
+			t.Fatal("fixture did not retire the unfinished head")
+		}
+		for op, record := range s.GC {
+			if record.Result == nil {
+				t.Fatal("missing retirement receipt")
+			}
+			s.GC[op] = gcRecord{Plan: record.Plan, Result: record.Result}
+		}
+		s.Format = CatalogStateFormat
+		return r.save(*s)
+	}))
+	return reopenBranchHistory(t, r, dir)
+}
+
+func TestLegacyRetiredHeadSurvivesForwardAdmission(t *testing.T) {
+	for _, path := range []string{"ordinary", "historical"} {
+		t.Run(path, func(t *testing.T) {
+			tt, writer, maintenance := trust(t)
+			dir := filepath.Join(temp(t), "legacy-head")
+			r := openTest(t, dir, tt)
+			one, data := synthetic(t, tt, writer, 1, "retained")
+			original, err := r.Receive(ctx, one, fetch(data))
+			ok(t, err)
+			two, _ := synthetic(t, tt, writer, 2, "unfinished")
+			retired, err := r.Begin(ctx, two)
+			ok(t, err)
+			r = retireLegacyHead(t, r, dir, permit(t, r, maintenance, retired))
+			before, err := r.Status(ctx)
+			ok(t, err)
+			if before.HighestSequence != 2 || before.LatestComplete != original || len(before.Receiving) != 0 {
+				t.Fatal("legacy head missing before forward admission", before)
+			}
+
+			four, data := synthetic(t, tt, writer, 4, "later")
+			if path == "historical" {
+				// Lose the reply just after the high-water mark has moved.
+				r.Fault = func(point string) error {
+					if point == "state-durable" {
+						return ioFailure
+					}
+					return nil
+				}
+				if _, err = r.Begin(ctx, four); !errors.Is(err, ioFailure) {
+					t.Fatal("forward admission did not reach durable state", err)
+				}
+				r = reopenBranchHistory(t, r, dir)
+			}
+			head, err := r.Receive(ctx, four, fetch(data))
+			ok(t, err)
+			r = reopenBranchHistory(t, r, dir)
+			if _, err = r.BeginHistorical(ctx, two); !errors.Is(err, ErrProtected) {
+				t.Fatal("retired head was not protected", err)
+			}
+			three, missing := synthetic(t, tt, writer, 3, "unseen")
+			id, err := r.BeginHistorical(ctx, three)
+			ok(t, err)
+			for key, body := range missing {
+				ok(t, r.Put(ctx, id, key, body))
+			}
+			ok(t, r.Complete(ctx, id))
+			current, err := r.Status(ctx)
+			ok(t, err)
+			if current.Conflict != nil || current.LatestComplete != head || current.HighestSequence != 4 || len(current.Complete) != 3 {
+				t.Fatal("historical gap disturbed current head", current)
+			}
+
+			begin := r.Begin
+			if path == "historical" {
+				begin = r.BeginHistorical
+			}
+			fork, _ := synthetic(t, tt, writer, 2, "different retired head")
+			if _, err = begin(ctx, fork); !errors.Is(err, ErrConflict) {
+				t.Fatal("former high-water mark was forgotten", err)
+			}
+			r = reopenBranchHistory(t, r, dir)
+			s := requireSignedFork(t, r, 2, retired, Hash(fork))
+			if s.Revision != current.Revision+1 || s.LatestComplete != head || s.HighestSequence != 4 || len(s.Receiving) != 0 {
+				t.Fatal("retired sequence conflict changed retained history", s)
+			}
+			for _, retained := range []string{original, id, head} {
+				ok(t, r.VerifyComplete(ctx, retained))
+			}
+		})
+	}
+}
+
+func TestLegacyRetiredHeadDoesNotResolveOtherRetirements(t *testing.T) {
+	tt, writer, maintenance := trust(t)
+	dir := filepath.Join(temp(t), "legacy-mixed")
+	r := openTest(t, dir, tt)
+	one, data := synthetic(t, tt, writer, 1, "old")
+	old, err := r.Receive(ctx, one, fetch(data))
+	ok(t, err)
+	// Leave an earlier gap. Even by exclusion the old receipt cannot
+	// establish whether the other retired ID had sequence 1 or 2.
+	three, data := synthetic(t, tt, writer, 3, "retained")
+	retained, err := r.Receive(ctx, three, fetch(data))
+	ok(t, err)
+	four, _ := synthetic(t, tt, writer, 4, "unfinished")
+	retired, err := r.Begin(ctx, four)
+	ok(t, err)
+	r = retireLegacyHead(t, r, dir, permit(t, r, maintenance, old, retired))
+	six, data := synthetic(t, tt, writer, 6, "later")
+	head, err := r.Receive(ctx, six, fetch(data))
+	ok(t, err)
+	r = reopenBranchHistory(t, r, dir)
+	before := forkFileBytes(t, dir, "state.json")
+	for _, raw := range [][]byte{one, four} {
+		if _, err = r.BeginHistorical(ctx, raw); !errors.Is(err, ErrProtected) {
+			t.Fatal("exact retired catalog lost protection", err)
+		}
+	}
+	for _, sequence := range []uint64{1, 2, 5} {
+		unknown, _ := synthetic(t, tt, writer, sequence, "unproven")
+		if _, err = r.BeginHistorical(ctx, unknown); !errors.Is(err, ErrMigrationRequired) {
+			t.Fatal("inferred the sequence of another retired ID", sequence, err)
+		}
+	}
+	if !bytes.Equal(before, forkFileBytes(t, dir, "state.json")) {
+		t.Fatal("ambiguous offers changed the index")
+	}
+	fork, _ := synthetic(t, tt, writer, 4, "known conflict")
+	if _, err = r.BeginHistorical(ctx, fork); !errors.Is(err, ErrConflict) {
+		t.Fatal("an unresolved retirement hid a proven conflict", err)
+	}
+	r = reopenBranchHistory(t, r, dir)
+	s := requireSignedFork(t, r, 4, retired, Hash(fork))
+	if s.HighestSequence != 6 || s.LatestComplete != head || len(s.Complete) != 2 || len(s.Receiving) != 0 {
+		t.Fatal("mixed retirement changed retained history", s)
+	}
+	ok(t, r.VerifyComplete(ctx, retained))
+	ok(t, r.VerifyComplete(ctx, head))
+}
+
 func TestBranchIndexRejectsInconsistentSequenceEvidence(t *testing.T) {
 	tt, writer, maintenance := trust(t)
 	dir := filepath.Join(temp(t), "replica")
@@ -102,6 +255,15 @@ func TestBranchIndexRejectsInconsistentSequenceEvidence(t *testing.T) {
 			for _, rec := range s.GC {
 				rec.Retired[0].Sequence = 2
 			}
+		}},
+		{"duplicate-legacy-binding", func(s *state) {
+			s.LegacyHead = &retiredCatalog{ID: old, Sequence: 1}
+		}},
+		{"legacy-shadows-live", func(s *state) {
+			s.LegacyHead = &retiredCatalog{ID: head, Sequence: 1}
+		}},
+		{"unadvanced-legacy-binding", func(s *state) {
+			s.LegacyHead = &retiredCatalog{ID: Hash([]byte("retired")), Sequence: 2}
 		}},
 		{"duplicate-binding", func(s *state) {
 			for op, rec := range s.GC {

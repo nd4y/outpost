@@ -567,6 +567,9 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 }
 
 // IsConflict permits callers to keep semantic conflicts out of retry queues.
+// A retired PULL includes ErrConflict only after a confirmed lease release
+// and durable local marker. ErrProtected can also accompany a retryable failure.
 func IsConflict(err error) bool {
-	return errors.Is(err, ErrConflict) || errors.Is(err, generation.ErrConflict) || errors.Is(err, generation.ErrRollback)
+	return errors.Is(err, ErrConflict) || errors.Is(err, generation.ErrConflict) ||
+		errors.Is(err, generation.ErrRollback) || errors.Is(err, generation.ErrMigrationRequired)
 }

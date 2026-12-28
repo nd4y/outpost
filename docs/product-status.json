@@ -2537,6 +2537,10 @@
         {
           "path": "internal/peer/fork_linux_test.go",
           "name": "TestPeerPushBindingConflictFencesSignedForkAfterReopen"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerHistoryAdmissionRetryBoundary"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -2803,6 +2807,30 @@
         {
           "path": "cmd/outpost/replica_conflict_linux_test.go",
           "name": "TestCLIReplicaConflictStatusReadsEnrolledDomain"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestLegacyRetiredHeadSurvivesForwardAdmission"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestLegacyRetiredHeadDoesNotResolveOtherRetirements"
+        },
+        {
+          "path": "internal/peer/fork_linux_test.go",
+          "name": "TestHistoryAdmissionConflictResponses"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerHistoryAdmissionRetryBoundary"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerLegacyHistoryBlocksWithoutRecordingFork"
+        },
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_branch_state_requires_current_reader"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18", "AT-20", "AT-21"],
@@ -6621,6 +6649,14 @@
         {
           "path": "internal/peer/fork_linux_test.go",
           "name": "TestPeerPushBindingConflictFencesSignedForkAfterReopen"
+        },
+        {
+          "path": "internal/peer/fork_linux_test.go",
+          "name": "TestHistoryAdmissionConflictResponses"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerLegacyHistoryBlocksWithoutRecordingFork"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -10108,6 +10144,22 @@
         {
           "path": "internal/generation/branch_history_linux_test.go",
           "name": "TestBranchIndexRejectsInconsistentSequenceEvidence"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestLegacyRetiredHeadSurvivesForwardAdmission"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestLegacyRetiredHeadDoesNotResolveOtherRetirements"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerLegacyHistoryBlocksWithoutRecordingFork"
+        },
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_branch_state_requires_current_reader"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -10211,6 +10263,10 @@
         {
           "path": "internal/worker/vm_powerloss_linux_test.go",
           "name": "TestVMKernelFixture"
+        },
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_branch_state_requires_current_reader"
         }
       ],
       "acceptance": ["AT-34"],

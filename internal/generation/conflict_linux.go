@@ -32,6 +32,17 @@ type retiredCatalog struct {
 // recovery copy. A retired sequence cannot shadow retained history.
 func (s *state) validateBranchHistory(sequences map[uint64]string) error {
 	var retiredIDs map[string]bool
+	if head := s.LegacyHead; head != nil {
+		if s.Format != BranchStateFormat || head.Sequence == 0 || head.Sequence >= s.HighestSequence ||
+			!validID(head.ID) || head.ID == s.HighestID || sequences[head.Sequence] != "" {
+			return ErrInvalid
+		}
+		if _, live := s.Generations[head.ID]; live {
+			return ErrInvalid
+		}
+		retiredIDs = map[string]bool{head.ID: true}
+		sequences[head.Sequence] = head.ID
+	}
 	for _, record := range s.GC {
 		if record.Retired == nil {
 			continue
@@ -78,6 +89,28 @@ func (s *state) validateBranchHistory(sequences map[uint64]string) error {
 	return nil
 }
 
+// preserveRetiredHead carries the only sequence binding older indexes
+// retained after an unfinished head was retired. Once advanced, all further
+// retirements retain their own bindings. Never infer numbers for other IDs.
+func (s *state) preserveRetiredHead() error {
+	if _, live := s.Generations[s.HighestID]; live || s.HighestSequence == 0 {
+		return nil
+	}
+	for _, record := range s.GC {
+		for _, retired := range record.Retired {
+			if retired.ID == s.HighestID {
+				return nil
+			}
+		}
+	}
+	if s.LegacyHead != nil {
+		return ErrMigrationRequired
+	}
+	s.LegacyHead = &retiredCatalog{ID: s.HighestID, Sequence: s.HighestSequence}
+	s.Format = BranchStateFormat
+	return nil
+}
+
 // catalogAt also recognizes the high-water mark if an unfinished head
 // has been retired. Missing intermediate catalogs are not evidence of a fork.
 func (s *state) catalogAt(sequence uint64) string {
@@ -85,6 +118,9 @@ func (s *state) catalogAt(sequence uint64) string {
 		return s.HighestID
 	}
 	if sequence < s.HighestSequence {
+		if head := s.LegacyHead; head != nil && head.Sequence == sequence {
+			return head.ID
+		}
 		for id, item := range s.Generations {
 			if item.Sequence == sequence {
 				return id

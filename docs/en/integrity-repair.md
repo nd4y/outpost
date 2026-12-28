@@ -2,7 +2,7 @@
 
 [Русский](../ru/integrity-repair.md)
 
-Fresh ciphertext verification records a missing or corrupt dependency in replica state4. Every admitted generation referencing that object loses its complete publication status. Catalog export, independent kit export and healthy-source discovery reject affected generations. Existing generation, kit and restore pins remain retention roots. Detection does not erase damaged bytes or create a new file version.
+Fresh ciphertext verification records a missing or corrupt dependency in replica state 4 or later. A replica already using state 5 or 6 keeps that format. Every admitted generation referencing that object loses its complete publication status. Catalog export, independent kit export and healthy-source discovery reject affected generations. Existing generation, kit and restore pins remain retention roots. Detection does not erase damaged bytes or create a new file version.
 
 ## Periodic ciphertext checks
 
@@ -30,7 +30,7 @@ Discovery creates a separate immutable repair job bound to the rule, generation 
 
 ## Unreadable catalogs
 
-An unreadable or missing catalog isolates its generation, without hiding healthy history. Opening a replica performs no diagnosis writes: the first admitted operation persists the damage in `outpost-replica-state-5`. The original sequence fence and retention pins survive. Garbage collection refuses to infer dependencies from missing metadata and stops until catalog repair. Existing state4 remains readable; state5 must not be downgraded.
+An unreadable or missing catalog isolates its generation, without hiding healthy history. Opening a replica performs no diagnosis writes: the first admitted operation persists the damage in `outpost-replica-state-5` or later. A recorded conflict or retired sequence stays in state 6. The original sequence fence and retention pins survive. Garbage collection refuses to infer dependencies from missing metadata and stops until catalog repair. Existing state4 remains readable; state5 must not be downgraded.
 
 Authorized push/pull repair checks the previously accepted catalog digest, length, writer signature and current damage token. It preserves original regular bytes in `quarantine/catalogs`, records missing and empty originals separately, and rejects symlinks without following them. Catalog and object repair share a limit of 1024 durable cases. Restoring metadata does not make payload healthy: a fresh complete verification window must precede publication.
 

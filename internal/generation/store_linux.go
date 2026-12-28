@@ -38,6 +38,7 @@ type state struct {
 	Revision             uint64                                `json:"revision"`
 	HighestSequence      uint64                                `json:"highestSequence"`
 	HighestID            string                                `json:"highestId"`
+	LegacyHead           *retiredCatalog                       `json:"legacyHead,omitempty"`
 	Conflict             *CatalogConflict                      `json:"conflict,omitempty"`
 	Latest               string                                `json:"latestComplete"`
 	Generations          map[string]entry                      `json:"generations"`
@@ -339,7 +340,7 @@ func (r *Replica) validateState(s state) (state, error) {
 			return s, ErrConflict
 		}
 		sequences[item.Sequence] = id
-		if item.Sequence == s.HighestSequence && id != s.HighestID {
+		if (item.Sequence == s.HighestSequence) != (id == s.HighestID) {
 			return s, ErrConflict
 		}
 		if item.Complete && !item.Damaged && item.Sequence > latestSequence {
@@ -469,6 +470,9 @@ func (r *Replica) beginCatalog(ctx context.Context, raw []byte, c Catalog, input
 		}
 		if len(s.Generations) >= MaxGenerations {
 			return statefile.ErrCapacity
+		}
+		if err := s.preserveRetiredHead(); err != nil {
+			return err
 		}
 		if e := r.putCatalog(id, raw); e != nil {
 			return e

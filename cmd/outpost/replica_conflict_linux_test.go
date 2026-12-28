@@ -20,6 +20,14 @@ import (
 
 func TestCLIReplicaConflictStatusReadsEnrolledDomain(t *testing.T) {
 	ctx := t.Context()
+	formats, err := run(ctx, []string{"version"})
+	containerMust(t, err)
+	version := formats.(map[string]any)
+	readers, err := json.Marshal(version["replicaStateRead"])
+	containerMust(t, err)
+	if version["replicaState"] != generation.StateFormat || string(readers) != `["outpost-replica-state-2","outpost-replica-state-3","outpost-replica-state-4","outpost-replica-state-5","outpost-replica-state-6"]` {
+		t.Fatal("CLI does not separate initial and readable replica formats")
+	}
 	dir := filepath.Join(teststore.Root(t), "conflict-reader")
 	writeContainerFixture(t, dir)
 	read := func(name string, dst any) {

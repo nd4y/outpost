@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -65,7 +66,8 @@ func TestContainerPackagingFixture(t *testing.T) {
 	if !filepath.IsAbs(dir) || !strings.HasPrefix(filepath.Base(dir), "container-fixture-") {
 		t.Fatal("new absolute fixture directory required")
 	}
-	if os.Getenv("OUTPOST_CONTAINER_FIXTURE_STAGE") == "seed" {
+	stage := os.Getenv("OUTPOST_CONTAINER_FIXTURE_STAGE")
+	if stage == "seed" || stage == "fork" {
 		raw, e := os.ReadFile(filepath.Join(dir, "metadata.json"))
 		containerMust(t, e)
 		var meta containerFixture
@@ -74,15 +76,19 @@ func TestContainerPackagingFixture(t *testing.T) {
 		containerMust(t, e)
 		var writer ed25519.PrivateKey
 		containerMust(t, json.Unmarshal(raw, &writer))
-		owner, e := filekit.ReadOwner(filepath.Join(dir, "recovery-private/owner.json"))
-		containerMust(t, e)
-		source, e := filekit.OpenStore(filepath.Join(dir, "source-store"), owner, false)
-		containerMust(t, e)
 		// The runner mounts this fixture's data at its final container path. This
 		// stage runs only after explicit image initialization and policy admission.
 		if meta.Replica != filepath.Join(worker.DomainDirectory("/var/lib/outpost/worker", meta.Trust), "replica") {
 			t.Fatal("unexpected replica destination")
 		}
+		if stage == "fork" {
+			forkContainerReplica(t, dir, meta, writer)
+			return
+		}
+		owner, e := filekit.ReadOwner(filepath.Join(dir, "recovery-private/owner.json"))
+		containerMust(t, e)
+		source, e := filekit.OpenStore(filepath.Join(dir, "source-store"), owner, false)
+		containerMust(t, e)
 		containerMust(t, os.MkdirAll(meta.Replica, 0700))
 		replica, e := generation.Open(meta.Replica, meta.Trust, true)
 		containerMust(t, e)
@@ -97,6 +103,78 @@ func TestContainerPackagingFixture(t *testing.T) {
 		return
 	}
 	writeContainerFixture(t, dir)
+}
+
+// Run only after the previous worker has opened the seeded replica and stopped.
+// Exercise the real format switch without editing the index or reseeding data.
+func forkContainerReplica(t *testing.T, dir string, meta containerFixture, writer ed25519.PrivateKey) {
+	t.Helper()
+	ctx := t.Context()
+	raw, err := os.ReadFile(filepath.Join(dir, "seed-receipt.json"))
+	containerMust(t, err)
+	var seed struct {
+		Generation string `json:"generation"`
+		Version    string `json:"version"`
+		Digest     string `json:"sha256"`
+	}
+	containerMust(t, json.Unmarshal(raw, &seed))
+	if !storage.ID(seed.Generation) || seed.Version != meta.Version || seed.Digest != meta.Digest ||
+		len(writer) != ed25519.PrivateKeySize || !writer.Public().(ed25519.PublicKey).Equal(meta.Trust.Writer) {
+		t.Fatal("unexpected seed receipt or writer")
+	}
+	check := func(r *generation.Replica, format string) generation.Status {
+		t.Helper()
+		index, err := os.ReadFile(filepath.Join(meta.Replica, "state.json"))
+		containerMust(t, err)
+		var header struct {
+			Format string `json:"format"`
+		}
+		containerMust(t, json.Unmarshal(index, &header))
+		status, err := r.Status(ctx)
+		containerMust(t, err)
+		if header.Format != format || status.HighestSequence != 1 || status.LatestComplete != seed.Generation ||
+			len(status.Complete) != 1 || status.Complete[0] != seed.Generation || len(status.Receiving) != 0 || len(status.Corrupt) != 0 {
+			t.Fatal("unexpected replica format or generation history")
+		}
+		containerMust(t, r.VerifyComplete(ctx, seed.Generation))
+		return status
+	}
+
+	r, err := generation.Open(meta.Replica, meta.Trust, false)
+	containerMust(t, err)
+	before := check(r, generation.StateFormat)
+	original, err := r.Catalog(ctx, seed.Generation)
+	containerMust(t, err)
+	c, err := generation.VerifyCatalog(original, meta.Trust)
+	containerMust(t, err)
+	if before.Conflict != nil || c.Sequence != 1 || len(c.Kits) != 1 || c.Kits[0].Version != seed.Version {
+		t.Fatal("expected the original unambiguous fixture catalog")
+	}
+	c.SnapshotUnix--
+	alternate, err := generation.SignCatalog(c, writer)
+	containerMust(t, err)
+	rejected := generation.Hash(alternate)
+	if _, err = r.Begin(ctx, alternate); !errors.Is(err, generation.ErrConflict) {
+		t.Fatal("signed fork did not fence the replica", err)
+	}
+	containerMust(t, r.Close())
+
+	r, err = generation.Open(meta.Replica, meta.Trust, false)
+	containerMust(t, err)
+	after := check(r, generation.BranchStateFormat)
+	retained, err := r.Catalog(ctx, seed.Generation)
+	containerMust(t, err)
+	containerMust(t, r.Close())
+	fork := after.Conflict
+	if fork == nil || fork.Staged || fork.Sequence != c.Sequence || fork.AcceptedID != seed.Generation ||
+		fork.RejectedID != rejected || after.Revision != before.Revision+1 || !bytes.Equal(original, retained) {
+		t.Fatal("reopened index lost the fork or changed the retained generation")
+	}
+	containerJSON(t, filepath.Join(dir, "fork-receipt.json"), map[string]any{
+		"format": "outpost-container-fork-1", "previousFormat": generation.StateFormat,
+		"currentFormat": generation.BranchStateFormat, "generation": seed.Generation,
+		"rejected": rejected, "sequence": fork.Sequence,
+	})
 }
 
 func writeContainerFixture(t *testing.T, dir string) {

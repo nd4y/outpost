@@ -59,6 +59,9 @@ func (r *Replica) verifyRetention(s *state, raw []byte) (retentionLedger, map[st
 			retired[id] = true
 		}
 	}
+	if s.LegacyHead != nil && !retired[s.LegacyHead.ID] {
+		return ledger, nil, ErrInvalid
+	}
 	for op, digest := range s.Receipts {
 		if raw, ok := ledger.Records[op]; !ok || Hash(raw) != digest {
 			return ledger, nil, ErrMigrationRequired
@@ -218,6 +221,9 @@ func (r *Replica) BeginHistorical(ctx context.Context, raw []byte) (string, erro
 			for _, removed := range record.Retired {
 				delete(retired, removed.ID)
 			}
+		}
+		if s.LegacyHead != nil {
+			delete(retired, s.LegacyHead.ID)
 		}
 		for removed := range retired {
 			if _, present := s.Generations[removed]; !present && removed != s.HighestID {

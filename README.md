@@ -1,5 +1,7 @@
 # Outpost
 
+When a [retired catalog](docs/en/generation-replicas.md) is still identifiable by the last accepted sequence, an upgrade keeps that binding. The [installation check](docs/en/distribution.md) verifies that an earlier image refuses the new index without changing the replica.
+
 The [receiver](docs/en/catalog-publication.md) checks the stored catalog on each fresh read. Within a batch it can use the same verified dependency list after comparing the bytes. [AT-03](docs/en/source-ingress-scale.md) now reports server processing time by request type.
 
 The [installation checks](docs/en/distribution.md) cover a fresh volume and an upgrade on separate fixtures. For recovery evidence, see [capture timing](docs/en/asymmetric-source.md) and [external readback](docs/en/external-upload.md). A shared endpoint test checks that rotating one namespace credential leaves the second namespace readable.

@@ -29,6 +29,21 @@ def restore(revision):
 
 
 class ContainerVersionTests(unittest.TestCase):
+    def test_old_reader_requires_unchanged_replica_and_specific_refusal(self):
+        before = {"state.json": (9, 0o600, 17, "digest")}
+        report = {"format": "outpost-cli-1", "error": {"code": "UNAVAILABLE", "exitCode": 7}}
+        refused = SimpleNamespace(returncode=7, stdout="", stderr=json.dumps(report))
+        checks.verify_old_reader_refusal(refused, before, dict(before))
+        for changed in ({}, {"state.json": (10, 0o600, 17, "digest")},
+                        {"state.json": (9, 0o600, 18, "digest")}, {"state.json": (9, 0o600, 17, "different")}):
+            with self.assertRaises(ValueError):
+                checks.verify_old_reader_refusal(refused, before, changed)
+        for override in ({"returncode": 0}, {"stdout": "partial"}, {"stderr": "{}"},
+                         {"stderr": refused.stderr.replace("UNAVAILABLE", "VOLUME_UNAVAILABLE")},
+                         {"stderr": refused.stderr.replace("exitCode", "notExitCode")}):
+            with self.assertRaises(ValueError):
+                checks.verify_old_reader_refusal(SimpleNamespace(**(vars(refused) | override)), before, before)
+
     def test_native_ci_and_selected_candidate_pairs(self):
         current = {"revision": CURRENT, "sourceDigest": "d" * 64, "architectures": ["amd64", "arm64"]}
         previous = {"revision": PREVIOUS, "sourceDigest": "c" * 64, "architectures": ["arm64"]}

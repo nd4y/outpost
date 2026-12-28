@@ -194,7 +194,7 @@ func errorCode(e error) string {
 		return "POLICY_EXPIRED"
 	case errors.Is(e, peer.ErrDenied), errors.Is(e, upload.ErrDenied), errors.Is(e, storage.ErrDenied), errors.Is(e, ErrDenied), errors.Is(e, observation.ErrDenied):
 		return "POLICY_BLOCKED"
-	case errors.Is(e, peer.ErrConflict), errors.Is(e, upload.ErrConflict), errors.Is(e, generation.ErrConflict), errors.Is(e, generation.ErrRollback):
+	case peer.IsConflict(e), errors.Is(e, upload.ErrConflict):
 		return "CONFLICT"
 	case errors.Is(e, upload.ErrBlocked):
 		return "TARGET_BLOCKED"

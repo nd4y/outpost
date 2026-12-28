@@ -5,6 +5,7 @@
 The [bounded verification-window contract](verification-windows.md) specifies the compatible HTTPS extension and original-time receipts for resumable verification.
 
 Status: bounded Linux library candidate in `internal/peer`, built on the [G2 replica](generation-replicas.md). It transfers real encrypted file kits over mutually authenticated HTTPS. Full G3, distributed external upload, large-file bandwidth and operational acceptance remain **NOT_VERIFIED**. No worker daemon, live certificates or network configuration are installed by this change.
+When an older retirement record cannot establish a sequence, an incoming historical PUSH returns HTTP 409. A local PULL reports the equivalent migration requirement. The worker blocks that job as `CONFLICT` in both cases. This job status alone does not establish a signed fork. An uncertain lease release remains retryable until its outcome is known.
 
 ## Local worker bandwidth
 

@@ -16,6 +16,8 @@ The first fork or retirement of a catalog writes `outpost-replica-state-6`. Each
 
 Keep a compatible reader with the replica before upgrading. An older strict reader cannot open state 6. There is no in-place downgrade. Versions 2 through 5 remain readable by the current reader. Preserve old volumes for rollback and use a separate recovery destination. The wire catalogs, encryption and independent kit format do not change.
 
+The `version` command reports the initial index format in `replicaState` and the readable formats (2 through 6) in `replicaStateRead`. A pre-6 index can still identify a retired unfinished head by its highest accepted sequence and ID. Before advancing, the reader saves that exact pair in state 6 in the same commit as the new head. This preserves fork detection after a restart. No other sequence is inferred from gaps, permit order or dates.
+
 ## Authority and data flow
 
 `Seal` uses `filekit.Store.WithSealedKits` to hold one shared source maintenance lock across descriptor validation and object copying. Backup, retirement and repack cannot change that view. The trusted source decrypts descriptors to enumerate their complete closure. It signs the resulting catalog with a separate generation-author key. There is no extra source-local copy: ciphertext goes directly to the receiving replica. This local locking boundary is not an application-consistent source snapshot or distributed lock.

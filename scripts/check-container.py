@@ -266,14 +266,18 @@ def prepare_installation(s, fixture):
     return meta, bootstrap["volume"]
 
 
+def stage_replica(s, stage):
+    s.once(s.helper_image, ["-test.run=^TestContainerPackagingFixture$", "-test.count=1"],
+           user=str(s.uid) + ":" + str(s.gid), mounts=[(s.fixture.parent, "/fixtures", False), (s.fixture / "data", "/var/lib/outpost", False)],
+           env=["OUTPOST_CONTAINER_FIXTURE=/fixtures/container-fixture-current", "OUTPOST_CONTAINER_FIXTURE_STAGE=" + stage])
+
+
 def test_explicit_installation(s):
     meta, _ = prepare_installation(s, s.fixture)
     # First real initialization and revision1 use the previous candidate.
     s.worker("worker-init", old=True)
     s.worker("config-apply", ["--input", "/run/outpost/policy.json"], old=True)
-    s.once(s.helper_image, ["-test.run=^TestContainerPackagingFixture$", "-test.count=1"],
-           user=str(s.uid) + ":" + str(s.gid), mounts=[(s.fixture.parent, "/fixtures", False), (s.fixture / "data", "/var/lib/outpost", False)],
-           env=["OUTPOST_CONTAINER_FIXTURE=/fixtures/container-fixture-current", "OUTPOST_CONTAINER_FIXTURE_STAGE=seed"])
+    stage_replica(s, "seed")
     assert not (s.fixture / "source-store").exists() and not (s.fixture / "sample.input").exists()
     s.result("explicit_installation", node=meta["node"], clearSourceAbsent=True)
 
@@ -415,6 +419,51 @@ def test_missing_or_readonly_volume_fails_without_fallback(s):
     s.result("missing_or_readonly_volume_fails_without_fallback")
 
 
+def verify_old_reader_refusal(result, before, after):
+    # The pinned pre-v6 binary reports unknown replica fields as UNAVAILABLE.
+    # A generic failure is insufficient without the same-volume controls.
+    if (result.returncode != 7 or result.stdout or not before or before != after or
+            json.loads(result.stderr, object_pairs_hook=verifier.unique) != {
+                "format": CLI_FORMAT, "error": {"code": "UNAVAILABLE", "exitCode": 7}}):
+        raise ValueError("unexpected previous reader result or replica mutation")
+
+
+def test_branch_state_requires_current_reader(s):
+    meta = json.loads((s.fixture / "metadata.json").read_text())
+    seed = json.loads((s.fixture / "seed-receipt.json").read_text())
+    replica = s.fixture / "data" / Path(meta["replica"]).relative_to("/var/lib/outpost")
+    revision = s.current["revision"]
+    versions, _ = s.once(s.image, ["version"])
+    supported = outpost_result(versions.stdout, revision, "version")
+    formats = ["outpost-replica-state-" + str(i) for i in range(2, 7)]
+    if supported.get("replicaState") != formats[0] or supported.get("replicaStateRead") != formats:
+        raise ValueError("missing replica index read contract")
+    # Positive control: this old binary must have admitted revision 2 here.
+    old = json.loads((s.work / "rollback-status.json").read_text())
+    if old["node"] != meta["node"] or old["phase"] != "ACTIVE" or old["configurationRevision"] != 2:
+        raise ValueError("missing compatible rollback control")
+    stage_replica(s, "fork")
+    fork = json.loads((s.fixture / "fork-receipt.json").read_text(), object_pairs_hook=verifier.unique)
+    if (fork["format"] != "outpost-container-fork-1" or fork["previousFormat"] != formats[0] or
+            fork["currentFormat"] != formats[-1] or fork["generation"] != seed["generation"] or
+            fork["rejected"] == seed["generation"] or fork["sequence"] != 1):
+        raise ValueError("missing signed catalog conflict")
+    before = volume_snapshot(replica)
+    refused, name = s.worker("worker-run", old=True, expected=7)
+    if s.inspect(name)["Image"] != s.old_image:
+        raise ValueError("unexpected previous image")
+    verify_old_reader_refusal(refused, before, volume_snapshot(replica))
+    current = run_cached_worker(s, "branch", s.fixture, meta, False, 2)
+    write_json(s.work / "branch-status.json", current)
+    status, _ = s.worker("worker-replica-conflict-status", ["--domain", meta["trust"]["domain"]])
+    if outpost_result(status.stdout, revision, "worker-replica-conflict-status") != {
+            "format": "outpost-replica-conflict-status-1", "state": "CONFLICT", "sequence": 1}:
+        raise ValueError("current reader lost the recorded fork")
+    s.result("branch_state_requires_current_reader", before=formats[0], after=formats[-1],
+             previousExit=7, previousCode="UNAVAILABLE", unchangedReplicaEntries=len(before),
+             currentRevision=2, generation=seed["generation"], conflictSequence=1)
+
+
 def test_independent_recovery_after_source_removal(s):
     meta = json.loads((s.fixture / "metadata.json").read_text())
     receipt = json.loads((s.fixture / "seed-receipt.json").read_text())
@@ -432,8 +481,8 @@ def test_independent_recovery_after_source_removal(s):
 
 TESTS = [test_image_and_enforced_isolation, test_unsafe_runtime_rejected_before_profile, test_explicit_installation,
          test_cached_start_upgrade_stop_and_rollback, test_compose_profile_preserves_runtime_constraints,
-         test_missing_or_readonly_volume_fails_without_fallback, test_independent_recovery_after_source_removal,
-         test_current_clean_installation]
+         test_missing_or_readonly_volume_fails_without_fallback, test_current_clean_installation,
+         test_branch_state_requires_current_reader, test_independent_recovery_after_source_removal]
 
 
 def main():

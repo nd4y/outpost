@@ -3,6 +3,7 @@
 [Русский](../ru/upload-queue.md)
 
 `internal/upload.Queue` extends the [G3 external-upload library](external-upload.md) with persistent admission and autonomous execution of several cached signed plans. A temporarily unavailable target retries without another control-plane request. Independent targets can progress concurrently; a slow resolver or transfer consumes only its configured execution slot. This remains a Linux library candidate, with no installed service or automatic policy/credential delivery. Full G3 is **NOT_VERIFIED**.
+Two 3 MiB regression cases distinguish the lifetime of a job from an individual attempt. They retain the 3 s resolver and 4 s capacity-retry attempts. A 10 s or 12 s stall window advances only on a newly committed object key at the test endpoint. Repeated requests and duplicate writes never reset it. Each test caps the operation at 45 s within the signed lifetime. Cancellation must still join the resolver within 2 s. After HTTP 507 the first job must block without a receipt or writes, then an explicit retry must finish and release its pin.
 
 ## Reassigning an interrupted upload
 
