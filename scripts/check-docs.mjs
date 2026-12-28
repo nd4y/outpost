@@ -376,6 +376,11 @@ const requiredFlows = [
     "scripts/check-container.py",
     "test_branch_state_requires_current_reader",
   ],
+  [
+    ["REQ-47", "REQ-50", "REQ-51"],
+    "scripts/check-downloaded-install.py",
+    "test_downloaded_candidate_install",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {
@@ -414,6 +419,7 @@ for (const item of product.requirements) {
         "scripts/check-release.py",
         "scripts/check-container.py",
         "scripts/check-candidate-release.py",
+        "scripts/check-downloaded-install.py",
       ].includes(check.path)
     ) {
       assert(/^test_[a-z0-9_]{5,160}$/.test(check.name));

@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Verify the independently selected ZIP, install its native payload and check the receipt."""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("candidate", HERE / "verify-candidate-release.py")
+candidate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(candidate)
+
+CASES = (
+    "image_and_enforced_isolation", "unsafe_runtime_rejected_before_profile", "explicit_installation",
+    "cached_start_upgrade_stop_and_rollback", "compose_profile_preserves_runtime_constraints",
+    "missing_or_readonly_volume_fails_without_fallback", "current_clean_installation",
+    "branch_state_requires_current_reader", "independent_recovery_after_source_removal",
+)
+
+
+def sha256(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
+def selection_fields(record):
+    return candidate.selection(record["repository"], record["commit"], record["runId"],
+                               record["runAttempt"], record["nativeArchitecture"])
+
+
+def unpack_download(selection, metadata, artifact, output):
+    selected = selection_fields(selection)
+    arch = selected["nativeArchitecture"]
+    artifact_id = selection["artifactId"]
+    name = "outpost-candidate-{commit}-{nativeArchitecture}-{runId}-{runAttempt}".format(**selected)
+    url = "https://github.com/{repository}/actions/runs/{runId}/artifacts/".format(**selected) + str(artifact_id)
+    workflow = metadata.get("workflow_run")
+    if (selection.get("format") != "outpost-ci-artifact-selection-1" or selection.get("kind") != candidate.FORMAT
+            or type(artifact_id) is not int or not 1 <= artifact_id < 1 << 64 or selection.get("artifactURL") != url
+            or not all(sha256(selection.get(k)) for k in ("artifactSHA256", "archiveSHA256", "manifestSHA256"))
+            or metadata.get("expired") is not False or metadata.get("name") != name
+            or type(metadata.get("id")) is not int or metadata["id"] != artifact_id
+            or metadata.get("digest") != "sha256:" + selection["artifactSHA256"]
+            or not isinstance(workflow, dict) or type(workflow.get("id")) is not int
+            or workflow["id"] != selected["runId"] or workflow.get("head_sha") != selected["commit"]):
+        raise ValueError("the Actions artifact does not match the recorded selection")
+    if (not artifact.is_absolute() or not output.is_absolute() or output.parent.resolve(strict=True) != output.parent
+            or output.exists() or output.is_symlink()):
+        raise ValueError("an absolute ZIP and fresh output in a real directory are required")
+    with candidate.distribution.regular(artifact, candidate.MAX_TOTAL) as source:
+        if (type(metadata.get("size_in_bytes")) is not int or metadata["size_in_bytes"] != os.fstat(source.fileno()).st_size
+                or hashlib.file_digest(source, "sha256").hexdigest() != selection["artifactSHA256"]):
+            raise ValueError("download size or digest changed")
+        source.seek(0)
+        try:
+            with zipfile.ZipFile(source) as package:
+                files = package.infolist()
+                if len(files) != 1:
+                    raise ValueError("unexpected ZIP members")
+                member = files[0]
+                if (member.orig_filename != "outpost-candidate-" + arch + ".tar.gz"
+                        or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG)
+                        or not 0 < member.file_size <= candidate.MAX_TOTAL or member.flag_bits & 1
+                        or member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                    raise ValueError("unexpected ZIP member name, size or type")
+                digest = hashlib.sha256()
+                with tempfile.NamedTemporaryFile(dir=output.parent) as temp, package.open(member) as payload:
+                    for part in iter(lambda: payload.read(1 << 20), b""):
+                        if temp.tell() + len(part) > member.file_size:
+                            raise ValueError("archive size changed")
+                        digest.update(part)
+                        temp.write(part)
+                    if temp.tell() != member.file_size or digest.hexdigest() != selection["archiveSHA256"]:
+                        raise ValueError("candidate archive differs from upload selection")
+                    temp.flush()
+                    os.link(temp.name, output)
+        except (zipfile.BadZipFile, FileExistsError) as exc:
+            raise ValueError("invalid or conflicting download") from exc
+
+
+def test_downloaded_candidate_install(args):
+    _, selection = candidate.document(args.selection)
+    _, metadata = candidate.document(args.metadata)
+    selected = selection_fields(selection)
+    native = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
+    if native != selected["nativeArchitecture"] or not __debug__:
+        raise ValueError("a native runner with assertions enabled is required")
+    if not args.work.is_absolute() or args.work.parent.resolve(strict=True) != args.work.parent:
+        raise ValueError("a new absolute work directory is required")
+    args.work.mkdir(mode=0o700)
+    archive, root = args.work / "download.tar.gz", args.work / "selected"
+    unpack_download(selection, metadata, args.artifact, archive)
+    checked = candidate.extract(archive, root, selection["manifestSHA256"], selected)
+    if checked["state"] != "VERIFIED_CANDIDATE_BYTES" or checked["manifestSHA256"] != selection["manifestSHA256"]:
+        raise ValueError("candidate verification did not complete")
+    install = args.work / "native"
+    subprocess.run([sys.executable, "-I", "-B", str(HERE / "check-container.py"),
+                    "--root", str(root / "distribution"), "--manifest-sha256", checked["distributionManifestSHA256"],
+                    "--previous-root", str(args.previous_root), "--previous-manifest-sha256", args.previous_manifest_sha256,
+                    "--fixture-binary", str(args.fixture_binary), "--work", str(install)], check=True)
+    raw, receipt = candidate.document(install / "receipt.json")
+    _, clean = candidate.document(install / "clean-status.json")
+    _, branch = candidate.document(install / "branch-status.json")
+    proof = verify_installation(selection, checked, receipt, clean, branch, args.previous_manifest_sha256)
+    proof["receiptSHA256"] = hashlib.sha256(raw).hexdigest()
+    print("DOWNLOADED_CANDIDATE_PASS " + json.dumps(proof, sort_keys=True), flush=True)
+
+
+def verify_installation(selection, checked, receipt, clean, branch, previous_digest):
+    current, previous = receipt["current"], receipt["previous"]
+    if (receipt.get("format") != "outpost-container-check-1" or receipt.get("fullProductAcceptance") is not False
+            or receipt["architecture"] != selection["nativeArchitecture"]
+            or current["revision"] != selection["commit"] or current["revision"] == previous["revision"]
+            or current["manifestSHA256"] != checked["distributionManifestSHA256"]
+            or previous["manifestSHA256"] != previous_digest or current["sourceDigest"] == previous["sourceDigest"]
+            or [(item["test"], item["state"]) for item in receipt["checks"]] != [(name, "PASS") for name in CASES]):
+        raise ValueError("installation receipt differs from selected distribution or required cases")
+    results = {item["test"]: item for item in receipt["checks"]}
+    fresh, fence, restored = (results[name] for name in CASES[-3:])
+    if (clean["node"] == branch["node"] or not sha256(clean["node"]) or not sha256(branch["node"])
+            or fresh["revision"] != 1 or fence["currentRevision"] != 2 or not sha256(fence["generation"])
+            or not all(re.fullmatch(r"sha256:[a-f0-9]{64}", receipt[key]) for key in ("image", "previousImage"))
+            or receipt["image"] == receipt["previousImage"]
+            or clean.get("phase") != "ACTIVE" or clean["configurationRevision"] != 1 or fresh["volumeUnchanged"] is not True
+            or fresh["reinitialization"] != "VOLUME_UNAVAILABLE" or branch.get("phase") != "ACTIVE"
+            or branch["configurationRevision"] != 2 or branch["node"] != results["explicit_installation"]["node"]
+            or fence["before"] != "outpost-replica-state-2" or fence["after"] != "outpost-replica-state-6"
+            or fence["previousExit"] != 7 or fence["previousCode"] != "UNAVAILABLE"
+            or fence["unchangedReplicaEntries"] <= 0 or fence["conflictSequence"] != 1
+            or not sha256(restored["sha256"]) or restored["bytes"] <= 0):
+        raise ValueError("the installed images did not prove reinitialization, refusal and recovery")
+    return dict(**selection_fields(selection), artifactId=selection["artifactId"], artifactSHA256=selection["artifactSHA256"],
+                archiveSHA256=selection["archiveSHA256"], manifestSHA256=selection["manifestSHA256"],
+                distributionManifestSHA256=current["manifestSHA256"], previousManifestSHA256=previous_digest,
+                previousRevision=previous["revision"], currentImage=receipt["image"], previousImage=receipt["previousImage"],
+                checks=len(CASES), restoredSHA256=restored["sha256"], restoredBytes=restored["bytes"],
+                oldReaderExit=fence["previousExit"], unchangedReplicaEntries=fence["unchangedReplicaEntries"],
+                fullProductAcceptance=False, coldHostBootVerified=False)
+
+
+TESTS = [test_downloaded_candidate_install]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("selection", "metadata", "artifact", "work", "previous-root", "fixture-binary"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--previous-manifest-sha256", required=True)
+    args = parser.parse_args()
+    for test in TESTS:
+        test(args)
+
+
+if __name__ == "__main__":
+    main()

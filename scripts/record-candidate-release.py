@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--artifact-id", type=int, required=True)
     parser.add_argument("--artifact-sha256", required=True)
     parser.add_argument("--summary", type=Path, required=True)
+    parser.add_argument("--selection", type=Path)
     args = parser.parse_args()
     _, receipt = verifier.document(args.input)
     selected = verifier.selection(receipt["repository"], receipt["commit"], receipt["runId"], receipt["runAttempt"], receipt["nativeArchitecture"])
@@ -30,6 +31,9 @@ def main():
               "manifestSHA256": receipt["manifestSHA256"], "archiveSHA256": receipt["archiveSHA256"],
               "artifactId": args.artifact_id, "artifactSHA256": args.artifact_sha256,
               "artifactURL": "https://github.com/" + selected["repository"] + "/actions/runs/" + str(selected["runId"]) + "/artifacts/" + str(args.artifact_id)}
+    if args.selection is not None:
+        with args.selection.open("x", encoding="utf-8") as output:
+            json.dump(record, output, sort_keys=True)
     with args.summary.open("a", encoding="utf-8") as output:
         output.write("\n### Downloadable development candidate\n\n")
         output.write("[Artifact](" + record["artifactURL"] + ")\n\n```json\n" + json.dumps(record, indent=2, sort_keys=True) + "\n```\n")

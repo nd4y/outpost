@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   container:
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +42,9 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Check runtime identity validation
-        run: python3 scripts/test_container_versions.py
+        run: |
+          python3 scripts/test_container_versions.py
+          python3 scripts/test_downloaded_install.py
       - name: Verify the registry format boundary with a pinned reader
         if: matrix.architecture == 'amd64'
         shell: bash
@@ -323,4 +328,28 @@ jobs:
           ARTIFACT_SHA256: ${{ steps.candidate_upload.outputs.artifact-digest }}
         run: |
           python3 scripts/record-candidate-release.py --input "$RUNNER_TEMP/candidate-receipt.json" \
-            --artifact-id "$ARTIFACT_ID" --artifact-sha256 "$ARTIFACT_SHA256" --summary "$GITHUB_STEP_SUMMARY"
+            --artifact-id "$ARTIFACT_ID" --artifact-sha256 "$ARTIFACT_SHA256" --summary "$GITHUB_STEP_SUMMARY" --selection "$RUNNER_TEMP/download-selection.json"
+      - name: Fetch the independently selected ZIP on this native runner
+        env:
+          ARTIFACT_ID: ${{ steps.candidate_upload.outputs.artifact-id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+          for wait in 1 2 4 8; do
+            if timeout 30s gh api "$endpoint" > "$RUNNER_TEMP/selected-artifact.json" &&
+               timeout 90s gh api "$endpoint/zip" > "$RUNNER_TEMP/selected-artifact.zip"; then
+              exit 0
+            fi
+            sleep "$wait"
+          done
+          exit 1
+      - name: Install and restore the downloaded distribution on another fresh volume
+        run: |
+          previous_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/previous-receipt.json"))["manifestSHA256"])')
+          python3 -I -B scripts/check-downloaded-install.py \
+            --selection "$RUNNER_TEMP/download-selection.json" --metadata "$RUNNER_TEMP/selected-artifact.json" \
+            --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/downloaded-install" \
+            --previous-root "$RUNNER_TEMP/previous" --previous-manifest-sha256 "$previous_hash" \
+            --fixture-binary "$RUNNER_TEMP/container-fixture.test"

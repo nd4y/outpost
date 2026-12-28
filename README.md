@@ -1,5 +1,7 @@
 # Outpost
 
+Native CI on amd64 and arm64 also [installs the downloaded candidate](docs/en/distribution.md). The report binds the archive selected by the run to the images and recovered bytes.
+
 When a [retired catalog](docs/en/generation-replicas.md) is still identifiable by the last accepted sequence, an upgrade keeps that binding. The [installation check](docs/en/distribution.md) verifies that an earlier image refuses the new index without changing the replica.
 
 The [receiver](docs/en/catalog-publication.md) checks the stored catalog on each fresh read. Within a batch it can use the same verified dependency list after comparing the bytes. [AT-03](docs/en/source-ingress-scale.md) now reports server processing time by request type.

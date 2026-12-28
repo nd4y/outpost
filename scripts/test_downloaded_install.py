@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Check candidate download identity and ZIP contents without network access."""
+import hashlib
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import warnings
+import zipfile
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("download_checks", Path(__file__).with_name("check-downloaded-install.py"))
+checks = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checks)
+
+COMMIT = "a" * 40
+ARCHIVE = b"synthetic archive bytes\x00\xff"
+MEMBER = "outpost-candidate-amd64.tar.gz"
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class DownloadedInstallTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        self.artifact = root / "download.zip"
+        self.output = root / MEMBER
+
+    def package(self, arch="amd64", members=None):
+        if members is None:
+            members = [(f"outpost-candidate-{arch}.tar.gz", ARCHIVE)]
+        with zipfile.ZipFile(self.artifact, "w") as archive, warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+            for name, body in members:
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = 0o100600 << 16
+                archive.writestr(entry, body)
+        self.artifact.chmod(0o600)
+        raw = self.artifact.read_bytes()
+        selection = {
+            "format": "outpost-ci-artifact-selection-1", "kind": "outpost-ci-candidate-1",
+            "repository": "sample/outpost", "commit": COMMIT, "runId": 127, "runAttempt": 2,
+            "nativeArchitecture": arch, "artifactId": 918, "artifactSHA256": sha256(raw),
+            "manifestSHA256": sha256(b"manifest"), "archiveSHA256": sha256(ARCHIVE),
+            "artifactURL": "https://github.com/sample/outpost/actions/runs/127/artifacts/918",
+        }
+        metadata = {
+            "id": 918, "name": f"outpost-candidate-{COMMIT}-{arch}-127-2",
+            "workflow_run": {"id": 127, "head_sha": COMMIT}, "expired": False,
+            "size_in_bytes": len(raw), "digest": "sha256:" + sha256(raw),
+        }
+        return selection, metadata
+
+    def reject(self, selection, metadata):
+        with self.assertRaises(ValueError):
+            checks.unpack_download(selection, metadata, self.artifact, self.output)
+        self.assertFalse(self.output.exists() or self.output.is_symlink())
+
+    def test_extracts_only_the_selected_archive(self):
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                selection, metadata = self.package(arch)
+                output = self.output.with_name(f"outpost-candidate-{arch}.tar.gz")
+                checks.unpack_download(selection, metadata, self.artifact, output)
+                self.assertEqual(output.read_bytes(), ARCHIVE)
+
+    def test_rejects_mismatched_selection(self):
+        selection, metadata = self.package()
+        for key, wrong in (
+            ("format", "outpost-ci-artifact-selection-2"), ("kind", "outpost-browser-visual-evidence-1"),
+            ("artifactId", 919), ("runId", 128), ("runAttempt", 3), ("commit", "b" * 40),
+            ("nativeArchitecture", "arm64"), ("repository", "other/outpost"),
+            ("artifactURL", selection["artifactURL"] + "1"), ("artifactSHA256", sha256(b"another download")),
+        ):
+            with self.subTest(field=key):
+                self.reject({**selection, key: wrong}, metadata)
+
+    def test_rejects_mismatched_or_expired_metadata(self):
+        selection, metadata = self.package()
+        for key, wrong in (
+            ("id", 919), ("expired", True), ("size_in_bytes", metadata["size_in_bytes"] + 1),
+            ("digest", "sha256:" + sha256(b"another download")),
+            ("name", metadata["name"].replace("amd64", "arm64")),
+            ("workflow_run", {"id": 128, "head_sha": COMMIT}),
+            ("workflow_run", {"id": 127, "head_sha": "b" * 40}),
+        ):
+            with self.subTest(field=key, value=wrong):
+                self.reject(selection, {**metadata, key: wrong})
+
+    def test_checks_actual_zip_and_archive_digests_independently(self):
+        selection, metadata = self.package()
+        wrong = sha256(b"another download")
+        self.reject(dict(selection, artifactSHA256=wrong), dict(metadata, digest="sha256:" + wrong))
+        self.reject(*self.package(members=[(MEMBER, b"substituted archive")]))
+
+    def test_rejects_wrong_zip_inventory_even_with_matching_digest(self):
+        member = (MEMBER, ARCHIVE)
+        for case, entries in (
+            ("empty", []), ("renamed", [("other.tar.gz", ARCHIVE)]),
+            ("nested", [("nested/" + MEMBER, ARCHIVE)]),
+            ("other-architecture", [("outpost-candidate-arm64.tar.gz", ARCHIVE)]),
+            ("extra", [member, ("extra.txt", b"unexpected")]), ("duplicate", [member, member]),
+        ):
+            with self.subTest(case=case):
+                self.reject(*self.package(members=entries))
+
+    def test_receipt_requires_both_selected_images_and_the_full_native_sequence(self):
+        selection, _ = self.package()
+        checked = {"distributionManifestSHA256": "c" * 64}
+        previous = "d" * 64
+        clean = {"node": "0" * 64, "phase": "ACTIVE", "configurationRevision": 1}
+        branch = {"node": "1" * 64, "phase": "ACTIVE", "configurationRevision": 2}
+        rows = [{"test": name, "state": "PASS"} for name in checks.CASES]
+        rows[2].update(node=branch["node"])
+        rows[-3].update(revision=1, volumeUnchanged=True, reinitialization="VOLUME_UNAVAILABLE")
+        rows[-2].update(before="outpost-replica-state-2", after="outpost-replica-state-6",
+                        previousExit=7, previousCode="UNAVAILABLE", unchangedReplicaEntries=12,
+                        currentRevision=2, generation="e" * 64, conflictSequence=1)
+        rows[-1].update(sha256=sha256(ARCHIVE), bytes=len(ARCHIVE))
+        receipt = {"format": "outpost-container-check-1", "architecture": "amd64", "fullProductAcceptance": False,
+                   "image": "sha256:" + "1" * 64, "previousImage": "sha256:" + "2" * 64, "checks": rows,
+                   "current": {"revision": COMMIT, "manifestSHA256": "c" * 64, "sourceDigest": "f" * 64},
+                   "previous": {"revision": "b" * 40, "manifestSHA256": previous, "sourceDigest": "0" * 64}}
+
+        def verify(r=receipt, installed=clean, upgraded=branch):
+            return checks.verify_installation(selection, checked, r, installed, upgraded, previous)
+
+        proof = verify()
+        self.assertEqual((proof["checks"], proof["oldReaderExit"], proof["restoredSHA256"]),
+                         (9, 7, sha256(ARCHIVE)))
+        self.assertFalse(proof["fullProductAcceptance"] or proof["coldHostBootVerified"])
+        for bad in (dict(checks=rows[:-1]), dict(checks=rows[::-1]), dict(checks=rows + rows[-1:]),
+                    dict(image=receipt["previousImage"]), dict(architecture="arm64"),
+                    dict(current=dict(receipt["current"], revision="b" * 40)),
+                    dict(previous=dict(receipt["previous"], manifestSHA256="c" * 64)), dict(fullProductAcceptance=True)):
+            with self.assertRaises(ValueError):
+                verify(dict(receipt, **bad))
+        for index, key, value in ((0, "state", "SKIP"), (-3, "volumeUnchanged", False),
+                                  (-2, "previousExit", 0), (-2, "unchangedReplicaEntries", 0),
+                                  (-1, "sha256", None), (-1, "bytes", 0)):
+            changed = list(rows)
+            changed[index] = dict(rows[index], **{key: value})
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                verify(dict(receipt, checks=changed))
+        with self.assertRaises(ValueError):
+            verify(installed=dict(clean, node=branch["node"]))
+        with self.assertRaises(ValueError):
+            verify(upgraded=dict(branch, configurationRevision=1))
+
+    def test_preserves_existing_output(self):
+        selection, metadata = self.package()
+        self.output.write_bytes(b"keep this file")
+        with self.assertRaises(ValueError):
+            checks.unpack_download(selection, metadata, self.artifact, self.output)
+        self.assertEqual(self.output.read_bytes(), b"keep this file")
+
+
+if __name__ == "__main__":
+    unittest.main()

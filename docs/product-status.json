@@ -8627,9 +8627,17 @@
         "docs/requirements.json",
         "scripts/check-docs.mjs",
         "internal/control",
-        "internal/policy"
+        "internal/policy",
+        "scripts/check-downloaded-install.py",
+        "scripts/test_downloaded_install.py",
+        ".github/workflows/distribution.yml"
       ],
-      "checks": [],
+      "checks": [
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_install"
+        }
+      ],
       "acceptance": ["AT-30", "AT-34"],
       "remaining": "The authoritative requirements catalog maps repository governance to check-docs.mjs and check-standard-adoption.mjs in documentChecks; this is intentionally separate from Go behavioral checks. Structure, language/ID/link coherence and pinned standard rejection controls run on every PR. Runtime acceptance of each linked profile and complete AT-30/AT-34 evidence remain separate; document coverage never certifies the product."
     },
@@ -10038,7 +10046,9 @@
         "scripts/build-release.py",
         "scripts/verify-release.py",
         ".github/workflows/distribution.yml",
-        "scripts/testdata/registry/predecessor_linux_test.go"
+        "scripts/testdata/registry/predecessor_linux_test.go",
+        "scripts/check-downloaded-install.py",
+        "scripts/test_downloaded_install.py"
       ],
       "checks": [
         {
@@ -10160,6 +10170,10 @@
         {
           "path": "scripts/check-container.py",
           "name": "test_branch_state_requires_current_reader"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_install"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -10185,7 +10199,10 @@
         "scripts/verify-candidate-release.py",
         "scripts/check-candidate-release.py",
         "scripts/record-candidate-release.py",
-        "scripts/package-browser-evidence.py"
+        "scripts/package-browser-evidence.py",
+        "scripts/check-downloaded-install.py",
+        "scripts/test_downloaded_install.py",
+        ".github/workflows/distribution.yml"
       ],
       "checks": [
         {
@@ -10267,6 +10284,10 @@
         {
           "path": "scripts/check-container.py",
           "name": "test_branch_state_requires_current_reader"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_install"
         }
       ],
       "acceptance": ["AT-34"],

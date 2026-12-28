@@ -233,6 +233,9 @@ try {
       ["REQ-21", "test_branch_state_requires_current_reader"],
       ["REQ-50", "test_branch_state_requires_current_reader"],
       ["REQ-51", "test_branch_state_requires_current_reader"],
+      ["REQ-47", "test_downloaded_candidate_install"],
+      ["REQ-50", "test_downloaded_candidate_install"],
+      ["REQ-51", "test_downloaded_candidate_install"],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
       `missing-flow-${id}-${name}`,
