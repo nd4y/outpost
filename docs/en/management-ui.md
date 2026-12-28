@@ -102,6 +102,8 @@ A keyboard page turn within a table moves focus directly to the new region. A ta
 
 ### Offline keyboard exercise
 
+In the Owner exercise, check the first upload on the first jobs page. It starts at 8 of 32 bytes in report 2. Choose **Offline** and refresh. The same upload and count should remain visible with a warning and disabled commands. Choose **Available** and refresh. Report 3 should show 16 of 32 for the same job and generation. Reload to reset the exercise. In each language, choose a generation with Pause selected, tab from the Operations heading to Operation, review a restore, return to editing and open audit entry 17.
+
 With Node.js and Git installed, run `node scripts/browser/review-sample.mjs /absolute/path/to/new-folder` from the checkout. Use a new directory outside the repository. Open `outpost-review.html` as a local file in a clean Chromium profile. The page uses the checkout's interface with a synthetic API. It needs no server, accounts or network. Its content policy blocks connections and form submission. The last three confirmation actions are disabled by the exercise.
 
 At the bottom of the page, use **Offline review** to switch roles, copy the recovery preset and version, choose the next report response or request an empty second audit page. Changing role reloads the exercise. After changing a report response, return to **Refresh**. For **Preview changes**, select only the accompanying `review-policy.json` and use **Count previews** after changing the language twice. The signed test policy is valid for one day. Regenerate all three files together if needed.

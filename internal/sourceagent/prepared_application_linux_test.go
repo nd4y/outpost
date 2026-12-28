@@ -84,7 +84,7 @@ func nativePreparedCommand(t *testing.T, script string, args ...string) []byte {
 	t.Helper()
 	raw, e := runNativePrepared(script, args...)
 	if e != nil {
-		t.Fatalf("isolated native application: %v %s", e, raw)
+		t.Fatalf("isolated native application failed (%T)", e)
 	}
 	return raw
 }
@@ -105,12 +105,21 @@ func TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites(t 
 	live := filepath.Join(f.base, "live.sqlite")
 	type version struct {
 		generation, checksum string
-		snapshot             int64
+		size                 int64
+		exportTime           time.Duration
 	}
 	var versions []version
 	for index, rootName := range []string{"native-export-1", "native-export-2"} {
 		marker := []string{"1", "2"}[index]
-		raw := nativePreparedCommand(t, preparedSQLiteProducer, live, filepath.Join(f.tree, rootName), marker)
+		root := filepath.Join(f.tree, rootName)
+		// Measure the entire isolated producer invocation through its final fsync.
+		// Manifest creation, capture and transfer are separate from this interval.
+		started := time.Now()
+		raw := nativePreparedCommand(t, preparedSQLiteProducer, live, root, marker)
+		exportTime := time.Since(started)
+		if exportTime <= 0 {
+			t.Fatal("invalid native export duration")
+		}
 		var proof struct {
 			SnapshotUnix   int64  `json:"snapshotUnix"`
 			CompletedUnix  int64  `json:"completedUnix"`
@@ -126,7 +135,7 @@ func TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites(t 
 		must(t, os.WriteFile(f.b.Prepared.ManifestFile, manifest, 0600))
 		m, e := capture.VerifyPreparedExport(manifest, f.b.Prepared.Trust, time.Now())
 		must(t, e)
-		if len(m.Files) != 1 || m.Files[0].Name != "application.sqlite" {
+		if m.Sequence != claim.Sequence || len(m.Files) != 1 || m.Files[0].Name != "application.sqlite" || m.Files[0].Bytes <= 0 {
 			t.Fatal("unexpected native export closure")
 		}
 		if index == 0 {
@@ -137,10 +146,12 @@ func TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites(t 
 		must(t, f.a.Run(ctx))
 		status, e := f.a.Status(ctx)
 		must(t, e)
-		if status.Phase != "COMPLETE" || status.Prepared == nil || status.Prepared.SnapshotUnix != proof.SnapshotUnix || status.Prepared.Attestation != "producer-signed" {
-			t.Fatal("native export completion not identified", status)
+		if status.Phase != "COMPLETE" || status.Sequence != m.Sequence || status.Prepared == nil ||
+			status.Prepared.ProducerSequence != m.Sequence || status.Prepared.SnapshotUnix != proof.SnapshotUnix ||
+			status.Prepared.CompletedUnix != proof.CompletedUnix || status.Prepared.Attestation != "producer-signed" {
+			t.Fatal("native export completion not identified")
 		}
-		versions = append(versions, version{status.Generation, m.Files[0].SHA256, proof.SnapshotUnix})
+		versions = append(versions, version{status.Generation, m.Files[0].SHA256, m.Files[0].Bytes, exportTime})
 		t.Log("native producer SQLite", proof.LibraryVersion, "committed version", index+1, "bytes", m.Files[0].Bytes)
 	}
 	// Move only synthetic producer files away from their enrolled paths. Neither
@@ -151,23 +162,44 @@ func TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites(t 
 	}
 	for index, v := range versions {
 		out := filepath.Join(f.base, []string{"native-restore-first", "native-restore-second"}[index])
-		_, e = generation.RecoverMaterialized(ctx, f.replicaPath, v.generation, f.grant.Trust, f.owner, generation.RecoverySelection{}, out)
+		started := time.Now()
+		recovered, e := generation.RecoverMaterialized(ctx, f.replicaPath, v.generation, f.grant.Trust, f.owner, generation.RecoverySelection{}, out)
 		must(t, e)
+		if !recovered.CheckpointMatch || recovered.Generation != v.generation || recovered.Sequence != uint64(index+1) ||
+			recovered.Restored.Files != 1 || recovered.Restored.Bytes != v.size {
+			t.Fatal("native recovery receipt differs from signed export")
+		}
 		file := filepath.Join(out, "application.sqlite")
 		raw, e := os.ReadFile(file)
 		must(t, e)
-		if storage.Hash(raw) != v.checksum {
+		if int64(len(raw)) != v.size || storage.Hash(raw) != v.checksum {
 			t.Fatal("restored native archive differs")
 		}
-		nativePreparedCommand(t, preparedSQLiteRestore, file, []string{"1", "2"}[index])
+		var verified struct {
+			Marker    int    `json:"marker"`
+			Integrity string `json:"integrity"`
+			Rows      int    `json:"rows"`
+		}
+		response := nativePreparedCommand(t, preparedSQLiteRestore, file, []string{"1", "2"}[index])
+		must(t, json.Unmarshal(response, &verified))
+		if verified.Marker != index+1 || verified.Integrity != "ok" || verified.Rows != 512 {
+			t.Fatal("native consumer did not verify the committed SQLite version")
+		}
+		// The separate wrong-version control is outside the recovery interval.
+		recoveryTime := time.Since(started)
+		if recoveryTime <= 0 {
+			t.Fatal("invalid native recovery duration")
+		}
 		if index == 0 {
 			rejected, err := runNativePrepared(preparedSQLiteRestore, file, "2")
 			exit, ok := err.(*exec.ExitError)
 			if !ok || exit.ExitCode() != 1 || string(rejected) != "RESTORE_MARKER_MISMATCH\n" {
-				t.Fatalf("expected rejection of wrong SQLite version: %v %q", err, rejected)
+				t.Fatal("expected rejection of wrong SQLite version")
 			}
 			t.Log("SQLite consumer rejected the wrong version with RESTORE_MARKER_MISMATCH under ambient PYTHONOPTIMIZE=1")
 		}
+		t.Logf("OUTPOST_SQLITE_RECOVERY version=%d rows=%d bytes=%d exportNS=%d recoveryNS=%d sha256Matched=true",
+			verified.Marker, verified.Rows, len(raw), v.exportTime.Nanoseconds(), recoveryTime.Nanoseconds())
 	}
 	t.Log("two native SQLite online backups independently restored; integrity_check, committed balances, marker and 512 payload rows verified without original application or export paths")
 }

@@ -28,7 +28,13 @@ export function installReviewData(sample) {
       signal?.addEventListener("abort", abort, { once: true });
     });
 
-  function report(stale) {
+  // Only a failed report followed by a ready reply advances the synthetic upload.
+  // Ordinary refreshes, retries and language changes keep the same observation.
+  let offline = false;
+  let current = { sequence: 2, observedUnix: start - 10, completedBytes: 8, digest: id(4) };
+
+  function report(stale, observation) {
+    // The generation and command timestamps do not move with the upload.
     const observedUnix = start - (stale ? 86400 : 10);
     const generations = rows(51, (i) => ({
       generation: id(100 + i),
@@ -46,12 +52,12 @@ export function installReviewData(sample) {
     return json({
       format: "outpost-management-report-view-2",
       ...scope,
-      sequence: stale ? 1 : 2,
+      sequence: stale ? 1 : observation.sequence,
       configurationRevision: 1,
-      observedUnix,
+      observedUnix: stale ? observedUnix : observation.observedUnix,
       inventoryState: "OBSERVED",
       state: stale ? "STALE" : "CURRENT",
-      documentDigest: id(stale ? 3 : 4),
+      documentDigest: stale ? id(3) : observation.digest,
       space: { state: "UNKNOWN" },
       generations,
       commands: generations.map(({ generation }, i) => ({
@@ -74,11 +80,11 @@ export function installReviewData(sample) {
         operationId: id(500 + i),
         domain,
         generation: generations[i % generations.length].generation,
-        kind: "PEER",
-        phase: "QUEUED",
-        updatedUnix: observedUnix,
-        completedBytes: null,
-        totalBytes: null,
+        kind: i === 0 ? "UPLOAD" : "PEER",
+        phase: i === 0 && !stale ? "RUNNING" : "QUEUED",
+        updatedUnix: i === 0 && !stale ? observation.observedUnix : observedUnix,
+        completedBytes: i === 0 && !stale ? observation.completedBytes : null,
+        totalBytes: i === 0 && !stale ? 32 : null,
       })),
     });
   }
@@ -234,8 +240,8 @@ export function installReviewData(sample) {
             domains: first ? [domain] : [],
             enrollmentRevision: 1,
             revoked: false,
-            reportSequence: tables ? 1 : first ? 2 : 0,
-            observedUnix: tables ? start - 20 : first ? start - 10 : 0,
+            reportSequence: tables ? 1 : first ? current.sequence : 0,
+            observedUnix: tables ? start - 20 : first ? current.observedUnix : 0,
             reportState: tables ? "STALE" : first ? "CURRENT" : "MISSING",
           },
         ],
@@ -287,13 +293,17 @@ export function installReviewData(sample) {
     if (path === `${selected}/report`) {
       if (tables) return tableReport();
       const mode = sample.mode;
-      if (mode === "offline") throw new TypeError("Offline");
+      if (offline && mode === "ready")
+        current = { sequence: 3, observedUnix: start - 9, completedBytes: 16, digest: id(10) };
+      offline = mode === "offline";
+      if (offline) throw new TypeError("Offline");
       if (mode === "forbidden") return error();
       if (mode === "empty") return error("UNAVAILABLE", 404);
       if (mode === "invalid") return json({ format: "invalid" });
+      const observation = current;
       if (mode === "delayed") await wait(2000, signal);
       if (mode === "ready" || mode === "delayed" || mode === "stale")
-        return report(mode === "stale");
+        return report(mode === "stale", observation);
       return error();
     }
     const audit = `${root}/audit?limit=50`;

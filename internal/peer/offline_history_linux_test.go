@@ -62,7 +62,8 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	bridge = f.endpoint(t, f.a, policy(f.a, f.b), nil)
 	push = f.client(t, f.b, f.a, bridge.URL, policy(f.b, f.a))
 	current, version, body := first, firstVersion, firstBody
-	maintenanceRuns := 0
+	var maintenanceRuns, removedObjects int
+	var maintenanceTotal, maintenanceMax time.Duration
 	progressStarted := time.Now()
 	for seq := uint64(2); seq <= updates+1; seq++ {
 		previous := current
@@ -75,15 +76,31 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 			must(t, e)
 			permit, e := generation.SignPermit(generation.Permit{Format: generation.Format, Domain: f.trust.Domain, Repository: f.trust.Repository, Epoch: f.trust.Epoch, Revision: s.Revision, Operation: generation.Hash([]byte("offline retire/" + n.id + "/" + previous)), Retire: []string{previous}}, f.maintenance)
 			must(t, e)
-			_, e = n.replica.Maintain(testContext, permit)
+			// Only the two serial Maintain calls per update contribute to this
+			// total. Status and signing stay in the wider update interval.
+			started := time.Now()
+			removed, e := n.replica.Maintain(testContext, permit)
+			elapsed := time.Since(started)
 			must(t, e)
+			// Each changed version retires a distinct kit root. Maintain counts
+			// removed object files, excluding catalogs and already absent files.
+			if elapsed <= 0 || removed < 1 || removed > 4*generation.MaxObjects {
+				t.Fatalf("invalid maintenance measurement at sequence %d: removed=%d elapsed=%s", seq, removed, elapsed)
+			}
 			maintenanceRuns++
+			removedObjects += removed
+			maintenanceTotal += elapsed
+			maintenanceMax = max(maintenanceMax, elapsed)
 		}
 		if updates == 180 && (seq-1)%30 == 0 {
 			t.Logf("offline catch-up fixture: sealed and maintained %d/%d updates while the third node remains closed; elapsed=%s", seq-1, updates, time.Since(progressStarted).Round(time.Millisecond))
 		}
 	}
 	offlineUpdates := time.Since(progressStarted)
+	if maintenanceRuns != 2*int(updates) || maintenanceMax <= 0 || maintenanceMax > maintenanceTotal ||
+		maintenanceTotal > time.Duration(maintenanceRuns)*maintenanceMax || maintenanceTotal >= offlineUpdates {
+		t.Fatalf("inconsistent serial maintenance: runs=%d total=%s max=%s updates=%s", maintenanceRuns, maintenanceTotal, maintenanceMax, offlineUpdates)
+	}
 	for _, n := range []*node{f.a, f.b} {
 		s, e := n.replica.Status(testContext)
 		must(t, e)
@@ -174,6 +191,8 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	initialRestore := timedRestore(f, first, firstVersion, firstBody)
 	latestRestore := timedRestore(f, current, version, body)
 	t.Logf("simulated daily updates=%d, remote complete before/after=1/2, authority days=187", updates)
+	t.Logf("OUTPOST_HISTORY_MAINTENANCE updates=%d maintenanceRuns=%d removedObjects=%d totalNS=%d maxNS=%d",
+		updates, maintenanceRuns, removedObjects, maintenanceTotal.Nanoseconds(), maintenanceMax.Nanoseconds())
 	t.Logf("OUTPOST_OFFLINE_HISTORY updates=%d authorityDays=%d fileBytes=%d finalSequence=%d maintenanceRuns=%d offlineUpdatesNS=%d "+
 		"completeBefore=%d completeAfter=%d pullAttempts=%d receivedObjectBytes=%d "+
 		"pendingRestoreNS=%d manualPullNS=%d initialRestoreNS=%d latestRestoreNS=%d",

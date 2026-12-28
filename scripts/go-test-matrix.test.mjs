@@ -291,11 +291,26 @@ function historyEvents(lines, end = "pass") {
 const oldSummary =
   "simulated daily updates=3, remote complete before/after=1/2, authority days=187";
 const shortLine = historyLine(shortHistory);
-const fullEvents = historyEvents([historyLine(longHistory)]);
+const maintenance = {
+  updates: 3,
+  maintenanceRuns: 6,
+  removedObjects: 12,
+  totalNS: 34567,
+  maxNS: 9000,
+};
+const longMaintenance = { ...maintenance, updates: 180, maintenanceRuns: 360, removedObjects: 720 };
+const maintenanceLine = (row) =>
+  "    offline_history_linux_test.go:194: OUTPOST_HISTORY_MAINTENANCE " +
+  Object.entries(row)
+    .map(([field, value]) => field + "=" + value)
+    .join(" ") +
+  "\n";
+const costLine = maintenanceLine(maintenance);
+const fullEvents = historyEvents([maintenanceLine(longMaintenance), historyLine(longHistory)]);
 const historyReport = (stream, updates) =>
   goTestReport(stream, historyMatrix, commit, tree, updates);
 const measured = await historyReport([
-  ...historyEvents([oldSummary, shortLine]),
+  ...historyEvents([oldSummary, costLine, shortLine]),
   ...timingEvents([bridgeRow]),
   ...handoffEvents(complete),
 ]);
@@ -306,6 +321,55 @@ assert(!JSON.stringify(measured).includes(oldSummary));
 assert(!Object.hasOwn(both, "offlineHistory"));
 const extended = await historyReport(fullEvents, 180);
 assert.deepEqual(extended.offlineHistory, longHistory);
+assert.deepEqual(extended.historyMaintenance, longMaintenance);
+assert.deepEqual(measured.historyMaintenance, maintenance);
+assert(!Object.hasOwn(both, "historyMaintenance"));
+for (const lines of [
+  [shortLine],
+  [costLine],
+  [shortLine, costLine],
+  [costLine, costLine, shortLine],
+  [costLine.replace("offline_history_linux_test.go", "wrong.go"), shortLine],
+  [maintenanceLine(longMaintenance), shortLine],
+  [costLine + "extra", shortLine],
+])
+  await assert.rejects(historyReport(historyEvents(lines)), /offline history/);
+for (const patch of [
+  { updates: 180 },
+  { maintenanceRuns: 7 },
+  { removedObjects: 0 },
+  { removedObjects: 5 },
+  { removedObjects: 6 * 131072 + 1 },
+  { totalNS: 0 },
+  { maxNS: 0 },
+  { totalNS: 9004 },
+  { totalNS: 54001 },
+  { totalNS: shortHistory.offlineUpdatesNS, maxNS: 30000000 },
+  { totalNS: Number.MAX_SAFE_INTEGER + 1 },
+  { maxNS: "1.2" },
+  { maxNS: "01" },
+  { extra: 1 },
+]) {
+  await assert.rejects(
+    historyReport(historyEvents([maintenanceLine({ ...maintenance, ...patch }), shortLine])),
+    /offline history maintenance/,
+  );
+}
+const costEvents = historyEvents([costLine, shortLine]);
+for (const stream of [
+  [costEvents[0], costEvents[2], costEvents[1], ...costEvents.slice(3)],
+  costEvents.map((e, i) => (i === 2 ? e.replace(history.Test, history.Test + "/other") : e)),
+  [
+    ...costEvents.slice(0, 2),
+    JSON.stringify({ ...history, Action: "pause" }),
+    costEvents[2],
+    JSON.stringify({ ...history, Action: "cont" }),
+    ...costEvents.slice(3),
+  ],
+  costEvents.map((e) => e.replace(history.Package, p + "other")),
+  historyEvents([costLine, shortLine], "skip"),
+])
+  await assert.rejects(historyReport(stream), /offline history/);
 assert.equal(extended.fullAcceptance, false);
 await assert.rejects(historyReport(fullEvents), /offline history/);
 await assert.rejects(historyReport(historyEvents([shortLine]), 180), /offline history/);
@@ -355,6 +419,93 @@ for (const stream of [
 ])
   await assert.rejects(historyReport(stream), /offline history/);
 
+const sqlite = {
+  Package: p + "sourceagent",
+  Test: "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites",
+};
+const sqliteMatrix = encode([
+  {
+    id: "REQ-08",
+    checks: [
+      { path: "internal/sourceagent/prepared_application_linux_test.go", name: sqlite.Test },
+    ],
+  },
+]);
+const sqliteReport = (stream) => goTestReport(stream, sqliteMatrix, commit, tree);
+const sqliteEvents = (lines, end = "pass") =>
+  [
+    { Package: sqlite.Package, Action: "start" },
+    { ...sqlite, Action: "run" },
+    ...lines.map((line) => output(sqlite, line)),
+    { ...sqlite, Action: end },
+    { Package: sqlite.Package, Action: "pass" },
+  ].map((e) => JSON.stringify(e));
+const dbVersions = [1, 2].map((version) => ({
+  version,
+  rows: 512,
+  bytes: 712704,
+  exportNS: 1000 + version,
+  recoveryNS: 2000 + version,
+  sha256Matched: true,
+}));
+const dbLine = (row) =>
+  "    prepared_application_linux_test.go:201: OUTPOST_SQLITE_RECOVERY " +
+  Object.entries(row)
+    .map(([key, v]) => key + "=" + v)
+    .join(" ") +
+  "\n";
+const [v1, v2] = dbVersions.map(dbLine);
+const dbEvents = sqliteEvents([v1, v2]);
+const dbProof = await sqliteReport([...dbEvents, ...costEvents]);
+assert.deepEqual(dbProof.sqliteRecovery, dbVersions);
+assert.deepEqual(dbProof.historyMaintenance, maintenance);
+assert.equal(dbProof.fullAcceptance, false);
+assert(!Object.hasOwn(measured, "sqliteRecovery"));
+for (const lines of [
+  [],
+  [v1],
+  [v2],
+  [v2, v1],
+  [v1, v1],
+  [v1, v2, v2],
+  [v1.replace("prepared_application_linux_test.go", "wrong.go"), v2],
+  [v1 + "extra", v2],
+  [v1, v2.replace("recoveryNS", "exportNS")],
+])
+  await assert.rejects(sqliteReport(sqliteEvents(lines)), /SQLite recovery/);
+for (const patch of [
+  { version: 3 },
+  { rows: 511 },
+  { bytes: 0 },
+  { bytes: Number.MAX_SAFE_INTEGER + 1 },
+  { exportNS: "1.0" },
+  { exportNS: 0 },
+  { recoveryNS: -1 },
+  { recoveryNS: "01" },
+  { recoveryNS: Number.MAX_SAFE_INTEGER + 1 },
+  { sha256Matched: false },
+  { extra: "ignored" },
+])
+  await assert.rejects(
+    sqliteReport(sqliteEvents([v1, dbLine({ ...dbVersions[1], ...patch })])),
+    /SQLite recovery/,
+  );
+for (const stream of [
+  sqliteEvents([v1, v2], "skip"),
+  [dbEvents[0], dbEvents[2], dbEvents[1], ...dbEvents.slice(3)],
+  [...dbEvents.slice(0, 3), dbEvents[4], dbEvents[3], dbEvents[5]],
+  dbEvents.map((e, i) => (i === 2 ? e.replace(sqlite.Test, sqlite.Test + "/other") : e)),
+  [
+    ...dbEvents.slice(0, 2),
+    JSON.stringify({ ...sqlite, Action: "pause" }),
+    dbEvents[2],
+    JSON.stringify({ ...sqlite, Action: "cont" }),
+    ...dbEvents.slice(3),
+  ],
+  dbEvents.map((e) => e.replace(sqlite.Package, p + "other")),
+])
+  await assert.rejects(sqliteReport(stream), /SQLite recovery/);
+
 const worker = { Package: p + "worker" };
 const link = { ...worker, Test: "TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic" };
 const linkMatrix = encode([
@@ -376,7 +527,7 @@ const linkEvents = (lines, end = "pass") =>
   ].map((event) => JSON.stringify(event));
 const linkReport = (stream) => goTestReport(stream, linkMatrix, commit, tree);
 const combined = await linkReport([
-  ...historyEvents([shortLine]),
+  ...historyEvents([costLine, shortLine]),
   ...handoffEvents(complete),
   ...timingEvents([bridgeRow]).slice(0, -1),
   ...linkEvents(["private link diagnostic", linkLine]).slice(1),

@@ -258,8 +258,136 @@ try {
   await page.locator("#jobs tbody tr").first().waitFor();
   assert(await el("sample-workflow").isVisible());
   assert(!(await el("sample-table-explanation").isVisible()));
+  // Use fresh workflow pages, separate from the fixed contrast-table layout.
+  const workflows = {};
+  const fixtureID = (number) => number.toString(16).padStart(64, "0");
+  for (const locale of ["ru", "en"]) {
+    stage = "workflow progress " + locale;
+    const ru = locale === "ru";
+    await page.setViewportSize({ width: ru ? 375 : 1280, height: 900 });
+    if (!ru) await page.reload();
+    const cells = page.locator("#jobs tbody tr").first().locator("td");
+    await cells.first().waitFor();
+    await el("language").selectOption(locale);
+    const loaded = ru ? "Представление загружено" : "View loaded";
+    const unavailable = ru ? "Связь недоступна" : "Connection unavailable";
+    const lastKnown = ru ? "последнее известное состояние" : "Last known view";
+    const sequenceLabel = ru ? "Номер отчёта" : "Report sequence";
+    const progressLabel = ru
+      ? "Байты · Части, подтверждённые этим воркером"
+      : "Bytes · Parts confirmed by this worker";
+    const progress = async (sequence, completed, offline) => {
+      await contains("notice", offline ? unavailable : loaded);
+      const state = await el("report-state").innerText();
+      assert(state.includes(ru ? "Актуален на момент получения" : "Current when retrieved"));
+      assert.equal(state.includes(lastKnown), offline);
+      assert.equal(await el("kind").isDisabled(), offline);
+      assert.equal(await cells.nth(0).textContent(), fixtureID(500));
+      assert.equal(await cells.nth(2).textContent(), fixtureID(100));
+      const measured = await cells.nth(4).textContent();
+      assert.equal(measured, completed + " / 32 " + progressLabel);
+      const age = await el("report-age").textContent();
+      assert(age.includes(" · " + sequenceLabel + ": " + sequence + " · "));
+      return {
+        age,
+        bytes: Number(measured.split(" ")[0]),
+        observed: await cells.nth(5).textContent(),
+      };
+    };
+    const initial = await progress(2, 8, false);
+    await el("sample-mode").selectOption("offline");
+    await el("refresh").press("Enter");
+    const retained = await progress(2, 8, true);
+    assert.deepEqual(retained, initial);
+    assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+    await el("sample-mode").selectOption("ready");
+    await el("refresh").press("Enter");
+    const resumed = await progress(3, 16, false);
+    assert.notEqual(resumed.observed, initial.observed);
+    assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+
+    stage = "workflow generation focus " + locale;
+    const selectGeneration = async (row, target) => {
+      const name = (ru ? "Выбрать это поколение, строка " : "Use this generation, row ") + row;
+      await el("generations").getByRole("button", { name, exact: true }).press("Enter");
+      await page.locator("#" + target + ":focus-visible").waitFor();
+      assert.equal(await el("generation").inputValue(), fixtureID(99 + row));
+    };
+    await el("kind").selectOption("restore");
+    await selectGeneration(1, "generation");
+    await el("kind").selectOption("pause");
+    assert(await el("generation").isDisabled());
+    await selectGeneration(2, "commands-title");
+    assert.equal(await el("commands-title").innerText(), ru ? "Операции" : "Operations");
+    await page.keyboard.press("Tab");
+    await page.locator("#kind:focus-visible").waitFor();
+    assert.equal(await el("kind").inputValue(), "pause");
+    assert.equal(
+      await page.locator('label[for="kind"] > span').innerText(),
+      ru ? "Операция" : "Operation",
+    );
+
+    stage = "workflow restore review " + locale;
+    await el("kind").selectOption("restore");
+    await selectGeneration(1, "generation");
+    await el("preset").fill(sample.preset);
+    await el("versions").fill(sample.version);
+    await page.locator("#command-form button[type=submit]").press("Enter");
+    await page.locator("#send-command:focus-visible").waitFor();
+    const review = JSON.parse(await el("command-summary").textContent());
+    for (const key of ["tenant", "node", "domain", "preset"])
+      assert.equal(review[key], sample[key]);
+    assert.equal(review.kind, "restore");
+    assert.equal(review.generation, fixtureID(100));
+    assert.deepEqual(review.versions, [sample.version]);
+    await page.keyboard.press("Tab");
+    await page.locator("#cancel-review:focus-visible").waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator("#kind:focus-visible").waitFor();
+    assert(await el("command-review").isHidden());
+    assert.equal(await el("sample-blocked").textContent(), "");
+
+    stage = "workflow audit details " + locale;
+    await el("audit-refresh").press("Enter");
+    const summary = page.locator("#audit summary");
+    await summary.waitFor();
+    assert.equal(
+      await summary.getAttribute("aria-label"),
+      ru ? "Подробности записи аудита 17" : "Details for audit entry 17",
+    );
+    await el("audit-more").press("Tab");
+    await page.locator("#audit .table-wrap:focus-visible").waitFor();
+    await page.keyboard.press("Tab");
+    await page.locator("#audit summary:focus-visible").waitFor();
+    await page.keyboard.press("Enter");
+    const details = page.locator("#audit details[open] pre");
+    await details.waitFor();
+    const audit = JSON.parse(await details.textContent());
+    assert.equal(audit.sequence, 17);
+    for (const key of ["tenant", "domain", "actor"]) assert.equal(audit[key], sample[key]);
+    assert.equal(audit.operationId, fixtureID(817));
+    assert.equal(audit.action, "COMMAND_PAUSE");
+    assert.equal(audit.state, "ADMITTED");
+    await page.keyboard.press("Space");
+    await details.waitFor({ state: "hidden" });
+    workflows[locale] = {
+      completedBytes: [initial.bytes, retained.bytes, resumed.bytes],
+      auditEntry: audit.sequence,
+    };
+  }
   assert.equal(errors, 0);
   assert.equal(requests, 0);
+  console.log(
+    "OFFLINE_REVIEW_WORKFLOW_PASS",
+    JSON.stringify({
+      commit: manifest.commit,
+      ...workflows,
+      restoreReview: true,
+      pauseTab: true,
+      manualAcceptance: false,
+      productAcceptance: false,
+    }),
+  );
   if (directory)
     console.log(
       "OFFLINE_REVIEW_TABLES_PASS",

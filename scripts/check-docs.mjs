@@ -459,6 +459,16 @@ const requiredFlows = [
   ],
   [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
+    ["REQ-02", "REQ-04", "REQ-08", "REQ-36"],
+    "internal/sourceagent/prepared_application_linux_test.go",
+    "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites",
+  ],
+  [
+    ["REQ-20", "REQ-22", "REQ-26", "REQ-33"],
+    "internal/peer/offline_history_linux_test.go",
+    "TestOfflineHistoryAcrossMaintenanceAndPolicyChange",
+  ],
+  [
     ["REQ-04", "REQ-05", "REQ-44", "REQ-53"],
     "internal/sourceagent/unavailable_active_linux_test.go",
     "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable",

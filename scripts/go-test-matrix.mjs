@@ -20,6 +20,8 @@ const handoffCases = new Map([
 ]);
 const historyPackage = modulePath + "internal/peer";
 const historyTest = "TestOfflineHistoryAcrossMaintenanceAndPolicyChange";
+const sqlitePackage = modulePath + "internal/sourceagent";
+const sqliteTest = "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites";
 const historyFields = [
   "updates",
   "authorityDays",
@@ -60,6 +62,43 @@ function historyMeasurement(output, expectedUpdates) {
     "inconsistent offline history measurement",
   );
   return values;
+}
+
+function maintenanceMeasurement(output, expectedUpdates) {
+  const match =
+    /^[ \t]*(?:offline_history_linux_test\.go:[1-9]\d*: )?OUTPOST_HISTORY_MAINTENANCE updates=([1-9]\d{0,2}) maintenanceRuns=([1-9]\d{0,2}) removedObjects=([1-9]\d{0,7}) totalNS=([1-9]\d{0,15}) maxNS=([1-9]\d{0,15})(?:\r?\n)?$/.exec(
+      output,
+    );
+  assert(match, "malformed offline history maintenance");
+  const [updates, maintenanceRuns, removedObjects, totalNS, maxNS] = match.slice(1).map(Number);
+  // One nonempty deletion pass on each of A and B. The fixture measures
+  // serial Maintain calls. The longest call must fit alongside the others.
+  assert(
+    updates === expectedUpdates &&
+      maintenanceRuns === 2 * updates &&
+      removedObjects >= maintenanceRuns &&
+      removedObjects <= 4 * 32768 * maintenanceRuns &&
+      Number.isSafeInteger(totalNS) &&
+      Number.isSafeInteger(maxNS) &&
+      BigInt(maxNS) + BigInt(maintenanceRuns - 1) <= BigInt(totalNS) &&
+      BigInt(totalNS) <= BigInt(maxNS) * BigInt(maintenanceRuns),
+    "inconsistent offline history maintenance",
+  );
+  return { updates, maintenanceRuns, removedObjects, totalNS, maxNS };
+}
+
+function sqliteMeasurement(output, expectedVersion) {
+  const match =
+    /^[ \t]*(?:prepared_application_linux_test\.go:[1-9]\d*: )?OUTPOST_SQLITE_RECOVERY version=([12]) rows=512 bytes=([1-9]\d{0,15}) exportNS=([1-9]\d{0,15}) recoveryNS=([1-9]\d{0,15}) sha256Matched=true(?:\r?\n)?$/.exec(
+      output,
+    );
+  assert(match, "malformed SQLite recovery");
+  const [version, bytes, exportNS, recoveryNS] = match.slice(1).map(Number);
+  assert(
+    version === expectedVersion && [bytes, exportNS, recoveryNS].every(Number.isSafeInteger),
+    "inconsistent SQLite recovery",
+  );
+  return { version, rows: 512, bytes, exportNS, recoveryNS, sha256Matched: true };
 }
 
 function independentLinkMeasurement(output) {
@@ -171,6 +210,9 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   let independentLink;
   let historyActive = false;
   let offlineHistory;
+  let historyMaintenance;
+  let sqliteActive = false;
+  const sqliteRecovery = [];
   let activeProtocol;
   let active = false;
   let timing;
@@ -188,6 +230,20 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
     const fromHistory = event.Package === historyPackage && event.Test === historyTest;
     if (fromHistory && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
       historyActive = event.Action === "run" || event.Action === "cont";
+    const fromSQLite = event.Package === sqlitePackage && event.Test === sqliteTest;
+    if (fromSQLite && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
+      sqliteActive = event.Action === "run" || event.Action === "cont";
+    if (event.Action === "output" && event.Output.includes("OUTPOST_SQLITE_RECOVERY")) {
+      assert(fromSQLite && sqliteActive && sqliteRecovery.length < 2, "unexpected SQLite recovery");
+      sqliteRecovery.push(sqliteMeasurement(event.Output, sqliteRecovery.length + 1));
+    }
+    if (event.Action === "output" && event.Output.includes("OUTPOST_HISTORY_MAINTENANCE")) {
+      assert(
+        fromHistory && historyActive && !historyMaintenance && !offlineHistory,
+        "unexpected offline history maintenance",
+      );
+      historyMaintenance = maintenanceMeasurement(event.Output, expectedUpdates);
+    }
     if (event.Action === "output" && event.Output.includes("OUTPOST_OFFLINE_HISTORY")) {
       assert(
         fromHistory && historyActive && !offlineHistory,
@@ -250,7 +306,20 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   const history = historyPackage + "#" + historyTest;
   if (results.has(history)) {
     assert(results.get(history) === "pass" && offlineHistory, "missing successful offline history");
+    assert(
+      historyMaintenance && historyMaintenance.totalNS < offlineHistory.offlineUpdatesNS,
+      "missing or excessive offline history maintenance",
+    );
     report.offlineHistory = offlineHistory;
+    report.historyMaintenance = historyMaintenance;
+  }
+  const sqlite = sqlitePackage + "#" + sqliteTest;
+  if (results.has(sqlite)) {
+    assert(
+      results.get(sqlite) === "pass" && sqliteRecovery.length === 2,
+      "missing successful SQLite recovery",
+    );
+    report.sqliteRecovery = sqliteRecovery;
   }
   if (results.has(bridge)) {
     assert(results.get(bridge) === "pass" && timing, "missing successful bridge timing");
@@ -274,7 +343,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const updates = process.env.OUTPOST_OFFLINE_180 === "1" ? 180 : 3;
   const result = await goTestReport(stream, matrix, commit, tree, updates);
   assert(result.independentLink, "missing independent link test in full suite");
-  assert(result.offlineHistory, "missing offline history test in full suite");
+  assert(
+    result.offlineHistory && result.historyMaintenance,
+    "missing offline history test in full suite",
+  );
+  assert(result.sqliteRecovery, "missing SQLite recovery test in full suite");
   assert(result.bridgeResume, "missing bridge test in full suite");
   assert(result.queueHandoff, "missing queue handoff test in full suite");
   console.log("GO_CHECK_REPORT", JSON.stringify(result));

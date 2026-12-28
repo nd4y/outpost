@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the time spent on replica maintenance and two independently opened SQLite backups. Check progress after reconnecting and keyboard navigation in both languages in the offline exercise.
+
 - Isolate replica and kit readers during installation checks. Match both outputs to the original sample and pin the prepared export through a receiver outage and two restarts.
 
 - Verify the original missing-report response in the browser and compare offline table coordinates independently of later journeys.
