@@ -413,6 +413,10 @@ func (g *Registry) nextRegistryState(raw []byte) registryState {
 }
 
 func (g *Registry) begin(ctx context.Context, raw []byte) (Intent, error) {
+	return g.openIntent(ctx, raw, true)
+}
+
+func (g *Registry) openIntent(ctx context.Context, raw []byte, admission bool) (Intent, error) {
 	if g.poisoned || time.Now().Unix() < g.state.ObservedUnix {
 		return Intent{}, ErrConflict
 	}
@@ -420,7 +424,16 @@ func (g *Registry) begin(ctx context.Context, raw []byte) (Intent, error) {
 	if e != nil {
 		return i, e
 	}
-	if e = g.checkAdmission(ctx, raw, i); e != nil {
+	// Requests on an already admitted slot still check authority and closure.
+	// Reserve the replica index read for admission, coverage and publication.
+	if !admission && g.session != nil && bytes.Equal(g.state.Intent, raw) {
+		g.session.mu.Lock()
+		closed := g.session.state.slotClosed()
+		g.session.mu.Unlock()
+		if closed {
+			return i, ErrConflict
+		}
+	} else if e = g.checkAdmission(ctx, raw, i); e != nil {
 		return i, e
 	}
 	if !bytes.Equal(g.state.Intent, raw) {
@@ -595,7 +608,7 @@ func (g *Registry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.handler = s.Handler
 		}
 	} else {
-		if _, e := g.begin(ctx, g.state.Intent); e != nil {
+		if _, e := g.openIntent(ctx, g.state.Intent, false); e != nil {
 			fail(w, e)
 			return
 		}

@@ -27,21 +27,10 @@ type RecordedDamage struct {
 // neither opens payloads nor creates a lock or updates diagnosis and publication.
 func ReadRecordedDamageAt(ctx context.Context, root *os.Root, path string, trust Trust, key ed25519.PrivateKey, id string) (RecordedDamage, error) {
 	var out RecordedDamage
-	if !validID(id) || !trust.valid() || len(key) != ed25519.PrivateKeySize {
+	if !validID(id) {
 		return out, ErrInvalid
 	}
-	dir, err := localfs.Directory(root, path, false)
-	if err != nil {
-		return out, err
-	}
-	defer dir.Close()
-	r := &Replica{root: dir, trust: trust}
-	r.setIndexKey(key)
-	err = r.withLock(ctx, os.O_RDONLY, syscall.LOCK_SH, func() error {
-		s, err := r.load()
-		if err != nil {
-			return err
-		}
+	err := withRecordedIndex(ctx, root, path, trust, key, func(r *Replica, s state) error {
 		item, ok := s.Generations[id]
 		if !ok {
 			return ErrInvalid
@@ -76,6 +65,40 @@ func ReadRecordedDamageAt(ctx context.Context, root *os.Root, path string, trust
 		return RecordedDamage{}, err
 	}
 	return out, nil
+}
+
+// ReadRecordedConflictAt reads only the enrolled replica index. It does
+// not open catalogs, fetch bytes, create a lock or write a diagnosis.
+func ReadRecordedConflictAt(ctx context.Context, root *os.Root, path string, trust Trust, key ed25519.PrivateKey) (*CatalogConflict, error) {
+	var conflict *CatalogConflict
+	err := withRecordedIndex(ctx, root, path, trust, key, func(_ *Replica, s state) error {
+		conflict = s.Conflict
+		return ctx.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return conflict, nil
+}
+
+func withRecordedIndex(ctx context.Context, root *os.Root, path string, trust Trust, key ed25519.PrivateKey, fn func(*Replica, state) error) error {
+	if !trust.valid() || len(key) != ed25519.PrivateKeySize {
+		return ErrInvalid
+	}
+	dir, err := localfs.Directory(root, path, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	r := &Replica{root: dir, trust: trust}
+	r.setIndexKey(key)
+	return r.withLock(ctx, os.O_RDONLY, syscall.LOCK_SH, func() error {
+		s, err := r.load()
+		if err != nil {
+			return err
+		}
+		return fn(r, s)
+	})
 }
 
 func damagedKit(kit Kit, damage map[string]DamageRecord) bool {

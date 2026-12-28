@@ -95,9 +95,15 @@ func (s *Session) stageCoverage(ctx context.Context, raw []byte, origin *staging
 		if !bytes.Equal(previous, candidate) {
 			return CoverageReceipt{}, ErrConflict
 		}
+		if err = s.replica.CheckPublication(ctx, ""); err != nil {
+			return CoverageReceipt{}, err
+		}
 		return *s.state.Coverage, nil
 	}
 	if err = s.guard(ctx); err != nil {
+		return CoverageReceipt{}, err
+	}
+	if err = s.replica.CheckPublication(ctx, ""); err != nil {
 		return CoverageReceipt{}, err
 	}
 	// The catalog, fsynced staged objects and pinned predecessor together
@@ -115,7 +121,15 @@ func (s *Session) stageCoverage(ctx context.Context, raw []byte, origin *staging
 		s.state = old
 		return CoverageReceipt{}, err
 	}
-	return receipt, s.point("capture-coverage-durable")
+	if err = s.point("capture-coverage-durable"); err != nil {
+		return CoverageReceipt{}, err
+	}
+	// A concurrent fork may have become durable while we saved the session.
+	// Partial coverage is never an exact replay of a published generation.
+	if err = s.replica.CheckPublication(ctx, ""); err != nil {
+		return CoverageReceipt{}, err
+	}
+	return receipt, nil
 }
 
 func (g *Registry) coverageEnabled() bool {

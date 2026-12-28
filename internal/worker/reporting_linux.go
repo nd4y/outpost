@@ -196,12 +196,17 @@ func (w *Worker) ManagementSnapshot(ctx context.Context, enrollment []byte, doma
 			}
 			return func(written bool) error { return errors.Join(done(written), w.check(ctx)) }, nil
 		}
-		recorded, re := replica.Recorded(ctx)
+		recorded, conflict, re := replica.RecordedWithConflict(ctx)
 		ce := replica.Close()
 		if re != nil || ce != nil {
 			return out, errors.Join(re, ce)
 		}
 		out.InventoryState = "OBSERVED"
+		if conflict != nil {
+			// Retain the accepted history for recovery. A disputed branch must
+			// not count as a current inventory witness for retirement.
+			out.InventoryState = "UNKNOWN"
+		}
 		w.addExternalAuditObservations(ctx, cfg, d, status, recentRecordedComplete(recorded, 1), out.ExternalCopies)
 		for _, g := range recorded {
 			state := "INCOMPLETE"

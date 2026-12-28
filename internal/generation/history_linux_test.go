@@ -122,6 +122,13 @@ func TestHistoricalAdmissionKeepsHeadAndRejectsRetiredOrConflictingCatalog(t *te
 	if _, e = r.BeginHistorical(ctx, fork); !errors.Is(e, ErrConflict) {
 		t.Fatal("conflicting sequence admitted", e)
 	}
+	ok(t, r.VerifyComplete(ctx, head))
+	// Test retirement on the same history without a signed fork fence.
+	r = openTest(t, filepath.Join(temp(t), "unfenced"), tt)
+	_, e = r.Receive(ctx, old, fetch(prior))
+	ok(t, e)
+	_, e = r.Receive(ctx, latest, fetch(objects))
+	ok(t, e)
 	permission := permit(t, r, maintenance, id)
 	_, e = r.Maintain(ctx, permission)
 	ok(t, e)

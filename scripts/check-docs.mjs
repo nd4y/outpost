@@ -260,6 +260,92 @@ const requiredFlows = [
     "internal/worker/namespace_credentials_linux_test.go",
     "TestBootstrapSameEndpointSeparatesNamespaceCredentials",
   ],
+  [
+    ["REQ-20", "REQ-21", "REQ-48"],
+    "internal/generation/fork_linux_test.go",
+    "TestSignedForkFencesDomainAfterReopen",
+  ],
+  [
+    ["REQ-21", "REQ-22"],
+    "internal/generation/fork_linux_test.go",
+    "TestSignedForkBlocksIncompleteReception",
+  ],
+  [
+    ["REQ-21", "REQ-32", "REQ-33"],
+    "internal/generation/fork_linux_test.go",
+    "TestSignedForkBlocksRetirement",
+  ],
+  [
+    ["REQ-21", "REQ-50"],
+    "internal/generation/fork_linux_test.go",
+    "TestSignedForkSurvivesWorkerIndexRecovery",
+  ],
+  [
+    ["REQ-21", "REQ-22"],
+    "internal/generation/fork_linux_test.go",
+    "TestSignedForkDuringBatchFetchRejectsLatePayload",
+  ],
+  [
+    ["REQ-19", "REQ-21"],
+    "internal/generation/fork_linux_test.go",
+    "TestSignedForkLostReplyPreservesWorkerIndex",
+  ],
+  [["REQ-21", "REQ-32"], "internal/generation/fork_linux_test.go", "TestSignedForkAfterRetirement"],
+  [
+    ["REQ-21"],
+    "internal/generation/fork_linux_test.go",
+    "TestSignedForkCapacityFailureDoesNotClaimConflict",
+  ],
+  [
+    ["REQ-21", "REQ-41", "REQ-50"],
+    "internal/generation/branch_history_linux_test.go",
+    "TestLegacyRetirementBlocksAmbiguousHistoryOnly",
+  ],
+  [
+    ["REQ-21", "REQ-48", "REQ-50"],
+    "internal/generation/branch_history_linux_test.go",
+    "TestBranchIndexRejectsInconsistentSequenceEvidence",
+  ],
+  [
+    ["REQ-21", "REQ-22"],
+    "internal/ingress/reconcile_linux_test.go",
+    "TestRegistryRefusesNewCaptureAfterSignedFork",
+  ],
+  [
+    ["REQ-20", "REQ-21", "REQ-22"],
+    "internal/ingress/catalog_conflict_linux_test.go",
+    "TestIngressCoverageAuthenticatesCatalogForkBeforePublication",
+  ],
+  [
+    ["REQ-21", "REQ-22"],
+    "internal/ingress/catalog_conflict_linux_test.go",
+    "TestIngressCoverageRejectsForkBeforeReceipt",
+  ],
+  [
+    ["REQ-21", "REQ-22"],
+    "internal/ingress/catalog_conflict_linux_test.go",
+    "TestRegistryCatalogConflictFencesAdmissionAndKeepsReceiptReplay",
+  ],
+  [
+    ["REQ-19", "REQ-21", "REQ-40"],
+    "internal/peer/fork_linux_test.go",
+    "TestPeerPushBindingConflictFencesSignedForkAfterReopen",
+  ],
+  [
+    ["REQ-21", "REQ-37", "REQ-38"],
+    "internal/worker/recorded_conflict_linux_test.go",
+    "TestWorkerReplicaConflictStatusIsScopedAndReadOnly",
+  ],
+  [
+    ["REQ-21", "REQ-37"],
+    "internal/worker/recorded_conflict_linux_test.go",
+    "TestWorkerReplicaConflictReportsUnknownAndPreservesHistory",
+  ],
+  [
+    ["REQ-21", "REQ-37", "REQ-49"],
+    "cmd/outpost/replica_conflict_linux_test.go",
+    "TestCLIReplicaConflictStatusReadsEnrolledDomain",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

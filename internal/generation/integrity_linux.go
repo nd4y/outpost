@@ -166,6 +166,9 @@ func (r *Replica) repairPut(ctx context.Context, generation, id, token string, b
 		return ErrInvalid
 	}
 	return r.locked(ctx, func(s *state) error {
+		if s.blocksPublication(generation) {
+			return ErrConflict
+		}
 		if token != "" {
 			if e := checkRepair(s, generation, token); e != nil {
 				return e
@@ -191,6 +194,9 @@ func (r *Replica) repairPut(ctx context.Context, generation, id, token string, b
 			if e = r.recordDamage(s, ref); e != nil {
 				return e
 			}
+		}
+		if s.blocksPublication(generation) {
+			return ErrConflict
 		}
 		if token != "" {
 			if e := checkRepair(s, generation, token); e != nil {
@@ -363,7 +369,7 @@ func (r *Replica) recordDamage(s *state, ref Object) error {
 	if !changed {
 		return nil
 	}
-	if s.Format != CatalogStateFormat {
+	if !catalogState(s.Format) {
 		s.Format = IntegrityStateFormat
 	}
 	s.Latest = ""

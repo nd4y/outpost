@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -13,8 +14,19 @@ import (
 )
 
 func (w *Worker) ReplicaDamageStatus(ctx context.Context, domain, id string) (generation.RecordedDamage, error) {
-	var out generation.RecordedDamage
-	if !storage.ID(domain) || !storage.ID(id) {
+	if !storage.ID(id) {
+		return generation.RecordedDamage{}, ErrDenied
+	}
+	return readReplicaRecord(ctx, w, domain, func(ctx context.Context, root *os.Root, path string, trust generation.Trust, key ed25519.PrivateKey) (generation.RecordedDamage, error) {
+		return generation.ReadRecordedDamageAt(ctx, root, path, trust, key, id)
+	})
+}
+
+// Keep the read scoped to the same active placement and volume on both sides
+// of the replica lock. Discard any result if the worker has lost that scope.
+func readReplicaRecord[T any](ctx context.Context, w *Worker, domain string, read func(context.Context, *os.Root, string, generation.Trust, ed25519.PrivateKey) (T, error)) (T, error) {
+	var out T
+	if !storage.ID(domain) {
 		return out, ErrDenied
 	}
 	if err := w.check(ctx); err != nil {
@@ -36,7 +48,7 @@ func (w *Worker) ReplicaDamageStatus(ctx context.Context, domain, id string) (ge
 		return out, ErrDenied
 	}
 	path := w.relative(filepath.Join(DomainDirectory(w.dir, d.Trust), "replica"))
-	report, err := generation.ReadRecordedDamageAt(ctx, w.root, path, d.Trust, w.cert.PrivateKey.(ed25519.PrivateKey), id)
+	report, err := read(ctx, w.root, path, d.Trust, w.cert.PrivateKey.(ed25519.PrivateKey))
 	if err != nil {
 		return out, err
 	}

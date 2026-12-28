@@ -2529,6 +2529,14 @@
         {
           "path": "internal/sourceagent/ingress_scale_resume_linux_test.go",
           "name": "TestIngressScaleResumeLogBindingsRejectAmbiguousCounters"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkLostReplyPreservesWorkerIndex"
+        },
+        {
+          "path": "internal/peer/fork_linux_test.go",
+          "name": "TestPeerPushBindingConflictFencesSignedForkAfterReopen"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -2643,6 +2651,14 @@
         {
           "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestBatchedFinalStampInvalidationIsDurableBeforePublication"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkFencesDomainAfterReopen"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestIngressCoverageAuthenticatesCatalogForkBeforePublication"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-20"],
@@ -2715,6 +2731,78 @@
         {
           "path": "internal/worker/epoch_history_linux_test.go",
           "name": "TestHolderEpochTransitionRevokesOldBranchAndPreservesIndependentHistory"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkFencesDomainAfterReopen"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkBlocksIncompleteReception"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkBlocksRetirement"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkSurvivesWorkerIndexRecovery"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkDuringBatchFetchRejectsLatePayload"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkLostReplyPreservesWorkerIndex"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkAfterRetirement"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkCapacityFailureDoesNotClaimConflict"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestLegacyRetirementBlocksAmbiguousHistoryOnly"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestBranchIndexRejectsInconsistentSequenceEvidence"
+        },
+        {
+          "path": "internal/ingress/reconcile_linux_test.go",
+          "name": "TestRegistryRefusesNewCaptureAfterSignedFork"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestIngressCoverageAuthenticatesCatalogForkBeforePublication"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestIngressCoverageRejectsForkBeforeReceipt"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestRegistryCatalogConflictFencesAdmissionAndKeepsReceiptReplay"
+        },
+        {
+          "path": "internal/peer/fork_linux_test.go",
+          "name": "TestPeerPushBindingConflictFencesSignedForkAfterReopen"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerReplicaConflictStatusIsScopedAndReadOnly"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerReplicaConflictReportsUnknownAndPreservesHistory"
+        },
+        {
+          "path": "cmd/outpost/replica_conflict_linux_test.go",
+          "name": "TestCLIReplicaConflictStatusReadsEnrolledDomain"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18", "AT-20", "AT-21"],
@@ -2946,6 +3034,30 @@
         {
           "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestBatchedFinalStampInvalidationIsDurableBeforePublication"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkBlocksIncompleteReception"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkDuringBatchFetchRejectsLatePayload"
+        },
+        {
+          "path": "internal/ingress/reconcile_linux_test.go",
+          "name": "TestRegistryRefusesNewCaptureAfterSignedFork"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestIngressCoverageAuthenticatesCatalogForkBeforePublication"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestIngressCoverageRejectsForkBeforeReceipt"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestRegistryCatalogConflictFencesAdmissionAndKeepsReceiptReplay"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -4435,6 +4547,14 @@
         {
           "path": "internal/worker/vm_powerloss_linux_test.go",
           "name": "TestVMKernelFixture"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkBlocksRetirement"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkAfterRetirement"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -4579,6 +4699,10 @@
         {
           "path": "internal/worker/vm_powerloss_linux_test.go",
           "name": "TestVMKernelFixture"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkBlocksRetirement"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -5540,6 +5664,18 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "never-admitted configuration requires the exact reselected signed file"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerReplicaConflictStatusIsScopedAndReadOnly"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerReplicaConflictReportsUnknownAndPreservesHistory"
+        },
+        {
+          "path": "cmd/outpost/replica_conflict_linux_test.go",
+          "name": "TestCLIReplicaConflictStatusReadsEnrolledDomain"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -5889,6 +6025,10 @@
         {
           "path": "internal/worker/namespace_credentials_linux_test.go",
           "name": "TestBootstrapSameEndpointSeparatesNamespaceCredentials"
+        },
+        {
+          "path": "internal/worker/recorded_conflict_linux_test.go",
+          "name": "TestWorkerReplicaConflictStatusIsScopedAndReadOnly"
         }
       ],
       "acceptance": ["AT-27"],
@@ -6477,6 +6617,10 @@
         {
           "path": "cmd/outpost/cli_flow_linux_test.go",
           "name": "TestCLIProcessFlowSelectionRefusesBeforeFixture"
+        },
+        {
+          "path": "internal/peer/fork_linux_test.go",
+          "name": "TestPeerPushBindingConflictFencesSignedForkAfterReopen"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -6754,6 +6898,10 @@
         {
           "path": "cmd/outpost/upload_plan_linux_test.go",
           "name": "TestCLIUploadPlanBuildRepairsMissingExternalParts"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestLegacyRetirementBlocksAmbiguousHistoryOnly"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
@@ -9485,6 +9633,14 @@
         {
           "path": "internal/sourceagent/recovery_mount_linux_test.go",
           "name": "TestSourceRecoveryExportAcrossMountNamespaceIDChange"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkFencesDomainAfterReopen"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestBranchIndexRejectsInconsistentSequenceEvidence"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -9821,6 +9977,10 @@
         {
           "path": "cmd/outpost/cli_flow_linux_test.go",
           "name": "TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory"
+        },
+        {
+          "path": "cmd/outpost/replica_conflict_linux_test.go",
+          "name": "TestCLIReplicaConflictStatusReadsEnrolledDomain"
         }
       ],
       "acceptance": ["AT-31"],
@@ -9936,6 +10096,18 @@
         {
           "path": "internal/managementservice/service_linux_test.go",
           "name": "TestManagementServiceProfileOwnsNestedMemoryAfterOpen"
+        },
+        {
+          "path": "internal/generation/fork_linux_test.go",
+          "name": "TestSignedForkSurvivesWorkerIndexRecovery"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestLegacyRetirementBlocksAmbiguousHistoryOnly"
+        },
+        {
+          "path": "internal/generation/branch_history_linux_test.go",
+          "name": "TestBranchIndexRejectsInconsistentSequenceEvidence"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],

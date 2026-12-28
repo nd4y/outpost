@@ -207,34 +207,70 @@ func (g *Registry) reclaim(ctx context.Context, request ReclaimRequest, i Intent
 	return true, nil
 }
 
-// An exact readiness replay must respect a closed slot before an in-memory
-// session has been opened, including after a receiver restart.
-func (g *Registry) slotFenced(intent []byte) (bool, error) {
+func (s *sessionState) slotClosed() bool {
+	return len(s.Reclaimed) != 0 || len(s.Retired) != 0
+}
+
+// Check the journal even before a receiver has reopened its session. A crash
+// may leave a published catalog without a receipt. Acknowledgement keeps only
+// the receipt. The replica independently checks that the ID is still complete.
+func (s *sessionState) replayID() (string, error) {
+	if s.slotClosed() {
+		return "", ErrConflict
+	}
+	if len(s.Catalog) != 0 {
+		return storage.Hash(s.Catalog), nil
+	}
+	if s.Acknowledged && s.Complete && s.Receipt != nil {
+		return s.Receipt.Generation, nil
+	}
+	return "", nil
+}
+
+func (g *Registry) slotReplayID(intent []byte, i Intent) (string, error) {
 	if g.session != nil {
 		g.session.mu.Lock()
 		defer g.session.mu.Unlock()
-		return len(g.session.state.Reclaimed) != 0 || len(g.session.state.Retired) != 0, nil
+		return g.session.state.replayID()
 	}
 	meta, err := statefile.OpenAt(g.root, "current/state", maxSessionDocument, false)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer meta.Close()
 	raw, err := meta.Read("session.json")
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	var state sessionState
 	if storage.Decode(raw, &state, maxSessionDocument) != nil {
-		return false, ErrConflict
+		return "", ErrConflict
 	}
-	return bytes.Equal(state.Intent, intent) && (len(state.Reclaimed) != 0 || len(state.Retired) != 0), nil
+	if !bytes.Equal(state.Intent, intent) {
+		return "", nil
+	}
+	// A cold readiness check has not run OpenSession yet. Do not borrow
+	// another capture's complete generation to admit this slot.
+	if state.Format != SessionFormat || !bytes.Equal(state.Authority, g.intentAuthority()) {
+		return "", ErrConflict
+	}
+	if len(state.Catalog) != 0 {
+		catalog, err := generation.VerifyCatalog(state.Catalog, g.authority.Trust)
+		if err != nil || !i.matches(catalog) {
+			return "", ErrConflict
+		}
+	}
+	if state.Acknowledged && (len(state.Catalog) != 0 || state.Receipt == nil ||
+		!VerifyReceipt(*state.Receipt, i, state.Authority, intent, g.options.Owner)) {
+		return "", ErrConflict
+	}
+	return state.replayID()
 }
 
 func (s *Session) slotEmpty() (bool, error) {

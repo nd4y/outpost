@@ -48,7 +48,14 @@ func (r *Replica) verifyRetention(s *state, raw []byte) (retentionLedger, map[st
 		if e != nil || p.Operation != op || p.Revision > s.Revision {
 			return ledger, nil, ErrInvalid
 		}
-		for _, id := range p.Retire {
+		bindings := s.GC[op].Retired
+		if bindings != nil && len(bindings) != len(p.Retire) {
+			return ledger, nil, ErrInvalid
+		}
+		for i, id := range p.Retire {
+			if bindings != nil && bindings[i].ID != id {
+				return ledger, nil, ErrInvalid
+			}
 			retired[id] = true
 		}
 	}
@@ -187,6 +194,9 @@ func (r *Replica) BeginHistorical(ctx context.Context, raw []byte) (string, erro
 	}
 	id := Hash(raw)
 	e = r.locked(ctx, func(s *state) error {
+		if err := r.checkCatalogBranch(s, id, c.Sequence); err != nil {
+			return err
+		}
 		if _, ok := s.Generations[id]; ok {
 			_, _, e := r.get(s, id, true)
 			return e
@@ -201,9 +211,17 @@ func (r *Replica) BeginHistorical(ctx context.Context, raw []byte) (string, erro
 		if retired[id] {
 			return ErrProtected
 		}
-		for existing, item := range s.Generations {
-			if item.Sequence == c.Sequence && existing != id {
-				return ErrConflict
+		// Older signed permits identify retired catalogs but not their
+		// sequence. Refuse ambiguous new history while preserving reads,
+		// known repeats and admission above the high-water mark.
+		for _, record := range s.GC {
+			for _, removed := range record.Retired {
+				delete(retired, removed.ID)
+			}
+		}
+		for removed := range retired {
+			if _, present := s.Generations[removed]; !present && removed != s.HighestID {
+				return ErrMigrationRequired
 			}
 		}
 		if len(s.Generations) >= MaxGenerations {

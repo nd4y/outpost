@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/nd4y/outpost/internal/generation"
 )
 
 func (g *Registry) checkPredecessor(ctx context.Context, i Intent) error {
@@ -14,7 +16,7 @@ func (g *Registry) checkPredecessor(ctx context.Context, i Intent) error {
 	if err != nil {
 		return err
 	}
-	if status.HighestSequence != i.Sequence-1 || status.LatestComplete != i.Parent {
+	if status.Conflict != nil || status.HighestSequence != i.Sequence-1 || status.LatestComplete != i.Parent {
 		return ErrConflict
 	}
 	return nil
@@ -28,8 +30,11 @@ func (g *Registry) checkAdmission(ctx context.Context, raw []byte, i Intent) err
 		return ErrConflict
 	}
 	if bytes.Equal(g.state.Intent, raw) {
-		fenced, err := g.slotFenced(raw)
-		if fenced {
+		id, err := g.slotReplayID(raw, i)
+		if err != nil {
+			return err
+		}
+		if err = g.options.Replica.CheckPublication(ctx, id); err == generation.ErrConflict {
 			return ErrConflict
 		}
 		return err

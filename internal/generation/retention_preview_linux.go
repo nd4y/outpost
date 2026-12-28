@@ -33,6 +33,9 @@ func (r *Replica) PreviewRetention(ctx context.Context, node string, selection R
 		if e != nil {
 			return e
 		}
+		if s.Conflict != nil {
+			return ErrConflict
+		}
 		if _, _, e = r.retention(&s); e != nil {
 			return e
 		}

@@ -31,12 +31,14 @@ type Pin struct {
 	Generation string `json:"generation"`
 	Kind       string `json:"kind"`
 }
+
 type state struct {
 	Format               string                                `json:"format"`
 	Trust                Trust                                 `json:"trust"`
 	Revision             uint64                                `json:"revision"`
 	HighestSequence      uint64                                `json:"highestSequence"`
 	HighestID            string                                `json:"highestId"`
+	Conflict             *CatalogConflict                      `json:"conflict,omitempty"`
 	Latest               string                                `json:"latestComplete"`
 	Generations          map[string]entry                      `json:"generations"`
 	Pins                 map[string]Pin                        `json:"pins"`
@@ -51,13 +53,14 @@ type state struct {
 	IndexNode            string                                `json:"indexNode,omitempty"`
 }
 type Status struct {
-	Revision        uint64         `json:"revision"`
-	HighestSequence uint64         `json:"highestSequence"`
-	LatestComplete  string         `json:"latestKnownComplete"`
-	Complete        []string       `json:"complete"`
-	Receiving       []string       `json:"receiving"`
-	Corrupt         []string       `json:"corrupt,omitempty"`
-	Pins            map[string]Pin `json:"pins"`
+	Conflict        *CatalogConflict `json:"conflict,omitempty"`
+	Revision        uint64           `json:"revision"`
+	HighestSequence uint64           `json:"highestSequence"`
+	LatestComplete  string           `json:"latestKnownComplete"`
+	Complete        []string         `json:"complete"`
+	Receiving       []string         `json:"receiving"`
+	Corrupt         []string         `json:"corrupt,omitempty"`
+	Pins            map[string]Pin   `json:"pins"`
 }
 type Replica struct {
 	root      *os.Root
@@ -344,6 +347,9 @@ func (r *Replica) validateState(s state) (state, error) {
 			latestID = id
 		}
 	}
+	if err := s.validateBranchHistory(sequences); err != nil {
+		return s, err
+	}
 	if s.Latest != latestID {
 		return s, ErrInvalid
 	}
@@ -451,12 +457,12 @@ func (r *Replica) Begin(ctx context.Context, raw []byte) (string, error) {
 func (r *Replica) beginCatalog(ctx context.Context, raw []byte, c Catalog, input *receiveCatalog) (string, error) {
 	id := Hash(raw)
 	e := r.locked(ctx, func(s *state) error {
+		if err := r.checkCatalogBranch(s, id, c.Sequence); err != nil {
+			return err
+		}
 		if _, ok := s.Generations[id]; ok {
 			_, _, e := r.getWithInput(s, id, true, input)
 			return e
-		}
-		if c.Sequence == s.HighestSequence && id != s.HighestID {
-			return ErrConflict
 		}
 		if c.Sequence <= s.HighestSequence {
 			return ErrRollback
@@ -488,6 +494,9 @@ func (r *Replica) PutWithPresence(ctx context.Context, generation, id string, b 
 	}
 	alreadyPresent := false
 	err := r.locked(ctx, func(s *state) error {
+		if s.blocksPublication(generation) {
+			return ErrConflict
+		}
 		_, refs, e := r.get(s, generation, false)
 		if e != nil {
 			return e
@@ -511,6 +520,9 @@ func (r *Replica) PutWithPresence(ctx context.Context, generation, id string, b 
 }
 func (r *Replica) Complete(ctx context.Context, id string) error {
 	return r.locked(ctx, func(s *state) error {
+		if s.blocksPublication(id) {
+			return ErrConflict
+		}
 		c, refs, e := r.get(s, id, true)
 		if e != nil {
 			return e
@@ -544,6 +556,9 @@ func (r *Replica) Receive(ctx context.Context, raw []byte, fetch func(Object) ([
 	}
 	var missing []Object
 	e = r.locked(ctx, func(s *state) error {
+		if s.blocksPublication(id) {
+			return ErrConflict
+		}
 		_, refs, e := r.get(s, id, false)
 		if e != nil {
 			return e
@@ -616,7 +631,7 @@ func (r *Replica) Catalog(ctx context.Context, id string) ([]byte, error) {
 func (r *Replica) Status(ctx context.Context) (Status, error) {
 	var result Status
 	e := r.locked(ctx, func(s *state) error {
-		result = Status{Revision: s.Revision, HighestSequence: s.HighestSequence, LatestComplete: s.Latest, Pins: s.Pins}
+		result = Status{Conflict: s.Conflict, Revision: s.Revision, HighestSequence: s.HighestSequence, LatestComplete: s.Latest, Pins: s.Pins}
 		for id, item := range s.Generations {
 			if item.Damaged {
 				result.Corrupt = append(result.Corrupt, id)

@@ -20,8 +20,17 @@ type RecordedGeneration struct {
 }
 
 func (r *Replica) Recorded(ctx context.Context) ([]RecordedGeneration, error) {
+	rows, _, err := r.RecordedWithConflict(ctx)
+	return rows, err
+}
+
+// RecordedWithConflict reads inventory and the enrolled domain's fork marker
+// in one transaction. A conflicted inventory cannot attest current coverage.
+func (r *Replica) RecordedWithConflict(ctx context.Context) ([]RecordedGeneration, *CatalogConflict, error) {
+	var conflict *CatalogConflict
 	out := []RecordedGeneration{}
 	e := r.locked(ctx, func(s *state) error {
+		conflict = s.Conflict
 		pins := map[string]bool{}
 		for _, pin := range s.Pins {
 			pins[pin.Generation] = true
@@ -45,7 +54,7 @@ func (r *Replica) Recorded(ctx context.Context) ([]RecordedGeneration, error) {
 		return nil
 	})
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
-	return out, nil
+	return out, conflict, nil
 }

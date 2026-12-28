@@ -75,6 +75,9 @@ func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit f
 		if replay && record.Result != nil {
 			return nil
 		}
+		if s.Conflict != nil {
+			return ErrConflict
+		}
 		if _, closed := s.RetentionClosures[p.Operation]; closed {
 			return ErrRetirementClosed
 		}
@@ -150,15 +153,19 @@ func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit f
 			if e = r.recordRetirement(s, raw); e != nil {
 				return e
 			}
-			for id := range retiring {
+			var retired []retiredCatalog
+			for _, id := range p.Retire {
+				retired = append(retired, retiredCatalog{ID: id, Sequence: s.Generations[id].Sequence})
 				delete(s.Generations, id)
 			}
 			s.Receipts[p.Operation] = operation
 			if s.GC == nil {
 				s.GC = map[string]gcRecord{}
 			}
-			s.GC[p.Operation] = gcRecord{Plan: digest}
-			if !integrityState(s.Format) {
+			s.GC[p.Operation] = gcRecord{Plan: digest, Retired: retired}
+			if len(retired) > 0 {
+				s.Format = BranchStateFormat
+			} else if !integrityState(s.Format) {
 				s.Format = MaintenanceStateFormat
 			}
 			s.Revision++

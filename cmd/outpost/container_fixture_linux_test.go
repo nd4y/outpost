@@ -96,6 +96,11 @@ func TestContainerPackagingFixture(t *testing.T) {
 		containerMust(t, os.RemoveAll(filepath.Join(dir, "source-store")))
 		return
 	}
+	writeContainerFixture(t, dir)
+}
+
+func writeContainerFixture(t *testing.T, dir string) {
+	t.Helper()
 	containerMust(t, os.Mkdir(dir, 0700))
 	for _, name := range []string{"private", "recovery-private", "data", "restored"} {
 		containerMust(t, os.Mkdir(filepath.Join(dir, name), 0700))

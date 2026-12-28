@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fence a replica after a verified writer fork. Preserve retired sequence bindings in local state 6, distinguish an uncommitted write from a durable conflict and report disputed inventory as unknown.
+
 - Test two domains on one HTTPS endpoint with identical part IDs, separate credentials and one revoked key for both S3-compatible storage and WebDAV.
 
 - Keep table focus outlines in view during keyboard navigation and measure rendered contrast across the page boundary in both languages.

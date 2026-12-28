@@ -11,10 +11,13 @@ const CatalogStateFormat = "outpost-replica-state-5"
 var ErrCatalogUnavailable = errors.New("generation catalog unavailable")
 
 func integrityState(format string) bool {
-	return format == IntegrityStateFormat || format == CatalogStateFormat
+	return format == IntegrityStateFormat || catalogState(format)
+}
+func catalogState(format string) bool {
+	return format == CatalogStateFormat || format == BranchStateFormat
 }
 func validateCatalogDamage(s state) error {
-	if (len(s.CatalogDamage) > 0 || len(s.CatalogRepairs) > 0) && s.Format != CatalogStateFormat || len(s.CatalogDamage) > MaxGenerations || len(s.CatalogRepairs) > MaxPins {
+	if (len(s.CatalogDamage) > 0 || len(s.CatalogRepairs) > 0) && !catalogState(s.Format) || len(s.CatalogDamage) > MaxGenerations || len(s.CatalogRepairs) > MaxPins {
 		return ErrInvalid
 	}
 	for id, d := range s.CatalogDamage {
@@ -52,7 +55,9 @@ func (r *Replica) recordCatalogDamage(s *state, id string) error {
 	item.Damaged = true
 	item.RepairToken = Hash([]byte("catalog/" + id + "/" + nonce))
 	s.Generations[id] = item
-	s.Format = CatalogStateFormat
+	if !catalogState(s.Format) {
+		s.Format = CatalogStateFormat
+	}
 	s.Latest = ""
 	highest := uint64(0)
 	for key, v := range s.Generations {

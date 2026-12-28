@@ -287,3 +287,46 @@ func TestGenerationCapacityResumesWithDurableVerification(t *testing.T) {
 	}
 	t.Logf("metadata bytes: old peak %d, available %d, resumed peak %d", partialSpool, short.Available.Spool, observed.Spool)
 }
+
+// A valid predecessor is insufficient once the receiver has seen two
+// different, writer-signed catalogs at the same sequence.
+func TestRegistryRefusesNewCaptureAfterSignedFork(t *testing.T) {
+	ctx := t.Context()
+	x := registryNetwork(t)
+	first, _, _ := x.complete(t)
+	ack, err := x.client.AcknowledgeStep(ctx, first)
+	must(t, err)
+	if !ack.Clean {
+		t.Fatal("prior slot not clean")
+	}
+	next := x.next(t, first)
+	client, err := NewClient(x.server.URL, x.options.Authority, next, x.options.Owner, x.sourceCert, x.ca.roots, httpLimits)
+	must(t, err)
+	defer client.Close()
+	must(t, client.Ready(ctx))
+	r := x.options.Replica
+	raw, err := r.Catalog(ctx, first.Generation)
+	must(t, err)
+	catalog, err := generation.VerifyCatalog(raw, r.Trust())
+	must(t, err)
+	catalog.SnapshotUnix--
+	other, err := generation.SignCatalog(catalog, x.writer)
+	must(t, err)
+	if _, err = r.Begin(ctx, other); !errors.Is(err, generation.ErrConflict) {
+		t.Fatal("second signed branch was accepted", err)
+	}
+	x.reopen(t)
+	if err = client.Ready(ctx); !errors.Is(err, ErrConflict) {
+		t.Fatal("reported readiness while the branch is disputed", err)
+	}
+	if err = client.Begin(ctx); !errors.Is(err, ErrConflict) {
+		t.Fatal("fenced the next capture during a fork", err)
+	}
+	x.registry.mu.Lock()
+	prior := storage.Hash(x.registry.state.Intent)
+	x.registry.mu.Unlock()
+	if prior != storage.Hash(x.fixture.options.Intent) {
+		t.Fatal("conflict changed the registry intent")
+	}
+	must(t, r.VerifyComplete(ctx, first.Generation))
+}

@@ -16,8 +16,9 @@ const MaintenanceStateFormat = "outpost-replica-state-3"
 const MaintenancePlanFormat = "outpost-gc-plan-1"
 
 type gcRecord struct {
-	Plan   string              `json:"plan"`
-	Result *MaintenanceReceipt `json:"result,omitempty"`
+	Retired []retiredCatalog    `json:"retired,omitempty"`
+	Plan    string              `json:"plan"`
+	Result  *MaintenanceReceipt `json:"result,omitempty"`
 }
 type gcPlan struct {
 	Format   string   `json:"format"`

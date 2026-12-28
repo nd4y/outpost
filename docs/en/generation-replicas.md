@@ -4,6 +4,18 @@
 
 The G2 candidate in `internal/generation` adds signed generation catalogs, keyless local receivers, durable reception progress and protected cleanup to the [file-kit format](file-kit-format.md). This is a library and executable test fixture, not a peer service. The recorded standalone G1 scale and bounded G2 history/epoch checks have separate receipts; full distributed G2/G3, endurance and product acceptance remain open. The implementation does not start or migrate a working service.
 
+## Two signed catalogs at one sequence
+
+A replica verifies the domain, repository, writer epoch and signatures before recording a fork. A second valid catalog with the same sequence and a different ID marks this domain on this holder as `CONFLICT`. A malformed signature, a different epoch or a gap in history cannot trigger that transition. The first pair stays in the index after a restart. A failed index write returns a storage error. Recheck the local record before retrying an uncertain request.
+
+The marker blocks new and unfinished admissions, including historical transfers, coverage receipts and destructive maintenance. A higher number or a different operation does not clear it. A conflict detected while fetching also stops the late write. A completed intact generation can still be checked, recovered or replayed exactly. A staged pair alone publishes neither side. Another holder cannot detect the fork until it receives evidence.
+
+Run [the read-only check](integrity-repair.md) on the affected holder. Keep the catalogs, aligned index copies, logs and pre-upgrade recovery kits. Compare the signed histories and writer authority with an independently retained checkpoint before the owner selects a branch. Keep the former epoch isolated. A new writer requires a new owner-authorized epoch. Never clear the marker by editing the index or picking the newest timestamp.
+
+The first fork or retirement of a catalog writes `outpost-replica-state-6`. Each new retirement binds the sequence and ID in the index before deletion, even after the ciphertext is gone. Older receipts may retain only IDs. Exact retired IDs remain protected. When the old sequence cannot be established, new historical admission returns a migration error. Reads of retained generations and later forward checkpoints remain possible in the absence of a conflict.
+
+Keep a compatible reader with the replica before upgrading. An older strict reader cannot open state 6. There is no in-place downgrade. Versions 2 through 5 remain readable by the current reader. Preserve old volumes for rollback and use a separate recovery destination. The wire catalogs, encryption and independent kit format do not change.
+
 ## Authority and data flow
 
 `Seal` uses `filekit.Store.WithSealedKits` to hold one shared source maintenance lock across descriptor validation and object copying. Backup, retirement and repack cannot change that view. The trusted source decrypts descriptors to enumerate their complete closure. It signs the resulting catalog with a separate generation-author key. There is no extra source-local copy: ciphertext goes directly to the receiving replica. This local locking boundary is not an application-consistent source snapshot or distributed lock.
@@ -78,9 +90,9 @@ The [scoped receipt](../g2-history-evidence.json) records an actual `OUTPOST_OFF
 
 ## Frozen maintenance replay
 
-Detected object corruption advances local metadata to `outpost-replica-state-4`, preserving state3 maintenance history. The [integrity contract](integrity-repair.md) defines shared-generation fencing, admitted quarantine and separately authorized repair. Older writers reject state4; immutable catalogs, objects and independent recovery retain their formats.
+On a state 2 or 3 replica, detected object damage advances local metadata to `outpost-replica-state-4`. Later formats retain their version. The [integrity contract](integrity-repair.md) covers shared data, quarantine and separately authorized repair.
 
-The first explicit new maintenance operation upgrades local metadata to `outpost-replica-state-3`. State2 remains readable; wire catalogs, encryption and independent file-kit recovery do not change. Older state writers reject v3. This feature transition has no automatic downgrade: retain the current reader and recover from the unchanged catalogs/kits; binary rollback cannot discard maintenance history.
+On an earlier index without a fork or a retired generation, the first cleanup with an empty retirement list advances state 2 to `outpost-replica-state-3`. Older writers refuse that state. Later maintenance preserves a higher format.
 
 Before retiring a generation, maintenance writes a sorted immutable GC candidate set and binds its hash to the accepted permit in local state. Retried work uses this original set, never a new orphan scan. Newly created orphan objects are outside the old permit; candidates that gained complete/receiving references are preserved. Missing or altered plan data blocks replay. A legacy receipt without a frozen set requires a newly signed revision-bound permit, not reconstruction of an old deletion scope.
 

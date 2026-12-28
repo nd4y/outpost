@@ -219,6 +219,9 @@ func (r *Replica) saveVerification(v verificationState, hasCheckpoint bool) erro
 	return r.point("verification-batch-durable")
 }
 func (r *Replica) publishComplete(s *state, id string, c Catalog) error {
+	if s.blocksPublication(id) {
+		return ErrConflict
+	}
 	if _, bad := s.CatalogDamage[id]; bad {
 		return ErrCatalogUnavailable
 	}
@@ -397,6 +400,9 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 	var todo []Object
 	var checkpoint verificationSnapshot
 	e := r.locked(ctx, func(s *state) error {
+		if s.blocksPublication(id) {
+			return ErrConflict
+		}
 		if token != "" {
 			if e := checkRepair(s, id, token); e != nil {
 				return e
@@ -494,6 +500,9 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 		needsRepair := false
 		observed := time.Now().Unix()
 		e = r.locked(ctx, func(s *state) error {
+			if s.blocksPublication(id) {
+				return ErrConflict
+			}
 			if token != "" {
 				if e := checkRepair(s, id, token); e != nil {
 					return e
@@ -547,6 +556,9 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 		verified[ref.ID] = objectVerification{Stamp: stamp, CheckedUnix: observed}
 	}
 	e = r.locked(ctx, func(s *state) error {
+		if s.blocksPublication(id) {
+			return ErrConflict
+		}
 		if token != "" {
 			if e := checkRepair(s, id, token); e != nil {
 				return e

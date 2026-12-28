@@ -46,6 +46,23 @@ outpost worker-replica-damage-status --bootstrap FILE --domain DOMAIN_ID --gener
 
 The command prints opaque file/version IDs for recorded damage in the selected replica. `CATALOG_UNAVAILABLE` has a null affected list because the catalog cannot supply that mapping. `RECHECK_PENDING` identifies a generation that still needs verification. `NO_RECORDED_DAMAGE` describes the ledger at read time. Scheduled scrubs and trusted content checks establish health. Permanent loss across holders requires separate evidence; offline holders remain unknown.
 
+## Check a catalog conflict
+
+Run this command on the holder with its existing private bootstrap. Select the domain, without a generation selector.
+
+```sh
+outpost worker-replica-conflict-status --bootstrap FILE --domain DOMAIN_ID
+```
+
+The worker checks the volume and the active signed policy before and after reading the local replica index. Only an assigned holder can read the result. Transit rights alone are insufficient. If the policy changes during the read or the index is unavailable, the command returns an error. It reads no payloads or catalogs, creates no missing lock and writes no diagnosis.
+
+The CLI result uses `outpost-replica-conflict-status-1` and omits both catalog IDs.
+
+- `CONFLICT` includes the `sequence` of the first recorded fork. Two different signed catalogs claimed that sequence in the same repository and writer epoch. The worker blocks new publication pending review. It does not choose a branch automatically. Restarting or submitting a higher sequence leaves the conflict in place.
+- `NO_CONFLICT_RECORDED` omits `sequence`. It only describes the local index at read time. Other holders and payload integrity need separate checks.
+
+An intact, previously published generation remains available for recovery by its accepted ID. The rejected catalog does not become a recovery source. The [worker report](management-api.md#durable-worker-reports) keeps the accepted history and marks the inventory `UNKNOWN`. This command cannot resolve the conflict.
+
 ## Assess loss across local copies
 
 On the owner's trusted host, assess the exact generation against read-only materialized views whose underlying file contents stay frozen until the assessment completes. Each view needs the exact signed catalog at `catalogs/<generation>` and an `objects/` directory on the same mounted filesystem. Use the original signed catalog and generation trust. Before setting `exhaustive` to true, account for every possible holder and any separately retained copy or kit that could supply the generation. Include those copies as admitted materialized views when available. List a possible holder without a directory when its view is unavailable.

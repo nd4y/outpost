@@ -606,6 +606,12 @@ func (s *Session) catalogDependencies(ctx context.Context, raw []byte) ([]genera
 	}
 	if len(s.state.Catalog) > 0 {
 		if !bytes.Equal(s.state.Catalog, raw) {
+			// A staged catalog can be durable before the replica has a head.
+			// Only two authenticated branches can fence the whole domain.
+			err := s.replica.ObserveCatalogPair(ctx, s.state.Catalog, raw)
+			if err != nil && err != generation.ErrInvalid && err != generation.ErrConflict {
+				return nil, err
+			}
 			return nil, ErrConflict
 		}
 		if s.catalogRefs != nil {

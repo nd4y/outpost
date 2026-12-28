@@ -189,6 +189,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, e = h.journal.Begin(ctx, binding); e != nil {
+			// A refused operation must not admit a generation or replace the
+			// journal binding. An authenticated fork still fences the replica.
+			if observed := h.replica.ObserveCatalog(ctx, raw); observed != nil {
+				e = observed
+			}
 			fail(w, e)
 			return
 		}
