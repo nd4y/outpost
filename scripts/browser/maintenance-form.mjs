@@ -144,10 +144,34 @@ export async function checkMaintenanceForm({ meta, context, observePage, contain
     assert.equal(posts.length, 3);
     assert.equal(posts[2].status, 409);
     assert(posts[2].request !== accepted.request);
+    const competing = JSON.parse(posts[2].request);
+    assert.equal(competing.operationId, meta.maintenanceOperation);
+    assert(Number.isSafeInteger(competing.expiresUnix) && competing.expiresUnix > 0);
+    // Independent reviews can choose different expiries. Check the signed
+    // document itself and every other field of the competing request.
+    const rivalPermit = Buffer.from(meta.otherPermit);
+    assert(!rivalPermit.equals(Buffer.from(file)));
+    assert(JSON.parse(meta.otherPermit).revision !== permit.revision);
+    assert(
+      posts[2].request ===
+        JSON.stringify({
+          ...request,
+          maintenancePermit: rivalPermit.toString("base64"),
+          expiresUnix: competing.expiresUnix,
+        }),
+    );
     assert(await rival.locator("#command-review").isHidden());
     await rival.reload();
     await selectScope(rival, meta);
-    await action(rival, "Refresh receipt").click();
+    const [receipt] = await Promise.all([
+      rival.waitForResponse(
+        `${meta.url}/api/v1/tenants/${meta.tenant}/operations/${meta.maintenanceOperation}`,
+      ),
+      action(rival, "Refresh receipt").click(),
+    ]);
+    assert.equal(receipt.request().method(), "GET");
+    assert.equal(receipt.status(), 200);
+    assert.deepEqual(await receipt.json(), accepted.reply);
     await contains(rival, "#notice", "State changed or operation conflicts");
     assert(!(await rival.locator("#operations").innerText()).includes("ADMITTED"));
     assert(

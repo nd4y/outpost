@@ -210,7 +210,12 @@ async function sweep(page, region, rows, counts, deadline, locale) {
         }
       };
       await pass(down, false);
-      if (start === 0) await checkPaintedContrast(page, locale, "jobs", counts.rows);
+      if (start === 0) {
+        await checkPaintedContrast(page, locale, "jobs", counts.rows);
+        // The last keyboard step may have settled during the capture. Resume
+        // from the actual position and count only fully visible cells.
+        point = await probe.evaluate((read) => read());
+      }
       down = !down;
       const complete = () => point.counts.slice(start, end + 1).every((n) => n === rows);
       if (!complete()) {

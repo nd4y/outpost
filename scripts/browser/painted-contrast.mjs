@@ -11,8 +11,23 @@ async function prepare({ locale, state, row }) {
   const label = document.querySelector(jobs ? "#jobs thead th" : "#notice");
   const cell = jobs && focus?.querySelector("tbody tr:last-child td");
   check(focus && label && (!jobs || cell), "missing sample");
+  const labelText = label.textContent;
+  const cellText = jobs && cell.textContent;
+  const viewport = [innerWidth, innerHeight];
+  const bounds = (el) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return [x, y, width, height];
+  };
   const layout = () => {
+    check(innerWidth === viewport[0] && innerHeight === viewport[1], "viewport resized");
+    check(document.documentElement.lang === locale, "wrong language");
     check(focus.matches(":focus-visible"), "keyboard focus lost");
+    check(
+      label.isConnected &&
+        label.textContent === labelText &&
+        (!jobs || (cell.isConnected && cell.textContent === cellText)),
+      "sample content changed",
+    );
     if (jobs) {
       check(innerWidth === 320 && innerHeight === 800, "wrong table viewport");
       check(
@@ -29,17 +44,39 @@ async function prepare({ locale, state, row }) {
     } else {
       check(label.dataset.level === (state === "error" ? "error" : "info"), "wrong notice level");
     }
-    return JSON.stringify([
-      focus.scrollLeft,
-      focus.scrollTop,
-      focus.getBoundingClientRect(),
-      label.getBoundingClientRect(),
-      cell && cell.getBoundingClientRect(),
-      label.textContent,
-    ]);
+    return {
+      page: [scrollX, scrollY],
+      scroll: [focus.scrollLeft, focus.scrollTop],
+      focus: bounds(focus),
+      label: bounds(label),
+      cell: jobs ? bounds(cell) : [],
+    };
   };
-  const before = layout();
+  // Only numeric differences leave the page: dx, dy and, for boxes, dw, dh.
+  const movement = (a, b) => {
+    for (const moved of Object.keys(a)) {
+      const delta = b[moved].map((value, i) => value - a[moved][i]);
+      if (delta.some((value) => value !== 0)) return { moved, delta };
+    }
+  };
+  // The keyboard sweep can reach the rounded scroll limit while the last
+  // compositor step is still pending. Require three unchanged frame intervals
+  // for the entire sample, including the sticky heading and outer viewport.
+  let before;
   return async (encoded) => {
+    if (encoded === undefined) {
+      before = layout();
+      if (!jobs) return;
+      let quiet = 0;
+      for (let frame = 0; frame < 30; frame++) {
+        await new Promise(requestAnimationFrame);
+        const current = layout();
+        quiet = movement(before, current) ? 0 : quiet + 1;
+        before = current;
+        if (quiet === 3) return;
+      }
+      throw new Error("painted contrast: table did not settle");
+    }
     const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
     const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
     const canvas = new OffscreenCanvas(image.width, image.height);
@@ -47,10 +84,10 @@ async function prepare({ locale, state, row }) {
     ctx.drawImage(image, 0, 0);
     image.close();
     const { width, height } = canvas;
-    check(
-      width === innerWidth && height === innerHeight && before === layout(),
-      "viewport or sample moved",
-    );
+    const after = layout();
+    check(width === innerWidth && height === innerHeight, "image dimensions differ from viewport");
+    const moved = movement(before, after);
+    if (moved) return moved;
     const data = ctx.getImageData(0, 0, width, height).data;
     const pixel = (x, y) => {
       check(x >= 0 && x < width && y >= 0 && y < height, "sample clipped by viewport");
@@ -152,10 +189,28 @@ async function prepare({ locale, state, row }) {
 
 export async function checkPaintedContrast(page, locale, state, row) {
   let probe;
+  let delta;
   try {
     probe = await page.evaluateHandle(prepare, { locale, state, row });
-    const png = await page.screenshot({ scale: "css", timeout: 3000 });
-    const sample = await probe.evaluate((read, encoded) => read(encoded), png.toString("base64"));
+    const capture = async () => {
+      await probe.evaluate((read) => read());
+      const png = await page.screenshot({ scale: "css", timeout: 3000 });
+      return probe.evaluate((read, encoded) => read(encoded), png.toString("base64"));
+    };
+    let sample = await capture();
+    // Discard only an unmeasurable frame. Never retry a pixel or contrast
+    // failure, a changed target, a viewport mismatch or a lost keyboard focus.
+    if (state === "jobs" && sample.moved) {
+      console.log(
+        "PAINTED_RETAKE",
+        JSON.stringify({ locale, state, row, moved: sample.moved, delta: sample.delta }),
+      );
+      sample = await capture();
+    }
+    if (sample.moved) {
+      delta = sample.delta;
+      throw new Error("painted contrast: moved " + sample.moved);
+    }
     console.log("PAINTED_CONTRAST", JSON.stringify(sample));
     for (const key of state === "jobs"
       ? ["focus", "heading", "cell"]
@@ -172,7 +227,19 @@ export async function checkPaintedContrast(page, locale, state, row) {
       "stroke clipped or obscured",
       "insufficient solid text or background pixels",
       "keyboard focus lost",
-      "viewport or sample moved",
+      "viewport resized",
+      "image dimensions differ from viewport",
+      "wrong table viewport",
+      "wrong table page",
+      "wrong notice level",
+      "wrong language",
+      "sample content changed",
+      "table did not settle",
+      "moved page",
+      "moved scroll",
+      "moved focus",
+      "moved label",
+      "moved cell",
       "table did not reach the bottom",
       "below threshold",
     ].find((code) => String(error?.message).includes("painted contrast: " + code));
@@ -183,6 +250,7 @@ export async function checkPaintedContrast(page, locale, state, row) {
         state,
         row,
         ...page.viewportSize(),
+        delta,
         reason: reason ?? "measurement unavailable",
       }),
     );

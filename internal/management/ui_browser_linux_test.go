@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -20,6 +21,39 @@ import (
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/generation"
 )
+
+// The local keyboard exercise uses an independent throwaway owner. Check the
+// generated document with the production reader before opening it in Chromium.
+func TestManagementOfflineReviewPolicy(t *testing.T) {
+	folder := os.Getenv("OUTPOST_REVIEW_ROOT")
+	if folder == "" {
+		t.Skip("offline browser review only")
+	}
+	if !filepath.IsAbs(folder) {
+		t.Fatal("absolute review path required")
+	}
+	body, err := os.ReadFile(filepath.Join(folder, "manifest.json"))
+	must(t, err)
+	var m struct {
+		Format         string `json:"format"`
+		Node           string `json:"node"`
+		Owner          []byte `json:"owner"`
+		DocumentSHA256 string `json:"documentSHA256"`
+	}
+	must(t, json.Unmarshal(body, &m))
+	raw, err := os.ReadFile(filepath.Join(folder, "review-policy.json"))
+	must(t, err)
+	if m.Format != "outpost-offline-review-1" || m.DocumentSHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+		t.Fatal("invalid review sample")
+	}
+	c, err := control.Verify(raw, m.Owner, m.Node)
+	must(t, err)
+	must(t, c.Active(time.Now()))
+	if c.Revision != 2 || len(c.Domains) != 1 || len(c.Nodes) != 1 || c.Nodes[0].Endpoint != "https://node.invalid" || len(c.Targets) != 0 || len(c.Jobs) != 0 || len(c.Commands) != 0 {
+		t.Fatal("unexpected review configuration")
+	}
+	fmt.Println("OUTPOST_REVIEW_POLICY_PASS", m.DocumentSHA256)
+}
 
 func browserMaintenancePolicy(t *testing.T, h *httpFixture) (control.Config, string, string, string) {
 	t.Helper()

@@ -33,6 +33,7 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
         run: npm ci --prefix scripts/browser --ignore-scripts --no-audit --no-fund
       - name: Compile isolated loopback fixture
+        id: compile
         env:
           CGO_ENABLED: "0"
           GOMAXPROCS: "2"
@@ -45,6 +46,14 @@ jobs:
           OUTPOST_TEST_ROOT="$RUNNER_TEMP/outpost-browser-data" \
           TMPDIR="$RUNNER_TEMP/outpost-browser-data" \
           timeout 210 node scripts/browser/check.mjs
+      - name: Verify the local keyboard exercise without a server
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          mkdir -p -m 700 "$RUNNER_TEMP/outpost-browser-data"
+          OUTPOST_BROWSER_BINARY="$RUNNER_TEMP/outpost-browser.test" \
+          OUTPOST_REVIEW_ROOT="$RUNNER_TEMP/outpost-offline-review" \
+          TMPDIR="$RUNNER_TEMP/outpost-browser-data" \
+          timeout 45 node scripts/browser/check-review.mjs
       - name: Package safe synthetic visual evidence
         run: |
           python3 scripts/package-browser-evidence.py --root "$RUNNER_TEMP/outpost-browser-results" \

@@ -94,6 +94,16 @@ This uses synthetic data through a fixed loopback test-client adapter with verif
 
 ## AT-31 manual checklist
 
+### Offline keyboard exercise
+
+With Node.js and Git installed, run `node scripts/browser/review-sample.mjs /absolute/path/to/new-folder` from the checkout. Use a new directory outside the repository. Open `outpost-review.html` as a local file in a clean Chromium profile. The page uses the checkout's interface with a synthetic API. It needs no server, accounts or network. Its content policy blocks connections and form submission. The last three confirmation actions are disabled by the exercise.
+
+At the bottom of the page, use **Offline review** to switch roles, copy the recovery preset and version, choose the next report response or request an empty second audit page. Changing role reloads the exercise. After changing a report response, return to **Refresh**. For **Preview changes**, select only the accompanying `review-policy.json` and use **Count previews** after changing the language twice. The signed test policy is valid for one day. Regenerate all three files together if needed.
+
+The table contains synthetic volume estimates for pagination. They do not describe the contents of the example policy. Its signing key is discarded. `manifest.json` records the public key, source hashes and hashes of the two exercise files. Record those hashes with the manual results. Automated checks of this exercise cover preparation and navigation only. Use the separate mTLS tests for authorization, publication and replay.
+
+### Manual observations
+
 Use an isolated fixture with synthetic reports and a signed test configuration. Prepare 51 rows each in Generations, Worker results and Declared external upload volume. The browser suite injects these rows for its own scenarios. Repeat each step in both languages, first by keyboard alone and then with a screen reader. Keep a separate [acceptance record](component-acceptance.md#at-31-manual-acceptance-record). Stop before submitting or applying any change.
 
 1. On a freshly loaded view, press Tab once. Check that the entire focus outline of **Skip to content** is visible. Repeat at 320 × 800 CSS pixels with 200% text and check that the brand and language selector fit the header. Press Enter. Focus must reach the main content. Distinguish the **Scope** region from **Sections** navigation by ear. Choose **Tenant**, **Node** and **Domain**. Check visible focus in both directions with Tab and Shift+Tab. When the focused **More nodes** button disappears, focus must return to the enabled **Node** selector.

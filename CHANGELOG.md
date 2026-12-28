@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Provide an offline keyboard and screen reader exercise with synthetic responses and a signed preview file. Verify it in Chromium separately from the authenticated browser journeys.
+- Wait for a stable table before measuring contrast. Check both signed permits and the original receipt when another owner profile submits a conflicting request.
+
 - Measure the painted contrast of the refresh control, status notices and keyboard-scrolled job rows in both languages. Log ten samples without saving their screenshots.
 
 - Require a management API error document before treating an HTTP 404 as a missing report or operation. Keep retries blocked after ambiguous reads.

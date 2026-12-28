@@ -1,0 +1,233 @@
+// Embedded via toString() before the application starts. No network fallback.
+export function installReviewData(sample) {
+  const { tenant, node, domain, actor, role, documentBase64, documentSHA256 } = sample;
+  const scope = { tenant, node, domain };
+  const root = `/api/v1/tenants/${tenant}`;
+  const base = `${root}/nodes/${node}`;
+  const selected = `${base}/domains/${domain}`;
+  const start = Math.floor(Date.now() / 1000);
+  const expiresUnix = start + 86400;
+  const id = (number) => number.toString(16).padStart(64, "0");
+  const rows = (count, row) => Array.from({ length: count }, (_, i) => row(i));
+  const json = (body, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const error = (code = "DENIED", status = 403) =>
+    json({ format: "outpost-management-error-1", code }, status);
+  const wait = (ms, signal) =>
+    new Promise((resolve, reject) => {
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", abort);
+        resolve();
+      }, ms);
+      signal?.addEventListener("abort", abort, { once: true });
+    });
+
+  function report(stale) {
+    const observedUnix = start - (stale ? 86400 : 10);
+    const generations = rows(51, (i) => ({
+      generation: id(100 + i),
+      sequence: i + 1,
+      createdUnix: observedUnix - 70 + i,
+      target: node,
+      status: "COMPLETE",
+      verification: "CIPHERTEXT",
+      verifiedUnix: observedUnix - 10,
+      restoreVerifiedUnix: 0,
+      logicalBytes: null,
+      objects: 1,
+      pinned: i === 50,
+    }));
+    return json({
+      format: "outpost-management-report-view-2",
+      ...scope,
+      sequence: stale ? 1 : 2,
+      configurationRevision: 1,
+      observedUnix,
+      inventoryState: "OBSERVED",
+      state: stale ? "STALE" : "CURRENT",
+      documentDigest: id(stale ? 3 : 4),
+      space: { state: "UNKNOWN" },
+      generations,
+      commands: generations.map(({ generation }, i) => ({
+        operationId: id(200 + i),
+        envelopeDigest: id(300 + i),
+        generation,
+        kind: "scrub",
+        phase: "COMPLETE",
+        attempts: 1,
+        startedUnix: observedUnix - 2,
+        finishedUnix: observedUnix,
+        verifiedObjects: 1,
+        totalObjects: 1,
+        verification: "CIPHERTEXT",
+        verifiedUnix: observedUnix,
+        resultDigest: id(400 + i),
+        nextAttemptMillis: 0,
+      })),
+      jobs: rows(61, (i) => ({
+        operationId: id(500 + i),
+        domain,
+        generation: generations[i % generations.length].generation,
+        kind: "PEER",
+        phase: "QUEUED",
+        updatedUnix: observedUnix,
+        completedBytes: null,
+        totalBytes: null,
+      })),
+    });
+  }
+
+  window.fetch = async (path, { method = "GET", signal, body } = {}) => {
+    signal?.throwIfAborted();
+    if (role !== "owner" && role !== "viewer") return error();
+    if (method === "POST") {
+      if (
+        role !== "owner" ||
+        path !== `${base}/configuration/preview?include=declared-upload-volume` ||
+        typeof body !== "string"
+      )
+        return error();
+      let request;
+      try {
+        request = JSON.parse(body);
+      } catch {
+        return error("INVALID", 400);
+      }
+      if (
+        !documentBase64 ||
+        request?.document !== documentBase64 ||
+        request.reason !== "POLICY_CHANGE" ||
+        request.expectedRevision !== 1 ||
+        typeof request.operationId !== "string" ||
+        !/^[0-9a-f]{64}$/.test(request.operationId) ||
+        Object.keys(request).length !== 4
+      )
+        return error();
+      sample.previews = (sample.previews ?? 0) + 1;
+      return json({
+        format: "outpost-management-preview-with-upload-volume-1",
+        preview: {
+          format: "outpost-management-preview-1",
+          node,
+          currentRevision: 1,
+          candidateRevision: 2,
+          candidateDigest: documentSHA256,
+          changedDomains: [],
+          changes: [],
+          capacityState: "UNKNOWN",
+          estimatedBytes: null,
+        },
+        uploadVolumes: rows(51, (i) => ({
+          operationId: id(600 + i),
+          domain,
+          generation: id(100 + i),
+          target: id(700),
+          uniqueParts: 1,
+          uniquePartBytes: 65536 + i,
+          catalogBytes: 372,
+        })),
+      });
+    }
+    if (method !== "GET" || body != null) return error();
+    if (path === "/api/v1/session")
+      return json({
+        format: "outpost-management-session-1",
+        actor,
+        roles: [role],
+        scopes: [{ tenant, domain }],
+      });
+    const nodes = `${root}/nodes?limit=32`;
+    if (path === nodes || path === `${nodes}&cursor=more-nodes`) {
+      const first = path === nodes;
+      return json({
+        format: "outpost-management-nodes-1",
+        revision: 18,
+        items: [
+          {
+            tenant,
+            node: first ? node : node === id(1) ? id(2) : id(1),
+            class: "trusted",
+            domains: first ? [domain] : [],
+            enrollmentRevision: 1,
+            revoked: false,
+            reportSequence: first ? 2 : 0,
+            observedUnix: first ? start - 10 : 0,
+            reportState: first ? "CURRENT" : "MISSING",
+          },
+        ],
+        nextCursor: first ? "more-nodes" : undefined,
+      });
+    }
+    if (path === `${selected}/policy`)
+      return json({
+        format: "outpost-management-domain-policy-1",
+        ...scope,
+        repository: id(5),
+        writerEpoch: 1,
+        configurationRevision: 1,
+        configurationDigest: id(6),
+        configurationState: "ACTIVE",
+        expiresUnix,
+        offlineUntilUnix: expiresUnix,
+        transferState: "ACTIVE",
+        placement: {
+          domain,
+          holders: [node],
+          allowedClasses: ["trusted"],
+          transit: [],
+          targets: [],
+          edges: [],
+          cloudEdges: [],
+        },
+        nodes: [{ id: node, class: "trusted" }],
+        sources: [],
+        targets: [],
+        capabilities:
+          role === "owner"
+            ? [{ kinds: ["pause", "restore"], expiresUnix, authority: btoa("review-only") }]
+            : [],
+      });
+    if (path === `${selected}/report`) {
+      const mode = sample.mode;
+      if (mode === "offline") throw new TypeError("Offline");
+      if (mode === "forbidden") return error();
+      if (mode === "empty") return error("UNAVAILABLE", 404);
+      if (mode === "invalid") return json({ format: "invalid" });
+      if (mode === "delayed") await wait(2000, signal);
+      if (mode === "ready" || mode === "delayed" || mode === "stale")
+        return report(mode === "stale");
+      return error();
+    }
+    const audit = `${root}/audit?limit=50`;
+    if (path === audit || path === `${audit}&cursor=more-audit`) {
+      if (role !== "owner") return error();
+      const first = path === audit;
+      const sequence = first ? 17 : 18;
+      const empty = !first && sample.auditEmpty;
+      if (!first) await wait(3000, signal);
+      const entry = {
+        sequence,
+        actor,
+        tenant,
+        domain,
+        operationId: id(800 + sequence),
+        requestDigest: id(900 + sequence),
+        action: "COMMAND_PAUSE",
+        reason: "OPERATOR_REQUEST",
+        observedUnix: start - 100 + sequence,
+        state: "ADMITTED",
+      };
+      return json({
+        format: "outpost-management-audit-1",
+        revision: 18,
+        items: empty ? [] : [entry],
+        nextCursor: first ? "more-audit" : undefined,
+      });
+    }
+    return error();
+  };
+}

@@ -1,0 +1,191 @@
+// Check the exact file:// workflow delivered for manual review. These steps
+// never count as a human keyboard or assistive technology observation.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium } from "playwright";
+import { makeReview } from "./review-sample.mjs";
+
+const folder = process.env.OUTPOST_REVIEW_ROOT;
+const binary = process.env.OUTPOST_BROWSER_BINARY;
+assert(path.isAbsolute(folder) && path.isAbsolute(binary));
+const { sample, manifest } = await makeReview(folder);
+const verified = execFileSync(
+  binary,
+  ["-test.run=^TestManagementOfflineReviewPolicy$", "-test.v", "-test.timeout=15s"],
+  { timeout: 20000, encoding: "utf8" },
+);
+assert(
+  verified.includes("OUTPOST_REVIEW_POLICY_PASS " + manifest.documentSHA256) &&
+    verified.includes("--- PASS: TestManagementOfflineReviewPolicy "),
+);
+const url = pathToFileURL(path.join(folder, "outpost-review.html")).href;
+const browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"] });
+let stage = "start";
+try {
+  const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block" });
+  let requests = 0;
+  let errors = 0;
+  await context.route(/^https?:/, (route) => {
+    requests++;
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.on("pageerror", () => errors++);
+  page.setDefaultTimeout(5000);
+  const el = (id) => page.locator("#" + id);
+  const contains = async (id, text) =>
+    page.waitForFunction(
+      ([id, text]) => document.getElementById(id)?.textContent.includes(text),
+      [id, text],
+    );
+  const open = async (role) => {
+    stage = role + " session";
+    await page.goto(url + "?role=" + role);
+    await contains("notice", "View loaded");
+    await page.waitForSelector('#node option[value="' + sample.node + '"]', { state: "attached" });
+    assert.equal(await el("sample-role").innerText(), role);
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator("a.skip:focus-visible").count(), 1);
+    await page.keyboard.press("Enter");
+    await page.locator("#main:focus").waitFor();
+    stage = role + " scope";
+    await el("nodes-more").press("Enter");
+    await page.locator("#node:focus").waitFor();
+    await el("node").selectOption(sample.node);
+    await el("domain").selectOption(sample.domain);
+    await contains("policy-state", "ACTIVE");
+    await page.locator("#jobs tbody tr").first().waitFor();
+  };
+  await open("owner");
+  stage = "restore";
+  assert.equal(await el("sample-preset").inputValue(), sample.preset);
+  assert.equal(await el("sample-version").inputValue(), sample.version);
+  await el("kind").selectOption("restore");
+  await page.locator("#generations tbody tr button").first().press("Enter");
+  await el("preset").fill(sample.preset);
+  await el("versions").fill(sample.version);
+  await page.locator("#command-form button[type=submit]").press("Enter");
+  await page.locator("#send-command:focus-visible").waitFor();
+  await contains("command-summary", sample.version);
+  await page.keyboard.press("Enter");
+  await contains("sample-blocked", "Action disabled");
+  await el("cancel-review").press("Enter");
+  await page.locator("#kind:focus").waitFor();
+  stage = "policy";
+  await el("config-file").setInputFiles(path.join(folder, "review-policy.json"));
+  await page.locator("#config-form button[type=submit]").press("Enter");
+  await page.locator("#apply-config:focus-visible").waitFor();
+  await contains("config-changes", manifest.documentSHA256);
+  await el("sample-blocked").evaluate((e) => (e.textContent = ""));
+  await page.keyboard.press("Enter");
+  await contains("sample-blocked", "Action disabled");
+  await page.locator("#apply-config:focus-visible").waitFor();
+  stage = "policy pagination";
+  const next = el("config-changes").getByRole("button", { name: "Next page", exact: true });
+  await next.press("Enter");
+  for (const locale of ["ru", "en"]) {
+    await el("language").selectOption(locale);
+    assert.equal(
+      await page.locator('#config-changes .table-wrap[data-page="2 / 2"] tbody tr').count(),
+      1,
+    );
+  }
+  await el("sample-previews").click();
+  assert.equal(await el("sample-count").innerText(), "1");
+  stage = "audit";
+  const entry = (seq) =>
+    page.locator('#audit summary[aria-label="Details for audit entry ' + seq + '"]');
+  await el("audit-refresh").press("Enter");
+  await entry(17).waitFor();
+  await el("audit-more").press("Enter");
+  await entry(17).focus();
+  await entry(18).waitFor();
+  await page.locator("#audit-more").waitFor({ state: "hidden" });
+  await el("sample-empty").check();
+  await el("audit-refresh").press("Enter");
+  await entry(17).waitFor();
+  await el("audit-more").press("Enter");
+  await entry(17).focus();
+  await page.locator("#audit-refresh:focus").waitFor();
+  assert.equal(await page.locator("#audit summary").count(), 0);
+  for (const [mode, notice, state, blocked] of [
+    ["stale", "View loaded", "STALE", false],
+    ["offline", "Connection unavailable", "Last known view", true],
+    ["delayed", "View loaded", "Current when retrieved", false],
+    ["invalid", "Invalid input", "Last known view", true],
+    ["forbidden", "Access denied", "No signed report", true],
+    ["empty", "View loaded", "No signed report", false],
+    ["ready", "View loaded", "Current when retrieved", false],
+  ]) {
+    stage = mode;
+    await el("sample-mode").selectOption(mode);
+    await el("refresh").press("Enter");
+    if (mode === "delayed") await contains("notice", "Loading");
+    await contains("notice", notice);
+    await contains("report-state", state);
+    assert.equal(await el("kind").isDisabled(), blocked);
+    if (mode === "forbidden" || mode === "empty")
+      assert.equal(await page.locator("#generations tbody tr").count(), 0);
+  }
+  stage = "blocked writes";
+  assert.deepEqual(
+    await page.evaluate(
+      async ({ tenant, node }) => {
+        const base = "/api/v1/tenants/" + tenant + "/nodes/" + node;
+        const wrong = JSON.stringify({
+          operationId: "1".repeat(64),
+          reason: "POLICY_CHANGE",
+          document: btoa("{}"),
+          expectedRevision: 1,
+        });
+        const rejected = await Promise.all([
+          fetch(base + "/commands", { method: "POST", body: "{}" }),
+          fetch(base + "/configuration", { method: "PUT", body: wrong }),
+          fetch(base + "/configuration/preview?include=declared-upload-volume", {
+            method: "POST",
+            body: wrong,
+          }),
+        ]);
+        return rejected.map((r) => r.status);
+      },
+      { tenant: sample.tenant, node: sample.node },
+    ),
+    [403, 403, 403],
+  );
+  await el("sample-previews").click();
+  assert.equal(await el("sample-count").innerText(), "1");
+  await open("viewer");
+  assert(await el("kind").isDisabled());
+  assert(!(await el("config-file").isVisible()) || (await el("config-file").isDisabled()));
+  assert.equal(errors, 0);
+  assert.equal(requests, 0);
+  console.log(
+    "OFFLINE_REVIEW_PASS",
+    JSON.stringify({
+      commit: manifest.commit,
+      source: manifest.source,
+      policyVerified: true,
+      previews: 1,
+      requests,
+      errors,
+      reportModes: 7,
+      blockedRequests: 3,
+      roles: 2,
+      auditEntries: 2,
+      emptyAuditPage: true,
+      manualAcceptance: false,
+      productAcceptance: false,
+    }),
+  );
+} catch (error) {
+  console.error(
+    "OFFLINE_REVIEW_FAILED",
+    stage,
+    error?.name === "TimeoutError" ? "timeout" : "assertion",
+  );
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}
