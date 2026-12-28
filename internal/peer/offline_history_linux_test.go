@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -97,11 +98,12 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	must(t, e)
 	f.c.journal, e = OpenJournal(filepath.Join(f.c.dir, "journal"), f.c.id, f.trust, false)
 	must(t, e)
-	var blockObjects atomic.Bool
+	var blockObjects, blockedGET atomic.Bool
 	blockObjects.Store(true)
 	bridge = f.endpoint(t, f.a, policy(f.a, f.c), func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if blockObjects.Load() && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/objects/") {
+				blockedGET.Store(true)
 				http.Error(w, "fixture link interrupted", http.StatusServiceUnavailable)
 				return
 			}
@@ -113,15 +115,41 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	if _, e = pull.Pull(testContext, op, current, f.c.replica); e == nil {
 		t.Fatal("interrupted catch-up reported a complete copy")
 	}
+	if !blockedGET.Load() {
+		t.Fatal("catch-up failed before the object GET was blocked")
+	}
 	s, e := f.c.replica.Status(testContext)
 	must(t, e)
-	if s.LatestComplete != first || len(s.Receiving) != 1 || s.Receiving[0] != current {
+	if s.LatestComplete != first || len(s.Complete) != 1 || len(s.Receiving) != 1 || s.Receiving[0] != current {
 		t.Fatal("interrupted catch-up replaced the old complete generation", s)
 	}
+	binding := pull.binding(op, current, "pull")
+	pending, e := f.c.journal.Read(testContext, binding)
+	must(t, e)
+	if pending.Attempt != 1 || pending.Phase != "RETRYABLE" || pending.LastReceipt != nil {
+		t.Fatal("interrupted catch-up did not leave a retryable PULL without a receipt")
+	}
+	// Export into a separate directory so the post-switch restore must start fresh.
+	isolated := *f
+	isolated.base = testRoot(t)
+	restore(t, &isolated, f.c, first, firstVersion, firstBody)
+	after, e := f.c.replica.Status(testContext)
+	must(t, e)
+	job, e := f.c.journal.Read(testContext, binding)
+	must(t, e)
+	if !reflect.DeepEqual(after, s) || job != pending {
+		t.Fatal("restoring the previous version changed the pending receive or its journal")
+	}
+	t.Log("offline pending restore on C verified bytes, mode and aliases before switching with object GET blocked and PULL still retryable")
 	blockObjects.Store(false)
-	_, e = pull.Pull(testContext, op, current, f.c.replica)
+	resumed, e := pull.Pull(testContext, op, current, f.c.replica)
 	must(t, e)
 	bridge.Close()
+	job, e = f.c.journal.Read(testContext, binding)
+	must(t, e)
+	if job.Attempt != 2 || job.Phase != "COMPLETE" || job.LastReceipt == nil || *job.LastReceipt != resumed.Receipt {
+		t.Fatal("the original PULL did not finish on retry")
+	}
 	s, e = f.c.replica.Status(testContext)
 	must(t, e)
 	if s.HighestSequence != updates+1 || len(s.Complete) != 2 || s.LatestComplete != current || len(s.Receiving) != 0 {

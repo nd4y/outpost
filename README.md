@@ -1,5 +1,7 @@
 # Outpost
 
+The [history test](docs/en/generation-replicas.md) restores the old version while the next transfer is interrupted. The [operator interface](docs/en/component-acceptance.md) keeps the last report visible when the reporting service is unavailable.
+
 The [retention check](docs/en/generation-replicas.md) protects unfinished transfers even when a signed permit names them. You can [list retained generations by external target](docs/en/external-upload.md) without contacting storage.
 
 The [local media report](docs/en/integrity-repair.md) distinguishes suspected storage damage from the outcome of an individual repair. The [worker checks](docs/en/autonomous-replication.md) cover restart without the control plane and placement through a bridge.

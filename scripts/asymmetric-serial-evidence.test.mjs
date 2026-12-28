@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { validateAsymmetricSerialEvidence } from "./asymmetric-serial-evidence.mjs";
+import {
+  validateAsymmetricSerialCaseEvidence,
+  validateAsymmetricSerialEvidence,
+} from "./asymmetric-serial-evidence.mjs";
 
 const MiB = 2 ** 20;
 const size = 128 * MiB;
@@ -23,7 +26,7 @@ function readerLog(value) {
 
 // Build synthetic records, not data files. Alterations before packing receive
 // fresh hashes, so semantic controls cannot pass merely by spotting a bad hash.
-function fixture(change = () => {}) {
+function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256) {
   const blobs = new Map();
   function save(value) {
     const bytes = Buffer.from(typeof value === "string" ? value : JSON.stringify(value));
@@ -40,7 +43,7 @@ function fixture(change = () => {}) {
       Bytes: size,
       Replicas: ["a", "b", "c"],
       InProcessRecoveryDeferred: true,
-      FixtureEpochFingerprint: epoch,
+      FixtureEpochFingerprint: fingerprint,
       Results: {},
     };
     const readers = [];
@@ -63,7 +66,7 @@ function fixture(change = () => {}) {
               maxRSSKiB: 1024,
               attributesVerified: operation === "verify",
               compressionRatio: operation === "generate" ? 1 : 0,
-              sha256: operation === "mutate" ? hash("") : contentSHA256[phase],
+              sha256: operation === "mutate" ? hash("") : inputs[phase],
             }),
         );
       }
@@ -98,7 +101,7 @@ function fixture(change = () => {}) {
         Strategy: paired ? "paired-adaptive" : "single-initial-recipient-reference",
         ReleasePolicy: split ? "paired-split-coverage" : "",
         Generation: generation,
-        InputSHA256: contentSHA256[phase],
+        InputSHA256: inputs[phase],
         SourceBytes: size,
         InitialBytes: total,
         RetryBytes: 0,
@@ -217,11 +220,11 @@ function fixture(change = () => {}) {
           maxRSSKiB: 1024,
           operation: "verify",
           phase,
-          sha256: contentSHA256[phase],
+          sha256: inputs[phase],
         };
         const receipt = {
           generation,
-          inputSHA256: contentSHA256[phase],
+          inputSHA256: inputs[phase],
           immutableFiles: 50,
           immutableBytes: size + 8 * MiB,
           retainedOutput: {
@@ -255,7 +258,7 @@ function fixture(change = () => {}) {
         " bytes=" +
         size +
         " fixture-epoch=" +
-        epoch +
+        fingerprint +
         " independent-process-consumers=pending",
       "--- PASS: TestAsymmetricSourceScale (250524.75s)",
       "    --- PASS: TestAsymmetricSourceScale/" + name + " (250524.64s)",
@@ -275,8 +278,8 @@ function fixture(change = () => {}) {
     readerCommit,
     sourceBytes: size,
     changedBytes: 8 * MiB,
-    fixtureEpochFingerprint: epoch,
-    contentSHA256: { ...contentSHA256 },
+    fixtureEpochFingerprint: fingerprint,
+    contentSHA256: { ...inputs },
     cases,
   };
   const options = { commit, readBytes: (key) => blobs.get(key) };
@@ -290,6 +293,62 @@ assert.equal(checked.checkedRestores, 24);
 assert.equal(checked.fullProductAcceptance, false);
 assert.throws(() => validateAsymmetricSerialEvidence(data, { ...options, commit: "a".repeat(40) }));
 
+const first = data.cases[0].name;
+const single = (manifest) => ({ ...manifest, cases: [manifest.cases[0]] });
+const caseOptions = { ...options, expectedCase: first };
+for (const row of data.cases) {
+  const local = { ...data, cases: [row] };
+  const subset = validateAsymmetricSerialCaseEvidence(local, {
+    ...options,
+    expectedCase: row.name,
+  });
+  assert.equal(subset.checkedCase, row.name);
+  assert.equal(subset.checkedRestores, 6);
+  assert.equal(subset.fullProductAcceptance, false);
+  assert.deepEqual(
+    subset.captures,
+    checked.captures.filter((item) => item.name === row.name),
+  );
+  assert.throws(() => validateAsymmetricSerialEvidence(local, options));
+}
+assert.throws(() => validateAsymmetricSerialCaseEvidence(data, caseOptions));
+assert.throws(() => validateAsymmetricSerialCaseEvidence(single(data), options));
+for (const expectedCase of ["", "unknown", data.cases[1].name]) {
+  assert.throws(() =>
+    validateAsymmetricSerialCaseEvidence(single(data), { ...options, expectedCase }),
+  );
+}
+
+function rejectBoth(manifest, overrides = {}) {
+  assert.throws(() => validateAsymmetricSerialEvidence(manifest, { ...options, ...overrides }));
+  assert.throws(() =>
+    validateAsymmetricSerialCaseEvidence(single(manifest), { ...caseOptions, ...overrides }),
+  );
+}
+rejectBoth(data, { commit: "a".repeat(40) });
+for (const change of [
+  (rows) => rows[0].readers.pop(),
+  (rows) => (rows[0].readers[0].receiptSHA256 = rows[0].readers[2].receiptSHA256),
+  (rows) => (rows[0] = rows[1]),
+  (rows) => (rows[0] = { ...rows[1], name: first }),
+]) {
+  const changed = structuredClone(data);
+  change(changed.cases);
+  rejectBoth(changed);
+}
+
+// Each alternate run validates alone. Both artifact stores remain readable,
+// so cross-run substitutions must fail on the epoch or the input hashes.
+for (const alternate of [
+  fixture(undefined, hash("independent seed")),
+  fixture(undefined, epoch, { base: hash("other base"), patched: hash("other patch") }),
+]) {
+  validateAsymmetricSerialEvidence(alternate.data, alternate.options);
+  const mixed = structuredClone(data);
+  mixed.cases[0] = alternate.data.cases[0];
+  rejectBoth(mixed, { readBytes: (key) => blobs.get(key) ?? alternate.blobs.get(key) });
+}
+
 function alterProducer(row, change) {
   const result = JSON.parse(blobs.get(row.resultSHA256));
   const log = blobs.get(row.producerLogSHA256).toString();
@@ -298,6 +357,22 @@ function alterProducer(row, change) {
   row.resultSHA256 = save(result);
   row.producerLogSHA256 = save(updated.replace(old, JSON.stringify(result.Results.patched)));
 }
+
+// The source identity must stay stable across both captures of one case.
+// Change the routes as well, so each capture is internally consistent.
+const changedSource = structuredClone(data);
+alterProducer(changedSource.cases[0], (log, result) => {
+  const other = hash("different source");
+  const requests = result.Results.patched.Traffic.Requests;
+  for (const id of [a, b]) {
+    requests[other + ">" + id] = requests[source + ">" + id];
+    delete requests[source + ">" + id];
+  }
+  const last = log.lastIndexOf("sourceID=" + source);
+  assert(last > 0);
+  return log.slice(0, last) + log.slice(last).replace(source, other);
+});
+rejectBoth(changedSource);
 
 for (const mutate of [
   (d) =>
@@ -425,5 +500,5 @@ for (const hash of [
 ]) {
   const readBytes = (key) =>
     key === hash ? Buffer.concat([blobs.get(key), Buffer.from("\n")]) : blobs.get(key);
-  assert.throws(() => validateAsymmetricSerialEvidence(data, { commit, readBytes }));
+  rejectBoth(data, { readBytes });
 }

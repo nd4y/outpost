@@ -28,6 +28,8 @@ REQ-49 / AT-31 now directly link three existing checks: Unicode and spaces in co
 
 ## Browser coverage for REQ-49 and AT-31
 
+In both languages the browser distinguishes an empty report (404) from a failed read (503). While loading, commands stay unavailable. After a failure, the last known report keeps its original observation time. Keyboard refresh retries the read. A failed operation lookup cannot create a fresh policy preview or resubmit an update. Repeating a preview clears the previous approval. The recovery form rejects duplicate version IDs and submits the two selected IDs after keyboard confirmation. These checks cover the browser request and receipt. Recovery of the actual bytes is verified separately.
+
 The earlier component record at `bc29008` reports 31 passing browser scenarios. They covered the three main workflows, roles and refusals, offline and empty states, keyboard navigation in both languages, layout at 320 px and 200 percent text size. At that checkpoint, the five frontend files matched the earlier manual keyboard sample.
 
 At `b74586a`, browser CI passed the regression for late replies after the node pagination cursor advances. The Go suite passed the management regression that marks an old report as stale after another node advances the domain's writer epoch. The product trace links both checks to REQ-37 and REQ-49. [Browser workflow](https://github.com/nd4y/outpost/actions/runs/46332748894) · [Go workflow](https://github.com/nd4y/outpost/actions/runs/46332748896) · [Product trace](../product-status.json)

@@ -417,6 +417,20 @@ function readers(data, row, results, readBytes) {
 // The controller must attest to the actual build, holder-to-receipt mapping,
 // isolated mount sets and source-free execution. A rehearsal is never a full run.
 export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
+  return validateCases(data, commit, readBytes, names);
+}
+
+// The controller selects the case independently of the submitted manifest.
+// This check does not stand in for the four-case comparison or authorize cleanup.
+export function validateAsymmetricSerialCaseEvidence(data, { commit, readBytes, expectedCase }) {
+  assert(names.includes(expectedCase), "Explicit case name required");
+  return {
+    ...validateCases(data, commit, readBytes, [expectedCase]),
+    checkedCase: expectedCase,
+  };
+}
+
+function validateCases(data, commit, readBytes, expectedNames) {
   fields(data, [
     "schemaVersion",
     "sourceCommit",
@@ -440,8 +454,8 @@ export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
     phases.every((p) => digest(data.contentSHA256[p])) &&
       data.contentSHA256.base !== data.contentSHA256.patched,
   );
-  assert(Array.isArray(data.cases) && data.cases.length === names.length);
-  const remaining = new Set(names);
+  assert(Array.isArray(data.cases) && data.cases.length === expectedNames.length);
+  const remaining = new Set(expectedNames);
   const captures = [];
   for (const row of data.cases) {
     fields(row, ["name", "producerLogSHA256", "resultSHA256", "readers"]);
@@ -499,11 +513,12 @@ export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
     assert(after >= Math.round(result.Results.patched.FollowerSeconds * 1e9));
     readers(data, row, result.Results, readBytes);
   }
+  assert.equal(remaining.size, 0);
   return {
     sourceCommit: commit,
     sourceBytes: data.sourceBytes,
     captures,
-    checkedRestores: 24,
+    checkedRestores: 6 * expectedNames.length,
     fullProductAcceptance: false,
   };
 }

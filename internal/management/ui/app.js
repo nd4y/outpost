@@ -881,13 +881,11 @@ function resetView() {
   state.report = null;
   state.retrieved = 0;
   state.command = null;
-  state.config = null;
   state.resolution = null;
   $("resolution-review").hidden = true;
   state.audit = null;
   state.auditCursor = "";
   $("command-review").hidden = true;
-  $("config-preview").hidden = true;
   $("audit-more").hidden = true;
   $("receipt-result").textContent = "";
   for (const id of [
@@ -1039,11 +1037,9 @@ async function loadDomain() {
   state.abort = new AbortController();
   const signal = state.abort.signal;
   state.command = null;
-  state.config = null;
   state.resolution = null;
   $("resolution-review").hidden = true;
   $("command-review").hidden = true;
-  $("config-preview").hidden = true;
   $("command-fields").disabled = true;
   $("config-fields").disabled = true;
   notice("loading");
@@ -1111,7 +1107,7 @@ async function loadDomain() {
     if (epoch !== state.epoch) return;
     state.reportOffline = true;
     if (e.message === "DENIED") state.report = null;
-    if (e.message !== "UNAVAILABLE") error = e;
+    if (e.message !== "UNAVAILABLE" || e.status !== 404) error = e;
   }
   state.loading = false;
   renderPolicy();
@@ -1699,9 +1695,12 @@ function invalidateConfigPreview() {
   state.configEdit++;
   state.configAbort?.abort();
   state.configAbort = null;
+  state.config = null;
+  $("config-preview").hidden = true;
 }
 async function previewConfig() {
-  state.configAbort?.abort();
+  // A new review must succeed before the configuration can be confirmed again.
+  invalidateConfigPreview();
   const request = new AbortController();
   state.configAbort = request;
   const s = scope(),
@@ -1767,7 +1766,7 @@ async function prepareConfigPreview(s, signal, current) {
       await api(`/api/v1/tenants/${s.tenant}/operations/${record.operation}`, { signal });
     } catch (e) {
       if (!current()) return;
-      if (e.message !== "UNAVAILABLE") throw e;
+      if (e.message !== "UNAVAILABLE" || e.status !== 404) throw e;
       // A retained request may never have reached the service. In that case
       // the original revision must still pass a fresh authorized preview.
       preview = null;
@@ -2213,8 +2212,6 @@ on("new-command", "click", () => {
 for (const id of ["config-file", "peer-catalog", "peer-operation"]) {
   on(id, id === "peer-operation" ? "input" : "change", () => {
     invalidateConfigPreview();
-    state.config = null;
-    $("config-preview").hidden = true;
     if (id === "config-file" && state.resolution?.original?.configuration) {
       state.resolution = null;
       $("resolution-review").hidden = true;

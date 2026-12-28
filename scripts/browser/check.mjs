@@ -777,6 +777,61 @@ try {
     await page.unroute("**/domains/**");
     await page.locator("#refresh").click();
     await contains(page, "#notice", "View loaded");
+
+    // Keep policy available. A report-only 503 must differ from the empty
+    // scope's 404, and a successful reread must retain the observation time.
+    const report = "**/domains/**/report";
+    for (const locale of ["ru", "en"]) {
+      const ru = locale === "ru";
+      await page.locator("#language").selectOption(locale);
+      const refresh = page.getByRole("button", { name: ru ? "Обновить" : "Refresh", exact: true });
+      const notice = '#notice[role="status"][aria-live="polite"]';
+      const age = await page.locator("#report-age").innerText();
+      const lastKnown = ru ? "Показано последнее известное состояние" : "Last known view";
+      const gate = Promise.withResolvers();
+      await page.route(report, async (route) => {
+        await gate.promise;
+        await route.fulfill({
+          status: 503,
+          json: { format: "outpost-management-error-1", code: "UNAVAILABLE" },
+        });
+      });
+      try {
+        await Promise.all([page.waitForRequest(report), refresh.press("Enter")]);
+        await contains(page, notice, ru ? "Загрузка…" : "Loading…");
+        assert(await page.locator("#command-form button[type=submit]").isDisabled());
+        assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+        gate.resolve();
+        await contains(
+          page,
+          notice + '[data-level="error"]',
+          ru ? "Запрошенные данные недоступны" : "Requested data is unavailable",
+        );
+        await contains(page, "#report-state", lastKnown);
+        assert.equal(await page.locator("#report-age").innerText(), age);
+        assert.equal(await page.locator("#generations tbody tr").count(), 1);
+        assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+      } finally {
+        gate.resolve();
+        await page.unroute(report);
+      }
+      const [response] = await Promise.all([
+        page.waitForResponse(report),
+        page.keyboard.press("Enter"),
+      ]);
+      assert.equal(response.status(), 200);
+      await contains(
+        page,
+        notice + '[data-level="info"]',
+        ru ? "Представление загружено" : "View loaded",
+      );
+      assert(!(await page.locator("#report-state").innerText()).includes(lastKnown));
+      assert.equal(
+        (await page.locator("#report-age").innerText()).split(" · ")[0],
+        age.split(" · ")[0],
+      );
+      assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+    }
   });
   await test("forbidden response removes previously displayed coverage", async () => {
     await page.route("**/domains/**", (route) =>
@@ -797,6 +852,83 @@ try {
   });
   let commandBody;
   await test("restore uses exact generation and preset, lost reply reuses original operation", async () => {
+    // Keep these admitted selections out of the whole-generation replay journal.
+    for (const locale of ["en", "ru"]) {
+      const session = await context("owner");
+      try {
+        const view = await session.newPage();
+        const ru = locale === "ru";
+        const sent = [];
+        view.on("request", (req) => {
+          if (req.method() === "POST" && req.url().endsWith("/commands"))
+            sent.push(req.postDataJSON());
+        });
+        await view.goto(meta.url);
+        await selectScope(view, meta);
+        await view.locator("#language").selectOption(locale);
+        await view.locator("#kind").selectOption("restore");
+        await view.locator("#generation").fill(meta.generation);
+        await view.locator("#preset").fill(meta.preset);
+        const versions = ["a".repeat(64), "b".repeat(64)];
+        const field = view.locator("#versions");
+        const review = view.getByRole("button", {
+          name: ru ? "Проверить операцию" : "Review operation",
+          exact: true,
+        });
+        const enter = async () => {
+          await view.keyboard.press("Tab");
+          assert(await review.evaluate((button) => button.matches(":focus-visible")));
+          await view.keyboard.press("Enter");
+        };
+        await field.fill(versions[0] + "\n" + versions[0]);
+        await enter();
+        await contains(
+          view,
+          '#notice[data-level="error"]',
+          ru ? "Некорректный ввод" : "Invalid input",
+        );
+        assert(await view.locator("#command-review").isHidden());
+        assert.equal(sent.length, 0);
+
+        await view.keyboard.press("Shift+Tab");
+        assert.equal(await view.locator("#versions:focus-visible").count(), 1);
+        await view.keyboard.press("Control+A");
+        await view.keyboard.insertText(versions.join("\n"));
+        await enter();
+        await view.locator("#send-command:focus-visible").waitFor();
+        await view.keyboard.press("Tab");
+        assert.equal(await view.locator("#cancel-review:focus-visible").count(), 1);
+        await view.keyboard.press("Enter");
+        assert.equal(await view.locator("#kind:focus-visible").count(), 1);
+        assert(await view.locator("#command-review").isHidden());
+        assert.equal(await field.inputValue(), versions.join("\n"));
+        assert.equal(sent.length, 0);
+
+        for (const id of ["generation", "preset", "versions"]) {
+          await view.keyboard.press("Tab");
+          assert.equal(await view.locator("#" + id + ":focus-visible").count(), 1);
+        }
+        await enter();
+        await view.locator("#send-command:focus-visible").waitFor();
+        const summary = JSON.parse(await view.locator("#command-summary").innerText());
+        assert.equal(summary.node, meta.node);
+        assert.equal(summary.domain, meta.domain);
+        assert.equal(summary.generation, meta.generation);
+        assert.equal(summary.preset, meta.preset);
+        assert.deepEqual(summary.versions, versions);
+        assert.equal(sent.length, 0);
+        await view.keyboard.press("Enter");
+        await contains(view, "#notice", ru ? "Квитанция получена" : "Receipt received");
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].kind, "restore");
+        assert.equal(sent[0].operationId, summary.operationId);
+        assert.equal(sent[0].generation, meta.generation);
+        assert.equal(sent[0].preset, meta.preset);
+        assert.deepEqual(sent[0].versions, versions);
+      } finally {
+        await session.close();
+      }
+    }
     await page.locator("#kind").selectOption("restore");
     await page.locator("#generation").fill(meta.generation);
     await page.locator("#preset").fill(meta.preset);
@@ -1088,11 +1220,11 @@ try {
   });
   await test("owner signed policy preview and lost apply reply survive reload", async () => {
     await page.locator("#config-file").setInputFiles(meta.config);
-    await page
+    const preview = page
       .locator("#config-form")
-      .getByRole("button", { name: "Preview changes", exact: true })
-      .click();
-    await page.locator("#apply-config").waitFor({ state: "visible" });
+      .getByRole("button", { name: "Preview changes", exact: true });
+    await preview.press("Enter");
+    await page.locator("#apply-config:focus-visible").waitFor();
     assert.match(await page.locator("#config-changes").innerText(), /Candidate revision/);
     const bodies = [];
     let first = true;
@@ -1105,20 +1237,87 @@ try {
         await route.abort("failed");
       } else await route.fulfill({ response });
     });
-    await page.locator("#apply-config").click();
+    await page.keyboard.press("Enter");
     await contains(page, "#notice", "Reply unavailable");
     await page.reload();
     await selectScope(page, meta);
     await page.locator("#config-file").setInputFiles(meta.config);
+
+    // The PUT reached the real service. An unavailable receipt lookup must
+    // neither authorize a fresh preview nor leave the earlier one actionable.
+    const operation = JSON.parse(bodies[0]).operationId;
+    const lookup = "**/operations/" + operation;
+    const query = /\/configuration\/preview\?include=declared-upload-volume$/;
+    const previews = [];
+    await page.route(query, async (route) => {
+      previews.push(route.request().postDataJSON().operationId);
+      await route.fulfill({
+        status: 409,
+        json: { format: "outpost-management-error-1", code: "CONFLICT" },
+      });
+    });
+    try {
+      for (const locale of ["ru", "en"]) {
+        const ru = locale === "ru";
+        await page.locator("#language").selectOption(locale);
+        const review = page.getByRole("button", {
+          name: ru ? "Просмотреть изменения" : "Preview changes",
+          exact: true,
+        });
+        await review.press("Enter");
+        await page.locator("#apply-config:focus-visible").waitFor();
+        await contains(page, "#config-changes", ru ? "Ревизия кандидата" : "Candidate revision");
+        const gate = Promise.withResolvers();
+        await page.route(lookup, async (route) => {
+          await gate.promise;
+          await route.fulfill({
+            status: 503,
+            json: { format: "outpost-management-error-1", code: "UNAVAILABLE" },
+          });
+        });
+        try {
+          await Promise.all([page.waitForRequest(lookup), review.press("Enter")]);
+          assert(await page.locator("#config-preview").isHidden());
+          assert(await review.evaluate((button) => button.matches(":focus-visible")));
+          gate.resolve();
+          await contains(
+            page,
+            '#notice[data-level="error"]',
+            ru ? "Запрошенные данные недоступны" : "Requested data is unavailable",
+          );
+          assert(await page.locator("#apply-config").isHidden());
+          assert(await review.evaluate((button) => button.matches(":focus-visible")));
+          assert.equal(previews.length, 0);
+          assert.equal(bodies.length, 1);
+        } finally {
+          gate.resolve();
+          await page.unroute(lookup);
+        }
+      }
+      // Only a missing receipt allows a fresh review against the original revision.
+      await page.route(lookup, (route) =>
+        route.fulfill({
+          status: 404,
+          json: { format: "outpost-management-error-1", code: "UNAVAILABLE" },
+        }),
+      );
+      await preview.press("Enter");
+      await contains(page, '#notice[data-level="error"]', "operation conflicts");
+      assert.deepEqual(previews, [operation]);
+      assert(await page.locator("#config-preview").isHidden());
+      assert.equal(bodies.length, 1);
+    } finally {
+      await page.unroute(lookup);
+      await page.unroute(query);
+    }
+    await preview.press("Enter");
+    await page.locator("#apply-config:focus-visible").waitFor();
     const input = page.locator("#peer-catalog");
     await input.setInputFiles({
       name: "catalog",
       mimeType: "application/octet-stream",
       buffer: Buffer.from("unverified catalog for retained preview"),
     });
-    const preview = page
-      .locator("#config-form")
-      .getByRole("button", { name: "Preview changes", exact: true });
     await preview.click();
     await page.waitForFunction(() => document.querySelector("#notice").dataset.level === "error");
     assert(await page.locator("#config-preview").isHidden());

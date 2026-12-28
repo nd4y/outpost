@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep an unavailable report distinct from an empty view, invalidate stale policy previews, exercise keyboard selection of file versions and check restoration before a holder switches generations.
+
 - Refuse retirement of active receives before recording a new GC plan. Report verified pins per external target and separate archive retrieval readiness from profile admission.
 
 - Show retained media warnings separately from active repairs. Exercise restart with a pending PUSH, peer identity changes and policy enforcement across bridge and cloud copies.
@@ -86,6 +88,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Интерфейс различает пустой и недоступный отчёты, сбрасывает устаревший предпросмотр политики и проверяет выбор версий с клавиатуры. Проверка истории восстанавливает файл до переключения держателя на новое поколение.
 
 - Воркер отклоняет списание незавершённого приёма до записи нового плана очистки. Добавлен отчёт о закреплениях по каждой внешней цели. Готовность частей архива и допуск профиля отражаются отдельно.
 
