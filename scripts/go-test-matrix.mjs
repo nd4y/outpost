@@ -10,6 +10,30 @@ import { createGoTestObserver } from "./go-test-events.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const modulePath = "github.com/nd4y/outpost/";
+const uploadPackage = modulePath + "internal/upload";
+const handoffTest = "TestQueueSIGKILLHandoffAndReplay";
+const handoffCases = new Map([
+  [handoffTest + "/s3", "s3"],
+  [handoffTest + "/webdav", "webdav"],
+]);
+
+function handoffTiming(output) {
+  const fields =
+    /^[ \t]*(?:queue_handoff_linux_test\.go:[1-9]\d*: )?AT-15 queue handoff first-put-ns=([1-9]\d{0,11}) durable-part-ns=([1-9]\d{0,15})(?:\r?\n)?$/.exec(
+      output,
+    );
+  assert(fields, "malformed queue handoff timing");
+  const firstPutNS = Number(fields[1]);
+  const durablePartNS = Number(fields[2]);
+  // The deadline applies to starting the replacement PUT, not its completion.
+  assert(
+    firstPutNS <= 120_000_000_000 &&
+      Number.isSafeInteger(durablePartNS) &&
+      durablePartNS >= firstPutNS,
+    "invalid queue handoff timing",
+  );
+  return { firstPutNS, durablePartNS };
+}
 
 function references(matrix) {
   const tests = new Map();
@@ -78,12 +102,39 @@ export async function goTestReport(lines, matrix, commit, tree) {
   const bridge =
     modulePath +
     "internal/worker#TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode";
+  const queueHandoff = {};
+  let activeProtocol;
   let active = false;
   let timing;
   for await (const line of lines) {
     assert(line.length > 0 && line.length <= 1 << 20, "invalid Go event length");
     const event = JSON.parse(line);
     suite.accept(event);
+    // The two sequential subtests own separate samples. Output events alone
+    // cannot establish a test run or a successful replay and recovery.
+    const protocol = event.Package === uploadPackage && handoffCases.get(event.Test);
+    if (
+      event.Action === "run" &&
+      event.Package === uploadPackage &&
+      event.Test.startsWith(handoffTest + "/")
+    )
+      assert(protocol, "unexpected queue handoff timing source");
+    if (protocol) {
+      if (event.Action === "run" || event.Action === "cont") {
+        assert(!activeProtocol, "overlapping queue handoff cases");
+        activeProtocol = protocol;
+      } else if (["pause", "pass", "skip"].includes(event.Action)) {
+        assert(activeProtocol === protocol, "unexpected queue handoff case");
+        activeProtocol = undefined;
+      }
+    }
+    if (event.Action === "output" && event.Output.includes("AT-15 queue handoff")) {
+      assert(
+        protocol && protocol === activeProtocol && !queueHandoff[protocol],
+        "unexpected queue handoff timing",
+      );
+      queueHandoff[protocol] = handoffTiming(event.Output);
+    }
     if (event.Package + "#" + event.Test !== bridge) continue;
     if (event.Action === "output" && event.Output.includes("OUTPOST_BRIDGE_RESUME")) {
       assert(active && !timing, "unexpected bridge timing");
@@ -110,6 +161,14 @@ export async function goTestReport(lines, matrix, commit, tree) {
     assert(results.get(bridge) === "pass" && timing, "missing successful bridge timing");
     report.bridgeResume = timing;
   }
+  const handoff = uploadPackage + "#" + handoffTest;
+  if (results.has(handoff)) {
+    assert(
+      results.get(handoff) === "pass" && queueHandoff.s3 && queueHandoff.webdav,
+      "missing successful queue handoff timing",
+    );
+    report.queueHandoff = queueHandoff;
+  }
   return report;
 }
 
@@ -119,5 +178,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const stream = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const result = await goTestReport(stream, matrix, commit, tree);
   assert(result.bridgeResume, "missing bridge test in full suite");
+  assert(result.queueHandoff, "missing queue handoff test in full suite");
   console.log("GO_CHECK_REPORT", JSON.stringify(result));
 }

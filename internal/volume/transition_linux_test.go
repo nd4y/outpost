@@ -249,6 +249,19 @@ func TestFencedVolumeRetiresBeforeActivationAndPreservesCopy(t *testing.T) {
 	}
 }
 
+// Keep the cold-copy fixture exercised even when no three distinct mounts
+// are available. This test makes no volume identity or cutover assertion.
+func TestColdVolumeCopyRecoversBothCheckpoints(t *testing.T) {
+	old := t.TempDir()
+	restore := coldVolumeSeed(t, old)
+	next := filepath.Join(t.TempDir(), "worker")
+	copyColdVolumeFixture(t, old, next)
+	if err := os.RemoveAll(old); err != nil {
+		t.Fatal(err)
+	}
+	restore(next)
+}
+
 func coldVolumeSeed(t *testing.T, directory string) func(string) {
 	t.Helper()
 	ctx := t.Context()
@@ -271,11 +284,16 @@ func coldVolumeSeed(t *testing.T, directory string) func(string) {
 	cache := filepath.Join(fixture, "cache")
 	source, err := filekit.OpenStore(cache, owner, true)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("prepare source store:", err)
 	}
-	replica, err := generation.Open(filepath.Join(directory, "replica"), trust, true)
+	// Open initializes a repository inside a caller-provided private root.
+	replicaDir := filepath.Join(directory, "replica")
+	if err = os.Mkdir(replicaDir, 0700); err != nil {
+		t.Fatal("create replica root:", err)
+	}
+	replica, err := generation.Open(replicaDir, trust, true)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("initialize private replica:", err)
 	}
 	versions := []string{"before volume move", "latest before volume move"}
 	var prior string
@@ -287,7 +305,7 @@ func coldVolumeSeed(t *testing.T, directory string) func(string) {
 		}
 		d, e := source.Backup(ctx, input, filekit.BackupOptions{File: file, Previous: prior, Names: []string{"original.txt"}})
 		if e != nil {
-			t.Fatal(e)
+			t.Fatal("capture checkpoint:", e)
 		}
 		checkpoints[i], e = generation.Seal(ctx, source, []string{d.Version}, replica,
 			generation.Catalog{Format: generation.Format, Domain: trust.Domain, Repository: trust.Repository,
@@ -298,7 +316,7 @@ func coldVolumeSeed(t *testing.T, directory string) func(string) {
 					return checkpoints[i-1]
 				}(), SnapshotUnix: int64(i + 1), Policy: 1, KitFormat: generation.KitFormat}, signing)
 		if e != nil {
-			t.Fatal(e)
+			t.Fatal("seal checkpoint:", e)
 		}
 		prior, file = d.Version, d.File
 	}
@@ -315,7 +333,7 @@ func coldVolumeSeed(t *testing.T, directory string) func(string) {
 			output := filepath.Join(t.TempDir(), "restored")
 			if _, e := generation.RecoverMaterialized(ctx, filepath.Join(next, "replica"),
 				id, trust, owner, generation.RecoverySelection{}, output); e != nil {
-				t.Fatal(e)
+				t.Fatal("recover checkpoint:", e)
 			}
 			data, e := os.ReadFile(filepath.Join(output, "original.txt"))
 			if e != nil || string(data) != versions[i] {

@@ -129,3 +129,122 @@ await assert.rejects(
 const outside = timingEvents([bridgeRow]);
 [outside[1], outside[2]] = [outside[2], outside[1]];
 await assert.rejects(goTestReport(outside, bound, commit, tree), /bridge timing/);
+
+const handoffTest = "TestQueueSIGKILLHandoffAndReplay";
+const handoffMatrix = encode([
+  {
+    id: "REQ-19",
+    checks: [{ path: "internal/upload/queue_handoff_linux_test.go", name: handoffTest }],
+  },
+]);
+function handoffLine(first, durable) {
+  return `        queue_handoff_linux_test.go:145: AT-15 queue handoff first-put-ns=${first} durable-part-ns=${durable}\n`;
+}
+const bucket = handoffLine(120_000_000_000, 120_000_000_001);
+const dav = handoffLine(1, 2);
+const upload = { Package: p + "upload" };
+const handoff = { ...upload, Test: handoffTest };
+const s3 = { ...upload, Test: handoffTest + "/s3" };
+const webdav = { ...upload, Test: handoffTest + "/webdav" };
+const output = (test, Output) => ({ ...test, Action: "output", Output });
+function handoffCase(test, lines, end = "pass") {
+  return [
+    { ...test, Action: "run" },
+    ...lines.map((line) => output(test, line)),
+    { ...test, Action: end },
+  ];
+}
+function handoffEvents(children, end = "pass") {
+  return [
+    { ...upload, Action: "start" },
+    { ...handoff, Action: "run" },
+    ...children,
+    { ...handoff, Action: end },
+    { ...upload, Action: "pass" },
+  ].map((e) => JSON.stringify(e));
+}
+const bucketCase = handoffCase(s3, ["private queue diagnostic", bucket]);
+const davCase = handoffCase(webdav, [dav]);
+const complete = [...bucketCase, ...davCase];
+const both = await goTestReport(
+  [...handoffEvents(complete), ...timingEvents([bridgeRow])],
+  handoffMatrix,
+  commit,
+  tree,
+);
+assert.deepEqual(both.queueHandoff, {
+  s3: { firstPutNS: 120_000_000_000, durablePartNS: 120_000_000_001 },
+  webdav: { firstPutNS: 1, durablePartNS: 2 },
+});
+assert.deepEqual(both.bridgeResume, success.bridgeResume);
+assert.equal(both.fullAcceptance, false);
+assert(!JSON.stringify(both).includes("private queue diagnostic"));
+assert(!Object.hasOwn(success, "queueHandoff"));
+
+for (const lines of [
+  [],
+  [bucket, bucket],
+  [handoffLine(0, 1)],
+  [handoffLine(2, 1)],
+  [handoffLine(120_000_000_001, 120_000_000_002)],
+  [handoffLine(1, Number.MAX_SAFE_INTEGER + 1)],
+  [handoffLine("01", 2)],
+  [handoffLine("1.2", 3)],
+  [handoffLine(1, "2 extra")],
+  [bucket.replace("queue_handoff_linux_test.go", "other_linux_test.go")],
+  [bucket + dav],
+])
+  await assert.rejects(
+    goTestReport(
+      handoffEvents([...handoffCase(s3, lines), ...davCase]),
+      handoffMatrix,
+      commit,
+      tree,
+    ),
+    /queue handoff timing/,
+  );
+for (const children of [
+  bucketCase,
+  davCase,
+  [...bucketCase, ...handoffCase(webdav, [dav], "skip")],
+  [...bucketCase, ...handoffCase(webdav, [dav, dav])],
+  [output(handoff, bucket), ...complete],
+  [output(s3, bucket), ...complete],
+  [...complete, output(webdav, dav)],
+  [...bucketCase, ...handoffCase({ ...upload, Test: handoffTest + "/other" }, [dav])],
+  [bucketCase[0], output(webdav, dav), ...bucketCase.slice(1), ...davCase],
+  [
+    bucketCase[0],
+    { ...s3, Action: "pause" },
+    output(s3, bucket),
+    { ...s3, Action: "cont" },
+    ...bucketCase.slice(1),
+    ...davCase,
+  ],
+])
+  await assert.rejects(
+    goTestReport(handoffEvents(children), handoffMatrix, commit, tree),
+    /queue handoff timing/,
+  );
+await assert.rejects(
+  goTestReport(handoffEvents(complete, "skip"), handoffMatrix, commit, tree),
+  /queue handoff timing/,
+);
+await assert.rejects(
+  goTestReport(timingEvents([bridgeRow, bucket]), bound, commit, tree),
+  /queue handoff timing/,
+);
+await assert.rejects(
+  goTestReport(
+    handoffEvents([bucketCase[0], ...davCase, ...bucketCase.slice(1)]),
+    handoffMatrix,
+    commit,
+    tree,
+  ),
+  /overlapping queue handoff cases/,
+);
+const substituted = handoffEvents(complete).map((line) => line.replace(p + "upload", p + "worker"));
+await assert.rejects(
+  goTestReport([...substituted, ...handoffEvents(complete)], handoffMatrix, commit, tree),
+  /queue handoff timing/,
+);

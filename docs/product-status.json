@@ -6391,6 +6391,10 @@
         },
         {
           "path": "internal/volume/transition_linux_test.go",
+          "name": "TestColdVolumeCopyRecoversBothCheckpoints"
+        },
+        {
+          "path": "internal/volume/transition_linux_test.go",
           "name": "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy"
         },
         {

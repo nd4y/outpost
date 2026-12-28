@@ -423,6 +423,11 @@ const requiredFlows = [
   ],
   [
     ["REQ-39"],
+    "internal/volume/transition_linux_test.go",
+    "TestColdVolumeCopyRecoversBothCheckpoints",
+  ],
+  [
+    ["REQ-39"],
     "internal/volume/tmpfs_linux_test.go",
     "TestFencedVolumeRejectsTmpfsBeforeEnrollment",
   ],

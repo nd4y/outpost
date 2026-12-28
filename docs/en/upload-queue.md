@@ -9,7 +9,7 @@ Two 3 MiB regression cases distinguish the lifetime of a job from an individual 
 
 In `TestQueueSIGKILLHandoffAndReplay`, two workers persist the same signed plan in separate queues. A third holder has neither a cloud assignment nor a login. The test stops the first process with SIGKILL while it sends a part to a local S3-compatible or WebDAV target. The second process must take over that specific part using its saved plan without contacting the control plane.
 
-The test measures the first replacement PUT and the end of the durable write from the time of the signal. AT-15 allows 120 seconds to start. This small fixture uses one-second slots and a 20-second process deadline. A long slot can delay reassignment beyond the acceptance limit. Choose the slot for the available workers and measured request times, and repeat the timing check on that profile.
+The test measures the first replacement PUT and the end of the durable write from the time of the signal. AT-15 allows 120 seconds to start. This small fixture uses one-second slots and a 20-second process deadline. A long slot can delay reassignment beyond the acceptance limit. Choose the slot for the available workers and measured request times, and repeat the timing check on that profile. See [the component report](component-acceptance.md) for the two measured offsets in `queueHandoff.s3` and `queueHandoff.webdav`.
 
 Publication must follow every durable part. Replaying the same plan and restarting the interrupted process must leave the published objects unchanged, produce valid receipts on both workers and allow an independent restore.
 

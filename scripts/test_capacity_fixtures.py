@@ -40,6 +40,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(got))
         self.assertIsNone(capacity.failure_details("volume", state, 1, output, b"")["source"])
 
+    def test_cold_replica_errors_report_only_the_phase(self):
+        state = {"Status": "exited", "ExitCode": 1, "OOMKilled": False, "Error": ""}
+        output = b"    transition_linux_test.go:167: initialize private replica: /private/test: no such file or directory\n"
+        got = capacity.failure_details("volume", state, 1, output, b"")
+        self.assertEqual(got["class"], "SEED_REPLICA")
+        self.assertNotIn("private", json.dumps(got))
+
     def test_passing_exit_requires_exact_test_and_no_skip(self):
         package, name, *_ = capacity.FIXTURES[0]
         raw = f"=== RUN   {name}\n--- PASS: {name} (0.25s)\nPASS\n".encode()

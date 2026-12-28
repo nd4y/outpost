@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Prepare a private replica root before sealing the two cold-copy checkpoints. Check both recoveries even when separate volume mounts are unavailable.
+- Keep the measured replacement upload start and write times for S3-compatible and WebDAV targets in the Go check report.
+
 - Use three disposable 64 MiB ext4 images for fenced volume recovery on GitHub-hosted runners. Check that enrollment rejects tmpfs and keep separate 1 MiB tmpfs mounts for the peer and telemetry journals.
 
 - Test one-shot CLI cancellation, pause admission under concurrent mTLS requests and isolated notification delivery when complete local generations fall below the configured minimum.
