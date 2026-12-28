@@ -71,6 +71,9 @@ function prepareReview(sample) {
   const byID = (id) => document.getElementById(id);
   const query = new URLSearchParams(location.search);
   sample.role = query.get("role") === "viewer" ? "viewer" : "owner";
+  sample.layout = query.get("layout") === "tables" ? "tables" : "workflow";
+  byID("sample-workflow").hidden = sample.layout === "tables";
+  byID("sample-table-explanation").hidden = sample.layout !== "tables";
   sample.mode = "ready";
   sample.auditEmpty = false;
   sample.previews = 0;
@@ -108,7 +111,10 @@ function prepareReview(sample) {
 const controls = `
 <aside id="sample-tools" aria-label="Offline review / Учебный режим">
 <h2>Offline review / Учебный режим</h2>
-<p>AT-31 · <strong id="sample-role"></strong> · <a href="?role=owner">Owner / Владелец</a> · <a href="?role=viewer">Viewer / Наблюдатель</a></p>
+<p>AT-31 · <strong id="sample-role"></strong> · <a id="sample-owner" href="?role=owner">Owner / Владелец</a> · <a href="?role=viewer">Viewer / Наблюдатель</a></p>
+<p><a id="sample-tables" href="?role=owner&amp;layout=tables">Contrast tables / Таблицы контраста</a></p>
+<p id="sample-table-explanation" hidden>Read-only tables for checking cell positions. Choose Owner to return. / Таблицы для сверки ячеек доступны только для чтения. Для возврата выберите «Владелец».</p>
+<div id="sample-workflow">
 <p>Use only the supplied review-policy.json. Stop before confirmation. / Используйте только приложенный review-policy.json. Остановитесь перед подтверждением.</p>
 <label for="sample-preset">Local recovery preset / Локальный профиль</label><input id="sample-preset" readonly />
 <label for="sample-version">File version / Версия файла</label><input id="sample-version" readonly />
@@ -125,6 +131,7 @@ const controls = `
 <label><input id="sample-empty" type="checkbox" />Empty next audit page / Пустая следующая страница аудита</label>
 <button id="sample-previews" type="button">Count previews / Число предпросмотров</button>
 <output id="sample-count" for="sample-previews"></output>
+</div>
 <p role="alert" id="sample-blocked"></p>
 </aside>
 `;

@@ -39,9 +39,11 @@ jobs:
           GOMAXPROCS: "2"
         run: go test -p=1 -c -o "$RUNNER_TEMP/outpost-browser.test" ./internal/management
       - name: Authenticated browser journeys and accessibility checks
+        id: journeys
         run: |
           mkdir -m 700 "$RUNNER_TEMP/outpost-browser-data"
           OUTPOST_BROWSER_BINARY="$RUNNER_TEMP/outpost-browser.test" \
+          OUTPOST_REVIEW_COORDINATES="$RUNNER_TEMP/outpost-browser-data" \
           OUTPOST_BROWSER_ROOT="$RUNNER_TEMP/outpost-browser-results" \
           OUTPOST_TEST_ROOT="$RUNNER_TEMP/outpost-browser-data" \
           TMPDIR="$RUNNER_TEMP/outpost-browser-data" \
@@ -50,6 +52,9 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           mkdir -p -m 700 "$RUNNER_TEMP/outpost-browser-data"
+          if [ "${{ steps.journeys.outcome }}" = success ]; then
+            export OUTPOST_REVIEW_COORDINATES="$RUNNER_TEMP/outpost-browser-data"
+          fi
           OUTPOST_BROWSER_BINARY="$RUNNER_TEMP/outpost-browser.test" \
           OUTPOST_REVIEW_ROOT="$RUNNER_TEMP/outpost-offline-review" \
           TMPDIR="$RUNNER_TEMP/outpost-browser-data" \

@@ -104,6 +104,10 @@ At the bottom of the page, use **Offline review** to switch roles, copy the reco
 
 The table contains synthetic volume estimates for pagination. They do not describe the contents of the example policy. Its signing key is discarded. `manifest.json` records the public key, source hashes and hashes of the two exercise files. Record those hashes with the manual results. Automated checks of this exercise cover preparation and navigation only. Use the separate mTLS tests for authorization, publication and replay.
 
+For an unresolved contrast check, choose **Contrast tables** at the bottom of the file. Set the language and viewport to match the report (English 1280 × 900 or Russian 375 × 900). Use page one of the queue. Number tables, rows and columns from one. The header counts as row one. Tables 1 through 4 are generations, external copies, jobs and sources. A final index of zero identifies the cell itself. Choose **Owner** to return to the exercise.
+
+CI checks the table order, translated headers, row counts and reported cell positions against the authenticated view. The values are synthetic. Font metrics, clipping, focus and actual speech still need inspection. This view refuses configuration previews and changes.
+
 ### Manual observations
 
 Use an isolated fixture with synthetic reports and a signed test configuration. Prepare 51 rows each in Generations, Worker results and Declared external upload volume. The browser suite injects these rows for its own scenarios. Repeat each step in both languages, first by keyboard alone and then with a screen reader. Keep a separate [acceptance record](component-acceptance.md#at-31-manual-acceptance-record). Stop before submitting or applying any change.

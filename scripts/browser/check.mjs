@@ -8,7 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { checkMaintenanceForm } from "./maintenance-form.mjs";
 import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
 import { checkPaintedContrast } from "./painted-contrast.mjs";
-import { checkJobTableAccess, checkWorkerResultRead } from "./table-access.mjs";
+import { checkJobTableAccess, checkWorkerResultRead, reviewTableDigest } from "./table-access.mjs";
 
 const binary = process.env.OUTPOST_BROWSER_BINARY;
 const root = process.env.OUTPOST_BROWSER_ROOT;
@@ -223,6 +223,18 @@ async function checkAccessibility(page, locale) {
   const tableTargets = await locateContrastCells(page, targets);
   assert.equal(tableTargets.cells.length + tableTargets.unlocated, incomplete.colorContrastNodes);
   assert.equal(tableTargets.colors.length, tableTargets.cells.length);
+  const review = process.env.OUTPOST_REVIEW_COORDINATES;
+  if (review) {
+    assert(path.isAbsolute(review));
+    assert.equal(tableTargets.unlocated, 0);
+    const cells = tableTargets.cells;
+    const digest = await reviewTableDigest(page, locale, cells);
+    await fs.writeFile(
+      path.join(review, `review-${locale}.json`),
+      JSON.stringify({ digest, cells }),
+      { flag: "wx", mode: 0o600 },
+    );
+  }
   // Keep the text, mixed-content and header results aligned across skipped targets.
   const sample = "#generations tbody tr:first-child td:first-child";
   const probe = await locateContrastCells(

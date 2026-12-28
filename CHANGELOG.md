@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match unresolved contrast checks to the corresponding rows and columns in read-only offline review tables in both languages.
+
 - Keep keyboard focus and the outline of a newly selected table page in view. Wait for continuous arrow scrolling to finish before sending the last keystrokes.
 
 - Confirm that a third target can upload and read back a part while S3-compatible and WebDAV targets in a shared group are waiting to write. Require the byte counts in the Go report.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { checkPaintedContrast } from "./painted-contrast.mjs";
 
 const headings = {
@@ -453,4 +454,59 @@ export async function checkWorkerResultRead(page, locale, command) {
     await probe?.dispose();
     await page.setViewportSize(viewport);
   }
+}
+
+// Match only the table order, translated headers and positions that require
+// review. Data values and identifiers are intentionally absent from the digest.
+export async function reviewTableDigest(page, locale, cells) {
+  assert(["en", "ru"].includes(locale) && Array.isArray(cells));
+  const signature = await page.evaluate(
+    ({ locale, cells }) => {
+      if (document.documentElement.lang !== locale) throw new Error("review locale");
+      const tables = Array.from(document.querySelectorAll("table"));
+      const shape = ["generations", "external-copies", "jobs", "policy-details"].map((id, i) => {
+        const table = tables[i];
+        if (
+          !table ||
+          !document.getElementById(id)?.contains(table) ||
+          table.rows.length !== [2, 4, 51, 2][i] ||
+          table.tHead?.rows.length !== 1
+        )
+          throw new Error("review table layout");
+        const headers = Array.from(table.tHead.rows[0].cells, (cell) => {
+          if (cell.scope !== "col" || !cell.textContent.trim()) throw new Error("review column");
+          return cell.textContent;
+        });
+        return [id, table.rows.length, headers];
+      });
+      const seen = new Set();
+      for (const position of cells) {
+        if (seen.has(String(position))) throw new Error("duplicate review coordinate");
+        seen.add(String(position));
+        if (
+          !Array.isArray(position) ||
+          position.length !== 4 ||
+          !position.every(Number.isSafeInteger)
+        )
+          throw new Error("review coordinate");
+        const [table, row, col, child] = position;
+        const element = tables[table - 1]?.rows[row - 1]?.cells[col - 1];
+        if (
+          !element ||
+          !shape[table - 1] ||
+          row < 2 ||
+          col < 1 ||
+          col > shape[table - 1][2].length ||
+          child !== 0 ||
+          element.tagName !== "TD" ||
+          element.children.length ||
+          !element.textContent.trim()
+        )
+          throw new Error("review target");
+      }
+      return JSON.stringify([locale, innerWidth, innerHeight, shape, cells]);
+    },
+    { locale, cells },
+  );
+  return createHash("sha256").update(signature).digest("hex");
 }

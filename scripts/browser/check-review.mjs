@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import fs from "node:fs/promises";
+import { reviewTableDigest } from "./table-access.mjs";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { makeReview } from "./review-sample.mjs";
@@ -159,8 +161,72 @@ try {
   await open("viewer");
   assert(await el("kind").isDisabled());
   assert(!(await el("config-file").isVisible()) || (await el("config-file").isDisabled()));
+  stage = "contrast tables";
+  await Promise.all([
+    page.waitForURL(url + "?role=owner&layout=tables"),
+    el("sample-tables").press("Enter"),
+  ]);
+  await contains("notice", "View loaded");
+  await page.locator("#jobs tbody tr").first().waitFor();
+  assert.equal(await page.locator("#jobs tbody tr").count(), 50);
+  assert(await el("sample-table-explanation").isVisible());
+  assert(!(await el("sample-workflow").isVisible()));
+  assert.equal(
+    await page.evaluate(
+      async ({ tenant, node, documentBase64 }) =>
+        (
+          await fetch(
+            "/api/v1/tenants/" +
+              tenant +
+              "/nodes/" +
+              node +
+              "/configuration/preview?include=declared-upload-volume",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                operationId: "1".repeat(64),
+                reason: "POLICY_CHANGE",
+                document: documentBase64,
+                expectedRevision: 1,
+              }),
+            },
+          )
+        ).status,
+      sample,
+    ),
+    403,
+  );
+  const directory = process.env.OUTPOST_REVIEW_COORDINATES;
+  if (directory) assert(path.isAbsolute(directory));
+  const results = {};
+  for (const [locale, width] of [
+    ["en", 1280],
+    ["ru", 375],
+  ]) {
+    stage = "contrast table positions " + locale;
+    await page.setViewportSize({ width, height: 900 });
+    await el("language").selectOption(locale);
+    const input = directory
+      ? JSON.parse(await fs.readFile(path.join(directory, `review-${locale}.json`), "utf8"))
+      : { cells: [] };
+    const digest = await reviewTableDigest(page, locale, input.cells);
+    if (directory) {
+      assert.equal(digest, input.digest);
+      results[locale] = { cells: input.cells.length, digest };
+    }
+  }
+  stage = "return to owner";
+  await Promise.all([page.waitForURL(url + "?role=owner"), el("sample-owner").press("Enter")]);
+  await page.locator("#jobs tbody tr").first().waitFor();
+  assert(await el("sample-workflow").isVisible());
+  assert(!(await el("sample-table-explanation").isVisible()));
   assert.equal(errors, 0);
   assert.equal(requests, 0);
+  if (directory)
+    console.log(
+      "OFFLINE_REVIEW_TABLES_PASS",
+      JSON.stringify({ commit: manifest.commit, ...results, manualAcceptance: false }),
+    );
   console.log(
     "OFFLINE_REVIEW_PASS",
     JSON.stringify({
