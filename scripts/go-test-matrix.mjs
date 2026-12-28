@@ -34,6 +34,12 @@ function references(matrix) {
   return { tests, linked };
 }
 
+// Exercise the real bindings during the documentation check, before any Go
+// jobs run. This returns only a count and does not create test verdicts.
+export function countLinkedGoTests(matrix) {
+  return references(matrix).tests.size;
+}
+
 export function linkGoTests(matrixBytes, results, commit, tree) {
   for (const id of [commit, tree]) assert.match(id, /^[0-9a-f]{40}$/);
   const { tests, linked } = references(JSON.parse(matrixBytes));

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { goTestReport, linkGoTests } from "./go-test-matrix.mjs";
+import { readFileSync } from "node:fs";
+import { goTestReport, linkGoTests, countLinkedGoTests } from "./go-test-matrix.mjs";
+
+const current = JSON.parse(readFileSync(new URL("../docs/product-status.json", import.meta.url)));
+const linked = current.requirements.flatMap((row) =>
+  row.checks
+    .filter(({ path }) => path.endsWith("_test.go"))
+    .map(({ path, name }) => path + "#" + name),
+);
+assert.equal(countLinkedGoTests(current), new Set(linked).size);
 
 const test = (pkg, name = "TestShared") => ({
   path: "internal/" + pkg + "/report_linux_test.go",
@@ -13,6 +22,12 @@ const rows = [
 ];
 const encode = (requirements) => Buffer.from(JSON.stringify({ requirements }));
 const matrix = encode(rows);
+assert.equal(countLinkedGoTests({ requirements: rows }), 3);
+assert.throws(
+  () =>
+    countLinkedGoTests({ requirements: [{ id: "REQ-33", checks: [test("peer"), test("peer")] }] }),
+  /duplicate Go check for REQ-33/,
+);
 const p = "github.com/nd4y/outpost/internal/";
 const commit = "a".repeat(40);
 const tree = "b".repeat(40);

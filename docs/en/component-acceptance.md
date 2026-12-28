@@ -4,6 +4,8 @@ The [component receipt](../final-component-evidence.json) records three separate
 
 ## Go checks by requirement
 
+Before running Go, the documentation check reads the current matrix and rejects duplicate links within one requirement. A shared test may cover several requirements. It contributes once to the total and once to each linked requirement.
+
 The prototype job records a single `GO_CHECK_REPORT` after the ordinary Go suite exits successfully. The [event reader](../../scripts/go-test-events.mjs) tracks package, test and subtest completion. The [matrix check](../../scripts/go-test-matrix.mjs) expects a result for each Go test named in [product status](../product-status.json). A missing or ambiguous reference, a failed test or an incomplete stream stops the check.
 
 Match `commit` and `tree` to the actual checkout. For a pull request, the runner may have checked out a merge commit. Compare the tree before applying a result to the proposed code. Compare `matrixSHA256` to the exact bytes of the matrix. `observed` counts all top-level tests observed and `mapped` counts only unique Go checks in the matrix. A shared test counts once overall and once under each applicable requirement.

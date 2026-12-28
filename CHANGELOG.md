@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check the live requirements matrix before collecting Go results. Remove a duplicate link in REQ-33 without dropping any test.
+
 - Record the Chromium version and eight unrounded keyboard focus measurements in the browser evidence. Reject missing, duplicated or out-of-range results before packaging.
 
 - Link test results to the requirements matrix. Require the delayed browser request to complete before accepting the report recovery check.

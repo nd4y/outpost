@@ -4741,10 +4741,6 @@
           "name": "TestRetentionClosureFencesPendingCleanupAndUnlocksSurvivor"
         },
         {
-          "path": "cmd/outpost/reporting_linux_test.go",
-          "name": "TestCLIReportingOwnerEnrollmentScheduleStatusAndExplicitRenew"
-        },
-        {
           "path": "internal/generation/generation_linux_test.go",
           "name": "TestMaintenanceAuthorityPinsAndReplay"
         },
