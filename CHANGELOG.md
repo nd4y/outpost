@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure automatic PULL recovery after bridge outages. Run separate native tests for full peer and telemetry journals and safe volume transitions on both architectures.
+
 - Size a retained generation before PUSH or PULL using its signed catalog, the route audit and a fresh inventory from the trusted sender.
 - Show full selection IDs in both languages and cancel pending submissions when the operator changes scope.
 

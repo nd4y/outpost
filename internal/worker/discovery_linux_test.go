@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -45,8 +46,9 @@ func TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode(t *
 	must(t, e)
 	f.nodes[1].peerBodies = bridgeBodies
 	f.nodes[2].peerBodies = followerBodies
-	server := f.endpoint(t, nil)
 	push, pull := f.rules()
+	probe := newBridgeResumeProbe(pull, pull.ID(f.domain.Trust))
+	server := f.endpoint(t, probe.wrap)
 	ctx := context.Background()
 	f.replicationConfig(t, 0, 1, push)
 	f.replicationConfig(t, 1, 1, push, pull)
@@ -73,6 +75,7 @@ func TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode(t *
 	// No per-generation jobs or new control configuration were published.
 	stopC := start(t, f.nodes[2])
 	firstPull, secondPull := pull.Job(f.domain.Trust, f.generation), pull.Job(f.domain.Trust, second)
+	inventory, catalog := probe.resume(t, f.nodes[2], firstPull, secondPull)
 	waitFor(t, 90*time.Second, func() bool {
 		return complete(f.nodes[2], firstPull.Operation) && complete(f.nodes[2], secondPull.Operation)
 	})
@@ -83,6 +86,17 @@ func TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode(t *
 	}
 	prior, e := f.nodes[2].Status(ctx)
 	must(t, e)
+	for _, job := range []control.Job{firstPull, secondPull} {
+		entry := prior.Jobs[job.Operation]
+		var result peer.Result
+		must(t, json.Unmarshal(entry.Receipt, &result))
+		receipt := result.Receipt
+		if entry.Phase != "COMPLETE" || receipt.Format != peer.WindowReceiptFormat || receipt.Operation != job.Operation ||
+			receipt.Generation != job.Generation || receipt.CatalogDigest != job.Generation ||
+			receipt.Target != f.nodes[2].node || receipt.Verification != "local-window-read" || receipt.ObservedUnix <= 0 {
+			t.Fatal("automatic PULL did not verify both retained generations locally")
+		}
+	}
 	stopC()
 	stopB()
 	server.Close()
@@ -113,6 +127,7 @@ func TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode(t *
 			t.Fatal("wrong autonomous independent recovery", name)
 		}
 	}
+	t.Logf("OUTPOST_BRIDGE_RESUME inventoryRequestNS=%d catalogRequestNS=%d", inventory.Nanoseconds(), catalog.Nanoseconds())
 }
 
 func TestInventoryRequiresCurrentPullRuleAndRejectsReverseMetadataRoute(t *testing.T) {

@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Run three native Go fixtures in separate, disposable RAM filesystems on CI."""
+import argparse
+from datetime import datetime, timezone
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("outpost_verify", Path(__file__).with_name("verify-release.py"))
+verifier = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(verifier)
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
+LABEL = "org.outpost.capacity-fixture"
+REVISION = "org.opencontainers.image.revision"
+MEMORY = 768 << 20
+FIXTURES = (
+    ("peer", "TestPeerCompleteJournalFullTmpfsReopensWithoutFalseAck",
+     "OUTPOST_PEER_ACK_TMPFS=1", (("/outpost-ack-fixture", 1),)),
+    ("telemetry", "TestTelemetryFullTmpfsReopensWithoutFalseAck",
+     "OUTPOST_TELEMETRY_TMPFS=1", (("/outpost-telemetry-fixture", 1),)),
+    ("volume", "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy",
+     "OUTPOST_FENCED_VOLUME_FIXTURE=/fixture",
+     (("/fixture/original", 16), ("/fixture/candidate", 16), ("/fixture/authority", 16))),
+)
+
+
+def command(args, timeout=15, env=None):
+    try:
+        result = subprocess.run(args, cwd=ROOT, timeout=timeout, env=env, capture_output=True)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{args[0]} exceeded {timeout} seconds") from None
+    if result.returncode or result.stderr:
+        # Never publish a failed fixture's paths, test log or command arguments.
+        raise RuntimeError(f"{args[0]} failed or emitted diagnostics (exit={result.returncode})")
+    return result.stdout
+
+
+def selected_image(args):
+    if (platform.system() != "Linux" or os.geteuid() == 0
+            or {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine()) != args.architecture):
+        raise ValueError("native non-root Linux runner required")
+    if (not re.fullmatch("[0-9a-f]{40}", args.source_commit)
+            or command(["git", "rev-parse", "--verify", "HEAD"]).decode().strip() != args.source_commit):
+        raise ValueError("unexpected source checkout")
+    with verifier.regular(args.image_record, 1 << 20) as stream:
+        record = json.load(stream, object_pairs_hook=verifier.unique)
+    image = record["id"]
+    if (not re.fullmatch("sha256:[0-9a-f]{64}", image) or record["architecture"] != args.architecture
+            or record["config"]["Labels"].get(REVISION) != args.source_commit):
+        raise ValueError("unexpected native image record")
+    info, = json.loads(command([*DOCKER, "image", "inspect", image]))
+    if (info["Id"] != image or info["Os"] != "linux" or info["Architecture"] != args.architecture
+            or info["Config"]["Labels"] != record["config"]["Labels"] or info["Config"].get("Volumes")):
+        raise ValueError("local image differs from the native installation check")
+    return image
+
+
+def require_pass(package, test, output):
+    # These three tests have no subtests. Telemetry also reports its exact
+    # durable retry and restore counts. Reject extra lines, skips and truncation.
+    name = re.escape(test.encode("ascii"))
+    evidence = b""
+    if package == "telemetry":
+        evidence = (rb" +outbox_space_linux_test\.go:[1-9][0-9]*: TELEMETRY_TMPFS_ENOSPC_PASS "
+                    rb"writeFailures=3 reopens=3 cursor=2 pending=0 accepted=2 unchangedRetry=true "
+                    rb"independentRestores=3\n")
+    pattern = (rb"=== RUN   " + name + rb"\n" + evidence
+               + rb"--- PASS: " + name + rb" \([0-9]+\.[0-9]+s\)\nPASS\n")
+    if not re.fullmatch(pattern, output):
+        raise ValueError(f"{test} missing exact successful execution proof")
+
+
+def check_isolation(info, image, binary):
+    host = info["HostConfig"]
+    expected = {"NetworkMode": "none", "ReadonlyRootfs": True, "Privileged": False,
+                "Memory": MEMORY, "MemorySwap": MEMORY, "NanoCpus": 1_000_000_000, "PidsLimit": 128}
+    if (info["Image"] != image or info["Config"]["User"] != "1001:1001"
+            or any(host.get(k) != v for k, v in expected.items())
+            or host.get("Devices") or host.get("PortBindings") or host.get("CapAdd") or host["CapDrop"] != ["ALL"]
+            or not any(option in ("no-new-privileges", "no-new-privileges:true", "no-new-privileges=true")
+                       for option in host["SecurityOpt"])):
+        raise ValueError("unexpected fixture limits or privileges")
+    # The static test executable is the sole host bind. Never share a
+    # checkout, writable host directory or daemon socket with the test.
+    bind, = [mount for mount in info["Mounts"] if mount["Type"] != "tmpfs"]
+    if (bind["Type"] != "bind" or bind["RW"] or bind["Source"] != str(binary)
+            or bind["Destination"] != "/fixture.test"):
+        raise ValueError("unexpected fixture mount")
+
+
+def check_fixture(args, image, ordinal, package, test, opt_in, mounts):
+    folder = args.work / package
+    folder.mkdir(mode=0o700)
+    binary = folder / "fixture.test"
+    env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOPROXY="off", TMPDIR=str(folder))
+    command(["go", "test", "-mod=readonly", "-p=1", "-c", "-trimpath", "-o", str(binary),
+             "./internal/" + package], timeout=90, env=env)
+    binary.chmod(0o555)
+    verifier.builder.verify_elf(binary, args.architecture)
+    digest = verifier.measure(binary)["sha256"]
+    token = uuid.uuid4().hex
+    options = [
+        "create", "--pull=never", "--label", LABEL + "=" + token, "--network=none",
+        "--user=1001:1001", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--cpus=1", "--memory=" + str(MEMORY), "--memory-swap=" + str(MEMORY), "--pids-limit=128",
+        "--cgroupns=private", "--log-driver=local", "--log-opt=max-size=1m", "--log-opt=max-file=1",
+        "--mount", f"type=bind,src={binary},dst=/fixture.test,readonly", "--entrypoint=/fixture.test",
+        "--env=TMPDIR=/tmp", "--env=OUTPOST_TEST_ROOT=/tmp", "--env=GOMAXPROCS=1", "--env=" + opt_in,
+    ]
+    for path, mib in (("/tmp", 64), *mounts):
+        options += ["--tmpfs", f"{path}:rw,nosuid,nodev,noexec,size={mib << 20},mode=0700,uid=1001,gid=1001"]
+    # Docker can create a container and still warn that a limit is unavailable.
+    # Keep its ID for cleanup and refuse to start it in that case.
+    created = subprocess.run([*DOCKER, *options, image, "-test.v", "-test.count=1", "-test.timeout=45s",
+                              "-test.run=^" + test + "$"], cwd=ROOT, timeout=15, capture_output=True)
+    container = created.stdout.decode().strip()
+    if not re.fullmatch("[0-9a-f]{64}", container):
+        raise ValueError("missing fixture container ID")
+    info, = json.loads(command([*DOCKER, "container", "inspect", container]))
+    if info["Id"] != container or info["Config"]["Labels"].get(LABEL) != token:
+        raise ValueError("cannot establish ownership of fixture container")
+    try:
+        if created.returncode or created.stderr:
+            raise RuntimeError(f"{test} could not create a cleanly isolated container")
+        check_isolation(info, image, binary)
+        start = time.monotonic_ns()
+        output = command([*DOCKER, "start", "--attach", container], timeout=55)
+        elapsed = (time.monotonic_ns() - start + 999_999) // 1_000_000
+        stopped, = json.loads(command([*DOCKER, "container", "inspect", container]))
+        state = stopped["State"]
+        if state["Status"] != "exited" or state["ExitCode"] != 0 or state["OOMKilled"] or state["Error"]:
+            raise RuntimeError(f"{test} did not exit cleanly")
+        require_pass(package, test, output)
+        if verifier.measure(binary)["sha256"] != digest:
+            raise ValueError("fixture binary changed during execution")
+    finally:
+        command([*DOCKER, "rm", "--force", container])
+    return {"ordinal": ordinal, "test": test, "status": "PASS", "elapsedMS": elapsed, "binarySHA256": digest}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image-record", required=True, type=Path)
+    parser.add_argument("--work", required=True, type=Path)
+    parser.add_argument("--architecture", required=True, choices=["amd64", "arm64"])
+    parser.add_argument("--source-commit", required=True)
+    args = parser.parse_args()
+    if (not args.work.is_absolute() or args.work.resolve() != args.work
+            or any(c in str(args.work) for c in ',\"\r\n')):
+        raise ValueError("absolute new fixture directory with a real parent required")
+    image = selected_image(args)
+    args.work.mkdir(mode=0o700)
+    results = [check_fixture(args, image, i, *fixture) for i, fixture in enumerate(FIXTURES, 1)]
+    receipt = {"schema": 1, "sourceCommit": args.source_commit, "architecture": args.architecture,
+               "imageID": image, "observedUTC": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "results": results}
+    print("OUTPOST_CAPACITY_FIXTURES " + json.dumps(receipt, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

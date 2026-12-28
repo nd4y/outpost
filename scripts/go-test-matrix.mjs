@@ -75,11 +75,42 @@ export function linkGoTests(matrixBytes, results, commit, tree) {
 
 export async function goTestReport(lines, matrix, commit, tree) {
   const suite = createGoTestObserver();
+  const bridge =
+    modulePath +
+    "internal/worker#TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode";
+  let active = false;
+  let timing;
   for await (const line of lines) {
     assert(line.length > 0 && line.length <= 1 << 20, "invalid Go event length");
-    suite.accept(JSON.parse(line));
+    const event = JSON.parse(line);
+    suite.accept(event);
+    if (event.Package + "#" + event.Test !== bridge) continue;
+    if (event.Action === "output" && event.Output.includes("OUTPOST_BRIDGE_RESUME")) {
+      assert(active && !timing, "unexpected bridge timing");
+      // Accept just the two measured offsets, never unrelated log contents.
+      const fields =
+        /^(?:discovery(?:_reconnect)?_linux_test\.go:[1-9]\d*: )?OUTPOST_BRIDGE_RESUME inventoryRequestNS=([1-9]\d{0,10}) catalogRequestNS=([1-9]\d{0,10})$/.exec(
+          event.Output.trim(),
+        );
+      assert(fields, "malformed bridge timing");
+      const inventoryRequestNS = Number(fields[1]);
+      const catalogRequestNS = Number(fields[2]);
+      assert(
+        inventoryRequestNS <= catalogRequestNS && catalogRequestNS <= 60_000_000_000,
+        "invalid bridge timing",
+      );
+      timing = { inventoryRequestNS, catalogRequestNS };
+    }
+    if (["run", "cont", "pause", "pass", "skip"].includes(event.Action))
+      active = event.Action === "run" || event.Action === "cont";
   }
-  return linkGoTests(matrix, suite.finish(), commit, tree);
+  const results = suite.finish();
+  const report = linkGoTests(matrix, results, commit, tree);
+  if (results.has(bridge)) {
+    assert(results.get(bridge) === "pass" && timing, "missing successful bridge timing");
+    report.bridgeResume = timing;
+  }
+  return report;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -87,5 +118,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const matrix = readFileSync(new URL("../docs/product-status.json", import.meta.url));
   const stream = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const result = await goTestReport(stream, matrix, commit, tree);
+  assert(result.bridgeResume, "missing bridge test in full suite");
   console.log("GO_CHECK_REPORT", JSON.stringify(result));
 }

@@ -90,3 +90,42 @@ assert(!JSON.stringify(sample).includes("private diagnostic"));
 await assert.rejects(goTestReport(events.slice(0, -1), one, commit, tree));
 await assert.rejects(goTestReport([...events, "{broken"], one, commit, tree));
 await assert.rejects(goTestReport(events, matrix, commit, tree), /missing Go result/);
+
+const bridgeTest = "TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode";
+const bound = encode([{ id: "REQ-25", checks: [test("worker", bridgeTest)] }]);
+function timingEvents(lines, end = "pass") {
+  const pkg = { Package: p + "worker" };
+  const top = { ...pkg, Test: bridgeTest };
+  return [
+    { ...pkg, Action: "start" },
+    { ...top, Action: "run" },
+    ...lines.map((Output) => ({ ...top, Action: "output", Output })),
+    { ...top, Action: end },
+    { ...pkg, Action: "pass" },
+  ].map((e) => JSON.stringify(e));
+}
+function bridgeLine(first, last) {
+  return `    discovery_linux_test.go:202: OUTPOST_BRIDGE_RESUME inventoryRequestNS=${first} catalogRequestNS=${last}\n`;
+}
+const bridgeRow = bridgeLine(1, 60_000_000_000);
+const success = await goTestReport(timingEvents(["unrelated", bridgeRow]), bound, commit, tree);
+assert.deepEqual(success.bridgeResume, { inventoryRequestNS: 1, catalogRequestNS: 60_000_000_000 });
+assert.equal(success.fullAcceptance, false);
+assert(!JSON.stringify(success).includes("unrelated"));
+for (const lines of [
+  [],
+  [bridgeRow, bridgeRow],
+  [bridgeLine(0, 1)],
+  [bridgeLine(8, 7)],
+  [bridgeLine(1, 60_000_000_001)],
+  [bridgeLine(2, "3 extra")],
+  [bridgeLine("1.2", 99)],
+])
+  await assert.rejects(goTestReport(timingEvents(lines), bound, commit, tree), /bridge timing/);
+await assert.rejects(
+  goTestReport(timingEvents([bridgeRow], "skip"), bound, commit, tree),
+  /bridge timing/,
+);
+const outside = timingEvents([bridgeRow]);
+[outside[1], outside[2]] = [outside[2], outside[1]];
+await assert.rejects(goTestReport(outside, bound, commit, tree), /bridge timing/);

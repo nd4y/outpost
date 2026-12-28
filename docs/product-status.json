@@ -6946,6 +6946,10 @@
         {
           "path": "internal/worker/offline_process_linux_test.go",
           "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
+        },
+        {
+          "path": "internal/worker/discovery_linux_test.go",
+          "name": "TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -11017,6 +11021,10 @@
         {
           "path": "internal/filekit/maintenance_bytes_linux_test.go",
           "name": "TestMaintenanceBytesRequireDurableGC"
+        },
+        {
+          "path": "internal/worker/discovery_linux_test.go",
+          "name": "TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],
