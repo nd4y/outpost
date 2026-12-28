@@ -52,6 +52,12 @@ The [browser suite](../../scripts/browser/check.mjs) defines 40 scenarios. These
 
 Use a run on the exact revision to verify these checks. The current interface differs from the manual sample. AT-31 still requires manual checks of this version, including screen-reader use, contrast in partially visible table cells and wider device coverage.
 
+## Keyboard focus measurements
+
+Open `visual-evidence.json` in the [browser evidence archive](../../scripts/package-browser-evidence.py) and check the commit, run and attempt. The `browser` field identifies the tested Chromium version. The eight `focusContrast` entries cover the action button and the disclosure summary at rows 50 and 51 in English and Russian. Each entry gives the lowest measured contrast ratio between the outline and adjacent pixels at the sampled edges. Use `minimum` at full precision. A value of 2.9999 fails even though the console displays 3.000.
+
+The archive requires each combination exactly once and accepts finite ratios from 3 to 21 inclusive. A complete set only describes these samples. Inspect the remaining focus states, clipped text and screen reader announcements separately.
+
 ## AT-31 manual acceptance record
 
 The following checks are pending. Keep separate results for English and Russian. Use the [management interface checklist](management-ui.md#at-31-manual-checklist) on the same revision as the browser run.

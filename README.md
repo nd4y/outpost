@@ -1,5 +1,7 @@
 # Outpost
 
+The [browser evidence archive](docs/en/component-acceptance.md) includes the Chromium version and eight keyboard focus contrast measurements.
+
 The [Go test report](docs/en/component-acceptance.md) lists skipped and partially exercised checks for each tested revision. Use the exact source tree to interpret the result.
 
 The [maintenance report](docs/en/file-kit-format.md) shows how many encoded bytes the store removed and kept. If the [operator interface](docs/en/management-ui.md) cannot read a node report, it blocks new commands and retries for that selection.

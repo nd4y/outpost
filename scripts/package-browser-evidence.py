@@ -39,6 +39,30 @@ def axe_summary(path):
     return {name: counts[name] for name in fields}
 
 
+def browser_measurements(result):
+    browser = result.get("browser")
+    if not isinstance(browser, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", browser):
+        raise ValueError("invalid Chromium version")
+    remaining = {(locale, control, row) for locale in ("en", "ru")
+                 for control in ("button", "summary") for row in (50, 51)}
+    samples = result.get("focusContrast")
+    if not isinstance(samples, list) or len(samples) != len(remaining):
+        raise ValueError("missing focus contrast measurements")
+    for sample in samples:
+        if not isinstance(sample, dict) or set(sample) != {"locale", "control", "row", "minimum"}:
+            raise ValueError("invalid focus contrast fields")
+        locale, control, row = sample["locale"], sample["control"], sample["row"]
+        if (not isinstance(locale, str) or not isinstance(control, str) or type(row) is not int
+                or (locale, control, row) not in remaining):
+            raise ValueError("invalid or repeated focus contrast target")
+        remaining.remove((locale, control, row))
+        minimum = sample["minimum"]
+        # The closed interval also excludes NaN and infinities. Never round up a failing ratio.
+        if type(minimum) not in (int, float) or not 3 <= minimum <= 21:
+            raise ValueError("invalid focus contrast minimum")
+    return {"browser": browser, "focusContrast": samples}
+
+
 def package(root, output, archive, selected):
     for target in (output, archive):
         if (not target.is_absolute() or target.exists() or target.is_symlink()
@@ -51,6 +75,7 @@ def package(root, output, archive, selected):
     if (not isinstance(result, dict) or result.get("state") != "PASS" or result.get("cases") != names
             or not 1 <= len(names) <= 128 or len(set(names)) != len(names)):
         raise ValueError("browser result does not cover the current declared journeys")
+    measurements = browser_measurements(result)
     incomplete = {lang: axe_summary(root / ("axe-" + lang + ".json")) for lang in ("en", "ru")}
     output.mkdir(mode=0o700)
     files = {}
@@ -68,10 +93,11 @@ def package(root, output, archive, selected):
             with (output / name).open("xb") as target:
                 shutil.copyfileobj(source, target, 1 << 20)
         files[name] = verifier.distribution.measure(output / name)
-    source_files = ["scripts/browser/check.mjs", "scripts/browser/package.json", "scripts/browser/package-lock.json", "internal/management/ui_browser_linux_test.go"]
+    source_files = ["scripts/browser/check.mjs", "scripts/browser/package.json", "scripts/browser/package-lock.json",
+                    "internal/management/ui_browser_linux_test.go", "scripts/package-browser-evidence.py"]
     source_files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "internal/management/ui").iterdir() if p.is_file())
     evidence = {"format": "outpost-browser-visual-evidence-1", **selected, "state": "AUTOMATED_PASS_VISUAL_REVIEW_PENDING",
-                "cases": names, "axeViolations": {"en": 0, "ru": 0}, "axeIncomplete": incomplete,
+                "cases": names, **measurements, "axeViolations": {"en": 0, "ru": 0}, "axeIncomplete": incomplete,
                 "screenshots": files, "dimensions": dimensions,
                 "source": {name: verifier.distribution.measure(ROOT / name)["sha256"] for name in source_files},
                 "manualKeyboardAcceptance": False, "productAcceptance": False}
@@ -82,7 +108,7 @@ def package(root, output, archive, selected):
     packager.write_archive(output, SCREENSHOTS | {"visual-evidence.json"}, archive)
     return {"format": evidence["format"], **selected, "manifestSHA256": hashlib.sha256(raw).hexdigest(),
             "archiveSHA256": verifier.distribution.measure(archive)["sha256"], "cases": len(names),
-            "axeIncomplete": incomplete, "manualAcceptance": False}
+            **measurements, "axeIncomplete": incomplete, "manualAcceptance": False}
 
 
 def main():

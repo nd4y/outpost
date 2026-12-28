@@ -9915,6 +9915,10 @@
           "name": "test_browser_publication_refuses_failed_stale_and_linked_inputs"
         },
         {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_browser_publication_requires_exact_keyboard_measurements"
+        },
+        {
           "path": "scripts/browser/check.mjs",
           "name": "audit cursors and keyboard focus in English and Russian"
         },
@@ -10480,6 +10484,10 @@
         {
           "path": "scripts/check-candidate-release.py",
           "name": "test_browser_publication_refuses_failed_stale_and_linked_inputs"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_browser_publication_requires_exact_keyboard_measurements"
         },
         {
           "path": "internal/worker/vm_powerloss_linux_test.go",

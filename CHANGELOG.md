@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the Chromium version and eight unrounded keyboard focus measurements in the browser evidence. Reject missing, duplicated or out-of-range results before packaging.
+
 - Link test results to the requirements matrix. Require the delayed browser request to complete before accepting the report recovery check.
 
 - Measure stored object bytes after repacking and retirement. Check the admission and event order of each serial capture. Block commands when a report read fails, including delayed retries.

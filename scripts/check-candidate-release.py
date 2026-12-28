@@ -193,7 +193,11 @@ def browser_fixture(work):
     folder = Path(tempfile.mkdtemp(prefix="browser-allowlist-", dir=work))
     import re
     names = re.findall(r'await test\(\s*"([^"\n]+)",', (module.ROOT / "scripts/browser/check.mjs").read_text())
+    focus = [{"locale": lang, "control": control, "row": row, "minimum": ratio}
+             for lang, ratio in (("ru", 3.000015625), ("en", 21))
+             for control in ("button", "summary") for row in (51, 50)]
     (folder / "result.json").write_text(json.dumps({"state": "PASS", "cases": names, "privateExtra": "SYNTHETIC_PRIVATE_SENTINEL",
+                                                   "browser": "141.0.7390.54", "focusContrast": focus,
                                                    "url": "https://synthetic-private.invalid", "html": "<p>PRIVATE_DOM</p>"}))
     for language, counts in (("en", {"rules": 2, "nodes": 7, "colorContrastNodes": 3}),
                              ("ru", {"rules": 1, "nodes": 4, "colorContrastNodes": 4})):
@@ -220,6 +224,10 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
     evidence = json.loads((output / "visual-evidence.json").read_text())
     assert evidence["state"] == "AUTOMATED_PASS_VISUAL_REVIEW_PENDING"
     assert evidence["manualKeyboardAcceptance"] is False and evidence["productAcceptance"] is False
+    original = json.loads((folder / "result.json").read_text())
+    assert evidence["browser"] == receipt["browser"] == original["browser"]
+    assert evidence["focusContrast"] == receipt["focusContrast"] == original["focusContrast"]
+    assert len(evidence["focusContrast"]) == 8
     assert evidence["axeViolations"] == {"en": 0, "ru": 0}
     assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {
         "en": {"rules": 2, "nodes": 7, "colorContrastNodes": 3},
@@ -237,6 +245,32 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
     assert evidence["state"] == "AUTOMATED_PASS_VISUAL_REVIEW_PENDING"
     assert receipt["manualAcceptance"] is False
     assert evidence["manualKeyboardAcceptance"] is False and evidence["productAcceptance"] is False
+
+
+def test_browser_publication_requires_exact_keyboard_measurements(root, digest, work):
+    module, folder = browser_fixture(work)
+    path = folder / "result.json"
+    initial = json.loads(path.read_text())
+    focus = initial["focusContrast"]
+    invalid = [{key: value for key, value in initial.items() if key != field}
+               for field in ("browser", "focusContrast")]
+    invalid.extend({**initial, "browser": value}
+                   for value in (True, None, "141.0", "１４１.0.7390.54", "141.0.7390.54\n", "141.0.7390.54/?private"))
+    invalid.extend({**initial, "focusContrast": value} for value in (
+        {}, None, focus[:-1], focus + focus[:1], [focus[1], *focus[1:]], [None, *focus[1:]],
+        [{k: v for k, v in focus[0].items() if k != "row"}, *focus[1:]],
+    ))
+    # A rounded value of 3.000 can conceal a measurement below the threshold.
+    for patch in ({"row": 51.0}, {"row": 52}, {"control": "link"}, {"locale": "de"},
+                  {"locale": []}, {"minimum": 2.999999}, {"minimum": 21.000001},
+                  {"minimum": True}, {"minimum": "3.5"}, {"minimum": 10 ** 400},
+                  {"note": "SYNTHETIC_PRIVATE_SENTINEL"}):
+        invalid.append({**initial, "focusContrast": [{**focus[0], **patch}, *focus[1:]]})
+    for i, bad in enumerate(invalid):
+        output, archive = work / f"bad-focus-{i}", work / f"bad-focus-{i}.tar.gz"
+        path.write_text(json.dumps(bad))
+        reject(lambda: module.package(folder, output, archive, select(root)))
+        assert not output.exists() and not archive.exists()
 
 
 def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest, work):
@@ -279,7 +313,8 @@ TESTS = [test_selected_candidate_and_archive_roundtrip, test_independent_commit_
          test_special_tar_headers_are_refused_before_reading_bodies, test_tar_member_count_and_aggregate_size_are_bounded,
          test_actual_verifier_cli_uses_independent_selection,
          test_browser_publication_allowlist_excludes_private_fixture_files,
-         test_browser_publication_refuses_failed_stale_and_linked_inputs]
+         test_browser_publication_refuses_failed_stale_and_linked_inputs,
+         test_browser_publication_requires_exact_keyboard_measurements]
 
 
 def main():

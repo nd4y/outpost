@@ -26,6 +26,7 @@ const exited = new Promise((resolve) => {
   });
 });
 const cases = [];
+const focusContrast = [];
 let browser;
 let browserVersion;
 let persistentBrowser;
@@ -187,6 +188,15 @@ async function checkFocusContrast(page, action, locale, control, row) {
     `FOCUS_CONTRAST locale=${locale} control=${control} row=${row} minimum=${Number.isFinite(minimum) ? minimum.toFixed(3) : "unavailable"}`,
   );
   assert(Number.isFinite(minimum) && minimum >= 3);
+  assert(["en", "ru"].includes(locale));
+  assert(["button", "summary"].includes(control));
+  assert([50, 51].includes(row));
+  assert(
+    !focusContrast.some(
+      (sample) => sample.locale === locale && sample.control === control && sample.row === row,
+    ),
+  );
+  focusContrast.push({ locale, control, row, minimum });
 }
 let activeCase = "fixture";
 async function test(name, fn) {
@@ -2594,6 +2604,7 @@ try {
       await persistent.close();
     }
   });
+  assert.equal(focusContrast.length, 8);
   await fs.writeFile(
     path.join(root, "result.json"),
     JSON.stringify(
@@ -2601,6 +2612,7 @@ try {
         state: "PASS",
         cases,
         browser: browserVersion,
+        focusContrast,
         limits:
           "Synthetic loopback API; admission and UI checks do not establish worker execution, full accessibility or installed-service acceptance.",
       },

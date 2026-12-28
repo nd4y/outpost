@@ -153,6 +153,11 @@ const requiredFlows = [
     "test_browser_publication_refuses_failed_stale_and_linked_inputs",
   ],
   [
+    ["REQ-49", "REQ-51"],
+    "scripts/check-candidate-release.py",
+    "test_browser_publication_requires_exact_keyboard_measurements",
+  ],
+  [
     ["REQ-48", "REQ-50"],
     "internal/management/unseen_linux_test.go",
     "TestManagementUnseenPreviousReaderRefusesWithoutChangingState",
