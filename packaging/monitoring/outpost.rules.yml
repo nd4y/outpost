@@ -83,6 +83,9 @@ groups:
                 and on (outpost_node, outpost_domain, outpost_target) (outpost_copy_verified_timestamp_seconds_known == 1)
                 and on (outpost_node, outpost_domain, outpost_target)
                   (timestamp(outpost_copy_verified_timestamp_seconds)
+                    == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
+                and on (outpost_node, outpost_domain, outpost_target)
+                  (timestamp(outpost_copy_verified_timestamp_seconds_known)
                     == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds))
         labels:
           severity: warning
@@ -134,11 +137,18 @@ groups:
             and on (outpost_node, outpost_domain) outpost:telemetry_fresh
             and on (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_result_known == 1)
             and on (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds > time())
+            and on (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds_known == 1)
             and on (outpost_node, outpost_domain, outpost_target)
               (timestamp(outpost_external_audit_result)
                 == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
             and on (outpost_node, outpost_domain, outpost_target)
+              (timestamp(outpost_external_audit_result_known)
+                == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
+            and on (outpost_node, outpost_domain, outpost_target)
               (timestamp(outpost_external_audit_expires_timestamp_seconds)
+                == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
+            and on (outpost_node, outpost_domain, outpost_target)
+              (timestamp(outpost_external_audit_expires_timestamp_seconds_known)
                 == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
         labels:
           severity: warning

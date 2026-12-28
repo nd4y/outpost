@@ -43,6 +43,21 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // A lower-level library symbol alone cannot cover the same scenario.
 const requiredFlows = [
   [
+    ["REQ-36", "REQ-48"],
+    "internal/filekit/filekit_linux_test.go",
+    "TestRestoreRejectsOutputInsideStore",
+  ],
+  [
+    ["REQ-43", "REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Replica verification requires a known marker from the same report and target",
+  ],
+  [
+    ["REQ-43", "REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "External audit failures require current result and expiry markers for the same target",
+  ],
+  [
     ["REQ-13", "REQ-22", "REQ-34", "REQ-53"],
     "internal/generation/batch_work_linux_test.go",
     "TestOrdinaryIngressBatchPinnedParent",

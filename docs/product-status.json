@@ -4704,6 +4704,10 @@
       ],
       "checks": [
         {
+          "path": "internal/filekit/filekit_linux_test.go",
+          "name": "TestRestoreRejectsOutputInsideStore"
+        },
+        {
           "path": "internal/sourceagent/schedule_linux_test.go",
           "name": "TestSourceScheduleReconcilesAcceptedHeadAndRestoresSuccessiveGenerations"
         },
@@ -6913,6 +6917,14 @@
           "name": "Expected local complete copies require fresh observed inventory"
         },
         {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Replica verification requires a known marker from the same report and target"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "External audit failures require current result and expiry markers for the same target"
+        },
+        {
           "path": "scripts/check-monitoring-delivery.py",
           "name": "test_delivery"
         },
@@ -8212,6 +8224,10 @@
         "internal/filekit/crypto.go"
       ],
       "checks": [
+        {
+          "path": "internal/filekit/filekit_linux_test.go",
+          "name": "TestRestoreRejectsOutputInsideStore"
+        },
         {
           "path": "internal/peer/object_body_observation_linux_test.go",
           "name": "TestPeerPullObjectObservationRejectsInvalidPayload"
@@ -9745,6 +9761,14 @@
         {
           "path": "packaging/monitoring/rules.test.yml",
           "name": "Expected local complete copies require fresh observed inventory"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Replica verification requires a known marker from the same report and target"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "External audit failures require current result and expiry markers for the same target"
         },
         {
           "path": "packaging/monitoring/rules.test.yml",

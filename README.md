@@ -40,6 +40,8 @@ The [actual CLI process flow](docs/en/process-flow.md) runs a selected distribut
 
 The [native installation checks](docs/en/distribution.md) compare running revisions with the selected artifacts. Separate checks cover [damaged file kits](docs/en/filekit-negative.md) and [migration interrupted after the index switch](docs/en/generation-replicas.md).
 
+When [restoring a file](docs/en/file-kit-format.md), choose a destination outside the source store or detached kit. The reader checks the opened parent before staging plaintext, including when a symlink points back into the store.
+
 [Bounded verification windows](docs/en/verification-windows.md) continue peer generation checks across HTTPS requests and cloud object hashing across physical parts. Receipts preserve original read time. Short tests exercise interrupted progress, fresh operations, legacy peers, corruption and independent recovery; this does not close the full product or large-scale gates.
 
 During [catalog publication](docs/en/source-ingress.md), both ordinary and staging-enabled HTTPS receivers can verify up to eight large objects totaling at most 64 MiB from the pinned parent in a separate read-only step. They hash the local ciphertext through a 64 KiB buffer. [Per-step limits](docs/en/catalog-publication.md) for new data remain 8 MiB across up to 256 objects in ordinary mode or one object with staging.
@@ -188,7 +190,7 @@ The [Linux distribution candidate](docs/en/distribution.md) builds source-bound 
 
 The [durable telemetry process](docs/en/telemetry.md) provides a signed bounded OTLP queue, retained source positions, explicit scope renewal and independent delivery. A transport outage keeps accepted records pending across restart for delivery to the same admitted recipient; arbitrary recipient diagnostics are excluded from the journal and status. Short checks include a real collector and backup/restore during a slow sink; complete instrumentation and operational acceptance remain open.
 
-The [monitoring rules](docs/en/telemetry.md#monitoring-rules-and-independent-watchdog) distinguish missing telemetry from measured failures, including an observed shortfall of expected complete local copies. A separate watchdog checks receipt of the monitoring heartbeat. The isolated delivery test checks low space and a failed external audit through recovery. If a sender crashes after the receiver has read a log, the queue retries that log without resending acknowledged metrics.
+The [monitoring rules](docs/en/telemetry.md#monitoring-rules-and-independent-watchdog) distinguish missing telemetry from measured failures, including an observed shortfall of expected complete local copies. A separate watchdog checks receipt of the monitoring heartbeat. The isolated delivery test checks low space and a failed external audit through recovery. If a sender crashes after the receiver has read a log, the queue retries that log without resending acknowledged metrics. The verification time, audit result and audit expiry must each have a matching known flag from the same observation for that target. The operator drills cover all six runbook keys.
 
 With `observeLocalReplicaDamage` enabled, `OutpostLocalReplicaCorrupt` reports damage recorded in the latest known local inventory. The worker keeps damage unknown when the inventory cannot be read.
 

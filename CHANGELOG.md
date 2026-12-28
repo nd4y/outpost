@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject plaintext restore destinations inside the source store or kit. Require current known flags for replica verification and external audit alerts. Document the six operator runbooks.
+
 - Give repeated table controls distinct row numbers in their accessible names. Translate open configuration previews in place and preserve the current page and keyboard focus. Add two browser scenarios for REQ-49.
 
 - Group local checks of pinned parent objects during ordinary HTTPS catalog publication. Keep the 8 MiB write limit and separate parent reads from new objects in both HTTPS modes.
@@ -50,6 +52,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Восстановление отклоняет запись открытых данных внутрь исходного хранилища или комплекта. Правила проверки копий и внешнего аудита сверяют время признаков известности. Добавлены шесть инструкций для оператора.
 
 - В доступные имена повторяющихся элементов таблицы добавлены номера строк. При смене языка открытый предпросмотр конфигурации сохраняет текущую страницу и фокус клавиатуры. Для REQ-49 добавлены два браузерных сценария.
 

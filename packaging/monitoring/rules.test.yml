@@ -34,6 +34,8 @@ tests:
         values: "1 1 _ _ _ 0 1 _ 1"
       - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
         values: "1060 1120 _ _ _ _ 1420 _ 1540"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1 1 _ _ _ 0 1 _ 1"
     alert_rule_test:
       - eval_time: 0m
         alertname: OutpostTelemetryMissing
@@ -115,6 +117,148 @@ tests:
             exp_annotations: { runbook: connectivity }
       - eval_time: 8m
         alertname: OutpostTelemetryMissing
+        exp_alerts: []
+
+  - name: Replica verification requires a known marker from the same report and target
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x4"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1000+60x4"
+      - series: 'outpost_expected_copy_max_age_seconds{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "90+0x4"
+      - series: 'outpost_copy_verified_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "985+60x4"
+      - series: 'outpost_copy_verified_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "_ 1 _ 0 1"
+      - series: 'outpost_expected_copy_max_age_seconds{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "90+0x4"
+      - series: 'outpost_copy_verified_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "985+60x4"
+      - series: 'outpost_copy_verified_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "1+0x4"
+    # At 2m the previous 1 remains selectable, but belongs to an older report.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 1m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 3m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 4m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts: []
+
+  - name: External audit failures require current result and expiry markers for the same target
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x6"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1000+60x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "3 3 3 3 3 1 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "_ 1 _ 0 1 1 1"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "1120+60x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "2 2 2 2 2 2 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "1120+60x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "_ _ 1 _ 0 1 1"
+    # The first target loses its result marker, the second loses its expiry marker.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: second,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: second,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
         exp_alerts: []
 
   - name: Free space requires a known marker from the same report

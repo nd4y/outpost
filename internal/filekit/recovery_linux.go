@@ -331,6 +331,14 @@ func (s *Store) restoreDescriptor(ctx context.Context, d Descriptor, dest string
 		return d, err
 	}
 	defer parent.Close()
+	// Keep plaintext and its staging directory outside the ciphertext store.
+	inside, err := localfs.Contains(ctx, s.root, parent)
+	if err != nil {
+		return d, err
+	}
+	if inside {
+		return d, ErrInvalid
+	}
 	name := path.Base(dest)
 	if _, err = parent.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 		if err == nil {

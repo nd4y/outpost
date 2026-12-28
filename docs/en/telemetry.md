@@ -134,7 +134,11 @@ The existing [management reporting](management-service.md) remains a separate si
 
 Load [the primary rules](../../packaging/monitoring/outpost.rules.yml) in a PromQL-compatible evaluator. Keep the original OTLP sample timestamp and normalize the point labels to `outpost_node`, `outpost_domain` and, for per-target metrics, `outpost_target`. Select one series for each admitted node/domain or node/domain/target. Build the expected inventory separately from received telemetry so a silent worker remains in scope. Set positive per-scope thresholds through `outpost_expected_telemetry_max_age_seconds`, `outpost_expected_free_bytes` and `outpost_expected_copy_max_age_seconds`. The owner chooses these values from the admitted heartbeat interval, disk reserve and verification window.
 
-Missing, stale or future reports trigger `OutpostTelemetryMissing`. Fresh reports distinguish unknown inventory and unknown space from observed resource pressure. Blocked jobs use values from the original report. Low-space alerts require both the free-space value and its known marker to match the original report timestamp. An absent, mixed-time or unknown marker leaves space unknown. The per-replica alert measures the age of successful ciphertext verification. External-audit failures require a current result inside its own validity window.
+Missing, stale or future reports trigger `OutpostTelemetryMissing`. Fresh reports distinguish unknown inventory and unknown space from observed resource pressure. Blocked jobs use values from the original report. Low-space alerts require both the free-space value and its known marker to match the original report timestamp. An absent, mixed-time or unknown marker leaves space unknown.
+
+For a fresh report and a positive expected verification limit, `OutpostReplicaVerificationOverdue` stays active unless both `outpost_copy_verified_timestamp_seconds` and its `_known` sample carry the report's original timestamp for this target. The flag must be 1. The verification time in the value must be within the allowed age and no later than evaluation time. Forwarding an old verification in a new report cannot renew it.
+
+`OutpostExternalAuditFailed` requires a fresh report, `outpost_external_audit_result` of 2 or higher and `outpost_external_audit_expires_timestamp_seconds` strictly later than evaluation time. Both values and both corresponding `_known` samples must carry the report's original timestamp for the same target. Both flags must be 1. Missing, mixed-time or expired evidence can clear the alert while the target remains unverified. Confirm a fresh, unexpired result of 1 before recording a successful ciphertext audit.
 
 For each node and domain expected to retain local complete copies, set `outpost_expected_local_complete_generations_minimum` to a positive whole count in the owner-maintained expected inventory. `OutpostLocalCompleteCopyMissing` fires when a fresh report's observed local inventory has a known count below that minimum. The count and both coverage indicators must share the original report time. A fresh observed empty inventory counts as zero. Missing, mixed-time or unavailable observations leave the count unknown for this alert. Other rules still cover inventory and telemetry loss. The alert retains the same node and domain identity while the count is below the minimum. Follow the recovery runbook and confirm that a fresh observed count meets the minimum before recording recovery. Remove the expectation when an authorized placement change removes that obligation. This rule describes the worker's recorded local inventory. Independent recovery and remote copies require separate evidence.
 
@@ -143,6 +147,58 @@ Route `OutpostMonitorHeartbeat` only to a dedicated, authenticated heartbeat rec
 The [PromQL fixture](../../packaging/monitoring/rules.test.yml) tests rule states, timestamps and stable labels with `promtool test rules`. The [delivery fixture](../../scripts/check-monitoring-delivery.py) takes the paths and SHA-256 digests of Prometheus and Alertmanager executables, the rules directory and a writable test directory. Run it in an isolated environment. It checks first delivery, stable deduplication, resolved delivery, primary-path interruption and watchdog recovery through authenticated loopback webhooks. For local corruption, the fixture requires one firing, an observed increase in the positive count without a second notification, and one resolution after the evaluator observes an explicit zero. A separate case keeps scraping a previously healthy report. After one `OutpostTelemetryMissing` notification, it requires at least two further scrapes, a successful scrape status, the original report timestamp in the evaluator and at least one heartbeat received after the alert fires. The alert stays unresolved and quiet while the old report is replayed and resolves once after fresh reports resume. The private operations profile records the actual thresholds, routes, recipients and rollback paths for the separate operational drills. [Rule testing reference](https://prometheus.io/docs/prometheus/3.9/configuration/unit_testing_rules/)
 
 The delivery test checks `OutpostSpaceLow` and `OutpostExternalAuditFailed` separately. Synthetic free space falls from 10 bytes to 5, then 4, and returns to the 10-byte threshold. The target's audit result changes from 1 to 3, then 2, then 1. Each scenario checks the scraped sample, the evaluator's firing state and the target label. While the fault persists, a new heartbeat must arrive during a quiet window of at least four seconds. The receiver must observe one alert, one resolution after recovery and no rejected authenticated callbacks. The window covers multiple evaluations. It does not exercise the one-hour repeat interval.
+
+## AT-35 operator drills
+
+The six lowercase headings match the `runbook` annotations in the rules. Assign each role to an authorized recipient in the [private profile](infrastructure-profile.md). Use disposable data, isolated routes and a test receiver. Record the selected build, scope, thresholds, original times, baseline and rollback before each drill. Retain the trigger, delivery, quiet interval, recovery and rollback observations separately. An alert disappearing cannot establish recovery on its own.
+
+### Enrollment
+
+1. The owner selects a new node, an allowed domain, the intended certificate and an empty [admitted volume](runtime-volume.md). Check the volume probe and binding before `worker-init`. Admit only the matching signed test policy with `config-apply`. Start the isolated `worker-run` process so it can apply the policy.
+2. Initialize the separate [reporting](management-api.md) and telemetry queues once under the agreed signed enrollment. Check the node and revision with `worker-status`, then confirm `enrollmentActive` and `enrollmentRevision` in `worker-telemetry-status`. Match a fresh test observation to the expected inventory.
+3. On a mismatch stop the new test processes, withdraw the new permissions and retain the volume marker and journals. Leave existing nodes on their authorized profiles.
+
+### connectivity
+
+1. Route `OutpostTelemetryMissing` and `OutpostInventoryUnknown` to the node operator. Compare local status, observation time, clocks, enrollment and the admitted route. A fresh report with unavailable inventory calls for checking the volume and inventory reader.
+2. Restore the last authorized route or volume access. Confirm that the pending position advances when delivery resumes, the report time advances and inventory is available. For a disconnected peer verify that the intended transfer resumes under its original operation.
+3. If identity or scope differs, revert the test route change and leave the affected path isolated. Keep queued records and protected generations.
+
+### blocked-jobs
+
+1. Route `OutpostJobsBlocked` to the job operator. Identify the blocked operation and error in `worker-status`. Check the current signed assignment and any pending command.
+2. After correcting the cause, retry only the same eligible operation with `worker-retry --bootstrap FILE --operation ID`. Check its resulting phase and receipt. Confirm the new blocked count against all remaining jobs.
+3. On repeated refusal stop retries and preserve the original journal and pins. Reconcile any uncertain outcome before issuing further work.
+
+### capacity
+
+1. Route `OutpostSpaceLow` and `OutpostSpaceUnknown` to the storage operator. Check the enrolled filesystem, free bytes and inodes, ledger, quota and reserve. Resolve missing observations before changing storage.
+2. Defer new test work. Release only identified disposable allocations outside protected data. Confirm fresh known space at or above the threshold and successful admission of the previously blocked test write.
+3. If capacity remains insufficient, keep writes deferred. Preserve the reserve, pending work and last complete generation. Revert any temporary scheduling changes only when safe.
+
+### integrity
+
+1. Route `OutpostLocalReplicaCorrupt` and `OutpostExternalAuditFailed` to the backup owner. Identify the generation and target with `worker-replica-damage-status` or the [external audit](external-upload.md). Distinguish missing data (2), invalid content (3) and unavailability (4).
+2. Exclude the suspect copy from recovery. For local damage use only [authorized repair](integrity-repair.md) from a verified holder, then scrub and check a fresh known zero damage count. For a remote failure restore access or use an authorized intact source and rerun the target audit.
+3. If verification fails, keep the copy isolated and preserve the last verified source. Never overwrite conflicting immutable content.
+
+### Revocation
+
+1. The owner identifies the node, domain, active grants and pending deliveries. Stop new test dispatches. Record outstanding requests before renewal can supersede a pending management report. Submit the higher signed revocation revision to the management registry. Commit it separately to the affected queues with `worker-report-renew` and `worker-telemetry-renew` using their respective profiles.
+2. Verify the retained revision and inactive enrollment after reopening. Check that the old grant cannot start a new export. Account separately for in-flight requests. For node withdrawal, separately withdraw the node's routes and storage access under the owner's policy. Track the expiry or replacement of cached execution grants.
+3. Keep an unreachable node unconfirmed. Restore access only under a newer owner-approved grant after checking identity and scope. Preserve telemetry positions and never replay an older grant.
+
+### recovery
+
+1. Route `OutpostReplicaVerificationOverdue` and `OutpostLocalCompleteCopyMissing` to the recovery owner. Confirm the expected holder, target, generation and age limit. Protect a verified surviving copy.
+2. Run an authorized scrub for an overdue local verification or replenish the missing copy over an approved route. Check the fresh verification age and local count against their respective thresholds. Exercise [trusted recovery](trusted-recovery.md) into a separate admitted output and compare the selected bytes and attributes with the test reference.
+3. On disagreement withhold the output, preserve receipts and keep the original copy protected. Leave the existing destination untouched.
+
+### monitoring
+
+1. Route `OutpostMonitorHeartbeat` to the dedicated receiver and `OutpostMonitoringDeliveryMissing` to the monitoring operator on the independent path. Check both evaluator clocks and the receiver's last authenticated delivery.
+2. Interrupt only the primary test delivery route. Check that the watchdog fires after the configured age and reaches its separate recipient. Observe a quiet interval with the fault unchanged.
+3. Reinstate the approved test route, confirm a new received timestamp and one resolution. If either is missing, keep the incident open and use the independent path to escalate.
 
 ## Reproducible component checks
 

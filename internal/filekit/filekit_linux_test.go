@@ -213,6 +213,68 @@ func TestRepackAndRetirePreserveKits(t *testing.T) {
 	mustRestore(t, kit, v1.Version, filepath.Join(base, "saved-old"), old, true)
 }
 
+func TestRestoreRejectsOutputInsideStore(t *testing.T) {
+	base, store, source, data := fixture(t, 4096)
+	version := mustBackup(t, store, source, BackupOptions{Names: []string{"private.bin"}}).Version
+	kitDir := filepath.Join(base, "kit")
+	if err := store.Export(t.Context(), version, kitDir); err != nil {
+		t.Fatal(err)
+	}
+	reader := store.Owner
+	reader.SigningKey = nil
+	kit, err := OpenStore(kitDir, reader, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kit.Close()
+
+	for _, tc := range []struct {
+		name     string
+		store    *Store
+		detached bool
+	}{
+		{"detached", kit, true},
+		{"version", store, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restore := tc.store.RestoreVersion
+			if tc.detached {
+				restore = tc.store.Restore
+			}
+			root := tc.store.root.Name()
+			objects := filepath.Join(root, "objects")
+			alias := filepath.Join(base, tc.name+"-alias")
+			if err := os.Symlink(objects, alias); err != nil {
+				t.Fatal(err)
+			}
+			for _, target := range []struct{ name, parent string }{
+				{"direct", root},
+				{"nested", objects},
+				{"symlink-parent", alias},
+			} {
+				t.Run(target.name, func(t *testing.T) {
+					before, err := os.Stat(target.parent)
+					if err != nil {
+						t.Fatal(err)
+					}
+					out := filepath.Join(target.parent, "restored")
+					if _, err = restore(t.Context(), version, out); !errors.Is(err, ErrInvalid) {
+						t.Fatal("restore inside ciphertext store was not rejected", err)
+					}
+					assertRestoreUnpublished(t, out)
+					after, err := os.Stat(target.parent)
+					if err != nil || !sameInodeSnapshot(before, after) {
+						t.Fatal("refusal changed the source directory", err)
+					}
+				})
+			}
+			t.Run("sibling", func(t *testing.T) {
+				mustRestore(t, tc.store, version, root+"-restored", data, tc.detached)
+			})
+		})
+	}
+}
+
 func TestFailureDoesNotPublishOrOverwrite(t *testing.T) {
 	base, s, source, data := fixture(t, 2<<20)
 	ctx := context.Background()

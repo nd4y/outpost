@@ -68,6 +68,7 @@ class Fixture:
                     f"outpost_external_audit_result{{{target}}} {samples['external_audit_result']} {observed * 1000}\n"
                     f"outpost_external_audit_result_known{{{target}}} 1 {observed * 1000}\n"
                     f"outpost_external_audit_expires_timestamp_seconds{{{target}}} {observed + 60} {observed * 1000}\n"
+                    f"outpost_external_audit_expires_timestamp_seconds_known{{{target}}} 1 {observed * 1000}\n"
                     f"outpost_jobs_blocked{{{scope}}} {blocked} {observed * 1000}\n"
                     f"outpost_damaged_local_generations{{{scope}}} {damaged} {observed * 1000}\n"
                     f"outpost_damaged_local_generations_known{{{scope}}} 1 {observed * 1000}\n"

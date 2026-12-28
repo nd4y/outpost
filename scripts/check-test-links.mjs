@@ -59,6 +59,18 @@ try {
   for (const [name, accepted, mutate] of [
     ["valid", true, () => {}],
     ...[
+      ["REQ-36", "TestRestoreRejectsOutputInsideStore"],
+      ["REQ-48", "TestRestoreRejectsOutputInsideStore"],
+      ["REQ-43", "Replica verification requires a known marker from the same report and target"],
+      ["REQ-52", "Replica verification requires a known marker from the same report and target"],
+      [
+        "REQ-43",
+        "External audit failures require current result and expiry markers for the same target",
+      ],
+      [
+        "REQ-52",
+        "External audit failures require current result and expiry markers for the same target",
+      ],
       ["REQ-13", "TestOrdinaryIngressBatchPinnedParent"],
       ["REQ-22", "TestOrdinaryIngressBatchPinnedParent"],
       ["REQ-34", "TestOrdinaryIngressBatchPinnedParent"],
