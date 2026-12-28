@@ -54,9 +54,21 @@ func TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt(t *testing
 	must(t, store.Close())
 	missing := page.Objects[0].Blob.Object
 	must(t, os.Remove(filepath.Join(f.dirs[0], "objects", missing.ID)))
-	if _, e = BuildDerived(ctx, f.replicas[0], f.id, grant, f.authority); e == nil {
-		t.Fatal("fixture missing object not exercised")
+	// Exercise an uncached read on an independent holder. A read on the
+	// resumable holder here would already have revoked its publication.
+	must(t, os.Remove(filepath.Join(f.dirs[2], "objects", missing.ID)))
+	if _, e = BuildDerived(ctx, f.replicas[2], f.id, grant, f.authority); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("uncached planner did not read the missing object", e)
 	}
+	checkRevoked := func(r *generation.Replica) {
+		t.Helper()
+		status, err := r.Status(ctx)
+		must(t, err)
+		if len(status.Corrupt) != 1 || status.Corrupt[0] != f.id || len(status.Complete) != 0 || status.LatestComplete != "" {
+			t.Fatal("confirmed loss still counted as a complete publication")
+		}
+	}
+	checkRevoked(f.replicas[2])
 	store, e = statefile.Open(dir, maxPlanningPage, false)
 	must(t, e)
 	defer store.Close()
@@ -70,8 +82,21 @@ func TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt(t *testing
 	d.Epoch++
 	changed, e := SignDelegation(d, f.planner)
 	must(t, e)
-	if _, e = BuildDerivedCached(ctx, f.replicas[0], f.id, changed, f.authority, cache); e == nil {
-		t.Fatal("changed grant reused old operation cache")
+	if _, e = BuildDerivedCached(ctx, f.replicas[0], f.id, changed, f.authority, cache); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("changed grant did not require a fresh read", e)
+	}
+	checkRevoked(f.replicas[0])
+	// Neither the original metadata page nor another operation can restore
+	// readiness once the replica has confirmed the object loss.
+	for _, replica := range []*generation.Replica{f.replicas[0], f.replicas[2]} {
+		if plan, err := BuildDerivedCached(ctx, replica, f.id, grant, f.authority, cache); !errors.Is(err, generation.ErrIncomplete) || len(plan) != 0 {
+			t.Fatal("cached plan outlived the publication", err)
+		}
+	}
+	healthy, err := BuildDerivedCached(ctx, f.replicas[1], f.id, grant, f.authority, cache)
+	must(t, err)
+	if !bytes.Equal(healthy, expected) {
+		t.Fatal("independent healthy replica lost the operation plan")
 	}
 	before, e := os.ReadFile(pagePath)
 	must(t, e)

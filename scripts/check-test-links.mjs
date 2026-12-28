@@ -249,6 +249,7 @@ try {
       ["REQ-39", "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy"],
       ["REQ-39", "TestVMUnlockFixture"],
       ["REQ-35", "TestReadObjectRevokesSharedPublications"],
+      ["REQ-35", "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"],
       ["REQ-35", "TestReadObjectIgnoresUnconfirmedDamage"],
       ["REQ-42", "TestWorkerTelemetryLatestCompleteSnapshotAge"],
       ["REQ-43", "TestWorkerTelemetryLatestCompleteSnapshotAge"],

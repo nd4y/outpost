@@ -5366,6 +5366,10 @@
         {
           "path": "internal/generation/read_damage_linux_test.go",
           "name": "TestReadObjectIgnoresUnconfirmedDamage"
+        },
+        {
+          "path": "internal/upload/planning_cache_linux_test.go",
+          "name": "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"
         }
       ],
       "acceptance": ["AT-13"],

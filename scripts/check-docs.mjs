@@ -460,6 +460,11 @@ const requiredFlows = [
   [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
     ["REQ-35"],
+    "internal/upload/planning_cache_linux_test.go",
+    "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt",
+  ],
+  [
+    ["REQ-35"],
     "internal/generation/read_damage_linux_test.go",
     "TestReadObjectRevokesSharedPublications",
   ],
