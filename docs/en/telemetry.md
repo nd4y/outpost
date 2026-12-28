@@ -224,4 +224,6 @@ The [current Collector receipt](component-acceptance.md#actual-pinned-collector)
 
 On commit `4738291`, the local evaluator and notifier delivered one firing and one resolution for each of six conditions. These covered blocked jobs, low space, local corruption, failed external audit, missing telemetry and a missing heartbeat. The receiver rejected zero callbacks. Nine scrapes replayed stale telemetry, four after the alert fired.
 
+The current delivery test adds `OutpostLocalCompleteCopyMissing`. With a minimum of two, the synthetic report moves from two complete generations to one, then zero, then back to two. The receiver must get one firing and remain quiet at zero while the heartbeat continues. A fresh report of two must produce one resolution. The result fields are `localCompleteCopyMissingFiring` and `localCompleteCopyMissingResolved`. The six-condition measurement above predates this case.
+
 Reloading the known rules, a broken set and the restored rules returned HTTP 200, 500 and 200. Neither process restarted. The restored rule file matched the original SHA-256. A fresh event then fired once and resolved once. The drill used only a loopback receiver. The operator must verify delivery to the intended destination and escalation separately.

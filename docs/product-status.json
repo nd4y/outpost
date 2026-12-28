@@ -9044,6 +9044,10 @@
       ],
       "checks": [
         {
+          "path": "internal/management/emergency_load_linux_test.go",
+          "name": "TestManagementEmergencyPauseUnderMTLSLoad"
+        },
+        {
           "path": "internal/worker/command_pressure_linux_test.go",
           "name": "TestWorkerPauseCompletesThroughBusyManagementAPI"
         },
@@ -10107,6 +10111,10 @@
         "internal/management/ui/app.js"
       ],
       "checks": [
+        {
+          "path": "cmd/outpost/interrupt_linux_test.go",
+          "name": "TestCLIInterruptOneShotReplicaStatus"
+        },
         {
           "path": "scripts/browser/check.mjs",
           "name": "operation journal keeps keyboard focus across receipt and tab updates in both languages"

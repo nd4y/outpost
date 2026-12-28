@@ -117,6 +117,8 @@ try {
       ["REQ-49", "test_browser_publication_refuses_failed_stale_and_linked_inputs"],
       ["REQ-49", "test_browser_publication_requires_exact_keyboard_measurements"],
       ["REQ-51", "test_browser_publication_requires_exact_keyboard_measurements"],
+      ["REQ-48", "TestManagementEmergencyPauseUnderMTLSLoad"],
+      ["REQ-49", "TestCLIInterruptOneShotReplicaStatus"],
       ["REQ-48", "TestManagementUnseenPreviousReaderRefusesWithoutChangingState"],
       ["REQ-50", "TestManagementUnseenPreviousReaderRefusesWithoutChangingState"],
       ["REQ-48", "TestManagementUnseenPredecessorRequiresExecutionProof"],

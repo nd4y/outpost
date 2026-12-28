@@ -48,7 +48,7 @@ The receipt retains actual per-case routes, received body bytes, source reads, d
 
 ## Direct CLI usability trace
 
-REQ-49 / AT-31 now directly link three existing checks: Unicode and spaces in configuration-key paths with no overwrite, stable public error and exit codes including 130 for cancellation, and the actual selected CLI process flow. That earlier trace increased the catalog from 636 to 638 distinct checks. The full Go package run at 6571 covers the first two checks. The selected native flow passes on amd64 and arm64 with graceful SIGTERM joins, two workers and four independent 2 MiB restores. A separate SIGINT process result is not claimed.
+REQ-49 / AT-31 covers paths containing Unicode and spaces, refusal to overwrite, stable error codes and actual process behavior. In `TestCLIInterruptOneShotReplicaStatus`, the parent holds the replica lock. It waits for the status command to open that exact lock before sending SIGINT. The command must return 130, print only the `CANCELED` envelope on standard error and leave the index unchanged. Once the parent releases the lock, a new process must read the index successfully. The daemon shutdown check is separate.
 
 ## Browser coverage for REQ-49 and AT-31
 

@@ -158,6 +158,12 @@ const requiredFlows = [
     "test_browser_publication_requires_exact_keyboard_measurements",
   ],
   [
+    ["REQ-48"],
+    "internal/management/emergency_load_linux_test.go",
+    "TestManagementEmergencyPauseUnderMTLSLoad",
+  ],
+  [["REQ-49"], "cmd/outpost/interrupt_linux_test.go", "TestCLIInterruptOneShotReplicaStatus"],
+  [
     ["REQ-48", "REQ-50"],
     "internal/management/unseen_linux_test.go",
     "TestManagementUnseenPreviousReaderRefusesWithoutChangingState",

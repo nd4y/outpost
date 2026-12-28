@@ -18,7 +18,15 @@ from urllib.parse import urlencode
 
 
 MONITOR = "synthetic-primary"
+TELEMETRY_MAX_AGE = 6
 SPACE_MINIMUM = 10
+COMPLETE_MINIMUM = 2
+COMPLETE_ALERT = "OutpostLocalCompleteCopyMissing"
+HEALTHY_SAMPLES = {
+    "space_free_bytes": SPACE_MINIMUM,
+    "external_audit_result": 1,
+    "complete_generations": COMPLETE_MINIMUM,
+}
 AUDIT_TARGET = "external"
 USER = "synthetic"
 PASSWORD = secrets.token_urlsafe(24)
@@ -39,7 +47,7 @@ class Fixture:
         self.lock = threading.Lock()
         self.blocked = 0
         self.damaged = 0
-        self.samples = {"space_free_bytes": SPACE_MINIMUM, "external_audit_result": 1}
+        self.samples = HEALTHY_SAMPLES.copy()
         self.report = None
         self.replay_report = False
         self.replayed_scrapes = 0
@@ -59,9 +67,12 @@ class Fixture:
                 scope = 'outpost_node="node",outpost_domain="domain"'
                 target = f'{scope},outpost_target="{AUDIT_TARGET}"'
                 return (
-                    f"outpost_expected_telemetry_max_age_seconds{{{scope}}} 6\n"
+                    f"outpost_expected_telemetry_max_age_seconds{{{scope}}} {TELEMETRY_MAX_AGE}\n"
                     f"outpost_report_observed_timestamp_seconds{{{scope}}} {observed} {observed * 1000}\n"
                     f"outpost_inventory_available{{{scope}}} 1 {observed * 1000}\n"
+                    f"outpost_expected_local_complete_generations_minimum{{{scope}}} {COMPLETE_MINIMUM}\n"
+                    f"outpost_complete_generations{{{scope}}} {samples['complete_generations']} {observed * 1000}\n"
+                    f"outpost_complete_generations_known{{{scope}}} 1 {observed * 1000}\n"
                     f"outpost_expected_free_bytes{{{scope}}} {SPACE_MINIMUM}\n"
                     f"outpost_space_free_bytes{{{scope}}} {samples['space_free_bytes']} {observed * 1000}\n"
                     f"outpost_space_free_bytes_known{{{scope}}} 1 {observed * 1000}\n"
@@ -87,7 +98,7 @@ class Fixture:
             "/heartbeat": ("OutpostMonitorHeartbeat",),
             "/primary": (
                 "OutpostJobsBlocked", "OutpostTelemetryMissing", "OutpostLocalReplicaCorrupt",
-                "OutpostSpaceLow", "OutpostExternalAuditFailed",
+                "OutpostSpaceLow", "OutpostExternalAuditFailed", COMPLETE_ALERT,
             ),
             "/watchdog": ("OutpostMonitoringDeliveryMissing",),
         }
@@ -101,6 +112,16 @@ class Fixture:
         if labels.get("outpost_target") != expected_target:
             return False
         with self.lock:
+            if alert == COMPLETE_ALERT:
+                # The receiver must not credit a resolution between changing
+                # the input and the evaluator actually scraping the recovery.
+                if self.report is None:
+                    return False
+                observed, _, _, samples = self.report
+                expected_count = 1 if phase == "firing" else COMPLETE_MINIMUM
+                if (samples["complete_generations"] != expected_count
+                        or not 0 <= time.time() - observed <= TELEMETRY_MAX_AGE):
+                    return False
             if path == "/heartbeat" and phase == "firing":
                 self.last_heartbeat = int(time.time())
             self.events.append((alert, phase))
@@ -379,16 +400,15 @@ def test_delivery(prometheus, alertmanager, rules, work):
             audit = "OutpostExternalAuditFailed"
             check_primary_alert(fixture, primary_prom, low, "space_free_bytes", 5, 4)
             check_primary_alert(fixture, primary_prom, audit, "external_audit_result", 3, 2, AUDIT_TARGET)
+            check_primary_alert(fixture, primary_prom, COMPLETE_ALERT, "complete_generations", 1, 0)
 
             missing = "OutpostTelemetryMissing"
             if fixture.count(missing, "firing") != 0:
                 raise AssertionError("fresh reports triggered a telemetry outage before replay")
             with fixture.lock:
                 observed, blocked_jobs, damaged_generations, samples = fixture.report
-                if blocked_jobs or damaged_generations or samples != {
-                    "space_free_bytes": SPACE_MINIMUM, "external_audit_result": 1,
-                }:
-                    raise AssertionError("replay requires a healthy report including free space and a successful audit")
+                if blocked_jobs or damaged_generations or samples != HEALTHY_SAMPLES:
+                    raise AssertionError("replay requires healthy copies, free space and a successful audit")
                 fixture.replay_report = True
             try:
                 wait_for(lambda: fixture.count(missing, "firing") == 1, "replayed stale telemetry was treated as fresh")
@@ -431,7 +451,7 @@ def test_delivery(prometheus, alertmanager, rules, work):
                 raise AssertionError("fresh reports did not stay quiet after recovery")
             if fixture.count(corrupt, "firing") != 1 or fixture.count(corrupt, "resolved") != 1:
                 raise AssertionError("local corruption did not stay quiet after recovery")
-            for alert in (low, audit):
+            for alert in (low, audit, COMPLETE_ALERT):
                 if fixture.count(alert, "firing") != 1 or fixture.count(alert, "resolved") != 1:
                     raise AssertionError(f"{alert} did not stay quiet after recovery")
             with fixture.lock:
@@ -448,6 +468,8 @@ def test_delivery(prometheus, alertmanager, rules, work):
                 "blockedResolved": fixture.count(blocked, "resolved"),
                 "localCorruptionFiring": fixture.count(corrupt, "firing"),
                 "localCorruptionResolved": fixture.count(corrupt, "resolved"),
+                "localCompleteCopyMissingFiring": fixture.count(COMPLETE_ALERT, "firing"),
+                "localCompleteCopyMissingResolved": fixture.count(COMPLETE_ALERT, "resolved"),
                 "telemetryMissingFiring": fixture.count(missing, "firing"),
                 "telemetryMissingResolved": fixture.count(missing, "resolved"),
                 "telemetryReplayedScrapes": replayed_scrapes,

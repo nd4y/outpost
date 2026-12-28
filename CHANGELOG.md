@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Test one-shot CLI cancellation, pause admission under concurrent mTLS requests and isolated notification delivery when complete local generations fall below the configured minimum.
+
 - Exercise registry recovery at all five interruption points on both architectures. Wait for keyboard scope changes to finish and distinguish container startup failures from test failures.
 
 - Keep late cancellations out of the three-worker barrier when measuring parallel external uploads.
