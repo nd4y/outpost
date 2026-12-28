@@ -20,6 +20,25 @@ groups:
               (timestamp(outpost_space_free_bytes_known)
                 == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
 
+      # Match all report labels before dropping scrape labels. An older sample,
+      # a second collector or an unknown snapshot cannot supply a missing value.
+      - record: outpost:local_complete_snapshot_age_seconds
+        expr: |
+          max by (outpost_node, outpost_domain) (
+            (time() - ((outpost_latest_complete_snapshot_timestamp_seconds > 0)
+              <= outpost_report_observed_timestamp_seconds))
+              and (outpost_latest_complete_snapshot_timestamp_seconds_known == 1)
+              and (outpost_inventory_available == 1)
+              and (timestamp(outpost_report_observed_timestamp_seconds) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_latest_complete_snapshot_timestamp_seconds) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_latest_complete_snapshot_timestamp_seconds_known) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_inventory_available) == outpost_report_observed_timestamp_seconds)
+          )
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and (count by (outpost_node, outpost_domain) (outpost_inventory_available) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_latest_complete_snapshot_timestamp_seconds) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_latest_complete_snapshot_timestamp_seconds_known) == 1)
+
       - alert: OutpostTelemetryMissing
         expr: |
           (outpost_expected_telemetry_max_age_seconds > 0)
@@ -110,6 +129,19 @@ groups:
                 (timestamp(outpost_inventory_available)
                   == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
           )
+        labels:
+          severity: warning
+        annotations:
+          runbook: recovery
+
+      # Use only the age computed in this evaluation. Count all configured
+      # thresholds before filtering so a second series cannot select the limit.
+      - alert: OutpostLocalRPOExceeded
+        expr: |
+          (outpost:local_complete_snapshot_age_seconds
+            and (timestamp(outpost:local_complete_snapshot_age_seconds) == time()))
+          > ((max by (outpost_node, outpost_domain) (outpost_expected_rpo_seconds) > 0)
+            and (count by (outpost_node, outpost_domain) (outpost_expected_rpo_seconds) == 1))
         labels:
           severity: warning
         annotations:

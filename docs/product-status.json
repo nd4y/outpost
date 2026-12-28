@@ -5358,6 +5358,14 @@
         {
           "path": "cmd/outpost/replica_conflict_linux_test.go",
           "name": "TestCLIReplicaMediaStatusRestrictsScopeAndOutput"
+        },
+        {
+          "path": "internal/generation/read_damage_linux_test.go",
+          "name": "TestReadObjectRevokesSharedPublications"
+        },
+        {
+          "path": "internal/generation/read_damage_linux_test.go",
+          "name": "TestReadObjectIgnoresUnconfirmedDamage"
         }
       ],
       "acceptance": ["AT-13"],
@@ -7688,6 +7696,18 @@
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricVerificationTimingScope"
+        },
+        {
+          "path": "internal/worker/telemetry_snapshot_linux_test.go",
+          "name": "TestWorkerTelemetryLatestCompleteSnapshotAge"
+        },
+        {
+          "path": "internal/worker/telemetry_snapshot_linux_test.go",
+          "name": "TestWorkerTelemetrySnapshotProfilePreservesQueueOnReopen"
+        },
+        {
+          "path": "internal/worker/telemetry_snapshot_linux_test.go",
+          "name": "TestWorkerTelemetrySnapshotFitsFullExternalPage"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -8005,6 +8025,22 @@
         {
           "path": "internal/telemetry/outage_linux_test.go",
           "name": "TestTelemetryTCPOutageReopenAndSameTargetRecovery"
+        },
+        {
+          "path": "internal/worker/telemetry_snapshot_linux_test.go",
+          "name": "TestWorkerTelemetryLatestCompleteSnapshotAge"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO tracks the latest complete snapshot across scrubs and fresh reports"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO requires one complete observation and a positive owner threshold"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO excludes duplicate series and cannot join different collectors"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -10914,6 +10950,18 @@
         {
           "path": "internal/telemetry/scope_linux_test.go",
           "name": "TestTelemetryQuietEventsHeartbeatAndRejectedSample"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO tracks the latest complete snapshot across scrubs and fresh reports"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO requires one complete observation and a positive owner threshold"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO excludes duplicate series and cannot join different collectors"
         }
       ],
       "acceptance": ["AT-26", "AT-35"],

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Revoke dependent publications on confirmed object read damage. Report the latest complete local snapshot time on request and alert when a current observation exceeds the owner's recovery point objective.
+
 - Exercise two SQLite generations across an upload outage, source restart, separately signed retirement and automatic catch-up. Check all six restores against the committed data.
 
 - Record the time spent on replica maintenance and two independently opened SQLite backups. Check progress after reconnecting and keyboard navigation in both languages in the offline exercise.

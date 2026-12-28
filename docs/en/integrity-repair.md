@@ -14,6 +14,10 @@ The first scheduled check promotes local worker metadata to `outpost-worker-3`. 
 
 When the scheduled verification journal is full, the worker reclaims entries for generations absent from a successful inventory of the same local domain, repository and writer epoch. It preserves entries for any recorded generation, including incomplete or damaged generations, and for checks that still have a result in flight. If all slots remain in use, existing windows can continue and new windows wait without interrupting other work.
 
+A worker reading an object for peer transfer or external upload checks its identifier and length against the catalog first. A missing or corrupt object in a completed generation makes every publication with that dependency unavailable as soon as the worker persists the finding. The worker retains the pins and reports the latest unaffected complete generation. Reopening the replica preserves the finding. An invalid reference, cancellation before reading, or an object still expected during initial reception cannot trigger that transition.
+
+If the worker cannot record the damage, the read fails with both errors. Treat the previous inventory as unconfirmed, restore the metadata write budget and repeat the read or run verification. Require current inventory and a successful repair before relying on the affected copies.
+
 ## Verified replacement
 
 An explicit repair transfer accepts only the size and SHA-256 digest in an authenticated catalog. Before replacing an existing object, it persists a bounded repair intent and copies the original regular file into `quarantine/objects`. The quarantine copy is synced and checked before atomic replacement. Missing and empty originals have distinct records. Links, special files, oversized originals, changed evidence and quota denial stop the operation. Quarantine uses data capacity and is excluded from ordinary generation GC.

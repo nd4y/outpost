@@ -459,6 +459,31 @@ const requiredFlows = [
   ],
   [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
+    ["REQ-35"],
+    "internal/generation/read_damage_linux_test.go",
+    "TestReadObjectRevokesSharedPublications",
+  ],
+  [
+    ["REQ-35"],
+    "internal/generation/read_damage_linux_test.go",
+    "TestReadObjectIgnoresUnconfirmedDamage",
+  ],
+  [
+    ["REQ-42", "REQ-43"],
+    "internal/worker/telemetry_snapshot_linux_test.go",
+    "TestWorkerTelemetryLatestCompleteSnapshotAge",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/telemetry_snapshot_linux_test.go",
+    "TestWorkerTelemetrySnapshotProfilePreservesQueueOnReopen",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/telemetry_snapshot_linux_test.go",
+    "TestWorkerTelemetrySnapshotFitsFullExternalPage",
+  ],
+  [
     [
       "REQ-02",
       "REQ-05",

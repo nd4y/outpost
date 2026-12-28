@@ -52,8 +52,9 @@ var metricNames = map[string]bool{
 	"jobs_queued": true, "jobs_running": true, "jobs_retry_wait": true, "jobs_blocked": true,
 	"space_physical_bytes": true, "space_free_bytes": true, "space_accounted_bytes": true, "space_reserved_bytes": true,
 	"inventory_available": true, "complete_generations": true, "latest_generation_sequence": true,
-	"damaged_local_generations":         true,
-	"restore_command_failures_retained": true, "restore_last_failure_timestamp_seconds": true,
+	"damaged_local_generations":                  true,
+	"latest_complete_snapshot_timestamp_seconds": true,
+	"restore_command_failures_retained":          true, "restore_last_failure_timestamp_seconds": true,
 	"copy_verified_timestamp_seconds": true,
 	"external_http_targets_in_scope":  true, "external_http_targets_selected": true,
 	"external_http_attempt_requests": true, "external_http_attempt_request_body_bytes": true,
@@ -84,6 +85,9 @@ func (r Record) Validate() error {
 			return ErrInvalid
 		}
 		if m.Target != "" && member(m.Name, "damaged_local_generations", "restore_command_failures_retained", "restore_last_failure_timestamp_seconds") {
+			return ErrInvalid
+		}
+		if m.Name == "latest_complete_snapshot_timestamp_seconds" && (m.Target != "" || m.Value != nil && (*m.Value <= 0 || *m.Value > r.ObservedUnix)) {
 			return ErrInvalid
 		}
 		if m.Name == "external_audit_result" && (m.Target == "" || m.Value != nil && (*m.Value < 1 || *m.Value > 4)) {

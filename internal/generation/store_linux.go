@@ -609,6 +609,13 @@ func (r *Replica) ReadObject(ctx context.Context, id string, ref Object) ([]byte
 			return ErrInvalid
 		}
 		b, e = r.object(ref)
+		// A receiving generation may legitimately lack this object. For a
+		// published copy, fence all dependent publications under the same lock.
+		if e != nil && s.Generations[id].Complete && integrityFailure(e) {
+			if mark := r.recordDamage(s, ref); mark != nil {
+				return errors.Join(e, mark)
+			}
+		}
 		return e
 	})
 	return b, e

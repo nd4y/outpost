@@ -30,8 +30,9 @@ type TelemetryProfile struct {
 	IntervalSeconds int    `json:"intervalSeconds"`
 	Enabled         bool   `json:"enabled"`
 
-	ObserveLocalReplicaDamage bool `json:"observeLocalReplicaDamage,omitempty"`
-	ObserveRestoreFailures    bool `json:"observeRestoreFailures,omitempty"`
+	ObserveLocalReplicaDamage     bool `json:"observeLocalReplicaDamage,omitempty"`
+	ObserveRestoreFailures        bool `json:"observeRestoreFailures,omitempty"`
+	ObserveLatestCompleteSnapshot bool `json:"observeLatestCompleteSnapshot,omitempty"`
 }
 
 func (p TelemetryProfile) Validate() error {
@@ -204,6 +205,43 @@ func telemetryRecord(s management.Snapshot, node string, observeLocalDamage bool
 	return r, r.Validate()
 }
 
+// latestCompleteSnapshotMetric uses the capture time of the highest complete
+// sequence in one local inventory. A later scrub cannot advance that time.
+// The frame keeps the observation time so delayed delivery cannot renew it.
+func latestCompleteSnapshotMetric(s management.Snapshot, node string) telemetry.Metric {
+	m := telemetry.Metric{Name: "latest_complete_snapshot_timestamp_seconds"}
+	if s.InventoryState != "OBSERVED" || !storage.ID(node) {
+		return m
+	}
+	ids := make(map[string]bool, len(s.Generations))
+	sequences := make(map[uint64]bool, len(s.Generations))
+	var latest uint64
+	var created int64
+	for _, g := range s.Generations {
+		if g.Target != node || !storage.ID(g.Generation) || g.Sequence == 0 || ids[g.Generation] || sequences[g.Sequence] {
+			return m
+		}
+		ids[g.Generation], sequences[g.Sequence] = true, true
+		switch g.Status {
+		case "CORRUPT", "INCOMPLETE":
+			continue
+		case "COMPLETE":
+			if g.MetadataState != "" || g.CreatedUnix <= 0 || g.CreatedUnix > s.ObservedUnix {
+				return m
+			}
+			if g.Sequence > latest {
+				latest, created = g.Sequence, g.CreatedUnix
+			}
+		default:
+			return m
+		}
+	}
+	if latest > 0 {
+		m.Value = &created
+	}
+	return m
+}
+
 type TelemetryStep struct {
 	Queue  telemetry.Status `json:"queue"`
 	Sample string           `json:"sample"`
@@ -233,6 +271,9 @@ func (w *Worker) TelemetryOnce(ctx context.Context, p TelemetryProfile, q *Telem
 	}
 	if p.ObserveRestoreFailures {
 		appendRestoreFailureMetrics(&record, snapshot)
+	}
+	if p.ObserveLatestCompleteSnapshot {
+		record.Metrics = append(record.Metrics, latestCompleteSnapshotMetric(snapshot, w.node))
 	}
 	w.addExternalHTTPMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record)
 	sampled, e := q.Observe(ctx, record, time.Duration(p.IntervalSeconds)*time.Second)
