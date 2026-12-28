@@ -22,12 +22,21 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.18.0
+          package-manager-cache: false
       - name: Native formatting, unit checks and build
         env:
           GOMAXPROCS: 2
         run: |
           test -z "$(gofmt -l cmd internal)"
-          go test -p=1 -count=1 ./...
+          events=$(mktemp "$RUNNER_TEMP/outpost-go-events.XXXXXXXX")
+          if ! go test -p=1 -count=1 -json ./... > "$events"; then
+            grep -E '"Action":"(fail|build-fail)"' "$events" | cut -c1-512 | tail -n 50
+            exit 1
+          fi
+          node scripts/go-test-matrix.mjs "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" < "$events"
           go vet ./...
           mkdir -p out
           CGO_ENABLED=0 go build -trimpath -o out/outpost-lab ./cmd/outpost-lab

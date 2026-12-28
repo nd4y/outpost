@@ -878,7 +878,21 @@ try {
         action(ru ? "Обновить квитанцию, строка 1" : "Refresh receipt, row 1");
       const abandon = (ru) =>
         action(ru ? "Проверить возможность отказа, строка 1" : "Review abandonment, row 1");
-      const idle = () => view.locator("#send-command:enabled").waitFor({ state: "attached" });
+      const idle = () =>
+        view.locator("#send-command:enabled").waitFor({ state: "attached", timeout: 5000 });
+      const sessionDeadline = async (pending) => {
+        let timer;
+        try {
+          return await Promise.race([
+            pending,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("Delayed session timed out")), 5000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
       const job = view.locator("#jobs tbody tr").nth(1);
       const id = await job.locator("td").first().innerText();
       assert.match(id, /^[0-9a-f]{64}$/);
@@ -886,17 +900,41 @@ try {
         const age = await view.locator("#report-age").innerText();
         const policy = await view.locator("#policy-state").innerText();
         const gate = Promise.withResolvers();
+        const intercepted = Promise.withResolvers();
+        const forwarded = Promise.withResolvers();
         const session = "**/api/v1/session";
         await view.route(
           session,
           async (route) => {
+            intercepted.resolve(route.request());
             await gate.promise;
-            await route.continue();
+            try {
+              await route.continue();
+              forwarded.resolve();
+            } catch (error) {
+              // Cleanup can also release the route after an earlier test failure.
+              forwarded.resolve(error);
+            }
           },
           { times: 1 },
         );
         try {
-          await Promise.all([view.waitForRequest(session), retry(ru).press("Enter")]);
+          const [request] = await Promise.all([
+            sessionDeadline(intercepted.promise),
+            retry(ru).press("Enter", { timeout: 5000 }),
+          ]);
+          assert.equal(request.method(), "GET");
+          const releaseSession = async () => {
+            gate.resolve();
+            const error = await forwarded.promise;
+            if (error) throw error;
+            // A canceled lookup also re-enables the button. Require the exact
+            // intercepted request to finish successfully before checking the UI.
+            const response = await request.response();
+            assert.equal(response?.status(), 200);
+            assert((await response.json()).actor === actor);
+            assert.equal(request.failure(), null);
+          };
           await view.route(report, (route) => route.abort("failed"), { times: 1 });
           await refresh.press("Enter");
           await contains(view, "#notice", ru ? "Связь недоступна" : "Connection unavailable");
@@ -918,7 +956,7 @@ try {
           }
           if (!ru) {
             // Complete one session lookup offline and the other only after recovery.
-            gate.resolve();
+            await sessionDeadline(releaseSession());
             await idle();
             await receipt(true).press("Enter");
             await contains(view, "#receipt-result", "ADMITTED");
@@ -961,6 +999,7 @@ try {
           assert.equal(await job.locator("td").first().innerText(), id);
           assert((await job.innerText()).includes(`${step * 8} / 32`));
           assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
+          if (ru) await sessionDeadline(releaseSession());
         } finally {
           gate.resolve();
         }
@@ -977,9 +1016,12 @@ try {
         assert.equal(await view.locator("#kind:focus-visible").count(), 1);
         assert.equal(posts, 0);
       }
-    } finally {
-      await isolated.close();
+    } catch (error) {
+      // Teardown must not hide a failed transition or session check.
+      await isolated.close().catch(() => {});
+      throw error;
     }
+    await isolated.close();
   });
   await test("forbidden response removes previously displayed coverage", async () => {
     await page.route("**/domains/**", (route) =>

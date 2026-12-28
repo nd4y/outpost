@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Link test results to the requirements matrix. Require the delayed browser request to complete before accepting the report recovery check.
+
 - Measure stored object bytes after repacking and retirement. Check the admission and event order of each serial capture. Block commands when a report read fails, including delayed retries.
 
 - Add optional isolated guest tests for measured Btrfs quotas and two independent LUKS2 boots. Verify that the worker refuses both a locked disk and an unlocked disk before it is mounted.
@@ -94,6 +96,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Результаты Go-тестов связаны с матрицей требований. При проверке возврата отчёта интерфейса учитывается фактический ответ на задержанный запрос.
 
 - Добавлен учёт объёма объектов после переупаковки и удаления версий. Проверка последовательного захвата учитывает допуск по месту и порядок событий. При ошибке чтения отчёта интерфейс блокирует отправку команд, включая задержанные повторы.
 

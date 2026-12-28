@@ -2,6 +2,16 @@
 
 The [component receipt](../final-component-evidence.json) records three separately selected downloaded-binary installation runs, actual pinned Collector interoperability and a new current-code 128 MiB streaming check. These results finish component checks; full-scale cloud/asymmetric and product acceptance remain separate.
 
+## Go checks by requirement
+
+The prototype job records a single `GO_CHECK_REPORT` after the ordinary Go suite exits successfully. The [event reader](../../scripts/go-test-events.mjs) tracks package, test and subtest completion. The [matrix check](../../scripts/go-test-matrix.mjs) expects a result for each Go test named in [product status](../product-status.json). A missing or ambiguous reference, a failed test or an incomplete stream stops the check.
+
+Match `commit` and `tree` to the actual checkout. For a pull request, the runner may have checked out a merge commit. Compare the tree before applying a result to the proposed code. Compare `matrixSHA256` to the exact bytes of the matrix. `observed` counts all top-level tests observed and `mapped` counts only unique Go checks in the matrix. A shared test counts once overall and once under each applicable requirement.
+
+`skip` lists skipped top-level checks. `partial` lists passing checks with at least one skipped descendant. The remaining linked checks count as `pass`. A requirement with no Go checks has three zero counters. Review other tools, gated runs and manual results separately. The report cannot infer unexecuted branches or certify a whole scenario.
+
+The browser test for report recovery waits for the response to the exact delayed session request. Canceling the request or timing it out cannot demonstrate that the interface ignored a late authorization after a refresh.
+
 ## Downloaded installation and compatibility
 
 The downloaded Linux amd64 candidate `06dbcac3` passed seven isolated checks using `9523385` as the previous version. The checks cover installation, restart, upgrade, rollback, unsafe runtime settings and missing or read-only volumes. After removal of the synthetic source, the replica and standalone file kit independently restored all 19,456 bytes and matched the expected SHA-256. The amd64 and arm64 archives both passed manifest, license and SBOM checks. The exact arm64 build passed the native CI checks. Its isolated installation is a separate scope. [Draft verification record](https://github.com/nd4y/outpost/pull/10)
