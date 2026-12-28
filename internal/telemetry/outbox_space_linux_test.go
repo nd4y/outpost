@@ -114,7 +114,7 @@ func telemetrySpaceFixture(t *testing.T) (*os.Root, func() func()) {
 }
 
 // Preserve a real encrypted backup on a different filesystem. Each recovery
-// opens the store afresh without the source file or the owner's signing key.
+// opens the exported kit without the source file or the owner's signing key.
 func separateVolumeRestore(t *testing.T, ctx context.Context, queue *os.Root, name string) func(string) {
 	t.Helper()
 	data := teststore.Root(t)
@@ -142,8 +142,12 @@ func separateVolumeRestore(t *testing.T, ctx context.Context, queue *os.Root, na
 		t.Fatal(err)
 	}
 	version, err := store.Backup(ctx, source, filekit.BackupOptions{Names: []string{name}})
+	kitDir := filepath.Join(data, "kit")
+	if err == nil {
+		err = store.Export(ctx, version.Version, kitDir)
+	}
 	if closeErr := store.Close(); err != nil || closeErr != nil {
-		t.Fatal("backup failed", err, closeErr)
+		t.Fatal("backup or independent export failed", err, closeErr)
 	}
 	if err := os.Remove(source); err != nil {
 		t.Fatal(err)
@@ -151,7 +155,7 @@ func separateVolumeRestore(t *testing.T, ctx context.Context, queue *os.Root, na
 	owner.SigningKey = nil
 	return func(phase string) {
 		t.Helper()
-		reader, err := filekit.OpenStore(storeDir, owner, false)
+		reader, err := filekit.OpenStore(kitDir, owner, false)
 		if err != nil {
 			t.Fatal(err)
 		}
