@@ -8,6 +8,7 @@ import (
 type auditReplicationRule struct {
 	id           string
 	peerRevision uint64
+	operation    string
 }
 
 type auditReplicationConfig struct {
@@ -15,12 +16,18 @@ type auditReplicationConfig struct {
 	rules    map[policy.Edge]auditReplicationRule
 }
 
-func (c signedRouteConfig) replicationAuditView() auditReplicationConfig {
+func (c signedRouteConfig) replicationAuditView(generation string) auditReplicationConfig {
 	view := auditReplicationConfig{revision: c.config.Revision, rules: map[policy.Edge]auditReplicationRule{}}
 	for _, rule := range c.config.Replication {
 		if rule.Domain == c.domain.Trust.Domain {
 			edge := policy.Edge{From: rule.From, To: rule.To, Mode: rule.Mode}
-			view.rules[edge] = auditReplicationRule{id: rule.ID(c.domain.Trust), peerRevision: rule.PeerRevision}
+			entry := auditReplicationRule{id: rule.ID(c.domain.Trust), peerRevision: rule.PeerRevision}
+			if generation != "" {
+				// Derive each side independently. An ID is not a grant or
+				// evidence that the source retains this generation.
+				entry.operation = rule.Job(c.domain.Trust, generation).Operation
+			}
+			view.rules[edge] = entry
 		}
 	}
 	return view
@@ -35,6 +42,8 @@ type routeAuditReplication struct {
 	PeerRule             string      `json:"peerRule,omitempty"`
 	RequiredPeerRevision uint64      `json:"requiredPeerRevision,omitempty"`
 	PeerRevision         uint64      `json:"peerRevision,omitempty"`
+	ExecutorOperation    string      `json:"executorOperation,omitempty"`
+	PeerOperation        string      `json:"peerOperation,omitempty"`
 }
 
 func auditReplicationEdges(edges []policy.Edge, configs map[string]auditReplicationConfig) []routeAuditReplication {
@@ -66,6 +75,7 @@ func auditReplicationEdges(edges []policy.Edge, configs map[string]auditReplicat
 			Edge: edge, Executor: route.Executor(), Peer: route.Peer(), State: state,
 			ExecutorRule: executorRule.id, PeerRule: peerRule.id,
 			RequiredPeerRevision: executorRule.peerRevision, PeerRevision: peer.revision,
+			ExecutorOperation: executorRule.operation, PeerOperation: peerRule.operation,
 		})
 	}
 	return result

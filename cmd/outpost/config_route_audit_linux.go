@@ -39,11 +39,12 @@ type routeAuditReport struct {
 	Peers        []routeAuditPeer        `json:"peers"`
 	MissingPeers []string                `json:"missingPeers"`
 	Replication  []routeAuditReplication `json:"replication"`
+	Generation   string                  `json:"generation,omitempty"`
 }
 
-func auditConfigRoutes(ctx context.Context, input, indexFile, trustFile, node, domain string, now time.Time) (routeAuditReport, error) {
+func auditConfigRoutes(ctx context.Context, input, indexFile, trustFile, node, domain string, generation *string, now time.Time) (routeAuditReport, error) {
 	var empty routeAuditReport
-	if !storage.ID(node) || !storage.ID(domain) || indexFile == "" {
+	if !storage.ID(node) || !storage.ID(domain) || indexFile == "" || generation != nil && !storage.ID(*generation) {
 		return empty, errUsage
 	}
 	if err := ctx.Err(); err != nil {
@@ -82,7 +83,10 @@ func auditConfigRoutes(ctx context.Context, input, indexFile, trustFile, node, d
 		Complete: len(paths) == len(expected), Consistent: len(paths) == len(expected),
 		Peers: []routeAuditPeer{}, MissingPeers: []string{},
 	}
-	configs := map[string]auditReplicationConfig{node: reference.replicationAuditView()}
+	if generation != nil {
+		report.Generation = *generation
+	}
+	configs := map[string]auditReplicationConfig{node: reference.replicationAuditView(report.Generation)}
 	remaining := routeAuditConfigBudget - reference.size
 	for _, id := range slices.Sorted(maps.Keys(expected)) {
 		if err := ctx.Err(); err != nil {
@@ -98,7 +102,7 @@ func auditConfigRoutes(ctx context.Context, input, indexFile, trustFile, node, d
 			return empty, err
 		}
 		remaining -= peer.size
-		configs[id] = peer.replicationAuditView()
+		configs[id] = peer.replicationAuditView(report.Generation)
 		differences := peerRouteDifferences(reference, peer)
 		report.Peers = append(report.Peers, routeAuditPeer{Document: peer.identity(), Differences: differences})
 		report.Consistent = report.Consistent && len(differences) == 0

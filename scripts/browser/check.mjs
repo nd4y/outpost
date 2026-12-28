@@ -59,6 +59,32 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
+async function changeDuringAuthorityCheck(view, trigger, change) {
+  const session = "**/api/v1/session";
+  const gate = Promise.withResolvers();
+  const hold = async (route) => {
+    await gate.promise;
+    await route.continue();
+  };
+  await view.route(session, hold, { times: 1 });
+  try {
+    const [request] = await Promise.all([
+      view.waitForRequest(session, { timeout: 5000 }),
+      trigger(),
+    ]);
+    assert.equal(request.method(), "GET");
+    await change();
+    gate.resolve();
+    const response = await request.response();
+    assert.equal(response?.status(), 200);
+    const { actor } = await response.json();
+    assert.equal(request.failure(), null);
+    return actor;
+  } finally {
+    gate.resolve();
+    await view.unroute(session, hold);
+  }
+}
 // Persist only ordinals and optional RGB pairs. Never guess a cell
 // for a frame, a shadow tree, a repeated target or an ambiguous selector.
 async function locateContrastCells(page, nodes) {
@@ -797,7 +823,129 @@ try {
     await checkAccessibility(page, "ru");
     await page.screenshot({ path: path.join(root, "narrow-ru.png"), fullPage: true });
     await page.screenshot({ path: path.join(root, "narrow-viewport.png") });
-    await page.locator("#language").selectOption("en");
+    const summary = page.locator("#scope-ids summary");
+    const selected = [
+      ["tenant", "Tenant ID", "Идентификатор контура"],
+      ["node", "Node ID", "Идентификатор ноды"],
+      ["domain", "Domain ID", "Идентификатор домена"],
+    ];
+    const checkIDs = async (ru, filled) => {
+      assert.equal(await page.locator("#scope-ids[open]").count(), 1);
+      assert.equal(
+        await summary.innerText(),
+        ru ? "Выбранные идентификаторы" : "Selected identifiers",
+      );
+      for (const [id, english, russian] of selected) {
+        const field = page.getByRole("textbox", { name: ru ? russian : english, exact: true });
+        assert.equal(await field.getAttribute("id"), "scope-" + id);
+        const expected = filled ? meta[id] : "";
+        assert((await page.locator("#" + id).inputValue()) === expected);
+        assert((await field.inputValue()) === expected);
+        assert(
+          await field.evaluate(
+            (el) =>
+              el.readOnly && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+          ),
+        );
+      }
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+    const language = page.locator("#language");
+    let writes = 0;
+    const blockWrites = (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      writes++;
+      return route.abort("failed");
+    };
+    await page.route("**/configuration", blockWrites);
+    try {
+      for (const ru of [true, false]) {
+        await language.selectOption(ru ? "ru" : "en");
+        await page.locator("#refresh").press("Tab");
+        assert(await summary.evaluate((el) => el.matches(":focus-visible")));
+        if (ru) await page.keyboard.press("Enter");
+        await checkIDs(ru, true);
+        for (const [id] of selected) {
+          await page.keyboard.press("Tab");
+          const field = page.locator("#scope-" + id);
+          assert(await field.evaluate((el) => el.matches(":focus-visible")));
+          // Verify that the whole value is selectable without touching the clipboard.
+          await page.keyboard.press("Control+a");
+          assert(
+            await field.evaluate(
+              (el) => el.selectionStart === 0 && el.selectionEnd === el.value.length,
+            ),
+          );
+        }
+
+        await page.locator("#config-file").setInputFiles(meta.config);
+        await page.locator("#config-form button[type=submit]").press("Enter");
+        await page.locator("#apply-config:focus-visible").waitFor();
+        // Change scope while the signed preview is waiting for its authority check.
+        await changeDuringAuthorityCheck(
+          page,
+          () => page.keyboard.press("Enter"),
+          async () => {
+            assert(await page.locator("#apply-config").isDisabled());
+            await page.locator("#tenant").press("Home");
+            await contains(page, "#notice", ru ? "Выберите контур." : "Select a tenant.");
+          },
+        );
+        await page.locator("#apply-config:enabled").waitFor({ state: "attached", timeout: 5000 });
+        assert.equal(writes, 0);
+        for (const russian of [ru, !ru]) {
+          if (russian !== ru) await language.selectOption(russian ? "ru" : "en");
+          await checkIDs(russian, false);
+          await contains(page, "#notice", russian ? "Выберите контур." : "Select a tenant.");
+          for (const id of ["node", "domain"]) {
+            const control = page.locator("#" + id);
+            assert(await control.isDisabled());
+            assert.equal(await control.locator("option").count(), 1);
+          }
+          assert.equal(
+            await page.locator("#generations tbody tr, #external-copies tbody tr").count(),
+            0,
+          );
+          for (const id of [
+            "nodes-more",
+            "audit-more",
+            "command-review",
+            "config-preview",
+            "apply-config",
+          ])
+            assert(await page.locator("#" + id).isHidden());
+          assert(await page.locator("#command-form button[type=submit]").isDisabled());
+          assert(await page.locator("#config-form button[type=submit]").isDisabled());
+          assert.equal(await page.locator("#config-file").inputValue(), "");
+        }
+        await language.selectOption(ru ? "ru" : "en");
+        await page.locator("#tenant").focus();
+        for (const [id] of selected) {
+          const control = page.locator("#" + id);
+          await control.locator(`option[value="${meta[id]}"]`).waitFor({ state: "attached" });
+          if (id !== "tenant") await page.keyboard.press("Tab");
+          assert(await control.evaluate((el) => el === document.activeElement));
+          const index = await control.evaluate(
+            (el, value) => Array.from(el.options).findIndex((option) => option.value === value),
+            meta[id],
+          );
+          assert(index > 0);
+          await page.keyboard.press("Home");
+          for (let i = 0; i < index; i++) await page.keyboard.press("ArrowDown");
+          assert((await control.inputValue()) === meta[id]);
+        }
+        await contains(page, "#notice", ru ? "Представление загружено" : "View loaded");
+        await contains(page, "#generations", meta.generation);
+        await checkIDs(ru, true);
+        assert(await page.locator("#config-form button[type=submit]").isEnabled());
+        assert(await page.locator("#apply-config").isHidden());
+        assert.equal(writes, 0);
+      }
+    } finally {
+      await page.unroute("**/configuration", blockWrites);
+    }
+    await summary.press("Enter");
+    assert.equal(await page.locator("#scope-ids[open]").count(), 0);
     await page.setViewportSize({ width: 1280, height: 900 });
   });
   await test("320px reflow and 200 percent text size retain operable controls", async () => {
@@ -2442,6 +2590,78 @@ try {
         .count(),
       0,
     );
+    // Neither a reviewed refusal nor a retry from another permitted domain
+    // should survive a scope change while authority is being checked.
+    const effects = /\/(commands|resolution|refusal)$/;
+    let attempts = 0;
+    const blockEffect = (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      attempts++;
+      return route.abort("failed");
+    };
+    const key = "outpost-operations-2-" + session.actor;
+    const interrupt = async (button, control, notice) => {
+      const revision = await view.evaluate(
+        (key) => JSON.parse(localStorage.getItem(key)).revision,
+        key,
+      );
+      const actor = await changeDuringAuthorityCheck(
+        view,
+        () => button.press("Enter"),
+        async () => {
+          assert(
+            await view.evaluate(
+              async (key) =>
+                (await navigator.locks.query()).held.some(
+                  (lock) => lock.name === key + "-dispatch",
+                ),
+              key,
+            ),
+          );
+          await view.locator(control).press("Home");
+          await contains(view, "#notice", notice);
+          assert.equal(await view.locator(control).inputValue(), "");
+          assert(await view.locator("#resolution-review").isHidden());
+        },
+      );
+      assert(actor === session.actor);
+      // The hidden resolution button stays disabled. Wait for the actual
+      // dispatch to finish before checking for remote effects or a journal edit.
+      const after = await view.evaluate(
+        (key) =>
+          navigator.locks.request(
+            key + "-dispatch",
+            { signal: AbortSignal.timeout(5000) },
+            () => JSON.parse(localStorage.getItem(key)).revision,
+          ),
+        key,
+      );
+      assert.equal(after, revision);
+      assert.equal(attempts, 0);
+      assert.equal(bodies.length, 0);
+      assert.equal(await view.locator(control + ":focus-visible").count(), 1);
+    };
+    await view.route(effects, blockEffect);
+    try {
+      await interrupt(view.locator("#confirm-resolution"), "#domain", "Select a node and domain.");
+      await view.locator("#domain").selectOption(meta.otherDomain);
+      await contains(view, "#notice", "View loaded");
+      await contains(view, "#report-state", "No signed report");
+      const retry = row().getByRole("button", { name: "Retry same request, row 1", exact: true });
+      assert(await retry.isEnabled());
+      await interrupt(retry, "#tenant", "Select a tenant.");
+      await view.locator("#send-command:enabled").waitFor({ state: "attached", timeout: 5000 });
+    } finally {
+      await view.unroute(effects, blockEffect);
+    }
+    await view.locator("#tenant").selectOption(meta.tenant);
+    await selectScope(view, meta);
+    await row()
+      .getByRole("button", { name: "Review abandonment, row 1", exact: true })
+      .press("Enter");
+    await view.locator("#resolution-review").waitFor({ state: "visible" });
+    await contains(view, "#resolution-summary", "UNSEEN_UNPUBLISHED");
+    assert.equal(previewRequests, 2);
     await view.locator("#confirm-resolution").click();
     await contains(view, "#notice", "Reply unavailable");
     await view.close();

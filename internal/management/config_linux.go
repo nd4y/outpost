@@ -322,7 +322,7 @@ func (r *Registry) previewConfiguration(ctx context.Context, p Principal, tenant
 			}
 		}
 		if details != nil && details.peer != nil {
-			admitted, e = r.admitPeerVolume(ctx, s, tenant, next, details.peer, time.Now())
+			admitted, e = r.admitPeerVolume(ctx, s, tenant, next, details.peer, time.Now(), reportMaxAge)
 			if e != nil {
 				return e
 			}

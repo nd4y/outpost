@@ -130,6 +130,18 @@ label > span {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 0 1rem;
 }
+#scope-ids summary {
+  cursor: pointer;
+  padding-block: 0.6rem;
+}
+#scope-ids textarea {
+  font:
+    0.9rem/1.5 ui-monospace,
+    monospace;
+  field-sizing: content;
+  overflow-wrap: anywhere;
+  resize: vertical;
+}
 fieldset {
   border: 1px solid #c3ced6;
   padding: 1rem;

@@ -55,6 +55,8 @@ outpost config-route-audit --input /private/signed-reference.json --node REFEREN
   --peer-configs /private/route-index.json --trust /private/owner-public.json --domain DOMAIN_ID
 ```
 
+To identify one retained transfer, add `--generation ID`. Use the 64 lowercase hexadecimal digits of the SHA-256 of the exact signed catalog. The report echoes `generation` and derives `executorOperation` and `peerOperation` separately in each `replication` entry. The executor is the sender for PUSH and the receiver for PULL. A node without a rule contributes no operation. With matching rules both IDs agree. If rules differ, keep the IDs separate. Use the ID from the document under review in the [catalog size preview](management-api.md). The audit alone cannot prove retention, authorize a transfer or confirm delivery.
+
 Create a private index with the absolute path to each available peer document. Omit the reference node, whose document is passed separately.
 
 ```json

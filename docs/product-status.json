@@ -1305,6 +1305,18 @@
           "name": "TestManagementConfigurationPreviewUsesSignedPeerCatalog"
         },
         {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewUsesRetainedReplicationCatalog"
+        },
+        {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementRetainedPeerVolumeRechecksFreshnessDomainAndRevision"
+        },
+        {
+          "path": "cmd/outpost/config_routes_linux_test.go",
+          "name": "TestCLIConfigRoutesVerifiesAuthorityAndPreservesDirectedPaths"
+        },
+        {
           "path": "internal/worker/worker_linux_test.go",
           "name": "TestNewPolicyCancelsInFlightTransferBeforeStartingNextRevision"
         },
@@ -5575,6 +5587,14 @@
           "name": "TestManagementConfigurationPreviewUsesSignedPeerCatalog"
         },
         {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewUsesRetainedReplicationCatalog"
+        },
+        {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementRetainedPeerVolumeRechecksFreshnessDomainAndRevision"
+        },
+        {
           "path": "scripts/browser/check.mjs",
           "name": "owner can preview one exact peer catalog without retaining it"
         },
@@ -7916,6 +7936,14 @@
           "name": "TestManagementConfigurationPreviewUsesSignedPeerCatalog"
         },
         {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewUsesRetainedReplicationCatalog"
+        },
+        {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementRetainedPeerVolumeRechecksFreshnessDomainAndRevision"
+        },
+        {
           "path": "internal/management/config_upload_volume_linux_test.go",
           "name": "TestManagementConfigurationPreviewUsesSignedUploadVolume"
         },
@@ -8389,6 +8417,14 @@
         {
           "path": "internal/management/config_peer_volume_linux_test.go",
           "name": "TestManagementConfigurationPreviewUsesSignedPeerCatalog"
+        },
+        {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewUsesRetainedReplicationCatalog"
+        },
+        {
+          "path": "internal/management/config_peer_volume_replication_linux_test.go",
+          "name": "TestManagementRetainedPeerVolumeRechecksFreshnessDomainAndRevision"
         },
         {
           "path": "scripts/browser/check.mjs",

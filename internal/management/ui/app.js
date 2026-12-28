@@ -14,6 +14,10 @@ const words = {
     tenant: "Tenant",
     node: "Node",
     domain: "Domain",
+    selectedIDs: "Selected identifiers",
+    tenantID: "Tenant ID",
+    nodeID: "Node ID",
+    domainID: "Domain ID",
     refresh: "Refresh",
     moreNodes: "More nodes",
     coverage: "Copies",
@@ -70,7 +74,7 @@ const words = {
     uniqueParts: "Unique parts",
     catalogBytes: "Catalog bytes",
     peerCatalog: "Signed peer catalog (optional, up to 8 MiB)",
-    peerOperation: "Peer transfer operation in the signed configuration",
+    peerOperation: "Operation ID from the signed job or route audit",
     declaredPeerVolume: "Peer transfer catalog volume",
     declaredPeerHelp:
       "The catalog gives the full ciphertext closure before destination reuse. Missing data, transfer overhead and free space require separate checks.",
@@ -213,6 +217,7 @@ const words = {
     result: "Result",
     reason: "Reason",
     actor: "Actor",
+    selectTenant: "Select a tenant.",
     selectScope: "Select a node and domain.",
     sessionUnavailable:
       "Cannot load the authenticated session. Check the client certificate and reload.",
@@ -270,6 +275,10 @@ const words = {
     tenant: "Контур",
     node: "Нода",
     domain: "Домен",
+    selectedIDs: "Выбранные идентификаторы",
+    tenantID: "Идентификатор контура",
+    nodeID: "Идентификатор ноды",
+    domainID: "Идентификатор домена",
     refresh: "Обновить",
     moreNodes: "Ещё ноды",
     coverage: "Копии",
@@ -326,7 +335,7 @@ const words = {
     uniqueParts: "Уникальные части",
     catalogBytes: "Байты каталога",
     peerCatalog: "Подписанный каталог для репликации (необязательно, до 8 МиБ)",
-    peerOperation: "Операция репликации из подписанной конфигурации",
+    peerOperation: "ID операции из подписанного задания или проверки маршрута",
     declaredPeerVolume: "Объём репликации по каталогу",
     declaredPeerHelp:
       "Каталог задаёт полный набор объектов до учёта данных на принимающем узле. Недостающие данные, накладные расходы передачи и свободное место проверяются отдельно.",
@@ -468,6 +477,7 @@ const words = {
     result: "Результат",
     reason: "Причина",
     actor: "Инициатор",
+    selectTenant: "Выберите контур.",
     selectScope: "Выберите ноду и домен.",
     sessionUnavailable:
       "Не удалось открыть сессию. Проверьте клиентский сертификат и перезагрузите страницу.",
@@ -845,12 +855,18 @@ async function api(path, options = {}) {
     external?.removeEventListener("abort", abort);
   }
 }
+function syncScopeID(id) {
+  const field = $("scope-" + id);
+  // Keep the focus and text selection intact when translating or appending nodes.
+  if (field && field.value !== $(id).value) field.value = $(id).value;
+}
 function options(id, values, selected = "") {
   const input = $(id);
   input.replaceChildren(new Option(tr("choose"), ""));
   for (const [value, name] of values) input.add(new Option(name, value));
   if (values.some(([value]) => value === selected)) input.value = selected;
   input.disabled = values.length === 0;
+  syncScopeID(id);
 }
 function pairs(container, values) {
   const dl = el("dl");
@@ -986,8 +1002,7 @@ async function loadSession() {
       tenants.length === 1 ? tenants[0] : "",
     );
     translate();
-    if ($("tenant").value) await loadNodes();
-    else notice("selectScope");
+    await loadNodes(false, "");
   } catch (e) {
     showError(e);
     $("session").textContent = tr("sessionUnavailable");
@@ -1002,19 +1017,19 @@ function renderNodePagination() {
     (node.disabled ? $("refresh") : node).focus();
   }
 }
-async function loadNodes(more = false) {
+async function loadNodes(more = false, oldNode = $("node").value) {
   const tenant = $("tenant").value;
-  if (!ID.test(tenant)) {
-    resetView();
-    return;
-  }
-  const oldNode = $("node").value;
-  if (!more) {
-    resetView();
+  if (!more || !ID.test(tenant)) {
     state.nodes = [];
     state.cursor = "";
     options("node", []);
     options("domain", []);
+    renderNodePagination();
+    resetView();
+  }
+  if (!ID.test(tenant)) {
+    notice("selectTenant");
+    return;
   }
   const epoch = state.epoch;
   const cursor = state.cursor;
@@ -1210,7 +1225,10 @@ function renderPolicy() {
     ? `${tr("status")}: ${label(p.configurationState)} · ${tr("revision")}: ${p.configurationRevision}`
     : tr("policyAbsent");
   $("config-fields").disabled =
-    state.loading || !state.session?.roles.includes("owner") || !ID.test($("node").value);
+    state.loading ||
+    !state.session?.roles.includes("owner") ||
+    !ID.test($("tenant").value) ||
+    !ID.test($("node").value);
   if (!p) {
     options("kind", []);
     $("command-fields").disabled = true;
@@ -1749,23 +1767,27 @@ async function reviewCommand() {
   notice(existing ? "operationReused" : "reviewed");
 }
 async function submit(record, configBody) {
-  // A refresh may finish while admission waits on a Web Lock or a session read.
-  // Never send a superseded command when the view returns to service.
-  const epoch = commandInView(record) ? state.epoch : null;
+  // A scope change during admission also invalidates a journal retry for another domain.
+  const epoch = state.epoch;
   const interrupted = () =>
-    (epoch !== null && epoch !== state.epoch) || (commandInView(record) && commandsBlocked());
+    epoch !== state.epoch ||
+    record.tenant !== $("tenant").value ||
+    (commandInView(record) && commandsBlocked()) ||
+    (record.type === "config" && state.config?.body !== configBody);
   if (state.busy || interrupted()) return;
   state.busy = true;
   $("send-command").disabled = true;
   $("apply-config").disabled = true;
   try {
     await journal.dispatch(async () => {
+      if (interrupted()) return;
       if (state.storageInvalid) throw new Error("STORAGE");
       await currentAuthority(record);
       if (interrupted()) return;
       if (record.type === "config" && (!configBody || configBody.previewDigest !== record.digest))
         throw new Error("FILE");
       record = await journal.admit(record); // Shared durable request precedes every remote effect.
+      if (interrupted()) return;
       await currentAuthority(record);
       if (interrupted()) return;
       const body =
@@ -1791,7 +1813,7 @@ async function submit(record, configBody) {
       } catch {
         throw new Error("STORAGE_AFTER");
       }
-      notice("admitted");
+      if (epoch === state.epoch) notice("admitted");
     });
   } finally {
     state.busy = false;
@@ -2078,8 +2100,7 @@ async function prepareConfigPreview(s, signal, current) {
   $("apply-config").focus();
   notice("configReady");
 }
-async function readReceipt(record) {
-  const epoch = state.epoch;
+async function readReceipt(record, epoch = state.epoch) {
   if (!ID.test(record.tenant) || !ID.test(record.operation)) throw new Error("INVALID");
   const result = await api(`/api/v1/tenants/${record.tenant}/operations/${record.operation}`);
   if (result.operationId !== record.operation) throw new Error("INVALID");
@@ -2122,13 +2143,16 @@ async function reviewResolution(record) {
   if (state.busy || !state.session?.roles.includes("owner")) throw new Error("DENIED");
   const epoch = state.epoch;
   await currentAuthority(record);
+  if (epoch !== state.epoch) return;
   if (!state.session.roles.includes("owner")) throw new Error("DENIED");
   let preview, original;
   try {
     preview = await api(resolutionPath(record));
   } catch (error) {
+    if (epoch !== state.epoch) return;
     if (error.message !== "UNAVAILABLE" || error.status !== 404) throw error;
     original = await retainedUnseenRequest(record);
+    if (epoch !== state.epoch) return;
     preview = await api(resolutionPath(record).replace(/resolution$/, "refusal-preview"), {
       method: "POST",
       body: original,
@@ -2185,13 +2209,17 @@ function closeResolution() {
 async function submitResolution() {
   const review = state.resolution;
   if (!review?.allowed || state.busy) return;
+  const epoch = state.epoch;
   state.busy = true;
   $("confirm-resolution").disabled = true;
   try {
     await journal.dispatch(async () => {
+      if (state.resolution !== review) return;
       await currentAuthority(review.record);
+      if (state.resolution !== review) return;
       if (!state.session.roles.includes("owner")) throw new Error("DENIED");
       const body = await journal.prepareResolution(review.record.operation, review.body);
+      if (state.resolution !== review) return;
       $("resolution-summary").textContent = JSON.stringify(
         { ...review.preview, resolutionOperationId: body.operationId },
         null,
@@ -2218,8 +2246,10 @@ async function submitResolution() {
       } catch {
         throw new Error("STORAGE_AFTER");
       }
-      await readReceipt(review.record);
-      if (state.resolution === review) closeResolution();
+      // Always persist both receipts, but never render them in a newly selected scope.
+      await readReceipt(review.record, epoch);
+      if (state.resolution !== review) return;
+      closeResolution();
       notice("resolutionDone");
     });
   } finally {
@@ -2348,7 +2378,12 @@ on("language", "change", () => {
   }
   translate();
 });
-on("tenant", "change", () => loadNodes());
+for (const id of ["tenant", "node", "domain"])
+  $(id).addEventListener("change", () => syncScopeID(id));
+on("tenant", "change", () => {
+  $("operation-id").value = "";
+  return loadNodes(false, "");
+});
 on("node", "change", selectNode);
 on("domain", "change", () => {
   resetView();

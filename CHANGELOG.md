@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Size a retained generation before PUSH or PULL using its signed catalog, the route audit and a fresh inventory from the trusted sender.
+- Show full selection IDs in both languages and cancel pending submissions when the operator changes scope.
+
 - Compare single and paired ingress within the same release policy and capture phase. Report simultaneous PUT time and separate replica readback from follower shutdown.
 
 - Show retained-history PUSH and PULL rule changes per domain in the configuration preview, including the recipient and the unknown transfer volume. Keep epoch and peer revision exact in both languages.

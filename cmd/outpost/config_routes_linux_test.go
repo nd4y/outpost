@@ -202,16 +202,17 @@ func TestCLIConfigRoutesVerifiesAuthorityAndPreservesDirectedPaths(t *testing.T)
 	})
 
 	t.Run("audit every signed peer", func(t *testing.T) {
-		runAudit := func(ctx context.Context, reference string, peers []routeAuditEntry) (any, error) {
+		runAudit := func(ctx context.Context, reference string, peers []routeAuditEntry, extra ...string) (any, error) {
 			index := routeAuditIndex{Format: "outpost-config-route-index-1", Peers: peers}
 			rawIndex, err := json.Marshal(index)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return run(ctx, []string{
+			args := []string{
 				"config-route-audit", "--input", reference, "--node", source,
 				"--peer-configs", write("route index.json", rawIndex), "--trust", trustFile, "--domain", domain,
-			})
+			}
+			return run(ctx, append(args, extra...))
 		}
 		peerConfig := func(id string) control.Config {
 			t.Helper()
@@ -296,6 +297,12 @@ func TestCLIConfigRoutesVerifiesAuthorityAndPreservesDirectedPaths(t *testing.T)
 			ref := peerConfig(source)
 			ref.Replication = []control.Replication{push}
 			refPath := write("replication-reference.json", sign(ref))
+			generationID := storage.Hash([]byte("catalog for selected generation"))
+			for _, invalid := range []string{"", generationID[:63], generationID + "0", strings.Repeat("A", 64)} {
+				if _, err := runAudit(ctx, refPath, entries, "--generation", invalid); !errors.Is(err, errUsage) {
+					t.Fatalf("invalid generation accepted or wrong error: %v", err)
+				}
+			}
 			for _, tc := range []struct {
 				name           string
 				mutate         func(*control.Config, *control.Config)
@@ -358,6 +365,48 @@ func TestCLIConfigRoutesVerifiesAuthorityAndPreservesDirectedPaths(t *testing.T)
 						!tc.omitBridge && pushResult.PeerRevision != b.Revision ||
 						tc.omitBridge && (pushResult.PeerRevision != 0 || pushResult.PeerRule != "") {
 						t.Fatalf("incorrect revision or rule evidence: %+v", pushResult)
+					}
+					legacy, err := json.Marshal(audit)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, field := range []string{`"generation"`, `"executorOperation"`, `"peerOperation"`} {
+						if strings.Contains(string(legacy), field) {
+							t.Fatalf("legacy audit included %s", field)
+						}
+					}
+
+					selected, err := runAudit(ctx, refPath, peers, "--generation", generationID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := audit
+					want.Generation = generationID
+					want.Replication = slices.Clone(audit.Replication)
+					want.Replication[0].ExecutorOperation = push.Job(ref.Domains[0].Trust, generationID).Operation
+					if len(c.Replication) > 0 {
+						want.Replication[1].ExecutorOperation = c.Replication[0].Job(c.Domains[0].Trust, generationID).Operation
+					}
+					if !tc.omitBridge {
+						for _, rule := range b.Replication {
+							op := rule.Job(b.Domains[0].Trust, generationID).Operation
+							if rule.Mode == "push" {
+								want.Replication[0].PeerOperation = op
+							} else {
+								want.Replication[1].PeerOperation = op
+							}
+						}
+					}
+					gotJSON, err := json.Marshal(selected)
+					if err != nil {
+						t.Fatal(err)
+					}
+					wantJSON, err := json.Marshal(want)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !slices.Equal(gotJSON, wantJSON) {
+						t.Fatal("generation selection changed route evidence or attributed an operation to the wrong side")
 					}
 				})
 			}

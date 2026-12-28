@@ -729,7 +729,7 @@
             "schema": {
               "enum": ["declared-upload-volume", "declared-peer-volume"]
             },
-            "description": "The legacy request may include declared upload volumes. The peer option requires PeerVolumeRequest and returns the same upload volumes plus the exact catalog volume of one explicit signed peer job."
+            "description": "The legacy request may include declared upload volumes. The peer option requires PeerVolumeRequest and returns the same upload volumes plus the exact catalog volume of one explicit peer job or a single retained generation selected by a signed replication rule. This does not size other generations or account for reuse."
           },
           {
             "name": "X-Outpost-Request",
@@ -4374,6 +4374,7 @@
             "$ref": "#/components/schemas/SignedMutation"
           },
           "peerOperation": {
+            "description": "ID of one explicit PUSH or PULL job in the candidate or of the operation derived from its signed replication rule and catalog hash. For a rule the trusted sender must report this exact local generation as COMPLETE under its current configuration. Stale or ambiguous selections are refused.",
             "$ref": "#/components/schemas/ID"
           },
           "catalog": {
@@ -4381,7 +4382,7 @@
             "contentEncoding": "base64",
             "minLength": 4,
             "maxLength": 11184812,
-            "description": "Exact writer-signed catalog bytes, limited to 8388608 decoded bytes. Its SHA-256 must equal the signed candidate job's generation."
+            "description": "Exact writer-signed catalog bytes, limited to 8388608 decoded bytes. Its SHA-256 must equal the explicit job generation or the retained generation used to derive peerOperation."
           }
         },
         "required": ["mutation", "peerOperation", "catalog"]

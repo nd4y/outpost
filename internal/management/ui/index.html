@@ -54,6 +54,23 @@
           <button id="refresh" type="button" data-i18n="refresh">Refresh</button
           ><button id="nodes-more" type="button" hidden data-i18n="moreNodes">More nodes</button>
         </div>
+        <details id="scope-ids">
+          <summary data-i18n="selectedIDs">Selected identifiers</summary>
+          <div class="fields">
+            <label for="scope-tenant"
+              ><span data-i18n="tenantID">Tenant ID</span>
+              <textarea id="scope-tenant" rows="3" readonly></textarea>
+            </label>
+            <label for="scope-node"
+              ><span data-i18n="nodeID">Node ID</span>
+              <textarea id="scope-node" rows="3" readonly></textarea>
+            </label>
+            <label for="scope-domain"
+              ><span data-i18n="domainID">Domain ID</span>
+              <textarea id="scope-domain" rows="3" readonly></textarea>
+            </label>
+          </div>
+        </details>
       </section>
       <nav aria-label="Sections">
         <a href="#coverage" data-i18n="coverage">Copies</a
@@ -169,8 +186,7 @@
               ><input id="peer-catalog" type="file"
             /></label>
             <label for="peer-operation"
-              ><span data-i18n="peerOperation"
-                >Peer transfer operation in the signed configuration</span
+              ><span data-i18n="peerOperation">Operation ID from the signed job or route audit</span
               ><input id="peer-operation" maxlength="64" pattern="[a-f0-9]{64}" autocomplete="off"
             /></label>
             <button type="submit" data-i18n="preview">Preview changes</button>
