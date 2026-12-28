@@ -925,6 +925,10 @@
       "implementation": ["internal/filekit", "internal/generation", "internal/storage"],
       "checks": [
         {
+          "path": "internal/generation/maintenance_restore_linux_test.go",
+          "name": "TestMaintenancePreservesSharedPayloadDuringActiveRestore"
+        },
+        {
           "path": "cmd/outpost/detached_negative_linux_test.go",
           "name": "TestCLIDetachedKitRejectsDamageWithoutOutput"
         },
@@ -2704,6 +2708,10 @@
       ],
       "checks": [
         {
+          "path": "internal/generation/maintenance_restore_linux_test.go",
+          "name": "TestMaintenancePreservesSharedPayloadDuringActiveRestore"
+        },
+        {
           "path": "internal/storage/http_test.go",
           "name": "TestPublicationRechecksSealedPartsBeforeMarker"
         },
@@ -4151,6 +4159,10 @@
       "implementation": ["internal/generation", "internal/peer", "internal/upload"],
       "checks": [
         {
+          "path": "internal/generation/maintenance_restore_linux_test.go",
+          "name": "TestMaintenancePreservesSharedPayloadDuringActiveRestore"
+        },
+        {
           "path": "internal/upload/abandonment_linux_test.go",
           "name": "TestQueueAbandonmentFencesExpiredUploadAndPreservesOtherPins"
         },
@@ -4309,6 +4321,10 @@
       "implementation": ["internal/generation", "internal/peer", "internal/upload"],
       "checks": [
         {
+          "path": "internal/generation/maintenance_restore_linux_test.go",
+          "name": "TestMaintenancePreservesSharedPayloadDuringActiveRestore"
+        },
+        {
           "path": "internal/generation/retention_protection_linux_test.go",
           "name": "TestRetentionProtectionSurvivesLostReplyAndBlocksRetirement"
         },
@@ -4400,6 +4416,10 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "internal/generation/maintenance_restore_linux_test.go",
+          "name": "TestMaintenancePreservesSharedPayloadDuringActiveRestore"
+        },
         {
           "path": "internal/peer/history_linux_test.go",
           "name": "TestRetiredHistoricalPullReleasesOnlyItsBoundLease"
@@ -4543,6 +4563,10 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "cmd/outpost/loss_scope_linux_test.go",
+          "name": "TestCLIReplicaLossAcrossMaterializedHolders"
+        },
         {
           "path": "internal/generation/window_linux_test.go",
           "name": "TestLocalVerificationAuthenticatesCatalogAtBoundaries"
@@ -4718,6 +4742,10 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "cmd/outpost/loss_scope_linux_test.go",
+          "name": "TestCLIReplicaLossAcrossMaterializedHolders"
+        },
         {
           "path": "internal/generation/loss_linux_test.go",
           "name": "TestAssessMaterializedLossAcrossDeclaredViews"
@@ -6705,6 +6733,10 @@
       ],
       "checks": [
         {
+          "path": "internal/telemetry/outbox_space_linux_test.go",
+          "name": "TestTelemetryFullTmpfsReopensWithoutFalseAck"
+        },
+        {
           "path": "internal/management/complete_observation_linux_test.go",
           "name": "TestManagementCompleteObservationHTTPSOriginalAgeAndScope"
         },
@@ -7021,6 +7053,10 @@
         "scripts/verify-release.py"
       ],
       "checks": [
+        {
+          "path": "internal/telemetry/outbox_space_linux_test.go",
+          "name": "TestTelemetryFullTmpfsReopensWithoutFalseAck"
+        },
         {
           "path": "internal/management/retention_draft_linux_test.go",
           "name": "TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases"

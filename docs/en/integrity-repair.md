@@ -81,6 +81,10 @@ For synthetic acceptance, prepare a signed catalog with an affected version and 
 
 ## Evidence and remaining acceptance
 
+`TestCLIReplicaLossAcrossMaterializedHolders` (AT-13) runs `replica-loss-assess` against two independently populated local copies. Together they initially cover all objects. If the second holder is offline or unreachable, the two versions sharing a missing block remain `UNKNOWN`. An incomplete scope cannot produce a report. Once the second copy of that block also fails its digest check, the command must return `UNRECOVERABLE_IN_DECLARED_SCOPE` with exit code 4 and identify exactly those two versions.
+
+The test compares both copies before and after each assessment, rejects output inside the second holder and checks the report for path disclosure. It covers the command and its exit mapping. Discovery and repair over the network have separate tests.
+
 Short isolated tests cover shared dependencies, pins, missing/empty/unsafe entries, quota denial, quarantine tampering, six actual SIGKILL boundaries, both HTTPS directions, stale-token rejection and independent restoration. A three-node worker scenario repairs both a relay and an outbound-only receiver after restart from unchanged signed configuration. Exact command/source evidence is retained by the owner; these checks do not establish large-scale or production acceptance.
 
 [Trusted content verification and affected-version reporting](trusted-verification.md) are available as independent primitives. [Managed trusted execution](trusted-recovery.md) and local catalog repair have short integration checks. [Scheduled external repair](external-upload.md#enable-repair-of-missing-parts) covers confirmed missing parts of the latest complete generation when both the domain policy and the planner delegation allow it. Older generations can be audited. Conflicting content requires separate handling. Media-failure diagnosis and the final large-file run remain open. Absence of an authorized healthy source leaves the damage unresolved. The current inventory bounds are 256 generations and 32768 dependencies per generation.

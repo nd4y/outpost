@@ -214,6 +214,21 @@ const requiredFlows = [
     "internal/worker/command_pressure_linux_test.go",
     "TestWorkerPauseCompletesThroughBusyManagementAPI",
   ],
+  [
+    ["REQ-11", "REQ-22", "REQ-31", "REQ-32", "REQ-33"],
+    "internal/generation/maintenance_restore_linux_test.go",
+    "TestMaintenancePreservesSharedPayloadDuringActiveRestore",
+  ],
+  [
+    ["REQ-34", "REQ-35"],
+    "cmd/outpost/loss_scope_linux_test.go",
+    "TestCLIReplicaLossAcrossMaterializedHolders",
+  ],
+  [
+    ["REQ-42", "REQ-43"],
+    "internal/telemetry/outbox_space_linux_test.go",
+    "TestTelemetryFullTmpfsReopensWithoutFalseAck",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

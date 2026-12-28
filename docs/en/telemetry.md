@@ -202,6 +202,10 @@ The six lowercase headings match the `runbook` annotations in the rules. Assign 
 
 ## Reproducible component checks
 
+For AT-26, `TestTelemetryFullTmpfsReopensWithoutFalseAck` requires `OUTPOST_TELEMETRY_TMPFS=1` in a disposable non-root test container. Mount a separate empty 1 MiB tmpfs at `/outpost-telemetry-fixture` with `rw,nodev,nosuid,noexec`, mode `0700` and the test user's UID. Keep test data on a different filesystem. Without opt-in the test skips. With opt-in it rejects an unsuitable mount before reservation.
+
+The test requires kernel `ENOSPC` on enqueue, before sending and after a synthetic receiver accepts the request. The signed queue and cursor must survive each failed replacement. The retry waits for the saved deadline and sends the same bytes. With the source gone, three fresh reads must recover the backup during both periods without space and after the queue drains. This checks local acknowledgement and isolation. A receiver may see a duplicate.
+
 Run the `Telemetry` tests in `internal/telemetry`, `internal/worker` and `cmd/outpost` with the race detector in an isolated Linux environment. The slow-sink fixture fills the logical queue while a 256 KiB encrypted generation transfers and restores independently. A separate shared-budget test refuses an unreserved attempt without losing its request or backup inventory.
 
 The HDD slow-sink fixture retains the original five-second job/RPC budgets and 15-second telemetry transport timeout. Its 60-second observation window includes worker startup and ordinary durable retries, within a 90-second caller bound. Before releasing the receiver, the test must confirm that transfer and full restore completed while that receiver remained blocked and telemetry remained queued without an acknowledgement. After recovery it can retry a normally timed-out delivery. Privacy checks cover every captured request. These bounds coordinate the test and do not establish a backup latency guarantee.

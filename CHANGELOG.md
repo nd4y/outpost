@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check shared data during a concurrent restore and signed cleanup. Distinguish missing holders from confirmed loss across two copies. Restore an encrypted backup on a separate filesystem through three telemetry write failures.
+
 - Exercise a real successor while the relay is offline, resume a cached transfer with the control plane unavailable and match an emergency pause to its signed acknowledgement under load. Publish bounded S3 and WebDAV timings for three concurrent workers.
 
 - Keep keyboard focus on the same operation when a receipt changes or another tab reorders the journal. Check that a second durable queue can finish an interrupted upload and that replay preserves every published object.

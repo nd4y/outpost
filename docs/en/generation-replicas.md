@@ -28,6 +28,10 @@ Repeated delivery reuses present verified objects. Conflicting signed catalogs a
 
 ## Pins and deletion
 
+`TestMaintenancePreservesSharedPayloadDuringActiveRestore` (AT-11/12) pauses a restore just before it reads the block shared by two versions of a renamed file. The test sets separate kit and restore pins through the replica API. It removes the source and a second replica after repacking the source. A missing catalog prevents deletion even after the first pin is released. Once the catalog is repaired and verified, a signed cleanup can retire the first version while the restore is still waiting.
+
+The restore must return the original bytes, mode and hard link. Releasing the final pin leaves the block available until the next authorized cleanup. Both the original and the repacked kit must still work after the remaining replica is removed. This test sets pins directly. Worker scheduling is a separate check.
+
 Complete generations remain protected until explicitly retired. The latest complete generation cannot be retired, including when a newer reception is incomplete. Explicit `generation`, `kit` and `restore` pins survive restart and have no calendar expiry. A kit pin conservatively protects its entire containing generation in this candidate. `ReleasePin` only changes local protection; it grants no deletion permission.
 
 `Maintain` requires a separately signed permit bound to the domain, repository, epoch, local state revision, operation ID and exact retirement list. It rejects a stale revision, a changed meaning for a recorded operation ID, active pins and retirement of the latest complete generation. It verifies all current complete closures and inventories stored objects before changing roots or deleting bytes. Remaining complete generations and unfinished receptions independently protect their referenced objects. Unknown inventory, malformed state or damaged complete dependencies abort cleanup.
