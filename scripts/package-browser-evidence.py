@@ -116,7 +116,19 @@ def browser_measurements(result):
                 or any(row[k] != n for k, n in mandatory.items())
                 or any(not 2 <= row[k] <= 65535 for k in moves)):
             raise ValueError("incomplete or invalid table access measurements")
-    return {"browser": browser, "focusContrast": samples, "tableAccess": access}
+    reading = result.get("resultRead")
+    if not isinstance(reading, dict) or set(reading) != {"en", "ru"}:
+        raise ValueError("expanded result measurements require both locales")
+    conditions = {"row": 51, "width": 320, "height": 800, "fontPx": 32}
+    fields = conditions.keys() | {"lines", "visibleLines", "moves", "downKeys"}
+    for measurement in reading.values():
+        if (not isinstance(measurement, dict) or set(measurement) != fields
+                or any(type(n) is not int for n in measurement.values())
+                or any(measurement[k] != n for k, n in conditions.items())
+                or not 1 <= measurement["downKeys"] <= measurement["moves"] <= 240
+                or not 1 <= measurement["visibleLines"] == measurement["lines"] <= 1024):
+            raise ValueError("incomplete or invalid expanded result measurements")
+    return {"browser": browser, "focusContrast": samples, "tableAccess": access, "resultRead": reading}
 
 
 def package(root, output, archive, selected):

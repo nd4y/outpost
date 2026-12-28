@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check keyboard reading of the expanded worker result in both languages at 320 CSS pixels and double text size. Preserve counts of exposed lines in the browser evidence.
+
 - Prepare a private replica root before sealing the two cold-copy checkpoints. Check both recoveries even when separate volume mounts are unavailable.
 - Keep the measured replacement upload start and write times for S3-compatible and WebDAV targets in the Go check report.
 

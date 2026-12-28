@@ -274,3 +274,149 @@ export async function checkJobTableAccess(page, locale, previous, forward) {
     await page.locator("#language").focus();
   }
 }
+
+// In the expanded result a single value can span many rendered lines. Track
+// each line across keyboard scrolls, excluding indentation and trailing spaces.
+function observeResult({ locale, expected }) {
+  const wrap = document.querySelector("#command-results .table-wrap");
+  const pre = wrap.querySelector("tbody details[open] pre");
+  const summary = pre.previousElementSibling;
+  const heading = wrap.querySelector("thead th:last-child");
+  const fontPx = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  if (
+    document.documentElement.lang !== locale ||
+    innerWidth !== 320 ||
+    innerHeight !== 800 ||
+    fontPx !== 32 ||
+    wrap.dataset.page !== "2 / 2" ||
+    pre.childNodes.length !== 1 ||
+    pre.firstChild.nodeType !== Node.TEXT_NODE ||
+    pre.textContent !== expected
+  )
+    throw new Error("unexpected worker result or text size");
+
+  const initial = pre.getBoundingClientRect();
+  const lines = new Map();
+  const range = document.createRange();
+  for (const token of expected.matchAll(/\S+/gu)) {
+    range.setStart(pre.firstChild, token.index);
+    range.setEnd(pre.firstChild, token.index + token[0].length);
+    const rects = [...range.getClientRects()];
+    if (!rects.length) throw new Error("worker result token has no rendered text");
+    for (const rect of rects) {
+      if (!rect.width || !rect.height) throw new Error("empty worker result fragment");
+      const top = rect.top - initial.top;
+      const line = lines.get(top) ?? { left: Infinity, right: -Infinity };
+      line.left = Math.min(line.left, rect.left - initial.left);
+      line.right = Math.max(line.right, rect.right - initial.left);
+      line.bottom = rect.bottom - initial.top;
+      lines.set(top, line);
+    }
+  }
+
+  const seen = new Set();
+  return () => {
+    const box = pre.getBoundingClientRect();
+    if (
+      !summary.matches(":focus-visible") ||
+      !pre.parentElement.open ||
+      box.width !== initial.width ||
+      box.height !== initial.height
+    )
+      throw new Error("worker result lost focus or changed during reading");
+    const clip = wrap.getBoundingClientRect();
+    const left = Math.max(0, clip.left);
+    const right = Math.min(innerWidth, clip.left + wrap.clientWidth);
+    const top = Math.max(0, clip.top, heading.getBoundingClientRect().bottom);
+    const bottom = Math.min(innerHeight, clip.top + wrap.clientHeight);
+    let key;
+    for (const [offset, line] of lines) {
+      if (seen.has(offset)) continue;
+      const x1 = box.left + line.left;
+      const x2 = box.left + line.right;
+      const y1 = box.top + offset;
+      const y2 = box.top + line.bottom;
+      if (x1 < left) key ??= "ArrowLeft";
+      else if (x2 > right) key ??= "ArrowRight";
+      else if (y1 < top) key ??= "ArrowUp";
+      else if (y2 > bottom) key ??= "ArrowDown";
+      else {
+        for (const x of [x1 + 1, (x1 + x2) / 2, x2 - 1])
+          if (document.elementFromPoint(x, (y1 + y2) / 2) !== pre)
+            throw new Error("worker result text is covered");
+        seen.add(offset);
+      }
+    }
+    return {
+      x: box.left,
+      y: box.top,
+      key,
+      counts: {
+        width: innerWidth,
+        height: innerHeight,
+        fontPx,
+        lines: lines.size,
+        visibleLines: seen.size,
+      },
+    };
+  };
+}
+
+export async function checkWorkerResultRead(page, locale, command) {
+  const viewport = page.viewportSize();
+  const deadline = Date.now() + 10000;
+  const panel = page.locator("#command-results");
+  const summary = panel.locator("tbody summary");
+  let probe;
+  let observed;
+  try {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await panel.locator(".table-wrap:focus-visible").count(), 1);
+    await page.keyboard.press("Tab");
+    assert(await summary.evaluate((el) => el.matches(":focus-visible")));
+    await page.keyboard.press("Enter");
+    probe = await page.evaluateHandle(observeResult, {
+      locale,
+      expected: JSON.stringify(command, null, 2),
+    });
+    let point = await probe.evaluate((read) => read());
+    let downKeys = 0;
+    let moves = 0;
+    while (point.key) {
+      const { x, y, key } = point;
+      observed = { locale, key, moves, ...point.counts };
+      const progress = `${key} after ${point.counts.visibleLines}/${point.counts.lines} lines`;
+      assert(Date.now() < deadline && moves < 240, "worker result reading deadline: " + progress);
+      await page.keyboard.press(key);
+      moves++;
+      if (key === "ArrowDown") downKeys++;
+      point = await probe.evaluate(
+        async (read, previous) => {
+          for (let frame = 0; frame < 60; frame++) {
+            await new Promise(requestAnimationFrame);
+            const current = read();
+            if (current.x !== previous.x || current.y !== previous.y) return current;
+          }
+          throw new Error("keyboard did not scroll worker result: " + previous.progress);
+        },
+        { x, y, progress },
+      );
+    }
+    assert(downKeys > 0 && point.counts.lines === point.counts.visibleLines);
+    await page.keyboard.press("Space");
+    assert.equal(await panel.locator("details[open]").count(), 0);
+    await page.keyboard.press("Tab");
+    assert.equal(await panel.locator(".pager button:first-child:focus-visible").count(), 1);
+    const result = { row: 51, ...point.counts, moves, downKeys };
+    console.log("BROWSER_RESULT_READ", JSON.stringify({ locale, ...result }));
+    return result;
+  } catch (error) {
+    // Limit failure diagnostics to the fixed key names and geometry counters.
+    if (observed) console.log("BROWSER_RESULT_INCOMPLETE", JSON.stringify(observed));
+    throw error;
+  } finally {
+    await probe?.dispose();
+    await page.setViewportSize(viewport);
+  }
+}

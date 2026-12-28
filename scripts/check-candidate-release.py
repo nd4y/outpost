@@ -198,8 +198,11 @@ def browser_fixture(work):
              for control in ("button", "summary") for row in (51, 50)]
     tables = {locale: {"pages": 2, "columns": 7, "rows": 61, "axHeaders": 14, "axCells": 427, "visibleCells": 427,
                        "horizontalMoves": 51, "verticalMoves": 615, "tabExits": 2} for locale in ("en", "ru")}
+    reading = {locale: {"row": 51, "width": 320, "height": 800, "fontPx": 32,
+                        "lines": lines, "visibleLines": lines, "moves": moves, "downKeys": moves - 2}
+               for locale, lines, moves in (("en", 47, 31), ("ru", 55, 39))}
     (folder / "result.json").write_text(json.dumps({"state": "PASS", "cases": names, "privateExtra": "SYNTHETIC_PRIVATE_SENTINEL",
-                                                   "tableAccess": tables,
+                                                   "tableAccess": tables, "resultRead": reading,
                                                    "browser": "141.0.7390.54", "focusContrast": focus,
                                                    "url": "https://synthetic-private.invalid", "html": "<p>PRIVATE_DOM</p>"}))
     for language, counts, targets in (
@@ -241,6 +244,7 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
     assert evidence["focusContrast"] == receipt["focusContrast"] == original["focusContrast"]
     assert len(evidence["focusContrast"]) == 8
     assert evidence["tableAccess"] == receipt["tableAccess"] == original["tableAccess"]
+    assert evidence["resultRead"] == receipt["resultRead"] == original["resultRead"]
     assert "scripts/browser/table-access.mjs" in evidence["source"]
     assert evidence["axeViolations"] == {"en": 0, "ru": 0}
     assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {
@@ -289,7 +293,7 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
     initial = json.loads(path.read_text())
     focus = initial["focusContrast"]
     invalid = [{key: value for key, value in initial.items() if key != field}
-               for field in ("browser", "focusContrast", "tableAccess")]
+               for field in ("browser", "focusContrast", "tableAccess", "resultRead")]
     tables = initial["tableAccess"]
     invalid.extend({**initial, "tableAccess": value}
                    for value in (None, [], {"en": tables["en"]}, {**tables, "fr": tables["en"]}))
@@ -297,6 +301,23 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
                   {"verticalMoves": 65536}, {"axCells": 427.0}, {"visibleCells": 426},
                   {"axHeaders": 13}, {"tabExits": 1}, {"raw": "SYNTHETIC_PRIVATE_SENTINEL"}):
         invalid.append({**initial, "tableAccess": {**tables, "ru": {**tables["ru"], **patch}}})
+    reading = initial["resultRead"]
+    invalid.extend({**initial, "resultRead": value} for value in (
+        None, [], {"en": reading["en"]}, {"ru": reading["ru"]}, {**reading, "fr": reading["en"]},
+    ))
+    for locale, sample in reading.items():
+        variants = [None, [], {**sample, "raw": "SYNTHETIC_PRIVATE_SENTINEL"}]
+        for field in sample:
+            variants.append({k: n for k, n in sample.items() if k != field})
+            variants.append({**sample, field: float(sample[field])})
+        variants.extend({**sample, **patch} for patch in (
+            {"row": 50}, {"width": 375}, {"height": 801}, {"fontPx": 16},
+            {"lines": 0, "visibleLines": 0}, {"lines": 1025, "visibleLines": 1025},
+            {"visibleLines": sample["lines"] - 1}, {"visibleLines": sample["lines"] + 1},
+            {"lines": True, "visibleLines": True}, {"downKeys": True}, {"downKeys": "1"},
+            {"downKeys": 0}, {"downKeys": sample["moves"] + 1}, {"moves": 241},
+        ))
+        invalid.extend({**initial, "resultRead": {**reading, locale: value}} for value in variants)
     invalid.extend({**initial, "browser": value}
                    for value in (True, None, "141.0", "１４１.0.7390.54", "141.0.7390.54\n", "141.0.7390.54/?private"))
     invalid.extend({**initial, "focusContrast": value} for value in (
@@ -315,8 +336,10 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
         reject(lambda: module.package(folder, output, archive, select(root)))
         assert not output.exists() and not archive.exists()
 
-    # A full contrast review queue must retain all eight focus measurements.
-    path.write_text(json.dumps(initial))
+    # Keep both inclusive result-reading limits even with a full contrast review queue.
+    limits = {"en": {**reading["en"], "lines": 1, "visibleLines": 1, "moves": 1, "downKeys": 1},
+              "ru": {**reading["ru"], "lines": 1024, "visibleLines": 1024, "moves": 240, "downKeys": 240}}
+    path.write_text(json.dumps({**initial, "resultRead": limits}))
     full = {"rules": 1, "nodes": 4096, "colorContrastNodes": 4096}
     targets = {"en": {"unlocated": 4096, "cells": [], "colors": []},
                "ru": {"unlocated": 0, "cells": [[1, row, 1, 0] for row in range(1, 4097)], "colors": [None] * 4096}}
@@ -332,6 +355,7 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
     }
     assert evidence["focusContrast"] == receipt["focusContrast"] == focus
     assert evidence["tableAccess"] == receipt["tableAccess"] == tables
+    assert evidence["resultRead"] == receipt["resultRead"] == limits
     assert evidence["manualKeyboardAcceptance"] is False and receipt["manualAcceptance"] is False
 
 

@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
-import { checkJobTableAccess } from "./table-access.mjs";
+import { checkJobTableAccess, checkWorkerResultRead } from "./table-access.mjs";
 
 const binary = process.env.OUTPOST_BROWSER_BINARY;
 const root = process.env.OUTPOST_BROWSER_ROOT;
@@ -29,6 +29,7 @@ const exited = new Promise((resolve) => {
 const cases = [];
 const focusContrast = [];
 const tableAccess = {};
+const resultRead = {};
 let browser;
 let browserVersion;
 let persistentBrowser;
@@ -1038,6 +1039,7 @@ try {
   await test("localized table names and keyboard access at 200 percent text", async () => {
     const report = "**/domains/**/report";
     const ids = Array.from({ length: 51 }, () => randomBytes(32).toString("hex"));
+    let lastCommand;
     await page.route(report, async (route) => {
       const response = await route.fetch();
       const body = await response.json();
@@ -1054,6 +1056,7 @@ try {
         startedUnix: body.observedUnix - 1,
         finishedUnix: body.observedUnix,
       }));
+      lastCommand = body.commands[50];
       await route.fulfill({ response, json: body });
     });
     try {
@@ -1139,7 +1142,10 @@ try {
             }),
           );
           await checkFocusContrast(page, controls, locale, control, 51);
-          if (control === "summary") await toggleResult(ids[50]);
+          if (control === "summary") {
+            await toggleResult(ids[50]);
+            resultRead[locale] = await checkWorkerResultRead(page, locale, lastCommand);
+          }
         }
       }
     } finally {
@@ -3235,6 +3241,7 @@ try {
         browser: browserVersion,
         focusContrast,
         tableAccess,
+        resultRead,
         limits:
           "Synthetic loopback API; admission and UI checks do not establish worker execution, full accessibility or installed-service acceptance.",
       },
