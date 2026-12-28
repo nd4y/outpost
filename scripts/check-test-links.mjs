@@ -244,6 +244,8 @@ try {
       ["REQ-44", "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"],
       ["REQ-48", "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"],
       ["REQ-49", "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"],
+      ["REQ-39", "TestFencedVolumeRejectsTmpfsBeforeEnrollment"],
+      ["REQ-39", "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy"],
       ["REQ-39", "TestVMUnlockFixture"],
       ["REQ-51", "TestVMUnlockFixture"],
       ["REQ-11", "TestMaintenanceMeasuresUniqueObjectBytes"],

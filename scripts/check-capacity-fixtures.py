@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Run three native Go fixtures in separate, disposable RAM filesystems on CI."""
+"""Run three native Go fixtures in disposable journal and volume filesystems on CI."""
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -17,6 +18,9 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("outpost_verify", Path(__file__).with_name("verify-release.py"))
 verifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verifier)
+disk_spec = importlib.util.spec_from_file_location("capacity_volumes", Path(__file__).with_name("capacity_volumes.py"))
+disks = importlib.util.module_from_spec(disk_spec)
+disk_spec.loader.exec_module(disks)
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
@@ -29,9 +33,9 @@ FIXTURES = (
     ("telemetry", "TestTelemetryFullTmpfsReopensWithoutFalseAck",
      "OUTPOST_TELEMETRY_TMPFS=1", (("/outpost-telemetry-fixture", 1),)),
     ("volume", "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy",
-     "OUTPOST_FENCED_VOLUME_FIXTURE=/fixture",
-     (("/fixture/original", 16), ("/fixture/candidate", 16), ("/fixture/authority", 16))),
+     "OUTPOST_FENCED_VOLUME_FIXTURE=/fixture", ()),
 )
+TMPFS_REFUSAL = "TestFencedVolumeRejectsTmpfsBeforeEnrollment"
 ENTRYPOINT = "/outpost-test/fixture.test"
 # Match fixed signatures only. Container diagnostics may contain hosts,
 # filesystem paths, argument strings and values supplied by the caller.
@@ -53,7 +57,7 @@ START_FAILURES = (
 TEST_SOURCES = {
     "peer": ("ack_capacity_linux_test.go", "peer_linux_test.go"),
     "telemetry": ("outbox_space_linux_test.go",),
-    "volume": ("transition_linux_test.go",),
+    "volume": ("transition_linux_test.go", "tmpfs_linux_test.go"),
 }
 FAILURE_CLASSES = (
     ("TEST_TIMEOUT", (b"test timed out after", b"context deadline exceeded")),
@@ -112,7 +116,7 @@ def selected_image(args):
 
 
 def require_pass(package, test, output):
-    # These three tests have no subtests. Telemetry also reports its exact
+    # These tests have no subtests. Telemetry also reports its exact
     # durable retry and restore counts. Reject extra lines, skips and truncation.
     name = re.escape(test.encode("ascii"))
     evidence = b""
@@ -121,8 +125,14 @@ def require_pass(package, test, output):
                     rb"writeFailures=3 reopens=3 cursor=2 pending=0 accepted=2 unchangedRetry=true "
                     rb"independentRestores=3\n")
     pattern = (rb"=== RUN   " + name + rb"\n" + evidence
-               + rb"--- PASS: " + name + rb" \([0-9]+\.[0-9]+s\)\nPASS\n")
-    if not re.fullmatch(pattern, output):
+               + rb"--- PASS: " + name + rb" \([0-9]+\.[0-9]+s\)\n")
+    if package == "volume":
+        # Require a positive migration and a refusal of the adjacent tmpfs.
+        # Go may list the two top-level test functions in either order.
+        refuse = TMPFS_REFUSAL.encode("ascii")
+        negative = rb"=== RUN   " + refuse + rb"\n--- PASS: " + refuse + rb" \([0-9]+\.[0-9]+s\)\n"
+        pattern = rb"(?:" + pattern + negative + rb"|" + negative + pattern + rb")"
+    if not re.fullmatch(pattern + rb"PASS\n", output):
         raise ValueError(f"{test} missing exact successful execution proof")
 
 
@@ -151,21 +161,33 @@ def failure_details(package, state, docker_exit, stdout, stderr):
             "exit": state["ExitCode"] if state["Status"] == "exited" else None, "oom": state["OOMKilled"]}
 
 
-def check_isolation(info, image, binary):
+def check_binds(mounts, executable, volumes):
+    expected = {"/outpost-test": (str(executable), False)}
+    if volumes and set(volumes) != {"/fixture/" + name for name in disks.NAMES}:
+        raise ValueError("unexpected set of volume fixtures")
+    expected.update({dst: (str(src), True) for dst, src in volumes.items()})
+    for mount in mounts:
+        if mount["Type"] == "tmpfs":
+            continue
+        if (mount["Type"] != "bind" or type(mount["RW"]) is not bool
+                or expected.pop(mount["Destination"], None) != (mount["Source"], mount["RW"])):
+            raise ValueError("unexpected bind mount")
+    if expected:
+        raise ValueError("missing bind mount")
+
+
+def check_isolation(info, image, binary, volumes, user):
     host = info["HostConfig"]
     expected = {"NetworkMode": "none", "ReadonlyRootfs": True, "Privileged": False,
                 "Memory": MEMORY, "MemorySwap": MEMORY, "NanoCpus": 1_000_000_000, "PidsLimit": 128}
-    if (info["Image"] != image or info["Config"]["User"] != "1001:1001"
+    if (info["Image"] != image or info["Config"]["User"] != user
             or any(host.get(k) != v for k, v in expected.items())
             or host.get("Devices") or host.get("PortBindings") or host.get("CapAdd") or host["CapDrop"] != ["ALL"]
             or not any(option in ("no-new-privileges", "no-new-privileges:true", "no-new-privileges=true")
                        for option in host["SecurityOpt"])):
         raise ValueError("unexpected fixture limits or privileges")
-    # Bind a dedicated read-only directory, as in the native installation
-    # fixture. It contains only the executable and no writable host paths.
-    bind, = [mount for mount in info["Mounts"] if mount["Type"] != "tmpfs"]
-    if (bind["Type"] != "bind" or bind["RW"] or bind["Source"] != str(binary.parent)
-            or bind["Destination"] != "/outpost-test" or info["Config"]["Entrypoint"] != [ENTRYPOINT]
+    check_binds(info["Mounts"], binary.parent, volumes)
+    if (info["Config"]["Entrypoint"] != [ENTRYPOINT]
             or list(binary.parent.iterdir()) != [binary] or binary.resolve(strict=True) != binary
             or binary.parent.stat().st_mode & 0o7777 != 0o755 or binary.stat().st_mode & 0o7777 != 0o555):
         raise ValueError("unexpected fixture mount")
@@ -184,21 +206,34 @@ def check_fixture(args, image, ordinal, package, test, opt_in, mounts):
     executable.chmod(0o755)
     verifier.builder.verify_elf(binary, args.architecture)
     digest = verifier.measure(binary)["sha256"]
+    with (disks.volumes(folder) if package == "volume" else nullcontext({})) as volumes:
+        return execute(image, ordinal, package, test, opt_in, mounts, binary, digest, volumes)
+
+
+def execute(image, ordinal, package, test, opt_in, mounts, binary, digest, volumes):
+    executable = binary.parent
+    user = f"{os.geteuid()}:{os.getegid()}" if volumes else "1001:1001"
+    uid, gid = user.split(":")
     token = uuid.uuid4().hex
     options = [
         "create", "--pull=never", "--label", LABEL + "=" + token, "--network=none",
-        "--user=1001:1001", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--user=" + user, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
         "--cpus=1", "--memory=" + str(MEMORY), "--memory-swap=" + str(MEMORY), "--pids-limit=128",
         "--cgroupns=private", "--log-driver=local", "--log-opt=max-size=1m", "--log-opt=max-file=2",
         "--mount", f"type=bind,src={executable},dst=/outpost-test,readonly", "--entrypoint=" + ENTRYPOINT,
         "--env=TMPDIR=/tmp", "--env=OUTPOST_TEST_ROOT=/tmp", "--env=GOMAXPROCS=1", "--env=" + opt_in,
     ]
+    names = test
+    if volumes:
+        names = "(" + test + "|" + TMPFS_REFUSAL + ")"
+        for dst, src in volumes.items():
+            options += ["--mount", f"type=bind,src={src},dst={dst},bind-propagation=rprivate"]
     for path, mib in (("/tmp", 64), *mounts):
-        options += ["--tmpfs", f"{path}:rw,nosuid,nodev,noexec,size={mib << 20},mode=0700,uid=1001,gid=1001"]
+        options += ["--tmpfs", f"{path}:rw,nosuid,nodev,noexec,size={mib << 20},mode=0700,uid={uid},gid={gid}"]
     # Docker can create a container and still warn that a limit is unavailable.
     # Keep its ID for cleanup and refuse to start it in that case.
     created = subprocess.run([*DOCKER, *options, image, "-test.v", "-test.count=1", "-test.timeout=45s",
-                              "-test.run=^" + test + "$"], cwd=ROOT, timeout=15, capture_output=True)
+                              "-test.run=^" + names + "$"], cwd=ROOT, timeout=15, capture_output=True)
     container = created.stdout.decode().strip()
     if not re.fullmatch("[0-9a-f]{64}", container):
         raise ValueError("missing fixture container ID")
@@ -208,7 +243,7 @@ def check_fixture(args, image, ordinal, package, test, opt_in, mounts):
     try:
         if created.returncode or created.stderr:
             raise RuntimeError(f"{test} could not create a cleanly isolated container")
-        check_isolation(info, image, binary)
+        check_isolation(info, image, binary, volumes, user)
         start = time.monotonic_ns()
         try:
             run = subprocess.run([*DOCKER, "start", "--attach", container], cwd=ROOT, timeout=55, capture_output=True)
@@ -232,6 +267,8 @@ def check_fixture(args, image, ordinal, package, test, opt_in, mounts):
                 clean = False
         result = {"ordinal": ordinal, "test": test, "status": "PASS" if clean else "FAIL",
                   "elapsedMS": elapsed, "binarySHA256": digest}
+        if clean and volumes:
+            result.update(filesystem="ext4", independentMounts=len(volumes), refusedTmpfs=TMPFS_REFUSAL)
         if not clean:
             result.update(failure_details(package, state, docker_exit, stdout, stderr))
     finally:

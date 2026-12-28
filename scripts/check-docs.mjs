@@ -421,6 +421,16 @@ const requiredFlows = [
     "cmd/outpost/btrfs_capacity_linux_test.go",
     "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests",
   ],
+  [
+    ["REQ-39"],
+    "internal/volume/tmpfs_linux_test.go",
+    "TestFencedVolumeRejectsTmpfsBeforeEnrollment",
+  ],
+  [
+    ["REQ-39"],
+    "internal/volume/transition_linux_test.go",
+    "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy",
+  ],
   [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
     ["REQ-11", "REQ-44", "REQ-53"],

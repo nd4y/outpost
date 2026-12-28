@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use three disposable 64 MiB ext4 images for fenced volume recovery on GitHub-hosted runners. Check that enrollment rejects tmpfs and keep separate 1 MiB tmpfs mounts for the peer and telemetry journals.
+
 - Test one-shot CLI cancellation, pause admission under concurrent mTLS requests and isolated notification delivery when complete local generations fall below the configured minimum.
 
 - Exercise registry recovery at all five interruption points on both architectures. Wait for keyboard scope changes to finish and distinguish container startup failures from test failures.

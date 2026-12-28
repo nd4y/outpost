@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 spec = importlib.util.spec_from_file_location("capacity", Path(__file__).with_name("check-capacity-fixtures.py"))
@@ -47,6 +48,60 @@ class EvidenceTests(unittest.TestCase):
                         raw + b"extra\n", raw.replace(name.encode(), b"AnotherTest")):
             with self.assertRaises(ValueError):
                 capacity.require_pass(package, name, changed)
+
+
+    def test_volume_evidence_requires_a_real_migration_and_tmpfs_refusal(self):
+        package, name, *_ = capacity.FIXTURES[2]
+        def ok(test):
+            return f"=== RUN   {test}\n--- PASS: {test} (0.25s)\n".encode()
+        move, refusal = ok(name), ok(capacity.TMPFS_REFUSAL)
+        for raw in (move + refusal, refusal + move):
+            capacity.require_pass(package, name, raw + b"PASS\n")
+        for raw in (move, refusal, move * 2, refusal * 2, move + refusal * 2,
+                    move + refusal.replace(b"--- PASS:", b"--- SKIP:")):
+            with self.assertRaises(ValueError):
+                capacity.require_pass(package, name, raw + b"PASS\n")
+
+    def test_bind_allowlist(self):
+        executable = Path("/workspace/bin")
+        volumes = {"/fixture/" + n: Path("/workspace") / n for n in capacity.disks.NAMES}
+        bind = dict(Type="bind", RW=False, Source=str(executable), Destination="/outpost-test")
+        rw = [dict(Type="bind", RW=True, Source=str(src), Destination=dst) for dst, src in volumes.items()]
+        capacity.check_binds([bind], executable, {})
+        capacity.check_binds([*rw, bind], executable, volumes)
+        for mounts in ([bind], [bind, *rw, rw[0]], [dict(bind, RW=True), *rw],
+                       [bind, dict(rw[0], Source=rw[1]["Source"]), *rw[1:]],
+                       [bind, dict(rw[0], RW=False), *rw[1:]], [bind, *rw, dict(Type="volume")]):
+            with self.assertRaises(ValueError):
+                capacity.check_binds(mounts, executable, volumes)
+        with self.assertRaises(ValueError):
+            capacity.check_binds([bind, *rw], executable, {})
+
+    def test_no_disk_operations_on_other_runners_or_paths(self):
+        with mock.patch.object(capacity.disks, "run") as action:
+            for scope, folder in (("self-hosted", "capacity-fixtures/volume"),
+                                  ("github-hosted", "different/place")):
+                with mock.patch.dict(capacity.os.environ, {
+                    "GITHUB_ACTIONS": "true", "RUNNER_TEMP": "/test", "OUTPOST_RUNNER_SCOPE": scope,
+                }, clear=True):
+                    with self.assertRaises(ValueError), capacity.disks.volumes(Path("/test") / folder):
+                        self.fail("unexpected mount")
+            action.assert_not_called()
+
+    def test_independent_loop_mounts(self):
+        disks = capacity.disks
+        target = Path("/work/original")
+        line = "99 15 7:0 / /work/original rw,nosuid,nodev,noexec - ext4 /dev/loop0 rw"
+        self.assertEqual(disks.parse_mount([line], target), (99, "7:0", disks.FLAGS))
+        for lines in ([], [line, line], [line.replace("ext4", "tmpfs")],
+                      [line.replace("7:0", "8:0")], [line.replace("/dev/loop0", "/dev/sda")],
+                      [line.replace(" / ", " /subfolder ")]):
+            with self.assertRaises(ValueError):
+                disks.parse_mount(lines, target)
+        disks.check_distinct([(1, 101), (2, 102), (3, 103)])
+        for last in ((3, 101), (3, 0), (1, 103)):
+            with self.assertRaises(ValueError):
+                disks.check_distinct([(1, 101), (2, 102), last])
 
 
 if __name__ == "__main__":

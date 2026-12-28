@@ -6394,6 +6394,10 @@
           "name": "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy"
         },
         {
+          "path": "internal/volume/tmpfs_linux_test.go",
+          "name": "TestFencedVolumeRejectsTmpfsBeforeEnrollment"
+        },
+        {
           "path": "internal/worker/capacity_linux_test.go",
           "name": "TestCapacityBlockedNewGenerationPreservesCompleteHistory"
         },

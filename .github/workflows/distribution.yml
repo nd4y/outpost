@@ -99,6 +99,8 @@ jobs:
             --work "$RUNNER_TEMP/container-checks"
       - name: Verify full journals and fenced volume recovery in isolated native containers
         timeout-minutes: 4
+        env:
+          OUTPOST_RUNNER_SCOPE: ${{ runner.environment }}
         run: |
           python3 scripts/test_capacity_fixtures.py
           python3 scripts/check-capacity-fixtures.py \
