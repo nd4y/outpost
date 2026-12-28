@@ -54,6 +54,9 @@ func TestNativeBtrfsProducerRejectsOrdinaryTreeBeforeState(t *testing.T) {
 	if profile.Source.Observed.Filesystem == unix.BTRFS_SUPER_MAGIC {
 		t.Skip("requires a non-Btrfs fixture")
 	}
+	if observed, err := BtrfsSnapshotCapacity(context.Background(), profile); !errors.Is(err, ErrInvalid) || observed != (BtrfsCapacityReport{}) {
+		t.Fatal("ordinary tree reported an admission", observed, err)
+	}
 	request := BtrfsProducerRequest{Profile: profile, Operation: storage.Hash([]byte("ordinary-source")), Sequence: 1}
 	if _, err := ProduceBtrfsExport(context.Background(), request, key); !errors.Is(err, ErrInvalid) {
 		t.Fatal("ordinary tree was admitted as a Btrfs source", err)
@@ -79,18 +82,18 @@ func TestNativeBtrfsSnapshotCapacityChecksRetainedAndFreeFloor(t *testing.T) {
 	first := nativeSnapshotPrefix + storage.Hash([]byte("retained-first"))
 	second := nativeSnapshotPrefix + storage.Hash([]byte("retained-second"))
 	must(t, staging.Mkdir(first, 0700))
-	count, err := checkNativeSnapshotCapacity(staging, fd, profile)
+	count, err := checkNativeSnapshotCapacity(t.Context(), nativeTrees{staging: staging, dst: fd}, profile)
 	must(t, err)
 	if count != 1 {
 		t.Fatalf("retained count = %d, want 1", count)
 	}
 	blocked := profile
 	blocked.MinFreeBytes = ^uint64(0)
-	if _, err := checkNativeSnapshotCapacity(staging, fd, blocked); !errors.Is(err, statefile.ErrCapacity) {
+	if _, err := checkNativeSnapshotCapacity(t.Context(), nativeTrees{staging: staging, dst: fd}, blocked); !errors.Is(err, statefile.ErrCapacity) {
 		t.Fatal("volume below requested reserve admitted", err)
 	}
 	must(t, staging.Mkdir(second, 0700))
-	if _, err := checkNativeSnapshotCapacity(staging, fd, profile); !errors.Is(err, statefile.ErrCapacity) {
+	if _, err := checkNativeSnapshotCapacity(t.Context(), nativeTrees{staging: staging, dst: fd}, profile); !errors.Is(err, statefile.ErrCapacity) {
 		t.Fatal("staging at the retained limit admitted", err)
 	}
 	for _, name := range []string{first, second} {
@@ -153,7 +156,7 @@ func TestNativeBtrfsSharedStagingSerializesIndependentJournals(t *testing.T) {
 	defer cancel()
 	err = secondJournal.WithLock(retry, func() error {
 		return withNativeStagingLock(retry, secondFD, func() error {
-			_, err := checkNativeSnapshotCapacity(staging, secondFD, profile)
+			_, err := checkNativeSnapshotCapacity(t.Context(), nativeTrees{staging: staging, dst: secondFD}, profile)
 			return err
 		})
 	})
@@ -251,6 +254,11 @@ func TestNativeBtrfsProducerReusesExactKernelSnapshot(t *testing.T) {
 			return manifest
 		}
 	}
+	report, err := BtrfsSnapshotCapacity(ctx, profile)
+	must(t, err)
+	if report.Retained != 0 || report.BudgetMeasured || report.State != "ADMISSIBLE" {
+		t.Fatal("unexpected preflight", report)
+	}
 	first := produce()
 	manifest, err := VerifyPreparedExport(first, profile.Trust, time.Now())
 	must(t, err)
@@ -315,15 +323,20 @@ func TestNativeBtrfsProducerReusesExactKernelSnapshot(t *testing.T) {
 	if _, err = ProduceBtrfsExport(ctx, third, key); !errors.Is(err, statefile.ErrCapacity) {
 		t.Fatal("producer exceeded the retained snapshot limit", err)
 	}
+	report, err = BtrfsSnapshotCapacity(ctx, profile)
+	must(t, err)
+	if report.Retained != 2 || report.BudgetMeasured || report.State != "RETAINED_LIMIT" {
+		t.Fatal("unobserved count limit", report)
+	}
 	atLimit, err := ProduceBtrfsExport(ctx, second, key)
 	must(t, err)
 	if !bytes.Equal(atLimit, secondRaw) {
 		t.Fatal("retained limit prevented replay of the existing exact snapshot")
 	}
-	count, err := countNativeSnapshots(stageRoot)
+	snapshots, err := nativeSnapshotNames(stageRoot)
 	must(t, err)
-	if count != 2 {
-		t.Fatal("unexpected number of physical snapshots", count)
+	if len(snapshots) != 2 {
+		t.Fatal("unexpected number of physical snapshots", len(snapshots))
 	}
 	if os.Getenv("OUTPOST_BTRFS_TEST_RELEASE") == "1" {
 		exerciseNativeRemoval(t, ctx, profile, key, first, secondRaw, original)

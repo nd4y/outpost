@@ -74,15 +74,40 @@ outpost source-native-btrfs-export --input /private/snapshot-request.json \
   --key /private/producer-key.json --output /private/manifests/next-export.json
 ```
 
-The producer persists its signed operation before the native snapshot call and verifies the resulting read-only subvolume, parent UUID and creation time. A repeated request reopens the same snapshot and returns the exact signed manifest. An unrecorded destination or a changed acquired UUID blocks the operation. The next producer operation advances the sequence by one and waits if the retained count reaches its limit. Keep the producer journal in its original admitted directory and select a private manifest parent disjoint from the source, staging and producer state. The manifest includes source names and stays in the trusted zone.
-
-Configure optional `minFreeBytes` in the private producer profile before its first export. It sets a free-space floor on the held staging filesystem, which is also the source filesystem. The producer checks available filesystem blocks and `maxRetained` before recording a fresh intent and again before each attempt to create a missing snapshot. If the floor or retained limit blocks admission, the producer reports a capacity error. It can still reopen an already acquired snapshot. The original profile without this field retains the count limit. Keep the exact profile alongside its journal.
-
-Outpost producers sharing a staging directory serialize the retained-count and free-space checks with snapshot creation, even when they use separate journals. Each request applies its own profile limits to the live directory. Waiting for the directory lock is cancellable and limited to 30 seconds. The lock coordinates participating producers. Older versions and administrator actions can still change the directory or available space.
-
-The floor is an admission measurement. Measure retained snapshot growth and free space separately under the source workload, since copy-on-write growth after admission and Btrfs metadata exhaustion need their own evidence. A blocked producer preserves existing snapshots for the authorized release path.
+The producer persists its signed operation before the native snapshot call and verifies the resulting read-only subvolume, parent UUID and creation time. A repeated request reopens the same snapshot and returns the exact signed manifest. An unrecorded destination or a changed acquired UUID blocks the operation. The next producer operation advances the sequence by one and is refused when the retained count reaches its limit. Keep the producer journal in its original admitted directory and select a private manifest parent disjoint from the source, staging and producer state. The manifest includes source names and stays in the trusted zone.
 
 This profile snapshots one subvolume. Btrfs snapshot boundaries and the prepared export's regular-file restrictions apply. The source agent consumes the manifest through the ordinary prepared workflow.
+
+#### Check capacity for one more snapshot
+
+Set optional byte limits `minFreeBytes` and `maxSnapshotReferencedBytes` in the private profile before its first export. Changing a limit changes the journal binding. Keep the exact profile with its journal. The first export requires zero retained snapshots. A missing or zero `maxSnapshotReferencedBytes` preserves the count and free-space checks. In that mode `budgetMeasured` is false and zero quota fields mean usage was not measured.
+
+On the authorized producer, use the same private request file as for export. Supply an absolute path, an `operationId` of 64 lowercase hexadecimal characters and a positive `sequence`.
+
+```sh
+outpost source-native-btrfs-capacity --input /private/snapshot-request.json
+```
+
+The only additional option is `--require-isolation`. The command calls `BtrfsSnapshotCapacity` without a signing key or output file. It checks the disjoint source, writable `staging` and state directory bindings and takes the same staging lock as export. It never opens the producer journal, creates a snapshot or changes quotas. It cannot confirm sequence continuity or predict a replay.
+
+A positive `maxSnapshotReferencedBytes` requires readable full [Btrfs quota groups](https://btrfs.readthedocs.io/en/latest/Qgroups.html) on the shared filesystem. Linux amd64 and arm64 producers need existing access to `BTRFS_IOC_TREE_SEARCH`. The following conditions apply together.
+
+- Each measured level-zero group `0/<subvolume-id>` needs a subvolume ID from 256 through `2^48 - 1`. The source group must have a positive `MAX_RFER` limit. The only optional flag is `RFER_CMPR`. Current references must fit the limit.
+- All `outpost-native-` entries in the staging directory count across journals. Both modes scan at most 4096 directory entries. Measured mode accepts at most 16 snapshots. Each matching name needs a valid operation ID suffix and a distinct read-only snapshot on the same filesystem, with readable level-zero usage.
+- For the source and each snapshot, `rfer > 0`, `excl <= rfer`, `rfer == rfer_cmpr` and `excl == excl_cmpr` must hold. Quota status must be version 1 with only `ON` set. Its generation, the source limit and its flags must match on recheck. Missing or inconsistent data, a rescan, simple quotas, incompatible units or arithmetic overflow block admission. There is no fallback to count alone.
+
+Read `result.state` and `result.budgetMeasured` in the `outpost-btrfs-capacity-1` result even on exit 0. Keep byte counts as exact integers. `R` (`referencedBytes`) and `E` (`exclusiveBytes`) sum references and exclusive usage over retained snapshots. Shared extents count once per snapshot. `L` is `sourceLimitBytes`, the full enforced source limit to allow for concurrent writes. The growth allowance `G` is `growthReserveBytes = R - E + L`. The producer uses `freeBytes = Bavail * Bsize` on the held staging filesystem. With valid measurements the first matching rule applies.
+
+1. `RETAINED_LIMIT` when `retained >= maxRetained`.
+2. `SNAPSHOT_LIMIT` when `R + L > maxSnapshotReferencedBytes`.
+3. `FREE_RESERVE` when `freeBytes < minFreeBytes + G`.
+4. `ADMISSIBLE` otherwise.
+
+Export checks before recording a new intent and again immediately before each attempt to create a missing snapshot, including a resumed intent. A blocking state causes export to return `CAPACITY_BLOCKED` (exit 6). A source already over its limit also returns this error during measurement. If a quota read fails with `EPERM` or `EACCES`, the CLI returns `DENIED` (exit 3). Missing or unusable quota accounting returns `CAPABILITY_UNAVAILABLE` (exit 5). Measurement errors can prevent any report. Preserve the refusal and treat capacity as unverified. An acquired snapshot remains available for exact replay and authorized release.
+
+Participating producers serialize checks and creation even across journals. The lock wait is cancellable and limited to 30 seconds. The check reserves no blocks. Older producers and unrelated writes can still change occupancy. Compare reports during source changes and a receiver outage in an isolated admitted environment. Measure actual copy-on-write growth, metadata pressure and reclaimed space separately. The [earlier kernel run](../native-btrfs-evidence.json) does not establish quota-based admission.
+
+Run `TestNativeBtrfsMeasuredBudgetAndReplay` only on a disposable Btrfs filesystem. Set `OUTPOST_BTRFS_MEASURED=1`, `OUTPOST_BTRFS_MEASURED_ROOT` to an absolute fixture path and `OUTPOST_BTRFS_MEASURED_LIMIT_BYTES` to the source qgroup’s existing decimal limit in bytes. Use a dedicated `source` subvolume containing just a regular file `sample` with the ASCII text `outpost-btrfs-measured-v1` and one LF. Provide an empty sibling directory `staging` and a separate temporary directory on admitted storage outside both trees. Exclude concurrent writers. The test checks refusal of a second snapshot while a count slot remains, then replays the first export. It leaves one read-only snapshot on the disposable filesystem.
 
 #### Release a native snapshot
 

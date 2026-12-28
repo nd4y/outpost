@@ -158,6 +158,10 @@
         {
           "path": "internal/sourceagent/prepared_cli_linux_test.go",
           "name": "TestPreparedSourceCLIExportsNativeApplicationAndRejectsPreviousBootstrapReader"
+        },
+        {
+          "path": "internal/capture/btrfs_measured_integration_linux_test.go",
+          "name": "TestNativeBtrfsMeasuredBudgetAndReplay"
         }
       ],
       "acceptance": ["AT-02", "AT-23", "AT-30"],
@@ -360,6 +364,14 @@
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricVerificationTimingScope"
+        },
+        {
+          "path": "internal/capture/btrfs_budget_linux_test.go",
+          "name": "TestNativeBtrfsCapacityMeasuredThresholds"
+        },
+        {
+          "path": "internal/capture/btrfs_measured_integration_linux_test.go",
+          "name": "TestNativeBtrfsMeasuredBudgetAndReplay"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -8145,6 +8157,42 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/capture/btrfs_budget_linux_test.go",
+          "name": "TestNativeBtrfsCapacityLegacyProfile"
+        },
+        {
+          "path": "internal/capture/btrfs_budget_linux_test.go",
+          "name": "TestNativeBtrfsCapacityMeasuredThresholds"
+        },
+        {
+          "path": "internal/capture/btrfs_budget_linux_test.go",
+          "name": "TestNativeBtrfsCapacityOverflowFailsClosed"
+        },
+        {
+          "path": "internal/capture/btrfs_budget_linux_test.go",
+          "name": "TestNativeBtrfsCapacityRejectsInvalidUsage"
+        },
+        {
+          "path": "internal/capture/btrfs_qgroup_linux_test.go",
+          "name": "TestNativeQuotaAccountingUnavailable"
+        },
+        {
+          "path": "internal/capture/btrfs_qgroup_linux_test.go",
+          "name": "TestNativeQuotaTreeRequest"
+        },
+        {
+          "path": "internal/capture/btrfs_qgroup_linux_test.go",
+          "name": "TestNativeQuotaTreeResponse"
+        },
+        {
+          "path": "internal/capture/btrfs_measured_integration_linux_test.go",
+          "name": "TestNativeBtrfsMeasuredBudgetAndReplay"
+        },
+        {
+          "path": "cmd/outpost/btrfs_capacity_linux_test.go",
+          "name": "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -9801,6 +9849,18 @@
         {
           "path": "internal/generation/branch_history_linux_test.go",
           "name": "TestBranchIndexRejectsInconsistentSequenceEvidence"
+        },
+        {
+          "path": "internal/capture/btrfs_budget_linux_test.go",
+          "name": "TestNativeBtrfsCapacityRejectsInvalidUsage"
+        },
+        {
+          "path": "internal/capture/btrfs_qgroup_linux_test.go",
+          "name": "TestNativeQuotaTreeResponse"
+        },
+        {
+          "path": "cmd/outpost/btrfs_capacity_linux_test.go",
+          "name": "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -10145,6 +10205,14 @@
         {
           "path": "cmd/outpost/replica_conflict_linux_test.go",
           "name": "TestCLIReplicaMediaStatusRestrictsScopeAndOutput"
+        },
+        {
+          "path": "internal/capture/btrfs_qgroup_linux_test.go",
+          "name": "TestNativeQuotaAccountingUnavailable"
+        },
+        {
+          "path": "cmd/outpost/btrfs_capacity_linux_test.go",
+          "name": "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"
         }
       ],
       "acceptance": ["AT-31"],

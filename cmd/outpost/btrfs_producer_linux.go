@@ -19,13 +19,36 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func nativeBtrfsExport(ctx context.Context, input, keyFile, output string) (map[string]any, error) {
+func readNativeBtrfsRequest(input string) (capture.BtrfsProducerRequest, error) {
+	var request capture.BtrfsProducerRequest
 	raw, err := worker.ReadPrivate(input, 65536)
+	if err != nil {
+		return request, err
+	}
+	if worker.DecodeInput(raw, &request, 65536) != nil {
+		return request, errUsage
+	}
+	return request, nil
+}
+
+func nativeBtrfsCapacity(ctx context.Context, input string) (capture.BtrfsCapacityReport, error) {
+	var report capture.BtrfsCapacityReport
+	request, err := readNativeBtrfsRequest(input)
+	if err != nil {
+		return report, err
+	}
+	if !storage.ID(request.Operation) || request.Sequence == 0 {
+		return report, errUsage
+	}
+	return capture.BtrfsSnapshotCapacity(ctx, request.Profile)
+}
+
+func nativeBtrfsExport(ctx context.Context, input, keyFile, output string) (map[string]any, error) {
+	request, err := readNativeBtrfsRequest(input)
 	if err != nil {
 		return nil, err
 	}
-	var request capture.BtrfsProducerRequest
-	if worker.DecodeInput(raw, &request, 65536) != nil || !filepath.IsAbs(output) ||
+	if !filepath.IsAbs(output) ||
 		filepath.Clean(output) != output || filepath.Base(output) == "/" {
 		return nil, errUsage
 	}

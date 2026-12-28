@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check the referenced bytes and potential growth of retained Btrfs snapshots before creating another one. Keep exact retries available when space runs low.
+
 - Keep an unavailable report distinct from an empty view, invalidate stale policy previews, exercise keyboard selection of file versions and check restoration before a holder switches generations.
 
 - Refuse retirement of active receives before recording a new GC plan. Report verified pins per external target and separate archive retrieval readiness from profile admission.
@@ -88,6 +90,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Перед созданием снимка Btrfs можно проверить объём данных в сохранённых снимках и запас на их рост. При нехватке места остаётся доступен повтор уже выполненной операции.
 
 - Интерфейс различает пустой и недоступный отчёты, сбрасывает устаревший предпросмотр политики и проверяет выбор версий с клавиатуры. Проверка истории восстанавливает файл до переключения держателя на новое поколение.
 

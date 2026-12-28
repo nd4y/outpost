@@ -290,6 +290,47 @@ const requiredFlows = [
     "TestCLIExternalPinsRequiresSpecificPermittedTarget",
   ],
   [
+    ["REQ-44"],
+    "internal/capture/btrfs_budget_linux_test.go",
+    "TestNativeBtrfsCapacityLegacyProfile",
+  ],
+  [
+    ["REQ-04", "REQ-44"],
+    "internal/capture/btrfs_budget_linux_test.go",
+    "TestNativeBtrfsCapacityMeasuredThresholds",
+  ],
+  [
+    ["REQ-44"],
+    "internal/capture/btrfs_budget_linux_test.go",
+    "TestNativeBtrfsCapacityOverflowFailsClosed",
+  ],
+  [
+    ["REQ-44", "REQ-48"],
+    "internal/capture/btrfs_budget_linux_test.go",
+    "TestNativeBtrfsCapacityRejectsInvalidUsage",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "internal/capture/btrfs_qgroup_linux_test.go",
+    "TestNativeQuotaAccountingUnavailable",
+  ],
+  [["REQ-44"], "internal/capture/btrfs_qgroup_linux_test.go", "TestNativeQuotaTreeRequest"],
+  [
+    ["REQ-44", "REQ-48"],
+    "internal/capture/btrfs_qgroup_linux_test.go",
+    "TestNativeQuotaTreeResponse",
+  ],
+  [
+    ["REQ-02", "REQ-04", "REQ-44"],
+    "internal/capture/btrfs_measured_integration_linux_test.go",
+    "TestNativeBtrfsMeasuredBudgetAndReplay",
+  ],
+  [
+    ["REQ-44", "REQ-48", "REQ-49"],
+    "cmd/outpost/btrfs_capacity_linux_test.go",
+    "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests",
+  ],
+  [
     ["REQ-04", "REQ-05", "REQ-42"],
     "internal/sourceagent/asymmetric_linux_test.go",
     "TestAsymmetricDeferredTimingScope",

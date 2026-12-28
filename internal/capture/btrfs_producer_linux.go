@@ -28,14 +28,15 @@ const btrfsProducerRecordName = "snapshot.json"
 const nativeSnapshotPrefix = "outpost-native-"
 
 type BtrfsProducerProfile struct {
-	Format         string         `json:"format"`
-	Source         TreeBinding    `json:"source"`
-	Staging        TreeBinding    `json:"staging"`
-	StateVolume    volume.Binding `json:"stateVolume"`
-	StateDirectory string         `json:"stateDirectory"`
-	Trust          PreparedTrust  `json:"trust"`
-	MaxRetained    int            `json:"maxRetained"`
-	MinFreeBytes   uint64         `json:"minFreeBytes,omitempty"`
+	Format                     string         `json:"format"`
+	Source                     TreeBinding    `json:"source"`
+	Staging                    TreeBinding    `json:"staging"`
+	StateVolume                volume.Binding `json:"stateVolume"`
+	StateDirectory             string         `json:"stateDirectory"`
+	Trust                      PreparedTrust  `json:"trust"`
+	MaxRetained                int            `json:"maxRetained"`
+	MinFreeBytes               uint64         `json:"minFreeBytes,omitempty"`
+	MaxSnapshotReferencedBytes uint64         `json:"maxSnapshotReferencedBytes,omitempty"`
 }
 
 type BtrfsProducerRequest struct {
@@ -97,21 +98,26 @@ func btrfsFilesystemID(f *os.File) ([16]byte, error) {
 	return id, nil
 }
 
-func btrfsOriginUUID(f *os.File) (string, error) {
+func nativeOrigin(f *os.File) (string, uint64, error) {
 	var inode unix.Stat_t
 	if e := unix.Fstat(int(f.Fd()), &inode); e != nil || inode.Ino != 256 {
-		return "", ErrInvalid
+		return "", 0, ErrInvalid
 	}
 	var info [504]byte
 	const getSubvolInfo = 0x81f8943c
 	if _, _, e := unix.Syscall(unix.SYS_IOCTL, f.Fd(), getSubvolInfo, uintptr(unsafe.Pointer(&info[0]))); e != 0 {
-		return "", e
+		return "", 0, e
 	}
 	id := hex.EncodeToString(info[296:312])
 	if !btrfsUUID(id) {
-		return "", ErrInvalid
+		return "", 0, ErrInvalid
 	}
-	return id, nil
+	return id, binary.NativeEndian.Uint64(info[:8]), nil
+}
+
+func btrfsOriginUUID(f *os.File) (string, error) {
+	id, _, err := nativeOrigin(f)
+	return id, err
 }
 
 func createNativeSnapshot(source, destination *os.File, name string) error {
@@ -145,18 +151,18 @@ func readNativeDirectory(root *os.Root, limit int) ([]os.DirEntry, error) {
 	return entries, nil
 }
 
-func countNativeSnapshots(root *os.Root) (int, error) {
+func nativeSnapshotNames(root *os.Root) ([]string, error) {
 	entries, err := readNativeDirectory(root, 4096)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	count := 0
+	var names []string
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), nativeSnapshotPrefix) {
-			count++
+			names = append(names, entry.Name())
 		}
 	}
-	return count, nil
+	return names, nil
 }
 
 // withNativeStagingLock serializes snapshot allocation across producer journals
@@ -186,38 +192,6 @@ func withNativeStagingLock(ctx context.Context, staging *os.File, run func() err
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-}
-
-// checkNativeSnapshotCapacity checks admission on the held staging directory.
-// Btrfs free-block reporting is an instantaneous measurement, not a bound on
-// future copy-on-write growth or a guarantee of available metadata chunks.
-func checkNativeSnapshotCapacity(staging *os.Root, fd *os.File, p BtrfsProducerProfile) (int, error) {
-	count, err := countNativeSnapshots(staging)
-	if err != nil {
-		return 0, err
-	}
-	if count >= p.MaxRetained {
-		return 0, statefile.ErrCapacity
-	}
-	if p.MinFreeBytes == 0 {
-		return count, nil
-	}
-	var space unix.Statfs_t
-	if err := unix.Fstatfs(int(fd.Fd()), &space); err != nil {
-		return 0, err
-	}
-	if space.Bsize <= 0 || space.Bavail > space.Blocks {
-		return 0, ErrInvalid
-	}
-	blockSize := uint64(space.Bsize)
-	required := p.MinFreeBytes / blockSize
-	if p.MinFreeBytes%blockSize != 0 {
-		required++
-	}
-	if space.Bavail < required {
-		return 0, statefile.ErrCapacity
-	}
-	return count, nil
 }
 
 func loadNativeRecord(store *statefile.Store, binding string, pub ed25519.PublicKey, now int64) (btrfsProducerRecord, error) {
@@ -258,36 +232,44 @@ func saveNativeRecord(store *statefile.Store, r btrfsProducerRecord, key ed25519
 	return store.Write(btrfsProducerRecordName, body)
 }
 
-// ProduceBtrfsExport creates or reopens the exact snapshot of a locally admitted
-// operation, then returns the existing signed prepared-export format.
-func ProduceBtrfsExport(ctx context.Context, request BtrfsProducerRequest, key ed25519.PrivateKey) ([]byte, error) {
-	p := request.Profile
-	if p.Format != BtrfsProducerFormat || p.Trust.Validate() != nil || p.Trust.Method != BtrfsSnapshotMethod ||
-		p.Trust.Consistency() != "filesystem" || p.Source.Origin != p.Trust.Origin || p.Staging.Origin != p.Trust.Origin ||
-		p.Staging.Observed.ReadOnly || !storage.ID(request.Operation) || request.Sequence == 0 ||
-		p.MaxRetained < 1 || p.MaxRetained > 16 || p.StateVolume.Scope != p.Trust.Profile ||
-		len(key) != ed25519.PrivateKeySize || !bytes.Equal(key, ed25519.NewKeyFromSeed(key[:ed25519.SeedSize])) ||
-		!bytes.Equal(key.Public().(ed25519.PublicKey), p.Trust.Producer) {
-		return nil, ErrInvalid
+func validNativeProfile(p BtrfsProducerProfile) bool {
+	return p.Format == BtrfsProducerFormat && p.Trust.Validate() == nil && p.Trust.Method == BtrfsSnapshotMethod &&
+		p.Trust.Consistency() == "filesystem" && p.Source.Origin == p.Trust.Origin && p.Staging.Origin == p.Trust.Origin &&
+		!p.Staging.Observed.ReadOnly && p.MaxRetained >= 1 && p.MaxRetained <= 16 && p.StateVolume.Scope == p.Trust.Profile
+}
+
+// Keep the source, staging and producer state on the same verified handles
+// for both the read-only capacity check and the operation that may allocate.
+type nativeTrees struct {
+	src, dst           *os.File
+	staging, stateRoot *os.Root
+	origin             string
+	tree               uint64
+	guard              func() error
+}
+
+func withNativeTrees(ctx context.Context, p BtrfsProducerProfile, fn func(nativeTrees) error) error {
+	if !validNativeProfile(p) {
+		return ErrInvalid
 	}
 	source, err := localfs.OpenRoot(p.Source.Path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer source.Close()
 	staging, err := localfs.OpenRoot(p.Staging.Path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer staging.Close()
 	stateRoot, err := p.StateVolume.Open(ctx, p.StateDirectory, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer stateRoot.Close()
 	for _, roots := range [][2]*os.Root{{source, staging}, {source, stateRoot}, {staging, stateRoot}} {
 		if err = localfs.Disjoint(ctx, roots[0], roots[1]); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	guard := func() error {
@@ -300,30 +282,55 @@ func ProduceBtrfsExport(ctx context.Context, request BtrfsProducerRequest, key e
 		return p.StateVolume.CheckHandle(ctx, p.StateDirectory, stateRoot)
 	}
 	if err = guard(); err != nil {
-		return nil, err
+		return err
 	}
 	src, err := source.Open(".")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer src.Close()
 	dst, err := staging.Open(".")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer dst.Close()
 	sourceFS, err := btrfsFilesystemID(src)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	stagingFS, err := btrfsFilesystemID(dst)
 	if err != nil || sourceFS != stagingFS {
-		return nil, ErrInvalid
+		return ErrInvalid
 	}
-	origin, err := btrfsOriginUUID(src)
+	origin, tree, err := nativeOrigin(src)
 	if err != nil || origin != p.Trust.SnapshotOrigin {
+		return ErrInvalid
+	}
+	return fn(nativeTrees{src: src, dst: dst, staging: staging, stateRoot: stateRoot, origin: origin, tree: tree, guard: guard})
+}
+
+// ProduceBtrfsExport creates or reopens the exact snapshot of a locally admitted
+// operation, then returns the existing signed prepared-export format.
+func ProduceBtrfsExport(ctx context.Context, request BtrfsProducerRequest, key ed25519.PrivateKey) ([]byte, error) {
+	p := request.Profile
+	if !storage.ID(request.Operation) || request.Sequence == 0 || len(key) != ed25519.PrivateKeySize || !bytes.Equal(key, ed25519.NewKeyFromSeed(key[:ed25519.SeedSize])) ||
+		!bytes.Equal(key.Public().(ed25519.PublicKey), p.Trust.Producer) {
 		return nil, ErrInvalid
 	}
+
+	var manifest []byte
+	err := withNativeTrees(ctx, p, func(t nativeTrees) error {
+		var err error
+		manifest, err = produceOnNativeTrees(ctx, t, request, key)
+		return err
+	})
+	return manifest, err
+}
+
+func produceOnNativeTrees(ctx context.Context, t nativeTrees, request BtrfsProducerRequest, key ed25519.PrivateKey) ([]byte, error) {
+	p := request.Profile
+	staging, stateRoot, origin := t.staging, t.stateRoot, t.origin
+	guard, src, dst := t.guard, t.src, t.dst
 	store, err := statefile.OpenAt(stateRoot, ".", MaxPreparedExport+8192, false)
 	if err != nil {
 		return nil, err
@@ -358,7 +365,7 @@ func ProduceBtrfsExport(ctx context.Context, request BtrfsProducerRequest, key e
 				if _, err = staging.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 					return ErrInvalid
 				}
-				count, err := checkNativeSnapshotCapacity(staging, dst, p)
+				count, err := checkNativeSnapshotCapacity(ctx, t, p)
 				if err != nil {
 					return err
 				}
@@ -378,7 +385,7 @@ func ProduceBtrfsExport(ctx context.Context, request BtrfsProducerRequest, key e
 			if _, err = staging.Lstat(name); errors.Is(err, os.ErrNotExist) && r.Snapshot == "" {
 				// A persisted intent without a snapshot may be resumed after
 				// staging occupancy or free space changes.
-				if _, err = checkNativeSnapshotCapacity(staging, dst, p); err != nil {
+				if _, err = checkNativeSnapshotCapacity(ctx, t, p); err != nil {
 					return err
 				}
 				if err = guard(); err != nil {
