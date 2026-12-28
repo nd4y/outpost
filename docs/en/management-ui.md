@@ -40,7 +40,7 @@ Navigation is named “Sections” and the selection region is named “Scope”
 
 When you switch languages in an open configuration preview, the labels, table headings, page controls and missing values update in place. The preview keeps its data, page and keyboard focus without another preview request.
 
-An operator can still read a receipt if the policy request succeeds but the node report fails. While the report is loading or unavailable, the interface disables new commands and retries for the selected tenant, node and domain. Refresh the view after connectivity returns. A delayed permission response cannot dispatch a command from the previous view. A successful read restores the actions allowed by the policy. A confirmed missing report (HTTP 404) and a report marked `STALE` remain distinct from a failed read.
+An operator can still read a receipt if the policy request succeeds but the node report fails. While the report is loading or unavailable, the interface disables new commands and retries for the selected tenant, node and domain. Refresh the view after connectivity returns. A delayed permission response cannot dispatch a command from the previous view. A successful read restores the actions allowed by the policy. A missing report and a report marked `STALE` remain distinct from a failed read. Only HTTP 404 with `format: outpost-management-error-1` and `code: UNAVAILABLE` confirms absence. An unrecognized error page, an incomplete JSON response or a different status keeps the selected commands blocked.
 
 ## Review a maintenance permit
 
@@ -82,7 +82,7 @@ Version5 [external-copy observations](external-copy-reporting.md) now carry orig
 
 ## Never-admitted request refusal
 
-The owner review uses the ordinary resolution preview first. Only a404 response can lead to a separate server-checked refusal preview;503 and transport failure retain the unconfirmed record. The original command bytes remain in the journal. For a configuration, reselect the original signed file; its SHA256 and retained expected revision must match. Substituting another file cannot confirm refusal, and changing that selection invalidates its preview.
+An owner first requests a resolution preview. Only confirmed absence permits another configuration preview or a separate refusal preview for an unseen request. Ambiguous HTTP 404 replies, HTTP 503 and transport errors preserve the unconfirmed record. The original command bytes remain in the journal. For a configuration, select the same signed file again. Its SHA-256 and the retained expected revision must match. Changing the file invalidates its preview.
 
 Explicit confirmation first saves the same resolution identifier inside the existing browser-journal2 record, even when all16 slots are occupied. If the refusal reply is lost, reload reads the durable server fence and retries the ordinary resolution route with the identical resolution fields; it does not submit a new command. The service repeats current authority and ID checks under lock. Only a confirmed terminal receipt permits local removal. These bounded browser checks do not establish whole-environment recovery freshness or installed-service acceptance.
 

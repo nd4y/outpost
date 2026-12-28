@@ -861,7 +861,7 @@ async function api(path, options = {}) {
           ? result.code
           : "UNAVAILABLE",
       );
-      error.status = response.status;
+      // The fallback message for an unknown error is not proof of absence.
       error.absent =
         response.status === 404 &&
         result.format === "outpost-management-error-1" &&
@@ -1217,7 +1217,7 @@ async function loadDomain() {
   } catch (e) {
     if (epoch !== state.epoch) return;
     // A confirmed absence of a signed report is distinct from a failed read.
-    state.reportIssue = e.message === "UNAVAILABLE" && e.status === 404 ? "missing" : "failed";
+    state.reportIssue = e.absent ? "missing" : "failed";
     if (e.message === "DENIED") state.report = null;
     if (state.reportIssue === "failed") error = e;
   }
@@ -2148,7 +2148,7 @@ async function prepareConfigPreview(s, signal, current) {
       await api(`/api/v1/tenants/${s.tenant}/operations/${record.operation}`, { signal });
     } catch (e) {
       if (!current()) return;
-      if (e.message !== "UNAVAILABLE" || e.status !== 404) throw e;
+      if (!e.absent) throw e;
       // A retained request may never have reached the service. In that case
       // the original revision must still pass a fresh authorized preview.
       preview = null;
@@ -2334,8 +2334,7 @@ async function reviewResolution(record) {
     preview = await api(resolutionPath(record));
   } catch (error) {
     if (!currentJournal(source, epoch)) return;
-    if (record.body?.kind === "maintenance" && !error.absent) throw error;
-    if (error.message !== "UNAVAILABLE" || error.status !== 404) throw error;
+    if (!error.absent) throw error;
     original = await retainedUnseenRequest(record);
     if (!currentJournal(source, epoch)) return;
     preview = await api(resolutionPath(record).replace(/resolution$/, "refusal-preview"), {

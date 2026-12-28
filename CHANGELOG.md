@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a management API error document before treating an HTTP 404 as a missing report or operation. Keep retries blocked after ambiguous reads.
+
 - Bind owner maintenance to the signed operation in the interface and check the permit before publication. Keep the original command on retry and reject receipts for a different request under the same ID.
 
 - Require a complete serial transcript for each guest power-loss and volume-ordering phase. Check remote HTTP 413 at the advertised part size and confirm that the previous generation remains readable.

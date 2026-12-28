@@ -57,6 +57,22 @@ async function contains(page, selector, value) {
     { timeout: 10000 },
   );
 }
+const unavailableError = { format: "outpost-management-error-1", code: "UNAVAILABLE" };
+const unconfirmed404 = [
+  {},
+  { code: unavailableError.code },
+  { ...unavailableError, format: "other" },
+  { ...unavailableError, code: "" },
+  { ...unavailableError, code: "UNKNOWN" },
+].map((json) => ({ status: 404, json }));
+async function checkUnavailableLookup(view, url, button, reply) {
+  await view.route(url, (route) => route.fulfill(reply), { times: 1 });
+  const [response] = await Promise.all([view.waitForResponse(url), button.press("Enter")]);
+  assert.equal(response.request().method(), "GET");
+  assert.equal(response.status(), reply.status);
+  assert.deepEqual(await response.json(), reply.json);
+  await contains(view, '#notice[data-level="error"]', "Requested data is unavailable");
+}
 async function selectScope(page, meta) {
   await page.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
   await page.locator("#node").selectOption(meta.node);
@@ -1161,7 +1177,12 @@ try {
     }
   });
   await test("scope change clears previous report and missing is not empty coverage", async () => {
-    await page.locator("#domain").selectOption(meta.otherDomain);
+    const [missing] = await Promise.all([
+      page.waitForResponse(`**/domains/${meta.otherDomain}/report`),
+      page.locator("#domain").selectOption(meta.otherDomain),
+    ]);
+    assert.equal(missing.status(), 404);
+    assert.deepEqual(await missing.json(), unavailableError);
     await contains(page, "#notice", "View loaded");
     await contains(page, "#report-state", "No signed report");
     assert.equal(await page.locator("#generations tbody tr").count(), 0);
@@ -1311,6 +1332,21 @@ try {
       const job = view.locator("#jobs tbody tr").nth(1);
       const id = await job.locator("td").first().innerText();
       assert.match(id, /^[0-9a-f]{64}$/);
+      // The policy is still active, so only a failed read blocks both paths.
+      const observed = await view.locator("#report-age").innerText();
+      for (const reply of unconfirmed404) {
+        await checkUnavailableLookup(view, report, refresh, reply);
+        await contains(view, "#report-state", "Last known view");
+        assert.equal(await view.locator("#report-age").innerText(), observed);
+        assert(await review.isDisabled());
+        assert(await retry(false).isDisabled());
+        assert(await receipt(false).isEnabled());
+        assert.equal(posts, 0);
+      }
+      await refresh.press("Enter");
+      await contains(view, "#notice", "View loaded");
+      assert(await review.isEnabled());
+      assert(await retry(false).isEnabled());
       for (const ru of [false, true]) {
         const age = await view.locator("#report-age").innerText();
         const policy = await view.locator("#policy-state").innerText();
@@ -2057,13 +2093,17 @@ try {
           await page.unroute(lookup);
         }
       }
+      for (const reply of unconfirmed404) {
+        // Start each failure with a confirmed preview and a fresh notice.
+        await preview.press("Enter");
+        await page.locator("#apply-config:focus-visible").waitFor();
+        await checkUnavailableLookup(page, lookup, preview, reply);
+        assert(await page.locator("#config-preview").isHidden());
+        assert.equal(previews.length, 0);
+        assert.equal(bodies.length, 1);
+      }
       // Only a missing receipt allows a fresh review against the original revision.
-      await page.route(lookup, (route) =>
-        route.fulfill({
-          status: 404,
-          json: { format: "outpost-management-error-1", code: "UNAVAILABLE" },
-        }),
-      );
+      await page.route(lookup, (route) => route.fulfill({ status: 404, json: unavailableError }));
       await preview.press("Enter");
       await contains(page, '#notice[data-level="error"]', "operation conflicts");
       assert.deepEqual(previews, [operation]);
@@ -2578,16 +2618,10 @@ try {
       { actor: session.actor, record },
     );
     let view = await resolving.newPage();
-    let unavailable = true;
     let previewRequests = 0;
     const bodies = [];
-    await resolving.route("**/operations/*/resolution", async (route) => {
-      if (route.request().method() === "GET" && unavailable)
-        return route.fulfill({
-          status: 503,
-          contentType: "application/json",
-          body: '{"code":"UNAVAILABLE"}',
-        });
+    const lookup = "**/operations/*/resolution";
+    await resolving.route(lookup, async (route) => {
       if (route.request().method() === "POST") bodies.push(route.request().postDataJSON());
       return route.continue();
     });
@@ -2605,13 +2639,25 @@ try {
     await view.goto(meta.url);
     await selectScope(view, meta);
     const row = () => view.locator("#operations tbody tr").filter({ hasText: operation });
-    await row().getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
-    await contains(view, "#notice", "unavailable");
-    assert.equal(previewRequests, 0);
-    assert.equal(await view.locator("#resolution-review").isHidden(), true);
-    unavailable = false;
-    await row().getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
+    const review = row().getByRole("button", { name: "Review abandonment, row 1", exact: true });
+    const key = "outpost-operations-2-" + session.actor;
+    const readRevision = () =>
+      view.evaluate((key) => JSON.parse(localStorage.getItem(key)).revision, key);
+    const initial = await readRevision();
+    for (const reply of [{ status: 503, json: unavailableError }, ...unconfirmed404]) {
+      await checkUnavailableLookup(view, lookup, review, reply);
+      assert.equal(previewRequests, 0);
+      assert.equal(bodies.length, 0);
+      assert.equal(await readRevision(), initial);
+      assert(await view.locator("#resolution-review").isHidden());
+      await view.locator("#refresh").press("Enter");
+      await contains(view, "#notice", "View loaded");
+    }
+    const [missing] = await Promise.all([view.waitForResponse(lookup), review.click()]);
+    assert.equal(missing.status(), 404);
+    assert.deepEqual(await missing.json(), unavailableError);
     await contains(view, "#resolution-summary", "UNSEEN_UNPUBLISHED");
+    assert.equal(previewRequests, 1);
     assert.equal(
       await row()
         .getByRole("button", { name: /^Remove completed local record/ })
@@ -2627,12 +2673,8 @@ try {
       attempts++;
       return route.abort("failed");
     };
-    const key = "outpost-operations-2-" + session.actor;
     const interrupt = async (button, control, notice) => {
-      const revision = await view.evaluate(
-        (key) => JSON.parse(localStorage.getItem(key)).revision,
-        key,
-      );
+      const revision = await readRevision();
       const actor = await changeDuringAuthorityCheck(
         view,
         () => button.press("Enter"),
