@@ -236,7 +236,7 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 	results := map[string]result{}
 	var history *ingressAT03History
 	if at03 {
-		history = &ingressAT03History{versions: map[string]ingressAT03Version{}}
+		history = &ingressAT03History{versions: map[string]ingressAT03Version{}, currentPhase: &currentPhase}
 	}
 	var carriedCheckpoint capture.Checkpoint
 	if prior != nil {
@@ -424,6 +424,7 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 	}
 	if history != nil {
 		history.captureChanges(t, f, oracle, captureOne)
+		currentPhase.Store("export-recovery")
 	}
 	p := ownerExportProfile(t, f)
 	raw, err = os.ReadFile(filepath.Join(p.ToolsDirectory, "manifest.json"))
@@ -435,6 +436,9 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 	pack := filepath.Join(p.Directory, "scale-recovery.tar")
 	receipt, err := f.a.ExportRecovery(ctx, p, tools.Revision, pack)
 	must(t, err)
+	if history != nil {
+		currentPhase.Store("extract-recovery")
+	}
 	input, err := recoverybundle.Open(pack)
 	must(t, err)
 	unpacked := filepath.Join(p.Directory, "selected-reader")
@@ -447,7 +451,8 @@ func runSourceIngressScale(t *testing.T, at03 bool) {
 	f.server.Close()
 	must(t, f.registry.Close())
 	if history != nil {
-		history.exportKits(t, ctx, f)
+		history.exportKits(t, ctx, f.base, f.replica.ExportKit)
+		currentPhase.Store("remove-source")
 	}
 	must(t, f.replica.Close())
 	// Only exact directories and key files created by this retained fixture.

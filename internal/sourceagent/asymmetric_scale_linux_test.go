@@ -5,12 +5,16 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -23,6 +27,89 @@ import (
 	"github.com/nd4y/outpost/internal/worker"
 	"golang.org/x/sys/unix"
 )
+
+// Account request bodies (objects and metadata) at the serving node and
+// staged/PULL transfers at the requesting holder. A source PUT is already
+// included in Requests, so the initial split below is diagnostic only.
+func (r asymmetricResult) targetBodiesLine(name, phase, source string, ids [3]string) (string, error) {
+	var received [3]int64
+	for i, id := range ids {
+		received[i] = r.Traffic.transfers[id]
+		for route, n := range r.Traffic.Requests {
+			if _, destination, ok := strings.Cut(route, ">"); ok && destination == id {
+				received[i] += n
+			}
+		}
+		if received[i] <= 0 || phase == "patched" && received[i] > 128<<20 {
+			return "", fmt.Errorf("holder %c received %d bytes outside the %s profile", 'A'+i, received[i], phase)
+		}
+	}
+	var initial [2]int64
+	var sampled [2]bool
+	for _, event := range r.Traffic.Puts {
+		i := slices.Index(ids[:2], event.Node)
+		if i < 0 || event.Status != http.StatusOK || event.Bytes <= 0 {
+			return "", errors.New("invalid initial PUT evidence")
+		}
+		initial[i] += event.Bytes
+		if event.Bytes >= minIngressSample {
+			sampled[i] = true
+		}
+	}
+	if initial[0]+initial[1] != r.InitialBytes || initial[0] > received[0] || initial[1] > received[1] {
+		return "", errors.New("initial PUT bytes disagree with holder traffic")
+	}
+	// Only the fault-free full baseline guarantees ample work for two ready
+	// receivers. Do not prescribe a ratio, overlap or incremental assignment.
+	if phase == "base" && r.SourceBytes == 100<<30 && strings.HasSuffix(name, "-paired") && (!sampled[0] || !sampled[1]) {
+		return "", errors.New("full paired baseline lacks a sampled initial object on each receiver")
+	}
+	return fmt.Sprintf("ASYMMETRIC_TARGET_BODIES case=%s phase=%s generation=%s aBytes=%d bBytes=%d cBytes=%d "+
+		"aInitialBytes=%d bInitialBytes=%d aID=%s bID=%s cID=%s sourceID=%s",
+		name, phase, r.Generation, received[0], received[1], received[2], initial[0], initial[1], ids[0], ids[1], ids[2], source), nil
+}
+
+func TestAsymmetricTargetBodyLimits(t *testing.T) {
+	const limit = 128 << 20
+	ids := [3]string{"a", "b", "c"}
+	r := asymmetricResult{
+		SourceBytes: 100 << 30, Generation: "generation", InitialBytes: minIngressSample,
+		Traffic: asymmetricSnapshot{
+			Requests:  map[string]int64{"s>a": limit, "s>b": 1},
+			transfers: map[string]int64{"b": limit - 1, "c": limit},
+			Puts:      []asymmetricEvent{{Node: "a", Bytes: minIngressSample, Status: http.StatusOK}},
+		},
+	}
+	line, err := r.targetBodiesLine("split-paired", "patched", "s", ids)
+	must(t, err)
+	if line != "ASYMMETRIC_TARGET_BODIES case=split-paired phase=patched generation=generation aBytes=134217728 bBytes=134217728 cBytes=134217728 "+
+		"aInitialBytes=262144 bInitialBytes=0 aID=a bID=b cID=c sourceID=s" {
+		t.Fatal("per-target limit or single-object increment changed", line)
+	}
+	for _, id := range ids {
+		r.Traffic.transfers[id]++
+		if _, err := r.targetBodiesLine("split-paired", "patched", "s", ids); err == nil {
+			t.Fatal("accepted one extra byte at holder", id)
+		}
+		r.Traffic.transfers[id]--
+	}
+	if _, err := r.targetBodiesLine("complete-single", "base", "s", ids); err != nil {
+		t.Fatal("single reference required two initial recipients", err)
+	}
+	if _, err := r.targetBodiesLine("complete-paired", "base", "s", ids); err == nil {
+		t.Fatal("relayed bytes counted as direct participation")
+	}
+	r.Traffic.Requests["s>b"] = minIngressSample
+	r.Traffic.Puts = append(r.Traffic.Puts, asymmetricEvent{Node: "b", Bytes: minIngressSample - 1, Status: http.StatusOK})
+	r.InitialBytes += minIngressSample - 1
+	if _, err := r.targetBodiesLine("split-paired", "base", "s", ids); err == nil {
+		t.Fatal("small metadata alone represented an adaptive transfer")
+	}
+	r.Traffic.Puts[1].Bytes++
+	r.InitialBytes++
+	_, err = r.targetBodiesLine("split-paired", "base", "s", ids)
+	must(t, err)
+}
 
 // This separate opt-in profile streams its corpus and recovery oracles. A
 // retained fixture is never mistaken for an accepted full-size execution.
@@ -176,6 +263,9 @@ func TestAsymmetricSourceScale(t *testing.T) {
 					if phase == "patched" && sourceBodies > 128<<20 {
 						t.Fatal("8MiB change exceeds128MiB source body budget", sourceBodies)
 					}
+					targetBodies, err := r.targetBodiesLine(name, phase, x.f.grant.Source, x.ids)
+					must(t, err)
+					t.Log(targetBodies)
 					var allocated int64
 					must(t, filepath.WalkDir(x.f.b.Local.Volume.Root, func(p string, d fs.DirEntry, err error) error {
 						if err != nil {

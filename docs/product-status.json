@@ -567,6 +567,14 @@
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricVerificationTimingScope"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricTargetBodyAccounting"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_scale_linux_test.go",
+          "name": "TestAsymmetricTargetBodyLimits"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -883,6 +891,18 @@
         {
           "path": "cmd/outpost/external_recovery_linux_test.go",
           "name": "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricTargetBodyAccounting"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_scale_linux_test.go",
+          "name": "TestAsymmetricTargetBodyLimits"
+        },
+        {
+          "path": "internal/sourceagent/ingress_at03_linux_test.go",
+          "name": "TestIngressAT03RecoveryProgress"
         }
       ],
       "acceptance": ["AT-02", "AT-03"],
@@ -10592,6 +10612,18 @@
         {
           "path": "internal/upload/part_intervals_linux_test.go",
           "name": "TestSuccessfulPartWriteIntervals"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricTargetBodyAccounting"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_scale_linux_test.go",
+          "name": "TestAsymmetricTargetBodyLimits"
+        },
+        {
+          "path": "internal/sourceagent/ingress_at03_linux_test.go",
+          "name": "TestIngressAT03RecoveryProgress"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

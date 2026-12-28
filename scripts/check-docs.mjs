@@ -230,6 +230,21 @@ const requiredFlows = [
     "TestTelemetryFullTmpfsReopensWithoutFalseAck",
   ],
   [
+    ["REQ-05", "REQ-09", "REQ-53"],
+    "internal/sourceagent/asymmetric_linux_test.go",
+    "TestAsymmetricTargetBodyAccounting",
+  ],
+  [
+    ["REQ-05", "REQ-09", "REQ-53"],
+    "internal/sourceagent/asymmetric_scale_linux_test.go",
+    "TestAsymmetricTargetBodyLimits",
+  ],
+  [
+    ["REQ-09", "REQ-53"],
+    "internal/sourceagent/ingress_at03_linux_test.go",
+    "TestIngressAT03RecoveryProgress",
+  ],
+  [
     ["REQ-04", "REQ-05", "REQ-42"],
     "internal/sourceagent/asymmetric_linux_test.go",
     "TestAsymmetricDeferredTimingScope",
@@ -491,6 +506,7 @@ validateG1Evidence(
 execFileSync(process.execPath, [path.join(root, "scripts/g1-evidence.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/g3-assignment-evidence.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/full-external-evidence.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/asymmetric-serial-evidence.test.mjs")]);
 assert.equal(g1Trace.schemaVersion, 1);
 assert.equal(g1Trace.gate, "G1");
 assert.deepEqual(

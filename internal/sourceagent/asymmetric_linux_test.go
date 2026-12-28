@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -206,7 +207,7 @@ type asymmetricResponse struct {
 	http.ResponseWriter
 	ctx     context.Context
 	gates   []*asymmetricRate
-	observe func(int)
+	observe func(int, int)
 	status  int
 }
 
@@ -225,7 +226,7 @@ func (w *asymmetricResponse) Write(b []byte) (int, error) {
 		w.status = http.StatusOK
 	}
 	n, err := w.ResponseWriter.Write(b)
-	w.observe(n)
+	w.observe(w.status, n)
 	return n, err
 }
 
@@ -248,6 +249,7 @@ type asymmetricTraffic struct {
 	input, output       map[string]*asymmetricRate
 	sourceOut, sourceIn *asymmetricRate
 	requests, responses map[string]int64
+	transfers           map[string]int64
 	puts                []asymmetricEvent
 	relays              map[asymmetricRelay]bool
 	peerBytes           int64
@@ -260,7 +262,7 @@ func newAsymmetricTraffic(source, a, b, c string) *asymmetricTraffic {
 		input:     map[string]*asymmetricRate{a: {bytes: 500_000_000 / 8}, b: {bytes: 500_000_000 / 8}, c: {bytes: 100_000_000 / 8}},
 		output:    map[string]*asymmetricRate{a: {bytes: 500_000_000 / 8}, b: {bytes: 500_000_000 / 8}, c: {bytes: 100_000_000 / 8}},
 		sourceOut: &asymmetricRate{bytes: 1_000_000_000 / 8}, sourceIn: &asymmetricRate{bytes: 1_000_000_000 / 8},
-		requests: map[string]int64{}, responses: map[string]int64{}}
+		requests: map[string]int64{}, responses: map[string]int64{}, transfers: map[string]int64{}}
 }
 
 func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFunc {
@@ -289,11 +291,20 @@ func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFu
 		} else {
 			outgoing = append(outgoing, m.input[actor])
 		}
-		out := &asymmetricResponse{ResponseWriter: w, ctx: r.Context(), gates: outgoing, observe: func(n int) {
+		// A GET transfers new content to the requesting holder during staged
+		// forwarding or PULL. Inventory, acknowledgements and readback do not.
+		transfer := r.Method == http.MethodGet && m.input[actor] != nil && actor != node &&
+			(strings.HasSuffix(path.Dir(r.URL.Path), "/staged") ||
+				r.Header.Get("Outpost-Mode") == "pull" && strings.Contains(r.URL.Path, "/generations/") &&
+					(strings.HasSuffix(r.URL.Path, "/catalog") || strings.HasSuffix(path.Dir(r.URL.Path), "/objects")))
+		out := &asymmetricResponse{ResponseWriter: w, ctx: r.Context(), gates: outgoing, observe: func(status, n int) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			written += int64(n)
 			m.responses[node+">"+actor] += int64(n)
+			if transfer && status == http.StatusOK {
+				m.transfers[actor] += int64(n)
+			}
 			if actor != m.source && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/staged/") {
 				m.peerBytes += int64(n)
 			}
@@ -375,25 +386,23 @@ type asymmetricSnapshot struct {
 	Requests, Responses map[string]int64
 	Puts                []asymmetricEvent
 	PeerBytes, PreSeal  int64
+	transfers           map[string]int64 // per-holder GET bodies, outside the existing JSON contract
 }
 
 func (m *asymmetricTraffic) snapshot() asymmetricSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r := asymmetricSnapshot{Requests: map[string]int64{}, Responses: map[string]int64{}, Puts: append([]asymmetricEvent(nil), m.puts...), PeerBytes: m.peerBytes, PreSeal: m.forwardedBeforeSeal}
-	for k, v := range m.requests {
-		r.Requests[k] = v
+	return asymmetricSnapshot{
+		Requests: maps.Clone(m.requests), Responses: maps.Clone(m.responses), transfers: maps.Clone(m.transfers),
+		Puts: append([]asymmetricEvent(nil), m.puts...), PeerBytes: m.peerBytes, PreSeal: m.forwardedBeforeSeal,
 	}
-	for k, v := range m.responses {
-		r.Responses[k] = v
-	}
-	return r
 }
 
 func (m *asymmetricTraffic) begin() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.requests, m.responses = map[string]int64{}, map[string]int64{}
+	m.transfers = map[string]int64{}
 	m.puts, m.relays, m.peerBytes, m.forwardedBeforeSeal, m.sealed = nil, nil, 0, 0, false
 }
 
@@ -1151,6 +1160,49 @@ func TestAsymmetricPreSealEvidence(t *testing.T) {
 	begin("a")
 	check(true, 0)
 	check(false, -1)
+}
+
+func TestAsymmetricTargetBodyAccounting(t *testing.T) {
+	cert := func(label string) *x509.Certificate { return &x509.Certificate{RawSubjectPublicKeyInfo: []byte(label)} }
+	source, a, b, c := cert("source"), cert("a"), cert("b"), cert("c")
+	ids := [3]string{peer.Identity(a), peer.Identity(b), peer.Identity(c)}
+	m := newAsymmetricTraffic(peer.Identity(source), ids[0], ids[1], ids[2])
+	exchange := func(actor, server *x509.Certificate, method, mode, route, request, response string, status int) {
+		t.Helper()
+		r := httptest.NewRequest(method, route, strings.NewReader(request))
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{actor}}
+		r.Header.Set("Outpost-Mode", mode)
+		m.watch(peer.Identity(server), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, err := io.Copy(io.Discard, r.Body)
+			must(t, err)
+			w.WriteHeader(status)
+			_, err = io.WriteString(w, response)
+			must(t, err)
+		})).ServeHTTP(httptest.NewRecorder(), r)
+	}
+	const stage = "/v1/tenants/t/domains/d/captures/op/staged/object"
+	const generationPath = "/v1/d/generations/id/"
+	exchange(source, a, "PUT", "", "/captures/op/objects/object", "body", "ack", 200)
+	exchange(source, b, "PUT", "", "/captures/op/partition", "meta", "proof", 200)
+	exchange(b, a, "GET", "", stage, "", "body", 200)
+	exchange(a, b, "GET", "", stage, "", "other", 200)
+	exchange(c, a, "GET", "pull", generationPath+"catalog", "", "catalog", 200)
+	exchange(c, a, "GET", "pull", generationPath+"objects/object", "", "body", 200)
+	// These responses appear in the raw network counters only.
+	exchange(source, a, "GET", "", stage, "", "readback", 200)
+	exchange(b, a, "GET", "push", generationPath+"objects/object", "", "audit", 200)
+	exchange(c, a, "GET", "pull", "/v1/d/inventory", "", "poll", 200)
+	exchange(a, b, "GET", "", stage, "", "failed", 404)
+	r := asymmetricResult{Generation: "generation", InitialBytes: 4, Traffic: m.snapshot()}
+	m.begin()
+	if len(m.snapshot().transfers) != 0 || r.Traffic.Responses[ids[0]+">"+ids[1]] != 9 {
+		t.Fatal("transfer counters leaked across captures or replaced raw responses")
+	}
+	line, err := r.targetBodiesLine("split-single", "patched", peer.Identity(source), ids)
+	must(t, err)
+	if !strings.Contains(line, " aBytes=9 bBytes=8 cBytes=11 aInitialBytes=4 bInitialBytes=0 ") {
+		t.Fatal("readback was counted as delivery or a transfer was lost", line)
+	}
 }
 
 func TestAsymmetricBodyRateReservations(t *testing.T) {

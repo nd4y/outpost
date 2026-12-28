@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Track incremental delivery by holder, verify the four serial capture cases against independent reader logs and show each export and restore phase.
+
 - Verify the selected Actions ZIP and its candidate archive before repeating installation, upgrade, refusal and recovery from the download on each native architecture.
 
 - Preserve a retired high-water mark across forward admission, block ambiguous history consistently over PUSH and PULL, test old-reader refusal on replica state 6 and measure queue stalls by newly committed objects.
@@ -80,6 +82,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Учтена доставка изменений каждому держателю. Проверка четырёх последовательных сценариев сверяет журналы независимого чтения. Экспорт, восстановление и сверка версий получили отдельные отметки.
 
 - Воркеры начинают обход частей с разных позиций и сверяют облачные объекты потоком. Повтор принятого задания сохраняет ревизию очереди. Перед сохранением каждой группы первоначальных чтений воркер проверяет актуальность подтверждений.
 

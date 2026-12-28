@@ -1,0 +1,450 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+
+const MiB = 2 ** 20;
+const physicalBytes = 100 * 1024 * MiB;
+const names = ["complete-single", "complete-paired", "split-single", "split-paired"];
+const phases = ["base", "patched"];
+const digest = (s) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s) && !/^0+$/.test(s);
+const positive = (n) => Number.isSafeInteger(n) && n > 0;
+const duration = (n) => Number.isFinite(n) && n > 0;
+
+function fields(value, keys) {
+  assert(value && typeof value === "object" && !Array.isArray(value));
+  assert(isDeepStrictEqual(Object.keys(value).sort(), [...keys].sort()), "Unexpected fields");
+}
+
+// The caller supplies already selected artifacts by digest. No path, URL or
+// command in the input is ever followed. Do not echo raw logs or replica paths.
+function artifact(readBytes, hash) {
+  assert(digest(hash), "Invalid evidence hash");
+  const raw = readBytes(hash);
+  assert(raw instanceof Uint8Array && raw.length > 0, "Evidence missing");
+  assert(createHash("sha256").update(raw).digest("hex") === hash, "Evidence hash mismatch");
+  return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+}
+
+function document(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("Invalid evidence JSON");
+  }
+}
+
+function timestamp(value) {
+  // Millisecond rounding can hide a short overlap between two PUTs.
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  assert(match, "Missing timestamp");
+  const ms = Date.parse(match[1] + match[3]);
+  assert(positive(ms));
+  return BigInt(ms) * 1_000_000n + BigInt((match[2] ?? "").padEnd(9, "0"));
+}
+
+// Parse only the markers emitted by the selected verbose Go test. The result
+// document contains the original PUT intervals, also logged by the producer.
+function producerLog(text, name, size, epoch) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim().replace(/^\S+\.go:\d+: /, ""));
+  const marker = (prefix) =>
+    lines
+      .filter((line) => line.startsWith(prefix + " "))
+      .map((line) => line.slice(prefix.length + 1));
+  assert(!lines.some((line) => /^(--- (?:FAIL|SKIP):|FAIL\b|panic:)/.test(line)));
+  assert(lines.includes("PASS") && lines.filter(Boolean).at(-1) === "ASYMMETRIC_SCALE_TERMINAL=0");
+  assert.equal(lines.filter((line) => line.startsWith("ASYMMETRIC_SCALE_TERMINAL=")).length, 1);
+  for (const test of ["TestAsymmetricSourceScale", "TestAsymmetricSourceScale/" + name]) {
+    assert.equal(lines.filter((line) => line.startsWith("--- PASS: " + test + " (")).length, 1);
+  }
+  assert.deepEqual(marker("ASYMMETRIC_SCALE_SERIAL_CASE_PASS"), [
+    `name=${name} bytes=${size} fixture-epoch=${epoch} independent-process-consumers=pending`,
+  ]);
+  assert.deepEqual(marker("ASYMMETRIC_SCALE_CASE_PASS"), [
+    `name=${name} bytes=${size} retained-generations=2 physical-holders=3 independent-process-consumers=pending`,
+  ]);
+  assert.deepEqual(marker("ASYMMETRIC_SCALE_INPUT_REMOVED"), [`name=${name} bytes=${size}`]);
+  const pair = (prefix) => {
+    const matches = marker(prefix);
+    assert.equal(matches.length, 2, prefix);
+    return matches;
+  };
+  return {
+    captures: pair("ASYMMETRIC_CAPTURE"),
+    timing: pair("ASYMMETRIC_DEFERRED_TIMING"),
+    bodies: pair("ASYMMETRIC_TARGET_BODIES"),
+    pending: pair("ASYMMETRIC_RECOVERY_PENDING"),
+    budgets: pair("ASYMMETRIC_SCALE_BUDGET"),
+    handoffs: pair("ASYMMETRIC_PRESEAL"),
+  };
+}
+
+function tags(line, keys) {
+  const items = line.split(" ").map((item) => item.split("="));
+  assert(
+    items.length === keys.length &&
+      items.every(([k, v, ...rest], i) => k === keys[i] && v && !rest.length),
+  );
+  return Object.fromEntries(items);
+}
+
+function count(s) {
+  assert(/^(0|[1-9]\d*)$/.test(s) && Number.isSafeInteger(Number(s)));
+  return Number(s);
+}
+
+function traffic(r, log, i, name, phase) {
+  const body = tags(log.bodies[i], [
+    "case",
+    "phase",
+    "generation",
+    "aBytes",
+    "bBytes",
+    "cBytes",
+    "aInitialBytes",
+    "bInitialBytes",
+    "aID",
+    "bID",
+    "cID",
+    "sourceID",
+  ]);
+  assert(body.case === name && body.phase === phase && body.generation === r.Generation);
+  const ids = [body.aID, body.bID, body.cID, body.sourceID];
+  assert(ids.every(digest) && new Set(ids).size === 4);
+  const [a, b, c, source] = ids;
+  const single = name.endsWith("-single");
+  const split = name.startsWith("split-");
+  const initial = [0, 0];
+  const largest = [0, 0];
+  const end = [0n, 0n];
+  const objects = new Set();
+  let handoffs = 0;
+  let forwarded = 0;
+  let overlap = false;
+  const t = r.Traffic;
+  assert(Array.isArray(t.Puts) && t.Puts.length > 0);
+  for (const put of t.Puts) {
+    const n = ids.indexOf(put.Node);
+    assert(n === 0 || (!single && n === 1));
+    assert(digest(put.Object) && !objects.has(put.Object), "Repeated source object");
+    objects.add(put.Object);
+    assert(put.Status === 200 && positive(put.Bytes) && put.Bytes <= 8 * MiB);
+    initial[n] += put.Bytes;
+    largest[n] = Math.max(largest[n], put.Bytes);
+    const start = timestamp(put.Start);
+    const stop = timestamp(put.End);
+    assert(start <= stop);
+    if (put.Bytes > MiB) {
+      if (start < end[1 - n]) overlap = true;
+      if (stop > end[n]) end[n] = stop;
+    }
+    // Same deterministic partition as ingress.CoverageHolder.
+    const assignedToA = "02468ace".includes(put.Object[0]) === a < b;
+    if (!split || assignedToA !== (n === 0)) {
+      handoffs++;
+      forwarded += put.Bytes;
+    }
+  }
+  assert.equal(overlap, r.LargeWriteOverlap);
+  assert.equal(initial[0] + initial[1], r.InitialBytes);
+  assert.deepEqual(initial, [count(body.aInitialBytes), count(body.bInitialBytes)]);
+  if (r.SourceBytes === physicalBytes && !single && phase === "base") {
+    assert(
+      largest.every((n) => n >= 256 * 1024),
+      "No sampled initial PUT on one path",
+    );
+  }
+  assert.equal(t.PreSeal, forwarded);
+  assert(Number.isSafeInteger(t.PeerBytes) && t.PeerBytes >= forwarded);
+  assert(log.handoffs[i] === `split=${split} verified-handoffs=${handoffs}`);
+
+  const request = [0, 0, 0];
+  const response = [0, 0, 0];
+  const sent = [0, 0];
+  for (const [routes, incoming] of [
+    [t.Requests, true],
+    [t.Responses, false],
+  ]) {
+    for (const [route, bytes] of Object.entries(routes)) {
+      const [from, to, ...extra] = route.split(">");
+      const [actor, server] = incoming ? [from, to] : [to, from];
+      const n = ids.indexOf(server);
+      assert((n === 0 || n === 1) && actor !== server && ids.includes(actor) && !extra.length);
+      assert(actor !== c || server === a);
+      assert(Number.isSafeInteger(bytes) && bytes >= 0);
+      if (incoming) {
+        request[n] += bytes;
+        if (actor === source) sent[n] += bytes;
+      } else if (actor !== source) response[ids.indexOf(actor)] += bytes;
+    }
+  }
+  const targets = [body.aBytes, body.bBytes, body.cBytes].map(count);
+  assert(sent.every((n, k) => n >= initial[k]));
+  assert(targets.every((n, k) => n > 0 && n >= request[k] && n <= request[k] + response[k]));
+  const sourceBytes = sent[0] + sent[1];
+  if (phase === "patched") {
+    assert(
+      [sourceBytes, ...targets].every((n) => n <= 128 * MiB),
+      "Increment exceeds 128 MiB",
+    );
+  } else {
+    assert(r.InitialBytes <= Math.floor((r.SourceBytes * 108) / 100));
+  }
+  return { ids, initial, targets, sourceBytes, overlap, forwarded };
+}
+
+function capture(data, name, phase, r, log) {
+  const i = phases.indexOf(phase);
+  assert(isDeepStrictEqual(document(log.captures[i]), r), "Capture differs from its log");
+  assert(
+    r.Strategy ===
+      (name.endsWith("-single") ? "single-initial-recipient-reference" : "paired-adaptive"),
+  );
+  assert(r.ReleasePolicy === (name.startsWith("split-") ? "paired-split-coverage" : ""));
+  assert(digest(r.Generation) && r.InputSHA256 === data.contentSHA256[phase]);
+  assert(r.SourceBytes === data.sourceBytes && positive(r.InitialBytes) && r.RetryBytes === 0);
+  assert(
+    r.RequiredProofRefused === true &&
+      Number.isSafeInteger(r.CiphertextReadbackBytes) &&
+      r.CiphertextReadbackBytes >= 0,
+  );
+  const times = [r.SealedSeconds, r.ReleasedSeconds, r.CompleteSeconds, r.FollowerSeconds];
+  assert(times.every((n, k) => duration(n) && (!k || n >= times[k - 1])));
+  assert.equal(r.SourceReadBytesPerSecond, r.SourceBytes / r.SealedSeconds);
+  assert.equal(r.InitialBodyBytesPerSecond, r.InitialBytes / r.SealedSeconds);
+  const budget = tags(log.budgets[i], ["phase", "allocated", "limit"]);
+  assert(
+    budget.phase === phase &&
+      count(budget.limit) === 2048 * MiB &&
+      count(budget.allocated) <= count(budget.limit),
+  );
+  assert(
+    log.pending[i] ===
+      `generation=${r.Generation} bytes=${data.sourceBytes} retained=${i + 1} holders=3 mode=fresh-executable-required`,
+  );
+
+  const metrics = traffic(r, log, i, name, phase);
+  const timing = tags(log.timing[i], [
+    "case",
+    "phase",
+    "generation",
+    "captureStartedUTC",
+    "aReadbackUnix",
+    "bReadbackUnix",
+    "cPullUpdatedUnix",
+    "cCompleteObservedUTC",
+    "cCompleteObservedNS",
+    "caseArtifactsReadyUTC",
+    "caseArtifactsReadyNS",
+    "independent-process-consumers",
+  ]);
+  assert(timing.case === name && timing.phase === phase && timing.generation === r.Generation);
+  assert(timing["independent-process-consumers"] === "pending");
+  const ready = timestamp(timing.caseArtifactsReadyUTC);
+  const observed = timestamp(timing.cCompleteObservedUTC);
+  assert(timestamp(timing.captureStartedUTC) < observed && observed <= ready);
+  const elapsed = count(timing.cCompleteObservedNS);
+  assert(
+    elapsed >= Math.round(r.CompleteSeconds * 1e9) &&
+      elapsed <= Math.round(r.FollowerSeconds * 1e9),
+  );
+  assert(count(timing.caseArtifactsReadyNS) >= elapsed);
+  const m = r.Milestones;
+  const reads = [count(timing.aReadbackUnix), count(timing.bReadbackUnix)];
+  assert(
+    positive(m.snapshotUnix) &&
+      m.providerReleaseUnix >= m.snapshotUnix &&
+      positive(m.providerReleaseUnix),
+  );
+  assert(reads.every((n) => n >= m.snapshotUnix && n <= count(timing.cPullUpdatedUnix)));
+  assert.equal(m.firstReplicaVerifiedUnix, Math.min(...reads));
+  assert(Array.isArray(m.replicas) && m.replicas.length === 2);
+  reads.forEach((n, k) =>
+    assert(m.replicas.some((v) => v.target === metrics.ids[k] && v.verifiedUnix === n)),
+  );
+  return { metrics, timing };
+}
+
+function readerLog(readBytes, stage) {
+  assert(duration(stage.seconds) && positive(stage.memoryPeakBytes));
+  const [output, ...tail] = artifact(readBytes, stage.logSHA256).split("\n");
+  assert(/^max (0|[1-9]\d*)$/.test(tail[6]));
+  const expected = [
+    "memory.max=788529152",
+    "memory.peak=" + stage.memoryPeakBytes,
+    "memory.swap.max=0",
+    "memory.swap.current=0",
+    "memory.events=low 0",
+    "high 0",
+    tail[6],
+    "oom 0",
+    "oom_kill 0",
+    "oom_group_kill 0",
+    "cpu.max=100000 100000",
+    "pids.max=128",
+    "CLEAN_TERMINAL=0",
+    "",
+  ];
+  assert(isDeepStrictEqual(tail, expected), "Reader exit or resource evidence differs");
+  return document(output);
+}
+
+function readers(data, row, results, readBytes) {
+  assert(Array.isArray(row.readers) && row.readers.length === 6);
+  const slots = new Set();
+  const files = new Set();
+  for (const entry of row.readers) {
+    fields(entry, ["holder", "phase", "receiptSHA256"]);
+    const { holder, phase } = entry;
+    assert([0, 1, 2].includes(holder) && phases.includes(phase));
+    const key = holder + "/" + phase;
+    assert(!slots.has(key), "Repeated holder and phase");
+    slots.add(key);
+    const r = document(artifact(readBytes, entry.receiptSHA256));
+    fields(r, [
+      "generation",
+      "inputSHA256",
+      "restore",
+      "verification",
+      "retainedOutput",
+      "immutableFiles",
+      "immutableBytes",
+    ]);
+    assert(
+      r.generation === results[phase].Generation && r.inputSHA256 === data.contentSHA256[phase],
+    );
+    assert(positive(r.immutableFiles) && positive(r.immutableBytes));
+    const out = r.retainedOutput;
+    fields(out, ["bytes", "device", "inode", "heldMountID", "modifiedNs", "changedNs"]);
+    assert(
+      out.bytes === data.sourceBytes && [out.device, out.inode, out.heldMountID].every(positive),
+    );
+    // Nanosecond timestamps can exceed Number.MAX_SAFE_INTEGER.
+    assert([out.modifiedNs, out.changedNs].every((n) => Number.isInteger(n) && n > 0));
+    const file = out.device + "/" + out.inode;
+    assert(!files.has(file), "Reused retained output");
+    files.add(file);
+
+    fields(r.restore, ["seconds", "logSHA256", "memoryPeakBytes"]);
+    fields(r.verification, ["seconds", "logSHA256", "memoryPeakBytes", "oracle"]);
+    const restored = readerLog(readBytes, r.restore);
+    assert(restored.format === "outpost-cli-1" && restored.revision === data.readerCommit);
+    assert(
+      isDeepStrictEqual(restored.result, {
+        generation: r.generation,
+        epoch: 1,
+        sequence: phases.indexOf(phase) + 1,
+        checkpointMatch: true,
+        restored: {
+          files: 1,
+          directories: 0,
+          symlinks: 0,
+          aliases: 0,
+          bytes: data.sourceBytes,
+          implicitDirectories: 0,
+        },
+      }),
+      "Wrong generation, checkpoint or restored file",
+    );
+    const oracle = readerLog(readBytes, r.verification);
+    assert(
+      isDeepStrictEqual(oracle, r.verification.oracle),
+      "Reader oracle differs from the receipt",
+    );
+    assert(
+      oracle.operation === "verify" && oracle.phase === phase && oracle.sha256 === r.inputSHA256,
+    );
+    assert(oracle.fileBytes === data.sourceBytes && oracle.bytesProcessed === data.sourceBytes);
+    assert(oracle.attributesVerified === true && oracle.compressionRatio === 0);
+    assert(positive(oracle.allocatedBytes) && oracle.allocatedBytes >= data.sourceBytes);
+    assert(positive(oracle.maxRSSKiB) && duration(oracle.elapsedSeconds));
+  }
+}
+
+// Verify a locally assembled manifest against an independently selected commit.
+// The controller must attest to the actual build, holder-to-receipt mapping,
+// isolated mount sets and source-free execution. A rehearsal is never a full run.
+export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
+  fields(data, [
+    "schemaVersion",
+    "sourceCommit",
+    "readerCommit",
+    "sourceBytes",
+    "changedBytes",
+    "fixtureEpochFingerprint",
+    "contentSHA256",
+    "cases",
+  ]);
+  assert(data.schemaVersion === 1 && data.sourceCommit === commit);
+  assert(
+    [commit, data.readerCommit].every(
+      (s) => typeof s === "string" && /^[a-f0-9]{40}$/.test(s) && !/^0+$/.test(s),
+    ),
+  );
+  assert(commit !== data.readerCommit && digest(data.fixtureEpochFingerprint));
+  assert([128 * MiB, physicalBytes].includes(data.sourceBytes) && data.changedBytes === 8 * MiB);
+  fields(data.contentSHA256, phases);
+  assert(
+    phases.every((p) => digest(data.contentSHA256[p])) &&
+      data.contentSHA256.base !== data.contentSHA256.patched,
+  );
+  assert(Array.isArray(data.cases) && data.cases.length === names.length);
+  const remaining = new Set(names);
+  const captures = [];
+  for (const row of data.cases) {
+    fields(row, ["name", "producerLogSHA256", "resultSHA256", "readers"]);
+    const { name } = row;
+    assert(remaining.delete(name), "Repeated or unknown case");
+    const result = document(artifact(readBytes, row.resultSHA256));
+    fields(result, [
+      "Bytes",
+      "Results",
+      "Replicas",
+      "InProcessRecoveryDeferred",
+      "FixtureEpochFingerprint",
+    ]);
+    assert(result.Bytes === data.sourceBytes && result.InProcessRecoveryDeferred === true);
+    assert(result.FixtureEpochFingerprint === data.fixtureEpochFingerprint);
+    assert(
+      Array.isArray(result.Replicas) &&
+        result.Replicas.length === 3 &&
+        new Set(result.Replicas).size === 3,
+    );
+    assert(result.Replicas.every((path) => typeof path === "string" && path.length > 0));
+    const log = producerLog(
+      artifact(readBytes, row.producerLogSHA256),
+      name,
+      data.sourceBytes,
+      data.fixtureEpochFingerprint,
+    );
+    fields(result.Results, phases);
+    const [base, patched] = phases.map((phase) => {
+      const r = result.Results[phase];
+      const { metrics, timing } = capture(data, name, phase, r, log);
+      const { ids, ...totals } = metrics;
+      captures.push({
+        name,
+        phase,
+        generation: r.Generation,
+        ...totals,
+        releasedSeconds: r.ReleasedSeconds,
+        completeSeconds: r.CompleteSeconds,
+        followerSeconds: r.FollowerSeconds,
+      });
+      return { ids, timing };
+    });
+    assert(
+      isDeepStrictEqual(base.ids, patched.ids) &&
+        base.timing.generation !== patched.timing.generation,
+    );
+    assert(base.timing.caseArtifactsReadyUTC === patched.timing.caseArtifactsReadyUTC);
+    assert(count(base.timing.caseArtifactsReadyNS) > count(patched.timing.caseArtifactsReadyNS));
+    readers(data, row, result.Results, readBytes);
+  }
+  return {
+    sourceCommit: commit,
+    sourceBytes: data.sourceBytes,
+    captures,
+    checkedRestores: 24,
+    fullProductAcceptance: false,
+  };
+}
