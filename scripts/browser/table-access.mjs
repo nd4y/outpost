@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkPaintedContrast } from "./painted-contrast.mjs";
 
 const headings = {
   en: [
@@ -135,7 +136,7 @@ function observeTable(wrap) {
   };
 }
 
-async function sweep(page, region, rows, counts, deadline) {
+async function sweep(page, region, rows, counts, deadline, locale) {
   const probe = await region.evaluateHandle(observeTable);
   try {
     let point = await probe.evaluate((read) => read());
@@ -209,6 +210,7 @@ async function sweep(page, region, rows, counts, deadline) {
         }
       };
       await pass(down, false);
+      if (start === 0) await checkPaintedContrast(page, locale, "jobs", counts.rows);
       down = !down;
       const complete = () => point.counts.slice(start, end + 1).every((n) => n === rows);
       if (!complete()) {
@@ -258,7 +260,7 @@ export async function checkJobTableAccess(page, locale, previous, forward) {
       counts.rows += rows;
       counts.axHeaders += counts.columns;
       counts.axCells += rows * counts.columns;
-      await sweep(page, region, rows, counts, deadline);
+      await sweep(page, region, rows, counts, deadline, locale);
       await page.keyboard.press("Tab");
       const exit = number === 1 ? forward : previous;
       assert(await exit.evaluate((button) => button.matches(":focus-visible")));

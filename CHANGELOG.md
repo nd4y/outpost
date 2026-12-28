@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure the painted contrast of the refresh control, status notices and keyboard-scrolled job rows in both languages. Log ten samples without saving their screenshots.
+
 - Require a management API error document before treating an HTTP 404 as a missing report or operation. Keep retries blocked after ambiguous reads.
 
 - Bind owner maintenance to the signed operation in the interface and check the permit before publication. Keep the original command on retry and reject receipts for a different request under the same ID.

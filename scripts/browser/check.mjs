@@ -7,6 +7,7 @@ import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import { checkMaintenanceForm } from "./maintenance-form.mjs";
 import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
+import { checkPaintedContrast } from "./painted-contrast.mjs";
 import { checkJobTableAccess, checkWorkerResultRead } from "./table-access.mjs";
 
 const binary = process.env.OUTPOST_BROWSER_BINARY;
@@ -1229,6 +1230,7 @@ try {
         await contains(page, notice, ru ? "Загрузка…" : "Loading…");
         assert(await page.locator("#command-form button[type=submit]").isDisabled());
         assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+        await checkPaintedContrast(page, locale, "loading");
         gate.resolve();
         await contains(
           page,
@@ -1240,6 +1242,7 @@ try {
         assert.equal(await page.locator("#report-age").innerText(), age);
         assert.equal(await page.locator("#generations tbody tr").count(), 1);
         assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+        await checkPaintedContrast(page, locale, "error");
       } finally {
         gate.resolve();
         await page.unroute(report);
@@ -1261,6 +1264,7 @@ try {
         age.split(" · ")[0],
       );
       assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+      await checkPaintedContrast(page, locale, "loaded");
     }
 
     // Delay the session check for an explicit journal retry. A failed report
@@ -3306,7 +3310,7 @@ try {
   // locations are retained, never selectors, response text or arguments.
   const source =
     String(error?.stack).match(
-      /\b(?:check|table-access|maintenance-form|maintenance-journal)\.mjs:\d{1,5}:\d{1,5}\b/g,
+      /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast)\.mjs:\d{1,5}:\d{1,5}\b/g,
     ) ?? [];
   const location = source.slice(0, 3).join(", ") || "check.mjs";
   const failure = `BROWSER_FAIL ${activeCase} (${location})`;
