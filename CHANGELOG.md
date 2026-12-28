@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise clipped row actions by keyboard in both languages and retain separate accessibility review counts in the browser evidence. Reject missing or inconsistent counts before packaging.
+
 - Stagger worker scans, verify cloud payloads as streams, preserve the queue revision on redelivery and check the evidence epoch before committing each initial readback group.
 
 - Reject plaintext restore destinations inside the source store or kit. Require current known flags for replica verification and external audit alerts. Document the six operator runbooks.

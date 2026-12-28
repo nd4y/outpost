@@ -19,6 +19,26 @@ SCREENSHOTS = {"desktop-en.png", "desktop-viewport.png", "narrow-ru.png", "narro
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def axe_summary(path):
+    _, axe = verifier.document(path, 16 << 20)
+    if not isinstance(axe, dict) or set(axe) != {"violations", "incomplete"} or axe["violations"] != []:
+        raise ValueError("expected a sanitized browser accessibility result without violations")
+    counts = axe["incomplete"]
+    fields = ("rules", "nodes", "colorContrastNodes")
+    if (not isinstance(counts, dict) or set(counts) != set(fields)
+            or any(type(value) is not int or value < 0 for value in counts.values())
+            or counts["rules"] > counts["nodes"] or counts["colorContrastNodes"] > counts["nodes"]
+            or (counts["rules"] == 0) != (counts["nodes"] == 0)):
+        raise ValueError("invalid incomplete accessibility counts")
+    # Each incomplete rule has at least one node. Only one can be color-contrast.
+    contrast = counts["colorContrastNodes"]
+    remaining = counts["nodes"] - contrast
+    other_rules = counts["rules"] - int(contrast > 0)
+    if other_rules > remaining or (other_rules == 0) != (remaining == 0):
+        raise ValueError("inconsistent incomplete rule totals")
+    return {name: counts[name] for name in fields}
+
+
 def package(root, output, archive, selected):
     for target in (output, archive):
         if (not target.is_absolute() or target.exists() or target.is_symlink()
@@ -31,10 +51,7 @@ def package(root, output, archive, selected):
     if (not isinstance(result, dict) or result.get("state") != "PASS" or result.get("cases") != names
             or not 1 <= len(names) <= 128 or len(set(names)) != len(names)):
         raise ValueError("browser result does not cover the current declared journeys")
-    for language in ("en", "ru"):
-        _, axe = verifier.document(root / ("axe-" + language + ".json"), 16 << 20)
-        if not isinstance(axe, dict) or axe.get("violations") != []:
-            raise ValueError("browser accessibility evidence did not pass")
+    incomplete = {lang: axe_summary(root / ("axe-" + lang + ".json")) for lang in ("en", "ru")}
     output.mkdir(mode=0o700)
     files = {}
     dimensions = {}
@@ -54,7 +71,8 @@ def package(root, output, archive, selected):
     source_files = ["scripts/browser/check.mjs", "scripts/browser/package.json", "scripts/browser/package-lock.json", "internal/management/ui_browser_linux_test.go"]
     source_files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "internal/management/ui").iterdir() if p.is_file())
     evidence = {"format": "outpost-browser-visual-evidence-1", **selected, "state": "AUTOMATED_PASS_VISUAL_REVIEW_PENDING",
-                "cases": names, "axeViolations": {"en": 0, "ru": 0}, "screenshots": files, "dimensions": dimensions,
+                "cases": names, "axeViolations": {"en": 0, "ru": 0}, "axeIncomplete": incomplete,
+                "screenshots": files, "dimensions": dimensions,
                 "source": {name: verifier.distribution.measure(ROOT / name)["sha256"] for name in source_files},
                 "manualKeyboardAcceptance": False, "productAcceptance": False}
     raw = (json.dumps(evidence, indent=2, sort_keys=True) + "\n").encode()
@@ -63,7 +81,8 @@ def package(root, output, archive, selected):
     # raw axe DOM/URL fields are traversed or included in this allowlist.
     packager.write_archive(output, SCREENSHOTS | {"visual-evidence.json"}, archive)
     return {"format": evidence["format"], **selected, "manifestSHA256": hashlib.sha256(raw).hexdigest(),
-            "archiveSHA256": verifier.distribution.measure(archive)["sha256"], "cases": len(names), "manualAcceptance": False}
+            "archiveSHA256": verifier.distribution.measure(archive)["sha256"], "cases": len(names),
+            "axeIncomplete": incomplete, "manualAcceptance": False}
 
 
 def main():

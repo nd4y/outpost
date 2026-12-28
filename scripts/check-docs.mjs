@@ -142,6 +142,16 @@ const requiredFlows = [
     "scripts/browser/check.mjs",
     "open preview keeps focus and page in English and Russian",
   ],
+  [
+    ["REQ-49"],
+    "scripts/check-candidate-release.py",
+    "test_browser_publication_allowlist_excludes_private_fixture_files",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/check-candidate-release.py",
+    "test_browser_publication_refuses_failed_stale_and_linked_inputs",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

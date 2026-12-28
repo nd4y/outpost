@@ -193,9 +193,11 @@ def browser_fixture(work):
     folder = Path(tempfile.mkdtemp(prefix="browser-allowlist-", dir=work))
     import re
     names = re.findall(r'await test\(\s*"([^"\n]+)",', (module.ROOT / "scripts/browser/check.mjs").read_text())
-    (folder / "result.json").write_text(json.dumps({"state": "PASS", "cases": names, "privateExtra": "SYNTHETIC_PRIVATE_SENTINEL"}))
-    for language in ("en", "ru"):
-        (folder / ("axe-" + language + ".json")).write_text(json.dumps({"violations": [], "url": "https://synthetic-private.invalid"}))
+    (folder / "result.json").write_text(json.dumps({"state": "PASS", "cases": names, "privateExtra": "SYNTHETIC_PRIVATE_SENTINEL",
+                                                   "url": "https://synthetic-private.invalid", "html": "<p>PRIVATE_DOM</p>"}))
+    for language, counts in (("en", {"rules": 2, "nodes": 7, "colorContrastNodes": 3}),
+                             ("ru", {"rules": 1, "nodes": 4, "colorContrastNodes": 4})):
+        (folder / ("axe-" + language + ".json")).write_text(json.dumps({"violations": [], "incomplete": counts}))
     # One-pixel public PNGs are packaging inputs only, never UI acceptance.
     png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3U8AAAAASUVORK5CYII=")
     for name in module.SCREENSHOTS: (folder / name).write_bytes(png)
@@ -213,8 +215,27 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
     with tarfile.open(archive) as tar:
         assert set(tar.getnames()) == module.SCREENSHOTS | {"visual-evidence.json"}
         for member in tar:
-            assert b"SYNTHETIC_PRIVATE_SENTINEL" not in tar.extractfile(member).read()
+            raw = tar.extractfile(member).read()
+            assert all(value not in raw for value in (b"SYNTHETIC_PRIVATE_SENTINEL", b"synthetic-private.invalid", b"PRIVATE_DOM"))
     evidence = json.loads((output / "visual-evidence.json").read_text())
+    assert evidence["state"] == "AUTOMATED_PASS_VISUAL_REVIEW_PENDING"
+    assert evidence["manualKeyboardAcceptance"] is False and evidence["productAcceptance"] is False
+    assert evidence["axeViolations"] == {"en": 0, "ru": 0}
+    assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {
+        "en": {"rules": 2, "nodes": 7, "colorContrastNodes": 3},
+        "ru": {"rules": 1, "nodes": 4, "colorContrastNodes": 4},
+    }
+
+    # Even an empty manual-review queue from axe cannot certify the keyboard journey.
+    empty = {"rules": 0, "nodes": 0, "colorContrastNodes": 0}
+    for lang in ("en", "ru"):
+        (folder / f"axe-{lang}.json").write_text(json.dumps({"violations": [], "incomplete": empty}))
+    output = work / "visual-no-incomplete"
+    receipt = module.package(folder, output, work / "visual-no-incomplete.tar.gz", select(root))
+    evidence = json.loads((output / "visual-evidence.json").read_text())
+    assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {"en": empty, "ru": empty}
+    assert evidence["state"] == "AUTOMATED_PASS_VISUAL_REVIEW_PENDING"
+    assert receipt["manualAcceptance"] is False
     assert evidence["manualKeyboardAcceptance"] is False and evidence["productAcceptance"] is False
 
 
@@ -229,6 +250,27 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
         else:
             screen = folder / "desktop-en.png"; screen.unlink(); screen.symlink_to(folder / "owner.key")
         reject(lambda: module.package(folder, work / ("bad-visual-" + str(i)), work / ("bad-visual-" + str(i) + ".tar.gz"), select(root)))
+
+    counts = {"rules": 1, "nodes": 3, "colorContrastNodes": 3}
+    invalid = [
+        {"violations": [{"id": "color-contrast"}], "incomplete": counts},
+        {"violations": []},
+        {"violations": [], "incomplete": counts, "url": "https://synthetic-private.invalid"},
+        {"violations": [], "incomplete": {**counts, "html": "<p>PRIVATE_DOM</p>"}},
+        {"violations": [], "incomplete": [{"id": "color-contrast", "nodes": []}]},
+        {"violations": [], "incomplete": {"rules": 0, "nodes": 0}},
+    ]
+    for patch in ({"rules": True}, {"colorContrastNodes": -1}, {"nodes": 3.0},
+                  {"rules": 0}, {"rules": 4}, {"colorContrastNodes": 4},
+                  {"colorContrastNodes": 2}, {"rules": 2}, {"rules": 3, "colorContrastNodes": 2}):
+        invalid.append({"violations": [], "incomplete": {**counts, **patch}})
+    for i, bad in enumerate(invalid):
+        module, folder = browser_fixture(work)
+        path = folder / ("axe-en.json" if i % 2 == 0 else "axe-ru.json")
+        path.write_text(json.dumps(bad))
+        output, archive = work / f"bad-axe-{i}", work / f"bad-axe-{i}.tar.gz"
+        reject(lambda: module.package(folder, output, archive, select(root)))
+        assert not output.exists() and not archive.exists()
 
 
 TESTS = [test_selected_candidate_and_archive_roundtrip, test_independent_commit_run_architecture_and_digest_selection,

@@ -113,6 +113,8 @@ try {
       ["REQ-49", "audit cursors and keyboard focus in English and Russian"],
       ["REQ-49", "localized table names and keyboard access at 200 percent text"],
       ["REQ-49", "open preview keeps focus and page in English and Russian"],
+      ["REQ-49", "test_browser_publication_allowlist_excludes_private_fixture_files"],
+      ["REQ-49", "test_browser_publication_refuses_failed_stale_and_linked_inputs"],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
       `missing-flow-${id}-${name}`,

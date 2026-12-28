@@ -9322,9 +9322,19 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "scripts/package-browser-evidence.py",
+        "scripts/browser/check.mjs"
       ],
       "checks": [
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_browser_publication_allowlist_excludes_private_fixture_files"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_browser_publication_refuses_failed_stale_and_linked_inputs"
+        },
         {
           "path": "scripts/browser/check.mjs",
           "name": "audit cursors and keyboard focus in English and Russian"
@@ -9627,7 +9637,7 @@
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "Scoped keyboard navigation, language switching, exact restore review/return and320px visible focus now supplement automated browser accessibility checks; see docs/manual-keyboard-evidence.json. Manual assistive technology and wider device coverage remain unknown. Published-command uncertainty/journal lifecycle, final installed resource accounting and operational drills remain separate."
+      "remaining": "The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

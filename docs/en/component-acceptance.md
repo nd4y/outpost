@@ -38,3 +38,12 @@ The [browser suite](../../scripts/browser/check.mjs) now defines 39 scenarios, u
 - Switch an open configuration preview from English to Russian and back. Check the translated labels and accessible names, unchanged data and visible focus on page 2 of 2. Count exactly one preview request.
 
 Use a run on the exact revision to verify the two additions. The current interface differs from the manual sample. AT-31 still requires manual checks of this version, including screen-reader use, contrast in partially visible table cells and wider device coverage.
+
+## AT-31 manual acceptance record
+
+The following checks are pending. Keep separate results for English and Russian. Use the [management interface checklist](management-ui.md#at-31-manual-checklist) on the same revision as the browser run.
+
+- [ ] Record the commit and build, date, synthetic data set, role, device, OS, browser and screen reader versions, speech language, viewport in CSS pixels, zoom and text size. Distinguish emulation from a physical device. Repeat at normal size, 320 CSS pixels wide, 200% browser zoom and 200% text size as separate conditions.
+- [ ] For each step record the expected and observed focus, spoken name, role, state or message, and whether the content remained visible. Attach sanitized evidence and mark each result pass, fail or unverified. Keep an untested device or unavailable screen reader open.
+- [ ] Review `axe-en.json` (1280 × 900) and `axe-ru.json` (375 × 900) separately. Record violations and the counts `incomplete.rules`, `incomplete.nodes` and `incomplete.colorContrastNodes`. The counters cannot identify individual cells. Locate each unresolved finding in the same isolated view and record the rule, table, column, row, scroll position and manual result. Zero violations alone cannot close these findings.
+- [ ] Cross-reference the three workflows separately. Check placement and copy status for backup distribution, the exact version for recovery, and last-known versus refreshed evidence after reconnection. Record role restrictions, measured progress, available pause and resume actions, and the target, amount and consequences shown before confirmation. Keep execution, duplicate-effect protection, CLI paths with Unicode and spaces, interruption and exit codes linked to their own evidence.

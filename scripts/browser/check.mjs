@@ -58,8 +58,70 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
+async function checkAccessibility(page, locale) {
+  assert.equal(await page.locator("html").getAttribute("lang"), locale);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  assert(Array.isArray(results.violations) && results.violations.length === 0);
+  assert(Array.isArray(results.incomplete));
+  // These counts identify work for manual review. Never persist axe DOM or URL fields.
+  const incomplete = { rules: results.incomplete.length, nodes: 0, colorContrastNodes: 0 };
+  assert.equal(new Set(results.incomplete.map((rule) => rule.id)).size, incomplete.rules);
+  for (const rule of results.incomplete) {
+    assert(Array.isArray(rule.nodes) && rule.nodes.length > 0);
+    incomplete.nodes += rule.nodes.length;
+    if (rule.id === "color-contrast") incomplete.colorContrastNodes += rule.nodes.length;
+  }
+  await fs.writeFile(
+    path.join(root, `axe-${locale}.json`),
+    JSON.stringify({ violations: [], incomplete }, null, 2),
+  );
+}
+async function checkClippedAction(page, panel, action) {
+  // Position the outer viewport only. The key must reveal the action on both inner axes.
+  await panel.locator(".table-wrap").scrollIntoViewIfNeeded();
+  assert(
+    await action.evaluate((el) => {
+      const wrap = el.closest(".table-wrap");
+      const frame = wrap.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return box.left >= frame.right && box.top >= frame.bottom;
+    }),
+  );
+  await page.keyboard.press("Shift+Tab");
+  assert(
+    await action.evaluate((el) => {
+      const wrap = el.closest(".table-wrap");
+      const frame = wrap.getBoundingClientRect();
+      const header = el.closest("table").tHead.rows[0].cells[el.closest("td").cellIndex];
+      const head = header.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const x = box.left + box.width / 2;
+      return (
+        el.matches(":focus-visible") &&
+        style.outlineStyle !== "none" &&
+        parseFloat(style.outlineWidth) > 0 &&
+        wrap.scrollTop > 0 &&
+        wrap.scrollLeft > 0 &&
+        getComputedStyle(header).position === "sticky" &&
+        Math.abs(head.top - frame.top) <= 1 &&
+        header.contains(document.elementFromPoint(x, head.top + head.height / 2)) &&
+        box.top >= Math.max(0, head.bottom) - 1 &&
+        box.bottom <= Math.min(innerHeight, frame.top + wrap.clientHeight) + 1 &&
+        box.left >= Math.max(0, frame.left) - 1 &&
+        box.right <= Math.min(innerWidth, frame.left + wrap.clientWidth) + 1 &&
+        el.contains(document.elementFromPoint(x, box.top + box.height / 2))
+      );
+    }),
+  );
+}
+let activeCase = "fixture";
 async function test(name, fn) {
+  activeCase = name;
   await fn();
+  activeCase = "fixture";
   cases.push(name);
   console.log(`PASS ${name}`);
 }
@@ -76,12 +138,12 @@ try {
       ...extra,
     });
   const owner = await context("owner"),
-    page = await owner.newPage(),
-    pageErrors = [],
-    remote = [];
-  page.on("pageerror", (error) => pageErrors.push(error.message));
+    page = await owner.newPage();
+  let pageErrors = 0;
+  let remote = 0;
+  page.on("pageerror", () => pageErrors++);
   page.on("request", (req) => {
-    if (!req.url().startsWith(meta.url + "/")) remote.push(req.url());
+    if (!req.url().startsWith(meta.url + "/")) remote++;
   });
   await test("authenticated coverage retains original report age and unknown space", async () => {
     await page.goto(meta.url);
@@ -413,14 +475,7 @@ try {
     await page.locator(".skip").focus();
     await page.keyboard.press("Enter");
     assert.equal(await page.evaluate(() => document.activeElement.id), "main");
-    const results = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
-      .analyze();
-    await fs.writeFile(path.join(root, "axe-en.json"), JSON.stringify(results, null, 2));
-    assert.deepEqual(
-      results.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })),
-      [],
-    );
+    await checkAccessibility(page, "en");
     await page.screenshot({ path: path.join(root, "desktop-en.png"), fullPage: true });
     await page.screenshot({ path: path.join(root, "desktop-viewport.png") });
   });
@@ -431,14 +486,7 @@ try {
     assert.match(await page.locator("#notice").innerText(), /Представление загружено/);
     await page.setViewportSize({ width: 375, height: 900 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    const results = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
-      .analyze();
-    await fs.writeFile(path.join(root, "axe-ru.json"), JSON.stringify(results, null, 2));
-    assert.deepEqual(
-      results.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })),
-      [],
-    );
+    await checkAccessibility(page, "ru");
     await page.screenshot({ path: path.join(root, "narrow-ru.png"), fullPage: true });
     await page.screenshot({ path: path.join(root, "narrow-viewport.png") });
     await page.locator("#language").selectOption("en");
@@ -570,9 +618,33 @@ try {
           assert.equal(await controls.count(), 50);
           assert.equal(await controls.first().getAttribute("aria-label"), name(1));
           assert.equal(await controls.nth(1).getAttribute("aria-label"), name(2));
-          await panel
-            .getByRole("button", exact(ru ? "Следующая страница" : "Next page"))
-            .press("Enter");
+          const next = panel.getByRole("button", exact(ru ? "Следующая страница" : "Next page"));
+          const toggleResult = async (id) => {
+            await page.keyboard.press("Enter");
+            assert((await panel.locator("details[open] pre").innerText()).includes(id));
+            await page.keyboard.press("Space");
+            assert.equal(await panel.locator("details[open]").count(), 0);
+          };
+          const kind = page.locator("#kind");
+          const generation = page.locator("#generation");
+          const originalKind = await kind.inputValue();
+          if (control === "button") {
+            await kind.selectOption("restore");
+            await generation.clear();
+          }
+          await next.focus();
+          await checkClippedAction(page, panel, controls.last());
+          assert.equal(await controls.last().getAttribute("aria-label"), name(50));
+          if (control === "summary") {
+            await toggleResult(ids[49]);
+          } else {
+            await page.keyboard.press("Enter");
+            assert.equal(await generation.inputValue(), ids[49]);
+            assert(await generation.evaluate((el) => el.matches(":focus-visible")));
+            await generation.clear();
+            await kind.selectOption(originalKind);
+          }
+          await next.press("Enter");
           const region = panel.locator(".table-wrap:focus-visible");
           assert.equal(await controls.count(), 1);
           assert.equal(await controls.textContent(), label);
@@ -595,12 +667,7 @@ try {
               );
             }),
           );
-          if (control === "summary") {
-            await page.keyboard.press("Enter");
-            assert((await panel.locator("details[open] pre").innerText()).includes(ids[50]));
-            await page.keyboard.press("Space");
-            assert.equal(await panel.locator("details[open]").count(), 0);
-          }
+          if (control === "summary") await toggleResult(ids[50]);
         }
       }
     } finally {
@@ -1674,14 +1741,8 @@ try {
         sent.push(request.postData());
     });
     await Promise.all([a.locator("#send-command").click(), b.locator("#send-command").click()]);
-    try {
-      await contains(a, "#notice", "Receipt received");
-      await contains(b, "#notice", "Receipt received");
-    } catch (e) {
-      throw new Error(
-        `${e.message}; first=${await a.locator("#notice").innerText()}; second=${await b.locator("#notice").innerText()}; writes=${sent.length}`,
-      );
-    }
+    await contains(a, "#notice", "Receipt received");
+    await contains(b, "#notice", "Receipt received");
     assert.equal(sent.length, 2);
     assert.equal(sent[0], sent[1]);
     const first = JSON.parse(sent[0]).operationId;
@@ -1894,8 +1955,8 @@ try {
       retained: true,
     });
   });
-  assert.deepEqual(pageErrors, []);
-  assert.deepEqual(remote, []);
+  assert.equal(pageErrors, 0);
+  assert.equal(remote, 0);
   await owner.close();
   await browser.close();
   browser = null;
@@ -1962,11 +2023,15 @@ try {
   );
   console.log(`BROWSER_PASS ${cases.length}`);
 } catch (error) {
+  // Browser errors and assertion diffs can contain URLs, selectors and rendered data.
+  const location = String(error?.stack).match(/check\.mjs:\d{1,5}:\d{1,5}\b/)?.[0] ?? "check.mjs";
+  const failure = `BROWSER_FAIL ${activeCase} (${location})`;
   await fs.writeFile(
     path.join(root, "result.json"),
-    JSON.stringify({ state: "FAIL", cases, error: String(error.stack || error) }, null, 2),
+    JSON.stringify({ state: "FAIL", cases, error: failure }, null, 2),
   );
-  throw error;
+  console.error(failure);
+  process.exitCode = 1;
 } finally {
   await persistentBrowser?.close();
   await browser?.close();
