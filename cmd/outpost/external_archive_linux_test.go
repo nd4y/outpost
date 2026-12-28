@@ -213,6 +213,13 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	call := func(command string, args ...string) (any, error) {
 		return run(ctx, append(append([]string{command}, base...), args...))
 	}
+	checkArchiveResult := func(result archiveResult) storage.ArchiveProgress {
+		t.Helper()
+		if result.ProfileAdmission != "NOT_ADMITTED" || result.OrdinaryRTO != "NOT_APPLICABLE" {
+			t.Fatalf("unexpected archive admission or ordinary RTO for ready=%t", result.Progress.Ready)
+		}
+		return result.Progress
+	}
 	archive := func(command string, maxRequests int, wantErr error) storage.ArchiveProgress {
 		t.Helper()
 		args := []string{"--input", planFile, "--sha256", storage.Hash(planBytes)}
@@ -227,7 +234,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 			return storage.ArchiveProgress{}
 		}
 		must(err)
-		return got.(archiveResult).Progress
+		return checkArchiveResult(got.(archiveResult))
 	}
 	setState := func(parts []string, state string) {
 		lock.Lock()
@@ -375,7 +382,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 		if envelope.Format != "outpost-cli-1" || envelope.Result.Generation != checkpoint || envelope.Result.Version != primary.Version {
 			t.Fatal("new CLI process lost the exact selection")
 		}
-		restarted = envelope.Result.Progress
+		restarted = checkArchiveResult(envelope.Result)
 	} else {
 		restarted = archive(status, 0, nil)
 	}

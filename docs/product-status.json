@@ -1248,6 +1248,14 @@
         {
           "path": "internal/worker/placement_recording_linux_test.go",
           "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
+        },
+        {
+          "path": "internal/worker/external_pins_linux_test.go",
+          "name": "TestExternalPinsRetainIndependentTargetsAfterRestart"
+        },
+        {
+          "path": "cmd/outpost/external_pins_linux_test.go",
+          "name": "TestCLIExternalPinsRequiresSpecificPermittedTarget"
         }
       ],
       "acceptance": ["AT-06", "AT-07", "AT-08", "AT-19", "AT-27"],
@@ -4356,6 +4364,10 @@
         {
           "path": "internal/worker/placement_recording_linux_test.go",
           "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
+        },
+        {
+          "path": "internal/worker/external_pins_linux_test.go",
+          "name": "TestExternalPinsRetainIndependentTargetsAfterRestart"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -4643,6 +4655,10 @@
         {
           "path": "internal/generation/fork_linux_test.go",
           "name": "TestSignedForkAfterRetirement"
+        },
+        {
+          "path": "internal/generation/receiving_retention_linux_test.go",
+          "name": "TestMaintenanceProtectsActiveReceiveAcrossRestart"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -4791,6 +4807,18 @@
         {
           "path": "internal/generation/fork_linux_test.go",
           "name": "TestSignedForkBlocksRetirement"
+        },
+        {
+          "path": "internal/generation/receiving_retention_linux_test.go",
+          "name": "TestMaintenanceProtectsActiveReceiveAcrossRestart"
+        },
+        {
+          "path": "internal/worker/external_pins_linux_test.go",
+          "name": "TestExternalPinsRetainIndependentTargetsAfterRestart"
+        },
+        {
+          "path": "cmd/outpost/external_pins_linux_test.go",
+          "name": "TestCLIExternalPinsRequiresSpecificPermittedTarget"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -5784,6 +5812,10 @@
         {
           "path": "cmd/outpost/replica_conflict_linux_test.go",
           "name": "TestCLIReplicaMediaStatusRestrictsScopeAndOutput"
+        },
+        {
+          "path": "cmd/outpost/external_pins_linux_test.go",
+          "name": "TestCLIExternalPinsRequiresSpecificPermittedTarget"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],

@@ -4,6 +4,8 @@
 
 The separate M5 candidate retrieves a file version or a complete generation from an admitted S3-compatible delayed-access tier. Each deployment must pass AT-28 with its actual class, retention rules, measured retrieval time and cost. Until then its production status is unavailable and it has no ordinary-storage RTO.
 
+Both `archive-external-status` and `archive-external-request` report `profileAdmission: "NOT_ADMITTED"` and `ordinaryRTO: "NOT_APPLICABLE"`. The value of `progress.ready` applies only to the selected parts during their retrieval window. An open window leaves the admission decision unchanged.
+
 ## Prepare the target
 
 Use a separate namespace and first publish the complete generation through the ordinary upload and readback path. Keep the immutable completion marker, catalog, blob descriptors, kit roots and encrypted file descriptors online for the full retention period. For every retained generation, keep the exact independently verified checkpoint, original planner-signed upload plan and plan SHA-256, public generation trust and the owner recovery kit. The planner must sign the physical part list. A worker-derived plan signs its delegation and does not meet that requirement.

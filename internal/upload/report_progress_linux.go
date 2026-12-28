@@ -46,31 +46,13 @@ func ObserveProgressAt(ctx context.Context, parent *os.Root, dir, worker string,
 		return JobProgress{}, err
 	}
 	defer queue.Close()
-	long := limits
-	long.AttemptMillis = MaxAttemptMillis
-	observation := queueProgressObservation{operation: binding.Operation, alternate: queueIdentity(worker, authority, long)}
-	return queue.observeProgress(ctx, binding, &observation)
-}
-
-func (q *Queue) observeProgress(ctx context.Context, binding ProgressBinding, observation *queueProgressObservation) (JobProgress, error) {
-	files, err := openObservedDocuments(ctx, q.root, "queue.lock", "queue.json")
+	job, plan, err := queue.observeJob(ctx, binding.Operation)
 	if err != nil {
 		return JobProgress{}, err
 	}
-	raw, err := readObservedDocument(ctx, files[0], maxQueueBytes)
-	_ = files[0].Close()
-	if err != nil {
-		return JobProgress{}, err
-	}
-	queue, err := q.decodeState(ctx, raw, observation)
-	if err != nil {
-		return JobProgress{}, err
-	}
-	job, ok := queue.Jobs[binding.Operation]
-	if !ok || job.Phase != "RUNNING" || job.Attempts == 0 {
+	if job.Phase != "RUNNING" {
 		return JobProgress{}, ErrDenied
 	}
-	plan := observation.plan
 	planID := storage.Hash(job.Plan)
 	now := time.Now()
 	if plan.Generation != binding.Generation || plan.Profile.ID() != binding.Target || plan.MissingRepair != nil ||
@@ -79,7 +61,55 @@ func (q *Queue) observeProgress(ctx context.Context, binding ProgressBinding, ob
 		binding.Delegation != "" && (len(plan.Delegation) == 0 || storage.Hash(plan.Delegation) != binding.Delegation) {
 		return JobProgress{}, ErrDenied
 	}
-	return q.observeParts(ctx, plan, planID, job.Plan)
+	return queue.observeParts(ctx, plan, planID, job.Plan)
+}
+
+// ObserveRetainedAt returns a completed job and its verified historical plan
+// from one local queue snapshot. It neither creates locks nor contacts storage.
+func ObserveRetainedAt(ctx context.Context, parent *os.Root, dir, worker string, authority Authority, limits QueueLimits, operation string) (QueueJob, Plan, error) {
+	if !storage.ID(operation) {
+		return QueueJob{}, Plan{}, ErrDenied
+	}
+	if err := ctx.Err(); err != nil {
+		return QueueJob{}, Plan{}, err
+	}
+	queue, err := openQueueRoot(parent, dir, worker, authority, limits, nil)
+	if err != nil {
+		return QueueJob{}, Plan{}, err
+	}
+	defer queue.Close()
+	job, plan, err := queue.observeJob(ctx, operation)
+	if err != nil {
+		return QueueJob{}, Plan{}, err
+	}
+	if job.Phase != "COMPLETE" || job.Receipt == nil || job.ErrorCode != "" {
+		return QueueJob{}, Plan{}, ErrDenied
+	}
+	return job, plan, nil
+}
+
+func (q *Queue) observeJob(ctx context.Context, operation string) (QueueJob, Plan, error) {
+	files, err := openObservedDocuments(ctx, q.root, "queue.lock", "queue.json")
+	if err != nil {
+		return QueueJob{}, Plan{}, err
+	}
+	raw, err := readObservedDocument(ctx, files[0], maxQueueBytes)
+	_ = files[0].Close()
+	if err != nil {
+		return QueueJob{}, Plan{}, err
+	}
+	long := q.limits
+	long.AttemptMillis = MaxAttemptMillis
+	observation := queueProgressObservation{operation: operation, alternate: queueIdentity(q.worker, q.authority, long)}
+	queue, err := q.decodeState(ctx, raw, &observation)
+	if err != nil {
+		return QueueJob{}, Plan{}, err
+	}
+	job, ok := queue.Jobs[operation]
+	if !ok || job.Attempts == 0 {
+		return QueueJob{}, Plan{}, ErrDenied
+	}
+	return job, observation.plan, nil
 }
 
 func (q *Queue) observeParts(ctx context.Context, plan Plan, planID string, expected []byte) (JobProgress, error) {

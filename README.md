@@ -1,5 +1,7 @@
 # Outpost
 
+The [retention check](docs/en/generation-replicas.md) protects unfinished transfers even when a signed permit names them. You can [list retained generations by external target](docs/en/external-upload.md) without contacting storage.
+
 The [local media report](docs/en/integrity-repair.md) distinguishes suspected storage damage from the outcome of an individual repair. The [worker checks](docs/en/autonomous-replication.md) cover restart without the control plane and placement through a bridge.
 
 The [parallel capture check](docs/en/asymmetric-source.md) checks how many bytes reached each holder, including relayed objects. It also checks the size of the change and when the source was released. [Version recovery](docs/en/source-ingress-scale.md) now reports which file is being restored or verified.

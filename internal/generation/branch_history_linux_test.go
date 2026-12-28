@@ -76,26 +76,51 @@ func reopenBranchHistory(t *testing.T, r *Replica, dir string) *Replica {
 	return reopened
 }
 
-// Reproduce the v5 index after actual signed retirement. The receipt and
-// frozen plan survive, but the only remaining sequence for the retired head
-// comes from the high-water mark. No additional binding is supplied.
+// Model a v5 decision already committed before the upgrade. That version
+// could retire an unfinished head and retained no sequence bindings beyond
+// the high-water mark. Complete the frozen plan through normal recovery.
 func retireLegacyHead(t *testing.T, r *Replica, dir string, permission []byte) *Replica {
 	t.Helper()
-	_, err := r.Maintain(ctx, permission)
+	p, err := verifyPermit(permission, r.trust)
 	ok(t, err)
 	ok(t, r.locked(ctx, func(s *state) error {
-		if _, live := s.Generations[s.HighestID]; live || len(s.GC) != 1 || s.Conflict != nil {
-			t.Fatal("fixture did not retire the unfinished head")
+		retiring := map[string]bool{}
+		for _, id := range p.Retire {
+			retiring[id] = true
 		}
-		for op, record := range s.GC {
-			if record.Result == nil {
-				t.Fatal("missing retirement receipt")
-			}
-			s.GC[op] = gcRecord{Plan: record.Plan, Result: record.Result}
+		if p.Revision != s.Revision || !retiring[s.HighestID] || s.Generations[s.HighestID].Complete ||
+			retiring[s.Latest] || len(s.Generations) != len(retiring)+1 || len(s.Receipts) != 0 || s.Conflict != nil {
+			t.Fatal("expected only the latest complete catalog to survive legacy retirement")
 		}
+		_, keep, err := r.get(s, s.Latest, true)
+		if err != nil {
+			return err
+		}
+		operation := Hash(permission)
+		_, digest, err := r.gcPlan(ctx, p, operation, "", keep, retiring, s)
+		if err != nil {
+			return err
+		}
+		if err := r.recordRetirement(s, permission); err != nil {
+			return err
+		}
+		for id := range retiring {
+			delete(s.Generations, id)
+		}
+		s.Receipts[p.Operation] = operation
+		s.GC = map[string]gcRecord{p.Operation: {Plan: digest}}
 		s.Format = CatalogStateFormat
+		s.Revision++
 		return r.save(*s)
 	}))
+	r = reopenBranchHistory(t, r, dir)
+	_, err = r.Maintain(ctx, permission)
+	ok(t, err)
+	result, err := r.MaintenanceResult(ctx, p.Operation)
+	ok(t, err)
+	if result.AbsentCatalogs != len(p.Retire) {
+		t.Fatal("legacy retirement did not finish", result)
+	}
 	return reopenBranchHistory(t, r, dir)
 }
 

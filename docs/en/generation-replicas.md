@@ -50,6 +50,8 @@ Complete generations remain protected until explicitly retired. The latest compl
 
 `Maintain` requires a separately signed permit bound to the domain, repository, epoch, local state revision, operation ID and exact retirement list. It rejects a stale revision, a changed meaning for a recorded operation ID, active pins and retirement of the latest complete generation. It verifies all current complete closures and inventories stored objects before changing roots or deleting bytes. Remaining complete generations and unfinished receptions independently protect their referenced objects. Unknown inventory, malformed state or damaged complete dependencies abort cleanup.
 
+A new permit naming even one unfinished receive returns `ErrProtected` before the worker records a GC plan or changes the retention ledger. This applies to mixed lists too. Reopen the receiver and request the remaining objects. An already committed retirement from a previous version still finishes from its original plan.
+
 Retirement is committed before whole unreferenced objects are removed. An interruption can leave extra bytes. An identical signed operation can resume cleanup after restart using the current references; it cannot repeat an unsafe root transition. Different nodes maintain independent state and pins, so an absent node does not hold every other node's garbage indefinitely. This local mechanism is not yet an external-target receipt or distributed retention protocol.
 
 ## Bounds and commands

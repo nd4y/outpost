@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refuse retirement of active receives before recording a new GC plan. Report verified pins per external target and separate archive retrieval readiness from profile admission.
+
 - Show retained media warnings separately from active repairs. Exercise restart with a pending PUSH, peer identity changes and policy enforcement across bridge and cloud copies.
 
 - Track incremental delivery by holder, verify the four serial capture cases against independent reader logs and show each export and restore phase.
@@ -84,6 +86,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Воркер отклоняет списание незавершённого приёма до записи нового плана очистки. Добавлен отчёт о закреплениях по каждой внешней цели. Готовность частей архива и допуск профиля отражаются отдельно.
 
 - Сохраняем предупреждение о носителе после ремонта. Проверяем перезапуск во время PUSH, смену сертификата получателя и запреты на размещение у посредника и в облаке.
 

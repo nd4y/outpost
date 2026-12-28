@@ -275,6 +275,21 @@ const requiredFlows = [
     "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore",
   ],
   [
+    ["REQ-32", "REQ-33"],
+    "internal/generation/receiving_retention_linux_test.go",
+    "TestMaintenanceProtectsActiveReceiveAcrossRestart",
+  ],
+  [
+    ["REQ-15", "REQ-29", "REQ-33"],
+    "internal/worker/external_pins_linux_test.go",
+    "TestExternalPinsRetainIndependentTargetsAfterRestart",
+  ],
+  [
+    ["REQ-15", "REQ-33", "REQ-37"],
+    "cmd/outpost/external_pins_linux_test.go",
+    "TestCLIExternalPinsRequiresSpecificPermittedTarget",
+  ],
+  [
     ["REQ-04", "REQ-05", "REQ-42"],
     "internal/sourceagent/asymmetric_linux_test.go",
     "TestAsymmetricDeferredTimingScope",

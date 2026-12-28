@@ -29,10 +29,12 @@ type archivePlanInput struct {
 }
 
 type archiveResult struct {
-	Generation string                  `json:"generation"`
-	Version    string                  `json:"version,omitempty"`
-	PlanSHA256 string                  `json:"planSHA256"`
-	Progress   storage.ArchiveProgress `json:"progress"`
+	Generation       string                  `json:"generation"`
+	Version          string                  `json:"version,omitempty"`
+	PlanSHA256       string                  `json:"planSHA256"`
+	Progress         storage.ArchiveProgress `json:"progress"`
+	ProfileAdmission string                  `json:"profileAdmission"`
+	OrdinaryRTO      string                  `json:"ordinaryRTO"`
 }
 
 func externalArchive(ctx context.Context, profileFile, trustFile, keyFile, planFile, planHash, expected, version string, maxRequests int) (archiveResult, error) {
@@ -86,7 +88,11 @@ func externalArchive(ctx context.Context, profileFile, trustFile, keyFile, planF
 	if err != nil {
 		return result, externalRecoveryError(err)
 	}
-	return archiveResult{Generation: expected, Version: version, PlanSHA256: planHash, Progress: progress}, nil
+	// A temporary retrieval window says nothing about operational admission.
+	return archiveResult{
+		Generation: expected, Version: version, PlanSHA256: planHash, Progress: progress,
+		ProfileAdmission: "NOT_ADMITTED", OrdinaryRTO: "NOT_APPLICABLE",
+	}, nil
 }
 
 func readArchivePlan(input archivePlanInput, expected string, profile externalRecoveryProfile, trust generation.Trust, owner filekit.Owner) (upload.Plan, error) {

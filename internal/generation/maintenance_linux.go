@@ -94,10 +94,11 @@ func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit f
 		}
 		if !replay {
 			for _, id := range p.Retire {
-				if _, ok := s.Generations[id]; !ok {
+				item, ok := s.Generations[id]
+				if !ok {
 					return ErrInvalid
 				}
-				if id == s.Latest {
+				if !item.Complete || id == s.Latest {
 					return ErrProtected
 				}
 				for _, pin := range s.Pins {

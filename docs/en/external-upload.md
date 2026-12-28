@@ -136,6 +136,18 @@ Plans are limited to 16 MiB, 32768 distinct physical parts and 32 workers; journ
 
 The diagnostic probe is reused across retries and process restarts. Existing probes verify conflict rejection and readback, but do not prove permission to create a new object, account ACLs or physical durability. Each payload still requires its own verified upload/readback. Older random probe objects are preserved; this change performs no remote cleanup.
 
+## List retained generations for a target
+
+Use the current worker bootstrap and opaque identifiers from the signed policy.
+
+```sh
+outpost worker-external-pins --bootstrap FILE --domain DOMAIN_ID --target TARGET_ID
+```
+
+The `outpost-external-pins-1` response is scoped to the node, domain, repository, epoch, target and configuration revision. It lists each generation once, in sorted order. The worker checks the signed plan and local publication receipts for that target independently of the local replica's retention window. Local retirement does not release an external pin. This read requires an active route and makes no network requests to the target.
+
+`OBSERVED` describes the publication evidence retained here. `UNKNOWN` means the records are absent or incomplete. Keep all previously protected generations, even when the response contains an empty list. A missing lock, changed receipt or damaged plan can leave a verified subset. A revoked route or changed configuration can fail the query. Neither state proves the online availability of a copy, gives a complete inventory of another worker or permits deletion. The external profiles retain their no-delete restriction.
+
 ## Independent external recovery
 
 Keep a private `outpost-external-recovery-1` JSON file with `format`, `target` (the expected profile ID), `profile` (the exact storage profile), `credentialFile` (an absolute path to read-only credentials) and optional `caFile` (an absolute path to trusted PEM roots). The credential file uses `access`, `secret`, `expiresUnix` and optional `sessionToken` for S3-compatible access. Keep the recovery owner kit and public generation trust separately. The external namespace must match that trust.
