@@ -81,6 +81,16 @@ const requiredFlows = [
     "scripts/browser/check.mjs",
     "audit cursors and keyboard focus in English and Russian",
   ],
+  [
+    ["REQ-49"],
+    "scripts/browser/check.mjs",
+    "localized table names and keyboard access at 200 percent text",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/browser/check.mjs",
+    "open preview keeps focus and page in English and Russian",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

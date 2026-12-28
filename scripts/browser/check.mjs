@@ -452,8 +452,8 @@ try {
     const originalKind = await kind.inputValue();
     const useGeneration = async (targetID) => {
       for (const [language, label] of [
-        ["en", "Use this generation"],
-        ["ru", "Выбрать это поколение"],
+        ["en", "Use this generation, row 1"],
+        ["ru", "Выбрать это поколение, строка 1"],
       ]) {
         await page.locator("#language").selectOption(language);
         if (targetID === "generation") await generation.clear();
@@ -516,6 +516,102 @@ try {
     await page.evaluate(() => {
       document.documentElement.style.removeProperty("font-size");
     });
+  });
+  await test("localized table names and keyboard access at 200 percent text", async () => {
+    const report = "**/domains/**/report";
+    const ids = Array.from({ length: 51 }, () => randomBytes(32).toString("hex"));
+    await page.route(report, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const [copy] = body.generations;
+      body.generations = ids.map((generation) => ({ ...copy, generation }));
+      body.commands = ids.map((generation) => ({
+        operationId: randomBytes(32).toString("hex"),
+        generation,
+        kind: "scrub",
+        phase: "COMPLETE",
+        attempts: 1,
+        verifiedObjects: 1,
+        totalObjects: 1,
+        startedUnix: body.observedUnix - 1,
+        finishedUnix: body.observedUnix,
+      }));
+      await route.fulfill({ response, json: body });
+    });
+    try {
+      await page.locator("#refresh").click();
+      await contains(page, "#generations", ids[0]);
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "32px";
+      });
+      for (const locale of ["en", "ru"]) {
+        const ru = locale === "ru";
+        await page.locator("#language").selectOption(locale);
+        const exact = (name) => ({ name, exact: true });
+        assert.equal(
+          await page.getByRole("navigation", exact(ru ? "Разделы" : "Sections")).count(),
+          1,
+        );
+        assert.equal(await page.getByRole("region", exact(ru ? "Область" : "Scope")).count(), 1);
+        assert(
+          await page.evaluate(
+            () =>
+              getComputedStyle(document.documentElement).fontSize === "32px" &&
+              document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+        for (const [selector, control, label] of [
+          ["#generations", "button", ru ? "Выбрать это поколение" : "Use this generation"],
+          ["#command-results", "summary", ru ? "Результат воркера" : "Worker result"],
+        ]) {
+          const panel = page.locator(selector);
+          const controls = panel.locator("tbody " + control);
+          const name = (number) => `${label}, ${ru ? "строка" : "row"} ${number}`;
+          assert.equal(await controls.count(), 50);
+          assert.equal(await controls.first().getAttribute("aria-label"), name(1));
+          assert.equal(await controls.nth(1).getAttribute("aria-label"), name(2));
+          await panel
+            .getByRole("button", exact(ru ? "Следующая страница" : "Next page"))
+            .press("Enter");
+          const region = panel.locator(".table-wrap:focus-visible");
+          assert.equal(await controls.count(), 1);
+          assert.equal(await controls.textContent(), label);
+          assert.equal(await controls.getAttribute("aria-label"), name(51));
+          assert(
+            await region.evaluate((el) => el.scrollWidth > el.clientWidth && el.scrollLeft === 0),
+          );
+          // Tab should bring the rightmost action into view without scrolling the whole page.
+          await page.keyboard.press("Tab");
+          assert(
+            await controls.evaluate((el) => {
+              const wrap = el.closest(".table-wrap");
+              const box = el.getBoundingClientRect();
+              const edge = wrap.getBoundingClientRect().left;
+              return (
+                el.matches(":focus-visible") &&
+                wrap.scrollLeft > 0 &&
+                box.left >= edge - 1 &&
+                box.right <= edge + wrap.clientWidth + 1
+              );
+            }),
+          );
+          if (control === "summary") {
+            await page.keyboard.press("Enter");
+            assert((await panel.locator("details[open] pre").innerText()).includes(ids[50]));
+            await page.keyboard.press("Space");
+            assert.equal(await panel.locator("details[open]").count(), 0);
+          }
+        }
+      }
+    } finally {
+      await page.unroute(report);
+      await page.evaluate(() => {
+        document.documentElement.style.removeProperty("font-size");
+      });
+      await page.locator("#language").selectOption("en");
+      await page.locator("#refresh").click();
+      await contains(page, "#generations", meta.generation);
+    }
   });
   await test("scope change clears previous report and missing is not empty coverage", async () => {
     await page.locator("#domain").selectOption(meta.otherDomain);
@@ -638,6 +734,100 @@ try {
         "372",
       ]);
     } finally {
+      await page.unroute(query);
+    }
+  });
+  await test("open preview keeps focus and page in English and Russian", async () => {
+    const query = /\/configuration\/preview\?include=declared-upload-volume$/;
+    let requests = 0;
+    const trackPreview = (request) => {
+      if (new URL(request.url()).pathname.endsWith("/configuration/preview")) requests++;
+    };
+    page.on("request", trackPreview);
+    await page.route(query, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.uploadVolumes = Array.from({ length: 51 }, (_, index) => ({
+        operationId: randomBytes(32).toString("hex"),
+        domain: meta.domain,
+        target: randomBytes(32).toString("hex"),
+        generation: meta.generation,
+        uniqueParts: 1,
+        uniquePartBytes: 65536 + index,
+        catalogBytes: 372,
+      }));
+      await route.fulfill({ response, json: body });
+    });
+    try {
+      await page.locator("#config-file").setInputFiles(meta.config);
+      await page
+        .locator("#config-form")
+        .getByRole("button", { name: "Preview changes", exact: true })
+        .click();
+      const box = page.locator("#config-changes");
+      await box.getByRole("button", { name: "Next page", exact: true }).press("Enter");
+      const regions = box.getByRole("region");
+      const values = await box.locator("dd").allTextContents();
+      const data = await box.locator("td").allTextContents();
+      assert.equal(await regions.count(), 2);
+      assert.equal(data.at(-2), String(65536 + 50));
+      for (const locale of ["en", "ru", "en"]) {
+        const ru = locale === "ru";
+        if ((await page.locator("#language").inputValue()) !== locale)
+          await page.locator("#language").selectOption(locale);
+        const title = ru ? "Объём внешней загрузки по плану" : "Declared external upload volume";
+        const fields = ru
+          ? ["Нода", "Хеш", "Ревизия", "Ревизия кандидата", "Оценка объёма", "Байты"]
+          : ["Node", "Digest", "Revision", "Candidate revision", "Capacity estimate", "Bytes"];
+        const changes = ru
+          ? ["Изменение", "Домен", "Было", "Станет"]
+          : ["Change", "Domain", "Before", "After"];
+        const volumes = ru
+          ? [
+              "Идентификатор операции",
+              "Домен",
+              "Назначение",
+              "Точное поколение",
+              "Уникальные части",
+              "Байты уникальных частей",
+              "Байты каталога",
+            ]
+          : [
+              "Operation identifier",
+              "Domain",
+              "Target",
+              "Exact generation",
+              "Unique parts",
+              "Unique part bytes",
+              "Catalog bytes",
+            ];
+        const number = ru ? "Страница 2 / 2" : "Page 2 / 2";
+        assert.equal(await box.locator("h3").innerText(), title);
+        assert(
+          (await box.locator("p").innerText()).startsWith(ru ? "Размеры частей" : "Part bytes"),
+        );
+        assert.deepEqual(await box.locator("dt").allTextContents(), fields);
+        assert.deepEqual(await box.locator("th").allTextContents(), [...changes, ...volumes]);
+        assert.equal(await regions.first().getAttribute("aria-label"), changes.join(", "));
+        assert.equal(
+          await regions.last().getAttribute("aria-label"),
+          [number, ...volumes].join(", "),
+        );
+        assert.equal(await box.locator(".pager span").innerText(), number);
+        assert.deepEqual(
+          await box.locator(".pager button").allTextContents(),
+          ru ? ["Предыдущая страница", "Следующая страница"] : ["Previous page", "Next page"],
+        );
+        assert(await regions.last().evaluate((el) => el.matches(":focus-visible")));
+        assert.deepEqual(await box.locator("dd").allTextContents(), [
+          ...values.slice(0, -1),
+          ru ? "Неизвестно" : "Unknown",
+        ]);
+        assert.deepEqual(await box.locator("td").allTextContents(), data);
+        assert.equal(requests, 1);
+      }
+    } finally {
+      page.off("request", trackPreview);
       await page.unroute(query);
     }
   });

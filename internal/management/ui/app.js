@@ -9,6 +9,8 @@ const words = {
     title: "Backup control",
     intro: "Choose a node and domain to inspect copies or request an authorized operation.",
     scope: "Scope",
+    sections: "Sections",
+    row: "row",
     tenant: "Tenant",
     node: "Node",
     domain: "Domain",
@@ -249,6 +251,8 @@ const words = {
     title: "Управление резервными копиями",
     intro: "Выберите ноду и домен, чтобы проверить копии или запросить разрешённую операцию.",
     scope: "Область",
+    sections: "Разделы",
+    row: "строка",
     tenant: "Контур",
     node: "Нода",
     domain: "Домен",
@@ -549,8 +553,9 @@ try {
 }
 const tr = (key) => words[lang][key] || words.en[key] || key;
 const label = (value) => stateNames[lang][value] || value || tr("unknown");
-const text = (value) =>
-  value === null || value === undefined || value === "" ? tr("unknown") : String(value);
+const missing = (value) => value === null || value === undefined || value === "";
+const text = (value) => (missing(value) ? tr("unknown") : String(value));
+const rowLabel = (key, index) => `${tr(key)}, ${tr("row")} ${index + 1}`;
 const date = (value) =>
   Number.isSafeInteger(value) && value > 0
     ? new Date(value * 1000).toLocaleString(lang, { timeZoneName: "short" })
@@ -561,6 +566,13 @@ const el = (tag, content, cls) => {
   if (cls) n.className = cls;
   return n;
 };
+function localized(tag, key, cls) {
+  const node = el(tag, tr(key), cls);
+  node.dataset.i18n = key;
+  return node;
+}
+const valueCell = (tag, value) =>
+  missing(value) ? localized(tag, "unknown") : el(tag, String(value));
 const state = {
   session: null,
   nodes: [],
@@ -690,7 +702,9 @@ function translate() {
   document.querySelectorAll("[data-i18n]").forEach((n) => {
     n.textContent = tr(n.dataset.i18n);
   });
-  document.querySelector("nav").setAttribute("aria-label", tr("scope"));
+  document.querySelector("nav").setAttribute("aria-label", tr("sections"));
+  // Keep the validated preview, its current page and focused controls in place.
+  $("config-changes").querySelectorAll(".table-wrap").forEach(labelTable);
   if (state.session)
     $("session").textContent = `${tr("roles")}: ${state.session.roles.map(label).join(", ")}`;
   for (const id of ["tenant", "node", "domain"])
@@ -784,29 +798,33 @@ function options(id, values, selected = "") {
 function pairs(container, values) {
   const dl = el("dl");
   for (const [name, value] of values) {
-    dl.append(el("dt", tr(name)), el("dd", text(value)));
+    dl.append(localized("dt", name), valueCell("dd", value));
   }
   container.append(dl);
+}
+function labelTable(wrap) {
+  const labels = Array.from(wrap.querySelectorAll("th"), (th) => th.textContent);
+  if (wrap.dataset.page) {
+    const page = `${tr("page")} ${wrap.dataset.page}`;
+    labels.unshift(page);
+    wrap.nextElementSibling.querySelector("span").textContent = page;
+  }
+  wrap.setAttribute("aria-label", labels.join(", "));
 }
 function table(container, headers, rows, start = 0) {
   container.replaceChildren();
   if (!rows.length) {
-    container.append(el("p", tr("empty"), "muted"));
+    container.append(localized("p", "empty", "muted"));
     return;
   }
   const wrap = el("div", undefined, "table-wrap");
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "region");
-  const page =
-    rows.length > 50
-      ? `${tr("page")} ${Math.floor(start / 50) + 1} / ${Math.ceil(rows.length / 50)}`
-      : "";
-  wrap.setAttribute("aria-label", [page, ...headers.map(tr)].filter(Boolean).join(", "));
   const grid = el("table"),
     head = el("thead"),
     hr = el("tr");
   for (const title of headers) {
-    const th = el("th", tr(title));
+    const th = localized("th", title);
     th.scope = "col";
     hr.append(th);
   }
@@ -816,17 +834,19 @@ function table(container, headers, rows, start = 0) {
   for (const row of rows.slice(start, start + 50)) {
     const line = el("tr");
     for (const value of row) {
-      const cell = el("td");
-      if (typeof value === "function") cell.append(value());
-      else cell.textContent = text(value);
-      line.append(cell);
+      if (typeof value === "function") {
+        const cell = el("td");
+        cell.append(value());
+        line.append(cell);
+      } else line.append(valueCell("td", value));
     }
     body.append(line);
   }
   grid.append(body);
   wrap.append(grid);
   container.append(wrap);
-  if (page) {
+  if (rows.length > 50) {
+    wrap.dataset.page = `${Math.floor(start / 50) + 1} / ${Math.ceil(rows.length / 50)}`;
     const pager = el("div", undefined, "pager");
     const turn = (control, offset) => {
       if (!container.contains(control)) return;
@@ -838,13 +858,14 @@ function table(container, headers, rows, start = 0) {
     back.disabled = start === 0;
     const next = button("more", () => turn(next, 50));
     next.disabled = start + 50 >= rows.length;
-    pager.append(back, el("span", page), next);
+    pager.append(back, el("span"), next);
     container.append(pager);
   }
+  labelTable(wrap);
   return wrap;
 }
 function button(key, action) {
-  const b = el("button", tr(key));
+  const b = localized("button", key);
   b.type = "button";
   b.addEventListener("click", () => Promise.resolve().then(action).catch(showError));
   return b;
@@ -1388,7 +1409,7 @@ function renderReport() {
       "pinned",
       "recoveryScope",
     ],
-    r.generations.map((g) => [
+    r.generations.map((g, index) => [
       g.generation,
       g.target,
       copyObservedAt && g.target === r.node && g.status === "COMPLETE" && !g.metadataState
@@ -1423,6 +1444,7 @@ function renderReport() {
           $("commands").scrollIntoView();
           (generation.matches(":disabled") ? $("commands-title") : generation).focus();
         });
+        b.setAttribute("aria-label", rowLabel("selectedGeneration", index));
         b.disabled = $("command-fields").disabled;
         return b;
       },
@@ -1461,7 +1483,7 @@ function renderReport() {
       "error",
       "details",
     ],
-    (r.commands || []).map((c) => [
+    (r.commands || []).map((c, index) => [
       c.operationId,
       label(c.kind),
       label(c.phase),
@@ -1473,7 +1495,9 @@ function renderReport() {
       c.errorCode || "-",
       () => {
         const d = el("details");
-        d.append(el("summary", tr("workerResult")), el("pre", JSON.stringify(c, null, 2)));
+        const summary = el("summary", tr("workerResult"));
+        summary.setAttribute("aria-label", rowLabel("workerResult", index));
+        d.append(summary, el("pre", JSON.stringify(c, null, 2)));
         return d;
       },
     ]),
@@ -1857,7 +1881,11 @@ async function prepareConfigPreview(s, signal, current) {
         row.catalogBytes,
       ]),
     );
-    box.append(el("h3", tr("declaredUploadVolume")), el("p", tr("declaredUploadHelp")), volumes);
+    box.append(
+      localized("h3", "declaredUploadVolume"),
+      localized("p", "declaredUploadHelp"),
+      volumes,
+    );
   }
   if (peerVolume) {
     const volumes = el("div");
@@ -1872,11 +1900,9 @@ async function prepareConfigPreview(s, signal, current) {
       ["uniqueObjectBytes", peerVolume.uniqueObjectBytes],
       ["catalogBytes", peerVolume.catalogBytes],
     ]);
-    box.append(el("h3", tr("declaredPeerVolume")), el("p", tr("declaredPeerHelp")), volumes);
+    box.append(localized("h3", "declaredPeerVolume"), localized("p", "declaredPeerHelp"), volumes);
   } else if (catalog) {
-    const unavailable = el("p", tr("retainedPeerVolume"));
-    unavailable.dataset.i18n = "retainedPeerVolume";
-    box.append(unavailable);
+    box.append(localized("p", "retainedPeerVolume"));
   }
   $("config-preview").hidden = false;
   $("apply-config").focus();

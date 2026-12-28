@@ -218,7 +218,7 @@ Native CI now prepares allowlisted downloadable development candidates with comm
 
 The [downloaded installation evidence](docs/downloaded-install-evidence.json) records seven isolated amd64 install/upgrade/rollback/recovery checks using real CI candidate binaries; cold-host and production admission remain separate.
 
-The [interactive keyboard receipt](docs/manual-keyboard-evidence.json) records a scoped English/Russian review and visible focus at 320px alongside the automated accessibility checks.
+In the [management interface](docs/en/management-ui.md), the accessible names of generation buttons and worker results include the row number. Switching between English and Russian keeps the configuration preview on its current page without sending another request. The [interactive keyboard receipt](docs/manual-keyboard-evidence.json) covers an earlier version of the interface, including visible focus at 320 px.
 
 The [replacement dataset check](docs/dataset-rebuild-evidence.json) exercises a fresh owner-enrolled node through an actual selected CLI after loss of all old local runtime/replica data, with independent two-version recovery. Its bounded HDD result remains separate from native/physical/full-scale acceptance.
 

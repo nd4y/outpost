@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Give repeated table controls distinct row numbers in their accessible names. Translate open configuration previews in place and preserve the current page and keyboard focus. Add two browser scenarios for REQ-49.
+
 - Group local checks of pinned parent objects during ordinary HTTPS catalog publication. Keep the 8 MiB write limit and separate parent reads from new objects in both HTTPS modes.
 
 - Recheck pending uploads on restart, reduce repeated binding writes and publication scans, and preserve focus inside audit results during updates.
@@ -48,6 +50,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- В доступные имена повторяющихся элементов таблицы добавлены номера строк. При смене языка открытый предпросмотр конфигурации сохраняет текущую страницу и фокус клавиатуры. Для REQ-49 добавлены два браузерных сценария.
 
 - При обычной публикации каталога по HTTPS приёмник может проверять локальные объекты закреплённого родительского поколения группами. В обоих режимах HTTPS чтение объектов родителя отделено от записи новых данных. Лимит записи остаётся равным 8 МиБ за шаг.
 

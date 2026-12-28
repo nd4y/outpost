@@ -9234,6 +9234,14 @@
           "name": "audit cursors and keyboard focus in English and Russian"
         },
         {
+          "path": "scripts/browser/check.mjs",
+          "name": "localized table names and keyboard access at 200 percent text"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "open preview keeps focus and page in English and Russian"
+        },
+        {
           "path": "internal/management/registry_linux_test.go",
           "name": "TestManagementReportsBecomeStaleWhenAnotherNodeAdvancesDomainEpoch"
         },

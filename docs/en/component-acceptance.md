@@ -26,8 +26,15 @@ The receipt retains actual per-case routes, received body bytes, source reads, d
 
 REQ-49 / AT-31 now directly link three existing checks: Unicode and spaces in configuration-key paths with no overwrite, stable public error and exit codes including 130 for cancellation, and the actual selected CLI process flow. That earlier trace increased the catalog from 636 to 638 distinct checks. The full Go package run at 6571 covers the first two checks. The selected native flow passes on amd64 and arm64 with graceful SIGTERM joins, two workers and four independent 2 MiB restores. A separate SIGINT process result is not claimed.
 
+## Browser coverage for REQ-49 and AT-31
+
 The earlier component record at `bc29008` reports 31 passing browser scenarios. They covered the three main workflows, roles and refusals, offline and empty states, keyboard navigation in both languages, layout at 320 px and 200 percent text size. At that checkpoint, the five frontend files matched the earlier manual keyboard sample.
 
 At `b74586a`, browser CI passed the regression for late replies after the node pagination cursor advances. The Go suite passed the management regression that marks an old report as stale after another node advances the domain's writer epoch. The product trace links both checks to REQ-37 and REQ-49. [Browser workflow](https://github.com/nd4y/outpost/actions/runs/46332748894) · [Go workflow](https://github.com/nd4y/outpost/actions/runs/46332748896) · [Product trace](../product-status.json)
 
-The current frontend differs from the manual sample. Manual verification on the current frontend, screen-reader use and wider device coverage remain open for AT-31.
+The [browser suite](../../scripts/browser/check.mjs) now defines 39 scenarios, up from 37. The two additions use synthetic rows in both languages.
+
+- At 200% text size, check that navigation and scope have distinct names. Use the keyboard to reach row 51 in the generation and command result tables, keep the focused control visible and open and close the worker result.
+- Switch an open configuration preview from English to Russian and back. Check the translated labels and accessible names, unchanged data and visible focus on page 2 of 2. Count exactly one preview request.
+
+Use a run on the exact revision to verify the two additions. The current interface differs from the manual sample. AT-31 still requires manual checks of this version, including screen-reader use, contrast in partially visible table cells and wider device coverage.
