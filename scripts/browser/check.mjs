@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
+import { checkJobTableAccess } from "./table-access.mjs";
 
 const binary = process.env.OUTPOST_BROWSER_BINARY;
 const root = process.env.OUTPOST_BROWSER_ROOT;
@@ -27,6 +28,7 @@ const exited = new Promise((resolve) => {
 });
 const cases = [];
 const focusContrast = [];
+const tableAccess = {};
 let browser;
 let browserVersion;
 let persistentBrowser;
@@ -798,7 +800,9 @@ try {
       await forward.evaluate((button) => button.click());
       assert.equal(await jobs.locator("tbody tr").count(), 11);
       assert.equal(await page.locator(":focus").getAttribute("id"), "language");
+      tableAccess[locale] = await checkJobTableAccess(page, locale, previous, forward);
     }
+    console.log("TABLE_ACCESS", JSON.stringify({ en: tableAccess.en, ru: tableAccess.ru }));
   });
   await test("English keyboard navigation and automated accessibility", async () => {
     await page.reload();
@@ -3220,6 +3224,7 @@ try {
         cases,
         browser: browserVersion,
         focusContrast,
+        tableAccess,
         limits:
           "Synthetic loopback API; admission and UI checks do not establish worker execution, full accessibility or installed-service acceptance.",
       },
@@ -3230,7 +3235,9 @@ try {
   console.log(`BROWSER_PASS ${cases.length}`);
 } catch (error) {
   // Browser errors and assertion diffs can contain URLs, selectors and rendered data.
-  const location = String(error?.stack).match(/check\.mjs:\d{1,5}:\d{1,5}\b/)?.[0] ?? "check.mjs";
+  const location =
+    String(error?.stack).match(/\b(?:check|table-access)\.mjs:\d{1,5}:\d{1,5}\b/)?.[0] ??
+    "check.mjs";
   const failure = `BROWSER_FAIL ${activeCase} (${location})`;
   await fs.writeFile(
     path.join(root, "result.json"),

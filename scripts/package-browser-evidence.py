@@ -104,7 +104,19 @@ def browser_measurements(result):
         # The closed interval also excludes NaN and infinities. Never round up a failing ratio.
         if type(minimum) not in (int, float) or not 3 <= minimum <= 21:
             raise ValueError("invalid focus contrast minimum")
-    return {"browser": browser, "focusContrast": samples}
+    access = result.get("tableAccess")
+    if not isinstance(access, dict) or set(access) != {"en", "ru"}:
+        raise ValueError("table access requires both locales")
+    mandatory = {"pages": 2, "columns": 7, "rows": 61, "axHeaders": 14,
+                 "axCells": 427, "visibleCells": 427, "tabExits": 2}
+    moves = {"horizontalMoves", "verticalMoves"}
+    for row in access.values():
+        if (not isinstance(row, dict) or set(row) != mandatory.keys() | moves
+                or any(type(n) is not int for n in row.values())
+                or any(row[k] != n for k, n in mandatory.items())
+                or any(not 2 <= row[k] <= 65535 for k in moves)):
+            raise ValueError("incomplete or invalid table access measurements")
+    return {"browser": browser, "focusContrast": samples, "tableAccess": access}
 
 
 def package(root, output, archive, selected):
@@ -139,7 +151,7 @@ def package(root, output, archive, selected):
             with (output / name).open("xb") as target:
                 shutil.copyfileobj(source, target, 1 << 20)
         files[name] = verifier.distribution.measure(output / name)
-    source_files = ["scripts/browser/check.mjs", "scripts/browser/package.json", "scripts/browser/package-lock.json",
+    source_files = ["scripts/browser/check.mjs", "scripts/browser/table-access.mjs", "scripts/browser/package.json", "scripts/browser/package-lock.json",
                     "internal/management/ui_browser_linux_test.go", "scripts/package-browser-evidence.py"]
     source_files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "internal/management/ui").iterdir() if p.is_file())
     evidence = {"format": "outpost-browser-visual-evidence-1", **selected, "state": "AUTOMATED_PASS_VISUAL_REVIEW_PENDING",

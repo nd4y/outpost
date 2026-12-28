@@ -196,7 +196,10 @@ def browser_fixture(work):
     focus = [{"locale": lang, "control": control, "row": row, "minimum": ratio}
              for lang, ratio in (("ru", 3.000015625), ("en", 21))
              for control in ("button", "summary") for row in (51, 50)]
+    tables = {locale: {"pages": 2, "columns": 7, "rows": 61, "axHeaders": 14, "axCells": 427, "visibleCells": 427,
+                       "horizontalMoves": 51, "verticalMoves": 615, "tabExits": 2} for locale in ("en", "ru")}
     (folder / "result.json").write_text(json.dumps({"state": "PASS", "cases": names, "privateExtra": "SYNTHETIC_PRIVATE_SENTINEL",
+                                                   "tableAccess": tables,
                                                    "browser": "141.0.7390.54", "focusContrast": focus,
                                                    "url": "https://synthetic-private.invalid", "html": "<p>PRIVATE_DOM</p>"}))
     for language, counts, targets in (
@@ -237,6 +240,8 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
     assert evidence["browser"] == receipt["browser"] == original["browser"]
     assert evidence["focusContrast"] == receipt["focusContrast"] == original["focusContrast"]
     assert len(evidence["focusContrast"]) == 8
+    assert evidence["tableAccess"] == receipt["tableAccess"] == original["tableAccess"]
+    assert "scripts/browser/table-access.mjs" in evidence["source"]
     assert evidence["axeViolations"] == {"en": 0, "ru": 0}
     assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {
         "en": {"rules": 2, "nodes": 7, "colorContrastNodes": 3},
@@ -284,7 +289,14 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
     initial = json.loads(path.read_text())
     focus = initial["focusContrast"]
     invalid = [{key: value for key, value in initial.items() if key != field}
-               for field in ("browser", "focusContrast")]
+               for field in ("browser", "focusContrast", "tableAccess")]
+    tables = initial["tableAccess"]
+    invalid.extend({**initial, "tableAccess": value}
+                   for value in (None, [], {"en": tables["en"]}, {**tables, "fr": tables["en"]}))
+    for patch in ({"horizontalMoves": 0}, {"verticalMoves": True}, {"pages": 1},
+                  {"verticalMoves": 65536}, {"axCells": 427.0}, {"visibleCells": 426},
+                  {"axHeaders": 13}, {"tabExits": 1}, {"raw": "SYNTHETIC_PRIVATE_SENTINEL"}):
+        invalid.append({**initial, "tableAccess": {**tables, "ru": {**tables["ru"], **patch}}})
     invalid.extend({**initial, "browser": value}
                    for value in (True, None, "141.0", "１４１.0.7390.54", "141.0.7390.54\n", "141.0.7390.54/?private"))
     invalid.extend({**initial, "focusContrast": value} for value in (
@@ -319,6 +331,7 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
         lang: {**values, "ratios": [None] * len(values["cells"])} for lang, values in targets.items()
     }
     assert evidence["focusContrast"] == receipt["focusContrast"] == focus
+    assert evidence["tableAccess"] == receipt["tableAccess"] == tables
     assert evidence["manualKeyboardAcceptance"] is False and receipt["manualAcceptance"] is False
 
 
