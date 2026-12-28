@@ -82,7 +82,10 @@ class VMEvidenceTest(unittest.TestCase):
         self.assertFalse(cut_ready("cut:unknown", b"OUTPOST_VM_CUT_READY point=unknown"))
         self.assertFalse(cut_ready("cut:retirement-durable", ready))
         self.assertFalse(cut_ready("verify:state-durable", ready))
-        self.reject(phase, transcript(phase) + PASS + b"\n", -9)
+        for tail in (PASS + b"\n", b"\x00", b"\n", b"unrecognised text\n", b"partial"):
+            with self.subTest(tail=tail):
+                for stream in (transcript(phase), transcript(phase).replace(b"\n", b"\r\n")):
+                    self.reject(phase, stream + tail, -9)
 
     def test_zero_exit_is_insufficient(self):
         phase = "verify:before-complete"

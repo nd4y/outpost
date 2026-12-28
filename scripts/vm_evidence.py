@@ -91,6 +91,10 @@ def verify_vm_log(phase: str, raw: bytes, exit_code: int) -> dict:
     if cut:
         require(_RUN)
         require(_CUTS[phase])
+        # The fixture sleeps immediately after the marker. Even unrecognised
+        # output would mean this is not the transcript of the requested cut.
+        if not raw.endswith((_CUTS[phase] + b"\n", _CUTS[phase] + b"\r\n")):
+            raise ValueError("unexpected data after VM cut")
     else:
         for result in _COMPLETED[phase]:
             require(_RUN)
