@@ -117,6 +117,77 @@ async function checkClippedAction(page, panel, action) {
     }),
   );
 }
+async function checkFocusContrast(page, action, locale, control, row) {
+  // A locator screenshot would scroll the action into view. Keep the keyboard's
+  // viewport intact and sample the painted pixels without saving another image.
+  const png = await page.screenshot({ scale: "css" });
+  const minimum = await action.evaluate(async (el, encoded) => {
+    const wrap = el.closest(".table-wrap");
+    const frame = wrap.getBoundingClientRect();
+    const header = el.closest("table").tHead.rows[0].cells[el.closest("td").cellIndex];
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    const width = parseFloat(style.outlineWidth);
+    const offset = parseFloat(style.outlineOffset);
+    const extent = offset + width;
+    const left = frame.left + wrap.clientLeft;
+    const top = frame.top + wrap.clientTop;
+    if (
+      !el.matches(":focus-visible") ||
+      style.outlineStyle === "none" ||
+      !(width > 0) ||
+      !(offset >= 0) ||
+      getComputedStyle(header).position !== "sticky" ||
+      box.left - extent < Math.max(0, left) ||
+      box.right + extent > Math.min(innerWidth, left + wrap.clientWidth) ||
+      box.top - extent < Math.max(0, top, header.getBoundingClientRect().bottom) ||
+      box.bottom + extent > Math.min(innerHeight, top + wrap.clientHeight)
+    )
+      return null;
+
+    const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(image, 0, 0);
+    image.close();
+    if (canvas.width !== innerWidth || canvas.height !== innerHeight) return null;
+    const linear = (channel) => {
+      const c = channel / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = (x, y) => {
+      const [r, g, b, a] = ctx.getImageData(Math.floor(x), Math.floor(y), 1, 1).data;
+      if (a !== 255) return NaN;
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+    // Sample straight edges away from rounded corners. Compare the stroke
+    // with its actual neighbours on both sides, including the transparent gap.
+    const edge = (x, y, dx, dy) => {
+      const sample = (d) => luminance(x + dx * d, y + dy * d) + 0.05;
+      const stroke = sample(offset + width / 2);
+      const ratio = (bg) => Math.max(stroke, bg) / Math.min(stroke, bg);
+      return Math.min(ratio(sample(offset / 2)), ratio(sample(extent + 1.5)));
+    };
+    let lowest = Infinity;
+    for (const fraction of [1 / 3, 1 / 2, 2 / 3]) {
+      const x = box.left + box.width * fraction;
+      const y = box.top + box.height * fraction;
+      lowest = Math.min(
+        lowest,
+        edge(x, box.top, 0, -1),
+        edge(x, box.bottom, 0, 1),
+        edge(box.left, y, -1, 0),
+        edge(box.right, y, 1, 0),
+      );
+    }
+    return lowest;
+  }, png.toString("base64"));
+  console.log(
+    `FOCUS_CONTRAST locale=${locale} control=${control} row=${row} minimum=${Number.isFinite(minimum) ? minimum.toFixed(3) : "unavailable"}`,
+  );
+  assert(Number.isFinite(minimum) && minimum >= 3);
+}
 let activeCase = "fixture";
 async function test(name, fn) {
   activeCase = name;
@@ -634,6 +705,7 @@ try {
           }
           await next.focus();
           await checkClippedAction(page, panel, controls.last());
+          await checkFocusContrast(page, controls.last(), locale, control, 50);
           assert.equal(await controls.last().getAttribute("aria-label"), name(50));
           if (control === "summary") {
             await toggleResult(ids[49]);
@@ -667,6 +739,7 @@ try {
               );
             }),
           );
+          await checkFocusContrast(page, controls, locale, control, 51);
           if (control === "summary") await toggleResult(ids[50]);
         }
       }

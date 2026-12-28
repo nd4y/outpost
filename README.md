@@ -8,7 +8,7 @@ See how [retention protects a restore](docs/en/generation-replicas.md) and [loss
 
 A [bridge outage](docs/en/peer-transfer.md) can leave a new generation pending. The [worker restart test](docs/en/autonomous-replication.md) checks that the original pin survives and a different node at the same address cannot receive requests. See [upload measurements](docs/en/external-upload.md) and [monitoring recovery](docs/en/telemetry.md).
 
-The [operation journal](docs/en/management-ui.md) keeps keyboard focus on the same action when a receipt changes. The [queue test](docs/en/upload-queue.md) checks recovery by another worker after an interrupted upload.
+The [operation journal](docs/en/management-ui.md) keeps keyboard focus on the same action when a receipt changes. The [queue test](docs/en/upload-queue.md) checks recovery by another worker after an interrupted upload. The browser suite measures focus outline contrast on both sides of a table page break at 200% text size.
 
 When a [receiving peer](docs/en/peer-transfer.md) cannot save a receipt because storage or quota is exhausted, it returns HTTP 507. Restore space and retry with the same operation ID. The [scale check](docs/en/full-external-scale.md) now measures simultaneous successful writes for each generation.
 

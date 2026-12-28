@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep table focus outlines in view during keyboard navigation and measure rendered contrast across the page boundary in both languages.
+
 - Authenticate an owned copy of each offered catalog once per receive batch. Keep the fresh file reads, integrity checks and final publication fence. Measure AT-03 server time by request type without recording paths.
 
 - Check first startup on a clean volume with the current image. Capture separate timing for deferred readers and test stalled HTTPS reads during external publication. Verify the recorded 100 GiB external report, including all seven recoveries.
