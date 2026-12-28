@@ -245,6 +245,36 @@ const requiredFlows = [
     "TestIngressAT03RecoveryProgress",
   ],
   [
+    ["REQ-35"],
+    "internal/generation/recorded_media_linux_test.go",
+    "TestRecordedMediaSurvivesRepairGCAndIndexRecovery",
+  ],
+  [
+    ["REQ-35"],
+    "internal/generation/recorded_media_linux_test.go",
+    "TestRecordedMediaCombinesHistoryByDetectionTime",
+  ],
+  [
+    ["REQ-15", "REQ-35"],
+    "internal/worker/recorded_damage_linux_test.go",
+    "TestWorkerReplicaMediaStatusIsScopedAndReadOnly",
+  ],
+  [
+    ["REQ-35", "REQ-37", "REQ-49"],
+    "cmd/outpost/replica_conflict_linux_test.go",
+    "TestCLIReplicaMediaStatusRestrictsScopeAndOutput",
+  ],
+  [
+    ["REQ-06", "REQ-14", "REQ-15", "REQ-16", "REQ-25", "REQ-29"],
+    "internal/worker/placement_recording_linux_test.go",
+    "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-40"],
+    "internal/worker/offline_process_linux_test.go",
+    "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore",
+  ],
+  [
     ["REQ-04", "REQ-05", "REQ-42"],
     "internal/sourceagent/asymmetric_linux_test.go",
     "TestAsymmetricDeferredTimingScope",

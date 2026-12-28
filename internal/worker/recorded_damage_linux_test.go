@@ -109,3 +109,57 @@ func TestWorkerRecordedDamageStatusRejectsWithdrawnHolder(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerReplicaMediaStatusIsScopedAndReadOnly(t *testing.T) {
+	f := newFixture(t)
+	f.domain.Placement.Edges = nil
+	f.config(t, 0, nil)
+	w := f.nodes[0]
+	ctx := t.Context()
+	domain := f.domain.Trust.Domain
+	got, err := w.ReplicaMediaStatus(ctx, domain)
+	must(t, err)
+	if got.Format != generation.RecordedMediaFormat || got.State != "NO_RECORDED_EVIDENCE" || got.Active != 0 || got.LastDetectedUnix != 0 {
+		t.Fatal(got)
+	}
+	denied := func(id string) {
+		t.Helper()
+		if got, err := w.ReplicaMediaStatus(ctx, id); !errors.Is(err, ErrDenied) || got != (generation.RecordedMedia{}) {
+			t.Fatal(got, err)
+		}
+	}
+	denied(storage.Hash([]byte("unassigned domain")))
+	need := damageWorkerReplica(t, f, 0)
+	dir := filepath.Join(DomainDirectory(w.dir, f.domain.Trust), "replica")
+	index := filepath.Join(dir, "state.json")
+	before, err := os.ReadFile(index)
+	must(t, err)
+	info, err := os.Stat(index)
+	must(t, err)
+	got, err = w.ReplicaMediaStatus(ctx, domain)
+	must(t, err)
+	if got.State != "REVIEW_REQUIRED" || got.Active != 1 || got.Completed != 0 || got.LastDetectedUnix <= 0 || got.Mismatches != 0 || got.Missing != 0 {
+		t.Fatal(got)
+	}
+	raw, err := json.Marshal(got)
+	must(t, err)
+	for _, secret := range []string{need.Token, f.generation, f.version, dir, domain} {
+		if secret != "" && bytes.Contains(raw, []byte(secret)) {
+			t.Fatal("sensitive field in media status")
+		}
+	}
+	f.domain.Placement.Holders = []string{f.nodes[1].node, f.nodes[2].node}
+	for _, transit := range [][]string{nil, {w.node}} {
+		f.cfg.Revision++
+		f.domain.Placement.Transit = transit
+		f.config(t, 0, nil)
+		denied(domain)
+	}
+	after, err := os.ReadFile(index)
+	must(t, err)
+	cur, err := os.Stat(index)
+	must(t, err)
+	if !bytes.Equal(before, after) || !os.SameFile(info, cur) || !info.ModTime().Equal(cur.ModTime()) {
+		t.Fatal("observer modified replica index")
+	}
+}

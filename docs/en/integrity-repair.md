@@ -46,6 +46,22 @@ outpost worker-replica-damage-status --bootstrap FILE --domain DOMAIN_ID --gener
 
 The command prints opaque file/version IDs for recorded damage in the selected replica. `CATALOG_UNAVAILABLE` has a null affected list because the catalog cannot supply that mapping. `RECHECK_PENDING` identifies a generation that still needs verification. `NO_RECORDED_DAMAGE` describes the ledger at read time. Scheduled scrubs and trusted content checks establish health. Permanent loss across holders requires separate evidence; offline holders remain unknown.
 
+## Check retained media warnings
+
+Run on a current holder. The worker checks the enrolled volume and signed policy before and after the read.
+
+```sh
+outpost worker-replica-media-status --bootstrap FILE --domain DOMAIN_ID
+```
+
+The `outpost-replica-media-status-1` result describes the retained history for one domain on this replica. It omits file names, identifiers and repair tokens. A missing or unreadable index fails the command. A relay without a holder role cannot read this report.
+
+- `MEDIA_SUSPECTED` means at least one repair found different bytes on disk. A successful repair or removal of the affected generation does not clear the warning.
+- `REVIEW_REQUIRED` means there is unresolved damage or evidence of a missing file, with no recorded mismatch.
+- `NO_RECORDED_EVIDENCE` means neither condition is recorded. Use a fresh scrub and separate hardware diagnostics to assess the device.
+
+`active` and `completed` count incidents by repair stage. The repair intent records the original condition, so `mismatches` and `missing` include active and completed intents. They exclude damage still waiting for a repair source. `lastDetectedUnix` is the latest detection time of any incident. `lastMismatchDetectedUnix` refers only to mismatches. Both use Unix seconds and zero for no observation. `signedIndex` tells you whether this index carries a node signature. The command reads the index without scanning stored files or changing the journal.
+
 ## Check a catalog conflict
 
 Run this command on the holder with its existing private bootstrap. Select the domain, without a generation selector.
@@ -104,6 +120,6 @@ The test compares both copies before and after each assessment, rejects output i
 
 Short isolated tests cover shared dependencies, pins, missing/empty/unsafe entries, quota denial, quarantine tampering, six actual SIGKILL boundaries, both HTTPS directions, stale-token rejection and independent restoration. A three-node worker scenario repairs both a relay and an outbound-only receiver after restart from unchanged signed configuration. Exact command/source evidence is retained by the owner; these checks do not establish large-scale or production acceptance.
 
-[Trusted content verification and affected-version reporting](trusted-verification.md) are available as independent primitives. [Managed trusted execution](trusted-recovery.md) and local catalog repair have short integration checks. [Scheduled external repair](external-upload.md#enable-repair-of-missing-parts) covers confirmed missing parts of the latest complete generation when both the domain policy and the planner delegation allow it. Older generations can be audited. Conflicting content requires separate handling. Media-failure diagnosis and the final large-file run remain open. Absence of an authorized healthy source leaves the damage unresolved. The current inventory bounds are 256 generations and 32768 dependencies per generation.
+[Trusted content verification and affected-version reporting](trusted-verification.md) are available as independent primitives. [Managed trusted execution](trusted-recovery.md) and local catalog repair have short integration checks. [Scheduled external repair](external-upload.md#enable-repair-of-missing-parts) covers confirmed missing parts of the latest complete generation when both the domain policy and the planner delegation allow it. Older generations can be audited. Conflicting content requires separate handling. The local warning alone cannot diagnose a physical device. Large-file results are tracked separately. Absence of an authorized healthy source leaves the damage unresolved. The current inventory bounds are 256 generations and 32768 dependencies per generation.
 
 An explicit owner-approved upload plan can re-add missing immutable data after an external audit. The worker preserves conflicting bytes and blocks that operation. A separately admitted target can replace the damaged copy after independent restoration succeeds. Short tests cover both paths and preserve the original receipts. [Repair a selected external copy](external-upload.md#repair-a-selected-external-copy).

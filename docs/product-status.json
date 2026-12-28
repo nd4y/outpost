@@ -610,6 +610,10 @@
         {
           "path": "internal/telemetry/outbox_linux_test.go",
           "name": "TestTelemetryTypedPayloadPrivacyAndUnknown"
+        },
+        {
+          "path": "internal/worker/placement_recording_linux_test.go",
+          "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
         }
       ],
       "acceptance": ["AT-01", "AT-05", "AT-06", "AT-26"],
@@ -1170,6 +1174,10 @@
         {
           "path": "internal/filekit/domain_isolation_linux_test.go",
           "name": "TestIndependentOwnerDomainsIdenticalInput"
+        },
+        {
+          "path": "internal/worker/placement_recording_linux_test.go",
+          "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
@@ -1232,6 +1240,14 @@
         {
           "path": "internal/worker/dataset_rebuild_cli_linux_test.go",
           "name": "TestReplacementDatasetRebuildActualCLI"
+        },
+        {
+          "path": "internal/worker/recorded_damage_linux_test.go",
+          "name": "TestWorkerReplicaMediaStatusIsScopedAndReadOnly"
+        },
+        {
+          "path": "internal/worker/placement_recording_linux_test.go",
+          "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
         }
       ],
       "acceptance": ["AT-06", "AT-07", "AT-08", "AT-19", "AT-27"],
@@ -1450,6 +1466,10 @@
         {
           "path": "internal/upload/delegation_linux_test.go",
           "name": "TestSignedWeightedAssignmentsKeepEligibleFallbackAndLegacyPublication"
+        },
+        {
+          "path": "internal/worker/placement_recording_linux_test.go",
+          "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
@@ -1500,6 +1520,10 @@
         {
           "path": "cmd/outpost/cli_flow_linux_test.go",
           "name": "TestCLIProcessFlowSelectionRefusesBeforeFixture"
+        },
+        {
+          "path": "internal/worker/offline_process_linux_test.go",
+          "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -1610,6 +1634,10 @@
         {
           "path": "internal/sourceagent/retained_fixture_linux_test.go",
           "name": "TestRetainedFixtureReopensOriginalIdentityAuthorityAndCapture"
+        },
+        {
+          "path": "internal/worker/offline_process_linux_test.go",
+          "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2561,6 +2589,10 @@
         {
           "path": "internal/worker/recorded_conflict_linux_test.go",
           "name": "TestWorkerHistoryAdmissionRetryBoundary"
+        },
+        {
+          "path": "internal/worker/offline_process_linux_test.go",
+          "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -3764,6 +3796,10 @@
         {
           "path": "cmd/outpost/cli_flow_linux_test.go",
           "name": "TestCLIProcessFlowSelectionRefusesBeforeFixture"
+        },
+        {
+          "path": "internal/worker/placement_recording_linux_test.go",
+          "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
@@ -4316,6 +4352,10 @@
         {
           "path": "internal/upload/part_intervals_linux_test.go",
           "name": "TestSuccessfulPartWriteIntervals"
+        },
+        {
+          "path": "internal/worker/placement_recording_linux_test.go",
+          "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -5041,6 +5081,22 @@
         {
           "path": "internal/upload/descriptor_linux_test.go",
           "name": "TestMissingRepairRequiresCurrentDescriptors"
+        },
+        {
+          "path": "internal/generation/recorded_media_linux_test.go",
+          "name": "TestRecordedMediaSurvivesRepairGCAndIndexRecovery"
+        },
+        {
+          "path": "internal/generation/recorded_media_linux_test.go",
+          "name": "TestRecordedMediaCombinesHistoryByDetectionTime"
+        },
+        {
+          "path": "internal/worker/recorded_damage_linux_test.go",
+          "name": "TestWorkerReplicaMediaStatusIsScopedAndReadOnly"
+        },
+        {
+          "path": "cmd/outpost/replica_conflict_linux_test.go",
+          "name": "TestCLIReplicaMediaStatusRestrictsScopeAndOutput"
         }
       ],
       "acceptance": ["AT-13"],
@@ -5724,6 +5780,10 @@
         {
           "path": "cmd/outpost/replica_conflict_linux_test.go",
           "name": "TestCLIReplicaConflictStatusReadsEnrolledDomain"
+        },
+        {
+          "path": "cmd/outpost/replica_conflict_linux_test.go",
+          "name": "TestCLIReplicaMediaStatusRestrictsScopeAndOutput"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -6677,6 +6737,10 @@
         {
           "path": "internal/worker/recorded_conflict_linux_test.go",
           "name": "TestWorkerLegacyHistoryBlocksWithoutRecordingFork"
+        },
+        {
+          "path": "internal/worker/offline_process_linux_test.go",
+          "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -10045,6 +10109,10 @@
         {
           "path": "cmd/outpost/replica_conflict_linux_test.go",
           "name": "TestCLIReplicaConflictStatusReadsEnrolledDomain"
+        },
+        {
+          "path": "cmd/outpost/replica_conflict_linux_test.go",
+          "name": "TestCLIReplicaMediaStatusRestrictsScopeAndOutput"
         }
       ],
       "acceptance": ["AT-31"],

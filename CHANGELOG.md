@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show retained media warnings separately from active repairs. Exercise restart with a pending PUSH, peer identity changes and policy enforcement across bridge and cloud copies.
+
 - Track incremental delivery by holder, verify the four serial capture cases against independent reader logs and show each export and restore phase.
 
 - Verify the selected Actions ZIP and its candidate archive before repeating installation, upgrade, refusal and recovery from the download on each native architecture.
@@ -82,6 +84,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Сохраняем предупреждение о носителе после ремонта. Проверяем перезапуск во время PUSH, смену сертификата получателя и запреты на размещение у посредника и в облаке.
 
 - Учтена доставка изменений каждому держателю. Проверка четырёх последовательных сценариев сверяет журналы независимого чтения. Экспорт, восстановление и сверка версий получили отдельные отметки.
 

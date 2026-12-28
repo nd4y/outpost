@@ -27,3 +27,9 @@ Optional `repair: true` separately authorizes [detected-damage repair](integrity
 `TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally` stops the worker just before publication. After reopening, the worker must still have the signed configuration, queue entry and source pin. A valid certificate for a different node at the same address must fail before any HTTP request. The job waits to retry and keeps its pin.
 
 When the authorized receiver returns, the worker must verify the staged objects, send no duplicate object bytes, record both receipts and release the pin. The test stops both workers and restores the local file at the receiver using a read-only key. It uses a controlled worker stop and a new instance in the same process.
+
+## Restart and placement checks
+
+AT-17 terminates the sending worker process while the receiver is waiting for the final commit. A new process with the control plane offline must read its cached policy, keep the same pin and decline an unexpected peer certificate before sending an HTTP request. When the original peer returns, the worker finishes without retransmitting committed objects. Recovery compares the receiver's file with the source bytes.
+
+AT-06 and AT-19 use a separate local-only domain. The test records the bridge's PUSH and PULL traffic, the writes accepted by two local HTTPS targets (S3 and WebDAV) and the copies on disk. It checks for forbidden content, names and object references. With the destination offline, revoking the route stops new requests through the bridge. The previously accepted copies remain readable. This test makes no claim about physical deletion at an offline site or independent failure domains.

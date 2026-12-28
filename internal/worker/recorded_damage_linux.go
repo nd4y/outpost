@@ -22,6 +22,12 @@ func (w *Worker) ReplicaDamageStatus(ctx context.Context, domain, id string) (ge
 	})
 }
 
+// ReplicaMediaStatus uses the enrolled holder and the same volume checks
+// as the per-generation damage view. It never requests payload access.
+func (w *Worker) ReplicaMediaStatus(ctx context.Context, domain string) (generation.RecordedMedia, error) {
+	return readReplicaRecord(ctx, w, domain, generation.ReadRecordedMediaAt)
+}
+
 // Keep the read scoped to the same active placement and volume on both sides
 // of the replica lock. Discard any result if the worker has lost that scope.
 func readReplicaRecord[T any](ctx context.Context, w *Worker, domain string, read func(context.Context, *os.Root, string, generation.Trust, ed25519.PrivateKey) (T, error)) (T, error) {

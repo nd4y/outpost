@@ -28,35 +28,7 @@ func TestCLIReplicaConflictStatusReadsEnrolledDomain(t *testing.T) {
 	if version["replicaState"] != generation.StateFormat || string(readers) != `["outpost-replica-state-2","outpost-replica-state-3","outpost-replica-state-4","outpost-replica-state-5","outpost-replica-state-6"]` {
 		t.Fatal("CLI does not separate initial and readable replica formats")
 	}
-	dir := filepath.Join(teststore.Root(t), "conflict-reader")
-	writeContainerFixture(t, dir)
-	read := func(name string, dst any) {
-		t.Helper()
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		containerMust(t, err)
-		containerMust(t, json.Unmarshal(raw, dst))
-	}
-	var b worker.Bootstrap
-	var meta containerFixture
-	var writer ed25519.PrivateKey
-	read("private/bootstrap-template.json", &b)
-	read("metadata.json", &meta)
-	read("recovery-private/writer.json", &writer)
-	root := filepath.Join(dir, "data")
-	probe, err := volume.Probe(ctx, root)
-	containerMust(t, err)
-	b.Volume, err = volume.Enroll(ctx, root, probe, b.Node, 1)
-	containerMust(t, err)
-	b.Directory = filepath.Join(root, "worker")
-	b.CertificateFile = filepath.Join(dir, "private/node.crt")
-	b.PrivateKeyFile = filepath.Join(dir, "private/node.key")
-	b.CAFile = filepath.Join(dir, "private/ca.crt")
-	bootstrap := filepath.Join(dir, "private/worker.json")
-	containerJSON(t, bootstrap, b)
-	_, err = run(ctx, []string{"worker-init", "--bootstrap", bootstrap})
-	containerMust(t, err)
-	_, err = run(ctx, []string{"config-apply", "--bootstrap", bootstrap, "--input", filepath.Join(dir, "private/policy.json")})
-	containerMust(t, err)
+	dir, bootstrap, b, meta, writer := enrolledReplicaFixture(t)
 
 	args := []string{"worker-replica-conflict-status", "--bootstrap", bootstrap, "--domain", meta.Trust.Domain}
 	help, err := run(ctx, []string{"help"})
@@ -107,4 +79,73 @@ func TestCLIReplicaConflictStatusReadsEnrolledDomain(t *testing.T) {
 		t.Fatal("accepted two catalogs for one sequence", err)
 	}
 	check(`{"format":"outpost-replica-conflict-status-1","state":"CONFLICT","sequence":1}`)
+}
+
+func enrolledReplicaFixture(t *testing.T) (string, string, worker.Bootstrap, containerFixture, ed25519.PrivateKey) {
+	t.Helper()
+	ctx := t.Context()
+	dir := filepath.Join(teststore.Root(t), "conflict-reader")
+	writeContainerFixture(t, dir)
+	read := func(name string, dst any) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		containerMust(t, err)
+		containerMust(t, json.Unmarshal(raw, dst))
+	}
+	var b worker.Bootstrap
+	var meta containerFixture
+	var writer ed25519.PrivateKey
+	read("private/bootstrap-template.json", &b)
+	read("metadata.json", &meta)
+	read("recovery-private/writer.json", &writer)
+	root := filepath.Join(dir, "data")
+	probe, err := volume.Probe(ctx, root)
+	containerMust(t, err)
+	b.Volume, err = volume.Enroll(ctx, root, probe, b.Node, 1)
+	containerMust(t, err)
+	b.Directory = filepath.Join(root, "worker")
+	b.CertificateFile = filepath.Join(dir, "private/node.crt")
+	b.PrivateKeyFile = filepath.Join(dir, "private/node.key")
+	b.CAFile = filepath.Join(dir, "private/ca.crt")
+	bootstrap := filepath.Join(dir, "private/worker.json")
+	containerJSON(t, bootstrap, b)
+	_, err = run(ctx, []string{"worker-init", "--bootstrap", bootstrap})
+	containerMust(t, err)
+	_, err = run(ctx, []string{"config-apply", "--bootstrap", bootstrap, "--input", filepath.Join(dir, "private/policy.json")})
+	containerMust(t, err)
+	return dir, bootstrap, b, meta, writer
+}
+
+func TestCLIReplicaMediaStatusRestrictsScopeAndOutput(t *testing.T) {
+	ctx := t.Context()
+	_, bootstrap, b, meta, _ := enrolledReplicaFixture(t)
+	const command = "worker-replica-media-status"
+	args := []string{command, "--bootstrap", bootstrap, "--domain", meta.Trust.Domain}
+	help, err := run(ctx, []string{"help"})
+	containerMust(t, err)
+	usage, err := json.Marshal(help)
+	containerMust(t, err)
+	if !bytes.Contains(usage, []byte(command+" --bootstrap FILE --domain DOMAIN_ID")) {
+		t.Fatal("missing media status usage")
+	}
+	for _, bad := range [][]string{args[:3], {command, "--domain", meta.Trust.Domain}, {command, "--bootstrap", bootstrap, "--domain", "bad"}, append(args, "--generation", storage.Hash([]byte("forbidden"))), append(args, "--input", bootstrap)} {
+		if _, err = run(ctx, bad); !errors.Is(err, errUsage) {
+			t.Fatal("invalid selector accepted", err)
+		}
+	}
+	if _, err = run(ctx, args); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("absent replica reported a media state", err)
+	}
+	path := filepath.Join(worker.DomainDirectory(b.Directory, meta.Trust), "replica")
+	containerMust(t, os.MkdirAll(path, 0700))
+	r, err := generation.Open(path, meta.Trust, true)
+	containerMust(t, err)
+	r.Close()
+	value, err := run(ctx, args)
+	containerMust(t, err)
+	raw, err := json.Marshal(value)
+	containerMust(t, err)
+	if string(raw) != `{"format":"outpost-replica-media-status-1","state":"NO_RECORDED_EVIDENCE","active":0,"completed":0,"mismatches":0,"missing":0,"lastDetectedUnix":0,"lastMismatchDetectedUnix":0,"signedIndex":false}` {
+		t.Fatal("unexpected media state or additional fields")
+	}
 }
