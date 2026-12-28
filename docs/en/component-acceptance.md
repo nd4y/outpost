@@ -20,6 +20,8 @@ The [native capacity check](../../scripts/check-capacity-fixtures.py) runs on am
 
 A test failure reports the test name, a fixed error category, exit and out-of-memory status, and a source line when recognized. The runner omits raw output and paths. It can finish the other isolated cases after removing the failed container. A failure still blocks the job. Unexpected ownership, isolation or cleanup stops the run immediately.
 
+The runner mounts a dedicated directory containing only the selected static executable. The directory is read-only in the container. A startup error has its own category and no test exit result until the process exits.
+
 The observation renewal test starts with a valid grant and an expired domain. The local collector must retain the old proof. After a signed renewal, the collector must detect the damaged object and keep the same proof until the object is repaired and read again. A pending generation stays unpublished throughout verification.
 
 The browser test for report recovery waits for the response to the exact delayed session request. Canceling the request or timing it out cannot demonstrate that the interface ignored a late authorization after a refresh.

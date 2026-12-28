@@ -50,7 +50,9 @@ Registry3 adds terminal never-admitted request fences. Its independently derived
 
 ## AT-33 registry compatibility check
 
-The amd64 check in the [distribution workflow](../../.github/workflows/distribution.yml) uses synthetic registries. It builds the previous reader from a `git archive` of `fe64d6a0394a06e3c869e9a1d9e326544b29054d` with the test file `scripts/testdata/registry/predecessor_linux_test.go`. The same binary must open registry2 and reject registry3. Opening registry2 rules out a reader that fails on every input.
+The amd64 and arm64 checks in the [distribution workflow](../../.github/workflows/distribution.yml) use synthetic registries. Each builds the previous reader from a `git archive` of `fe64d6a0394a06e3c869e9a1d9e326544b29054d` with the test file `scripts/testdata/registry/predecessor_linux_test.go`. The same binary must open registry2 and reject registry3. Opening registry2 rules out a reader that fails on every input.
+
+On both architectures the same runner also interrupts the new writer at five durability points. Reopening must preserve the refusal of the superseded command at every point. A skipped case or missing child result fails the job.
 
 `TestManagementUnseenPreviousReaderRefusesWithoutChangingState` requires proof that `TestPredecessorRefusesRegistry3` ran and passed. A zero exit code alone is insufficient. `TestManagementUnseenPredecessorRequiresExecutionProof` checks that missing proof prevents a pass. The parent compares the signed registry3 file byte for byte before and after the old reader runs, then reopens it with the current reader.
 

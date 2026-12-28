@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise registry recovery at all five interruption points on both architectures. Wait for keyboard scope changes to finish and distinguish container startup failures from test failures.
+
 - Keep late cancellations out of the three-worker barrier when measuring parallel external uploads.
 
 - Bring the job table into view on keyboard page turns. Report native storage failures by test and category without publishing raw logs.

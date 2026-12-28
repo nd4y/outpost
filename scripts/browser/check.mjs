@@ -935,7 +935,17 @@ try {
           );
           assert(index > 0);
           await page.keyboard.press("Home");
-          for (let i = 0; i < index; i++) await page.keyboard.press("ArrowDown");
+          for (let i = 0; i < index; i++) {
+            await page.keyboard.press("ArrowDown");
+            // A node with one admitted domain starts a read immediately.
+            // Observe each keyboard choice before requesting the next one.
+            if (id !== "tenant") {
+              assert((await control.inputValue()).length > 0);
+              await page
+                .locator("#config-fields:enabled")
+                .waitFor({ state: "attached", timeout: 5000 });
+            }
+          }
           assert((await control.inputValue()) === meta[id]);
         }
         await contains(page, "#notice", ru ? "Представление загружено" : "View loaded");
@@ -3235,9 +3245,11 @@ try {
   console.log(`BROWSER_PASS ${cases.length}`);
 } catch (error) {
   // Browser errors and assertion diffs can contain URLs, selectors and rendered data.
-  const location =
-    String(error?.stack).match(/\b(?:check|table-access)\.mjs:\d{1,5}:\d{1,5}\b/)?.[0] ??
-    "check.mjs";
+  // Keep the caller of shared assertions too. Only allowlisted source
+  // locations are retained, never selectors, response text or arguments.
+  const source =
+    String(error?.stack).match(/\b(?:check|table-access)\.mjs:\d{1,5}:\d{1,5}\b/g) ?? [];
+  const location = source.slice(0, 3).join(", ") || "check.mjs";
   const failure = `BROWSER_FAIL ${activeCase} (${location})`;
   await fs.writeFile(
     path.join(root, "result.json"),

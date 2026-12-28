@@ -32,6 +32,24 @@ FIXTURES = (
      "OUTPOST_FENCED_VOLUME_FIXTURE=/fixture",
      (("/fixture/original", 16), ("/fixture/candidate", 16), ("/fixture/authority", 16))),
 )
+ENTRYPOINT = "/outpost-test/fixture.test"
+# Match fixed signatures only. Container diagnostics may contain hosts,
+# filesystem paths, argument strings and values supplied by the caller.
+START_FAILURES = (
+    ("TMPFS_OPTION", ("invalid tmpfs option", "invalid argument for tmpfs")),
+    ("MOUNT_PERMISSION", ("mount through procfd", "permission denied while mounting")),
+    ("MOUNT_TMPFS", ("mount tmpfs", "mounting \"tmpfs\"", "fstype: tmpfs", "fs type: tmpfs")),
+    ("USER", ("unable to find user", "unable to find group", "invalid user")),
+    ("LOG_DRIVER", ("logging driver", "failed to initialize logging")),
+    ("DENIED", ("permission denied", "operation not permitted")),
+    ("EXEC_FORMAT", ("exec format error", "executable file not found")),
+    ("MISSING", ("no such file or directory", "does not exist")),
+    ("READ_ONLY", ("read-only file system",)),
+    ("MOUNT", ("error mounting", "mount destination", "mount point", "invalid mount")),
+    ("LIMIT", ("cgroup", "pids limit", "resource limit", "cannot allocate memory")),
+    ("OCI_RUNTIME", ("oci runtime", "failed to create task")),
+    ("INVALID", ("invalid argument", "invalid option")),
+)
 TEST_SOURCES = {
     "peer": ("ack_capacity_linux_test.go", "peer_linux_test.go"),
     "telemetry": ("outbox_space_linux_test.go",),
@@ -122,7 +140,10 @@ def failure_details(package, state, docker_exit, stdout, stderr):
     elif docker_exit is None:
         reason = "ATTACH_TIMEOUT"
     elif state["Status"] != "exited" or state["Error"]:
-        reason = "CONTAINER_STATE"
+        diagnostics = (str(state.get("Error", ""))[:8192] + "\n"
+                       + stderr[:8192].decode("utf-8", "replace")).lower()
+        reason = "START_" + next((name for name, tokens in START_FAILURES
+                                  if any(t in diagnostics for t in tokens)), "OTHER")
     else:
         default = "EXIT" if docker_exit or state["ExitCode"] else "STDERR" if stderr else "TRANSCRIPT"
         reason = next((name for name, tokens in FAILURE_CLASSES if any(t in output for t in tokens)), default)
@@ -140,22 +161,27 @@ def check_isolation(info, image, binary):
             or not any(option in ("no-new-privileges", "no-new-privileges:true", "no-new-privileges=true")
                        for option in host["SecurityOpt"])):
         raise ValueError("unexpected fixture limits or privileges")
-    # The static test executable is the sole host bind. Never share a
-    # checkout, writable host directory or daemon socket with the test.
+    # Bind a dedicated read-only directory, as in the native installation
+    # fixture. It contains only the executable and no writable host paths.
     bind, = [mount for mount in info["Mounts"] if mount["Type"] != "tmpfs"]
-    if (bind["Type"] != "bind" or bind["RW"] or bind["Source"] != str(binary)
-            or bind["Destination"] != "/fixture.test"):
+    if (bind["Type"] != "bind" or bind["RW"] or bind["Source"] != str(binary.parent)
+            or bind["Destination"] != "/outpost-test" or info["Config"]["Entrypoint"] != [ENTRYPOINT]
+            or list(binary.parent.iterdir()) != [binary] or binary.resolve(strict=True) != binary
+            or binary.parent.stat().st_mode & 0o7777 != 0o755 or binary.stat().st_mode & 0o7777 != 0o555):
         raise ValueError("unexpected fixture mount")
 
 
 def check_fixture(args, image, ordinal, package, test, opt_in, mounts):
     folder = args.work / package
     folder.mkdir(mode=0o700)
-    binary = folder / "fixture.test"
+    executable = folder / "bin"
+    executable.mkdir(mode=0o700)
+    binary = executable / "fixture.test"
     env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOPROXY="off", TMPDIR=str(folder))
     command(["go", "test", "-mod=readonly", "-p=1", "-c", "-trimpath", "-o", str(binary),
              "./internal/" + package], timeout=90, env=env)
     binary.chmod(0o555)
+    executable.chmod(0o755)
     verifier.builder.verify_elf(binary, args.architecture)
     digest = verifier.measure(binary)["sha256"]
     token = uuid.uuid4().hex
@@ -163,8 +189,8 @@ def check_fixture(args, image, ordinal, package, test, opt_in, mounts):
         "create", "--pull=never", "--label", LABEL + "=" + token, "--network=none",
         "--user=1001:1001", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
         "--cpus=1", "--memory=" + str(MEMORY), "--memory-swap=" + str(MEMORY), "--pids-limit=128",
-        "--cgroupns=private", "--log-driver=local", "--log-opt=max-size=1m", "--log-opt=max-file=1",
-        "--mount", f"type=bind,src={binary},dst=/fixture.test,readonly", "--entrypoint=/fixture.test",
+        "--cgroupns=private", "--log-driver=local", "--log-opt=max-size=1m", "--log-opt=max-file=2",
+        "--mount", f"type=bind,src={executable},dst=/outpost-test,readonly", "--entrypoint=" + ENTRYPOINT,
         "--env=TMPDIR=/tmp", "--env=OUTPOST_TEST_ROOT=/tmp", "--env=GOMAXPROCS=1", "--env=" + opt_in,
     ]
     for path, mib in (("/tmp", 64), *mounts):

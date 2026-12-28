@@ -46,7 +46,6 @@ jobs:
           python3 scripts/test_container_versions.py
           python3 scripts/test_downloaded_install.py
       - name: Verify the registry format boundary with a pinned reader
-        if: matrix.architecture == 'amd64'
         shell: bash
         run: |
           set -euo pipefail
@@ -64,9 +63,15 @@ jobs:
           export OUTPOST_PREDECESSOR_READER="$work/prior.test"
           export OUTPOST_TEST_ROOT="$work/data"
           export TMPDIR="$OUTPOST_TEST_ROOT"
-          for test in TestManagementUnseenPredecessorRequiresExecutionProof TestManagementUnseenPreviousReaderRefusesWithoutChangingState; do
+          for test in TestManagementUnseenPredecessorRequiresExecutionProof TestManagementUnseenPreviousReaderRefusesWithoutChangingState TestManagementUnseenSIGKILLBeforeAndAfterAtomicFence; do
             "$work/current.test" -test.v -test.run="^$test$" -test.timeout=90s > "$work/$test.log"
             grep -E "^--- PASS: $test " "$work/$test.log"
+            if grep -q -- '--- SKIP:' "$work/$test.log"; then exit 1; fi
+            if [[ "$test" == TestManagementUnseenSIGKILLBeforeAndAfterAtomicFence ]]; then
+              for point in management-unseen-request-durable management-unseen-predecessor-durable management-registry-copy-durable management-registry-anchor-durable management-unseen-result-durable; do
+                grep -E "^ +--- PASS: $test/$point " "$work/$test.log"
+              done
+            fi
           done
       - name: Build selected artifacts and native synthetic fixture
         run: |
@@ -95,6 +100,7 @@ jobs:
       - name: Verify full journals and fenced volume recovery in isolated native containers
         timeout-minutes: 4
         run: |
+          python3 scripts/test_capacity_fixtures.py
           python3 scripts/check-capacity-fixtures.py \
             --image-record "$RUNNER_TEMP/container-checks/current-image.json" \
             --work "$RUNNER_TEMP/capacity-fixtures" \
