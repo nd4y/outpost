@@ -201,33 +201,39 @@ func LoadBootstrap(path string) (Bootstrap, error) {
 	if e != nil {
 		return b, e
 	}
-	if DecodeInput(raw, &b, 65536) != nil || b.Format != BootstrapFormat || b.Volume.Scope != b.Node || !b.validVolumeAuthority() || !filepath.IsAbs(b.Directory) || !storage.ID(b.Node) || len(b.Owner) != 32 || len(b.Credentials) > 128 {
+	if DecodeInput(raw, &b, 65536) != nil || b.Volume.Scope != b.Node || !b.validVolumeAuthority() {
 		return b, ErrDenied
+	}
+	return b, b.validateSettings()
+}
+
+// The installation template and the enrolled bootstrap share all non-volume checks.
+func (b Bootstrap) validateSettings() error {
+	if b.Format != BootstrapFormat || !filepath.IsAbs(b.Directory) || !storage.ID(b.Node) || len(b.Owner) != 32 || len(b.Credentials) > 128 {
+		return ErrDenied
 	}
 	if b.Listen != "" {
 		host, port, e := net.SplitHostPort(b.Listen)
 		if e != nil || net.ParseIP(host) == nil || port == "" {
-			return b, ErrDenied
+			return ErrDenied
 		}
 	}
 	for id, file := range b.Credentials {
 		if !storage.ID(id) || !filepath.IsAbs(file) {
-			return b, ErrDenied
+			return ErrDenied
 		}
 	}
 	if b.ControlEndpoint == "" && b.ControlIdentity != "" || b.ControlEndpoint != "" && !storage.ID(b.ControlIdentity) {
-		return b, ErrDenied
+		return ErrDenied
 	}
 	if _, e := b.accountRequestGates(); e != nil {
-		return b, e
+		return e
 	}
 	if _, e := b.bodyBudgets(); e != nil {
-		return b, e
+		return e
 	}
-	if _, e := b.peerBodyBudgets(); e != nil {
-		return b, e
-	}
-	return b, nil
+	_, e := b.peerBodyBudgets()
+	return e
 }
 func (b Bootstrap) TLS() (tls.Certificate, *x509.CertPool, error) {
 	cert, e := ReadPrivate(b.CertificateFile, 65536)

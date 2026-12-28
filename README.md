@@ -224,6 +224,8 @@ The interface now shows [external-copy observations](docs/en/external-copy-repor
 
 The [Linux distribution candidate](docs/en/distribution.md) builds source-bound amd64/arm64 archives and a shellless container input; installation and runtime acceptance remain explicit gates.
 
+[Preview a new worker installation](docs/en/distribution.md) with the local [bootstrap script](scripts/bootstrap-worker.py). Review the volume, pinned image and signed policy before approving the plan. Starting the worker and enrolling it in management remain separate steps.
+
 The [durable telemetry process](docs/en/telemetry.md) provides a signed bounded OTLP queue, retained source positions, explicit scope renewal and independent delivery. A transport outage keeps accepted records pending across restart for delivery to the same admitted recipient; arbitrary recipient diagnostics are excluded from the journal and status. Short checks include a real collector and backup/restore during a slow sink; complete instrumentation and operational acceptance remain open.
 
 The [monitoring rules](docs/en/telemetry.md#monitoring-rules-and-independent-watchdog) distinguish missing telemetry from measured failures, including an observed shortfall of expected complete local copies. A separate watchdog checks receipt of the monitoring heartbeat. The isolated delivery test checks low space and a failed external audit through recovery. If a sender crashes after the receiver has read a log, the queue retries that log without resending acknowledged metrics. The verification time, audit result and audit expiry must each have a matching known flag from the same observation for that target. The operator drills cover all six runbook keys.

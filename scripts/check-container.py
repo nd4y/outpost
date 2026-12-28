@@ -305,13 +305,18 @@ def test_unsafe_runtime_rejected_before_profile(s):
     s.result("unsafe_runtime_rejected_before_profile", cases=3)
 
 
-def prepare_installation(s, fixture):
+def prepare_empty_fixture(s, fixture):
     s.once(s.helper_image, ["-test.run=^TestContainerPackagingFixture$", "-test.count=1"],
            user=str(s.uid) + ":" + str(s.gid), mounts=[(fixture.parent, "/fixtures", False)],
            env=["OUTPOST_CONTAINER_FIXTURE=/fixtures/" + fixture.name])
     meta = json.loads((fixture / "metadata.json").read_text())
     if any((fixture / "data").iterdir()):
         raise ValueError("expected an empty installation volume")
+    return meta
+
+
+def prepare_installation(s, fixture):
+    meta = prepare_empty_fixture(s, fixture)
     mounts = [(fixture / "data", "/var/lib/outpost", False), (fixture / "private", "/run/outpost", False)]
     for args in (["volume-probe", "--store", "/var/lib/outpost", "--output", "/run/outpost/probe.json"],
                  ["volume-enroll", "--store", "/var/lib/outpost", "--input", "/run/outpost/probe.json", "--node", meta["node"], "--epoch", "1", "--output", "/run/outpost/binding.json"]):
@@ -411,7 +416,78 @@ def volume_snapshot(root):
     return entries
 
 
+def exercise_worker_bootstrap(s):
+    # Use a distinct synthetic volume. The registration profile carries only
+    # the node's TLS material, a public trust anchor and the selected policy.
+    fixture = s.work / "bootstrap-install" / "container-fixture-clean"
+    fixture.parent.mkdir(mode=0o700)
+    meta = prepare_empty_fixture(s, fixture)
+    data, private = fixture / "data", fixture / "private"
+    (private / "policy-next.json").rename(fixture / "unselected-policy.json")
+    script = Path(__file__).with_name("bootstrap-worker.py")
+    revision = s.current["revision"]
+
+    def invoke(*extra, reject=False, image=s.image, selected=revision, target=data):
+        cmd = [sys.executable, "-I", "-B", "-O", str(script), "--image", image, "--revision", selected,
+               "--node", meta["node"], "--private", str(private), "--data", str(target), *extra]
+        p = subprocess.run(cmd, capture_output=True, timeout=100)
+        if reject:
+            if p.returncode != 1 or p.stdout or not p.stderr.startswith(b"Worker bootstrap failed."):
+                raise AssertionError("incorrect bootstrap refusal")
+            return
+        if p.returncode or p.stderr:
+            raise AssertionError("bootstrap failed during " + ("application" if extra else "preview"))
+        output = json.loads(p.stdout, object_pairs_hook=verifier.unique)
+        if (set(output) != {"format", "image", "revision", "identity", "architecture", "node",
+                            "configurationRevision", "dataIdentity", "privateIdentity", "planSHA256", "initialized", "started"}
+                or output["format"] != "outpost-worker-install-1" or output["image"] != image
+                or output["revision"] != revision or output["architecture"] != s.arch or output["identity"] != f"{s.uid}:{s.gid}"
+                or output["node"] != meta["node"] or output["initialized"] is not bool(extra) or output["started"] is not False
+                or type(output["configurationRevision"]) is not int or output["configurationRevision"] != 1
+                or not re.fullmatch("[a-f0-9]{64}", output["planSHA256"])):
+            raise AssertionError("invalid bootstrap report")
+        return output
+
+    def snapshot():
+        return volume_snapshot(data), volume_snapshot(private)
+
+    before = snapshot()
+    invoke(image="latest", reject=True)
+    invoke(selected=s.previous["revision"], reject=True)
+    preview = invoke()
+    approved = preview["planSHA256"]
+    wrong = ("0" if approved[0] != "0" else "1") + approved[1:]
+    invoke("--approve", wrong, reject=True)
+    other = fixture / "different-data"
+    other.mkdir(mode=0o700)
+    held = volume_snapshot(other)
+    invoke("--approve", approved, target=other, reject=True)
+    if volume_snapshot(other) != held or snapshot() != before:
+        raise AssertionError("preview or failed confirmation modified a volume")
+    applied = invoke("--approve", approved)
+    if applied != dict(preview, initialized=True):
+        raise AssertionError("application differed from the reviewed plan")
+    with verifier.regular(private / "worker.json", 65536) as f:
+        binding = json.load(f, object_pairs_hook=verifier.unique)["volume"]
+    marker = verifier.measure(data / ".outpost-volume-1", 1024)
+    if (binding["scope"] != meta["node"] or binding["root"] != "/var/lib/outpost"
+            or type(binding["rootInode"]) is not int or binding["rootInode"] != data.stat().st_ino
+            or type(binding["epoch"]) is not int or binding["epoch"] != 1
+            or binding["sentinelDigest"] != marker["sha256"]):
+        raise AssertionError("bootstrap installed an unexpected volume")
+    after = snapshot()
+    invoke("--approve", approved, reject=True)
+    if snapshot() != after:
+        raise AssertionError("bootstrap replay changed worker state")
+    status = run_cached_worker(s, "bootstrap", fixture, meta, old=False, revision=1)
+    write_json(s.work / "bootstrap-status.json", status)
+    print("WORKER_BOOTSTRAP_PASS refusals=5 previewWrites=0 initialized=true autoStarted=false cachedRevision=1", flush=True)
+    return dict(planSHA256=approved, scriptSHA256=hashlib.sha256(script.read_bytes()).hexdigest(),
+                node=meta["node"], refusals=5, previewWrites=0, autoStarted=False, cachedRevision=1)
+
+
 def test_current_clean_installation(s):
+    bootstrap = exercise_worker_bootstrap(s)
     # Do not expose the upgrade fixture, even to the synthetic profile generator.
     fixture = s.work / "clean-install" / "container-fixture-clean"
     fixture.parent.mkdir(mode=0o700)
@@ -443,7 +519,8 @@ def test_current_clean_installation(s):
     # config-apply caches the policy. Only a fresh worker process can admit it.
     status = run_cached_worker(s, "clean", fixture, meta, old=False, revision=1)
     write_json(s.work / "clean-status.json", status)
-    s.result("current_clean_installation", revision=1, reinitialization="VOLUME_UNAVAILABLE", volumeUnchanged=True)
+    s.result("current_clean_installation", revision=1, reinitialization="VOLUME_UNAVAILABLE", volumeUnchanged=True,
+             bootstrap=bootstrap)
 
 
 def test_compose_profile_preserves_runtime_constraints(s):

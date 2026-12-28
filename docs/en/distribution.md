@@ -48,6 +48,28 @@ Initialize the worker explicitly, apply its owner-signed policy, and initialize 
 
 Set `OUTPOST_IMAGE` to the verified immutable local image ID or registry digest, `OUTPOST_DATA` to the enrolled data root and `OUTPOST_PRIVATE` to the private profile directory. The default service is the autonomous keyless worker. Optional `commands`, `reports` and `telemetry` profiles start separate foreground pollers with their respective existing private profiles. All share the same admitted worker journal and quota ledger. Reporting failures do not stop backup execution. A management service uses the same binary but requires its own [management profile](management-service.md), private directory and enrolled volume; do not reuse a receiver's credentials or runtime as the operator plane.
 
+## First local worker installation
+
+Use [bootstrap-worker.py](../../scripts/bootstrap-worker.py) from the reviewed checkout for the selected release. It resolves a local image by immutable SHA-256 ID and checks its revision and native architecture. Obtain the ID and revision from the verified build above. Verify the node identity independently with the owner. The first run previews a plan. The second requires the exact digest you reviewed.
+
+Prepare two separate absolute directories on the Linux host, mode `0700`, owned by the same non-root UID used for the container. Use a local Docker socket and an unprivileged runtime UID and GID. Check the intended filesystem and mount before approving it, including after a reboot. The data root must be empty. Put only these regular files in the private directory, mode `0600`, without links.
+
+- `node.crt`, `node.key` and `ca.crt` contain the node's TLS identity and public certificate chain.
+- `bootstrap-template.json` uses `outpost-bootstrap-2`, the expected `node`, the owner's public key, `volume: {}`, `directory: /var/lib/outpost/worker`, paths under `/run/outpost` for the three TLS files and empty `credentialFiles`.
+- `policy.json` is the current owner-signed configuration for the same node. Keep source and owner signing keys outside this directory.
+
+```sh
+python3 -I scripts/bootstrap-worker.py --image "$OUTPOST_IMAGE" --revision "$REVISION" \
+  --node "$NODE_ID" --private "$OUTPOST_PRIVATE" --data "$OUTPOST_DATA"
+# After checking the plan against the intended node, image, mount and policy
+python3 -I scripts/bootstrap-worker.py --image "$OUTPOST_IMAGE" --revision "$REVISION" \
+  --node "$NODE_ID" --private "$OUTPOST_PRIVATE" --data "$OUTPOST_DATA" --approve "$REVIEWED_PLAN_SHA256"
+```
+
+The preview checks runtime isolation without mounting private inputs first. It then invokes `worker-bootstrap-plan`. The outer `planSHA256` binds the image, revision, owner identity, paths, host directory and mount identities and the worker's plan. `worker-bootstrap-apply` rechecks the signed policy, certificate, filesystem and current in-container mount before enrolling epoch 1. It creates the sentinel, `worker.json` and local state, then caches the signed policy. Installation uses isolated one-shot containers with networking disabled. Start the worker separately with its private directory read-only and confirm the admitted revision. Central registration still requires the owner's signed enrollment.
+
+Use this path only for a new worker without external credentials or a migration authority. On any failure keep both directories. If a marker, profile or state exists, stop and inspect the [volume binding](runtime-volume.md) and original plan before recovery. Never erase a marker to retry. Upgrade and rollback use the existing state. The isolated clean-install check also exercises refusal of a mutable tag, wrong revision, changed approval, replacement volume and replay. It starts a fresh process to confirm the cached policy.
+
 ## Restart, upgrade and open gates
 
 The container receives SIGTERM directly and has a bounded stop grace period. The example bounds failed restarts; the owner must order startup after the real mount/unlock operation. A container restart does not prove a cold-host boot or unlock ordering. Missing/replaced/read-only volumes must fail closed without creating fallback state. Networking exposure and source snapshot privileges belong to separate admitted profiles.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preview the first local worker installation from a pinned image. Bind owner approval to a specific volume and signed policy, then verify the cached revision in a new isolated process.
+
 - Revoke dependent publications on confirmed object read damage. Report the latest complete local snapshot time on request and alert when a current observation exceeds the owner's recovery point objective.
 
 - Exercise two SQLite generations across an upload outage, source restart, separately signed retirement and automatic catch-up. Check all six restores against the committed data.

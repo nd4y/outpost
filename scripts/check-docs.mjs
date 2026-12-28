@@ -580,6 +580,26 @@ const requiredFlows = [
   ],
   [["REQ-39", "REQ-51"], "scripts/check-container.py", "test_current_clean_installation"],
   [
+    ["REQ-39", "REQ-51"],
+    "cmd/outpost/install_linux_test.go",
+    "TestCLIBootstrapRequiresExplicitIsolatedPlan",
+  ],
+  [
+    ["REQ-39"],
+    "internal/worker/install_linux_test.go",
+    "TestBootstrapPlanRejectsUntrustedInputsBeforeEnrollment",
+  ],
+  [
+    ["REQ-39", "REQ-51"],
+    "internal/worker/install_linux_test.go",
+    "TestBootstrapEnrollmentRequiresUnchangedApprovedPlan",
+  ],
+  [
+    ["REQ-39"],
+    "internal/worker/install_linux_test.go",
+    "TestBootstrapActivationPreservesEnrolledState",
+  ],
+  [
     ["REQ-13", "REQ-22", "REQ-34", "REQ-53"],
     "internal/generation/receive_catalog_linux_test.go",
     "TestReceiveBatchCatalogBoundaries",

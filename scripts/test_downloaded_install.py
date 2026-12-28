@@ -120,7 +120,10 @@ class DownloadedInstallTests(unittest.TestCase):
         branch = {"node": "1" * 64, "phase": "ACTIVE", "configurationRevision": 2}
         rows = [{"test": name, "state": "PASS"} for name in checks.CASES]
         rows[2].update(node=branch["node"])
-        rows[-3].update(revision=1, volumeUnchanged=True, reinitialization="VOLUME_UNAVAILABLE")
+        bootstrap = dict(clean, node="3" * 64)
+        staged = dict(planSHA256="4" * 64, scriptSHA256=sha256((checks.HERE / "bootstrap-worker.py").read_bytes()),
+                      node=bootstrap["node"], refusals=5, previewWrites=0, autoStarted=False, cachedRevision=1)
+        rows[-3].update(revision=1, volumeUnchanged=True, reinitialization="VOLUME_UNAVAILABLE", bootstrap=staged)
         rows[-2].update(before="outpost-replica-state-2", after="outpost-replica-state-6",
                         previousExit=7, previousCode="UNAVAILABLE", unchangedReplicaEntries=12,
                         currentRevision=2, generation="e" * 64, conflictSequence=1)
@@ -134,8 +137,17 @@ class DownloadedInstallTests(unittest.TestCase):
                    "current": {"revision": COMMIT, "manifestSHA256": "c" * 64, "sourceDigest": "f" * 64},
                    "previous": {"revision": "b" * 40, "manifestSHA256": previous, "sourceDigest": "3" * 64}}
 
-        def verify(r=receipt, installed=clean, upgraded=branch):
-            return checks.verify_installation(selection, checked, r, installed, upgraded, receipt["previous"])
+        def verify(r=receipt, installed=clean, upgraded=branch, boot=bootstrap):
+            return checks.verify_installation(selection, checked, r, installed, upgraded, receipt["previous"], boot)
+
+        for bad in (None, {}, dict(staged, node=clean["node"]), dict(staged, autoStarted=0), dict(staged, autoStarted=True),
+                    dict(staged, planSHA256=""), dict(staged, scriptSHA256="a" * 64), dict(staged, refusals=4),
+                    dict(staged, previewWrites=False), dict(staged, cachedRevision=True), dict(staged, extra=True)):
+            with self.subTest(bootstrap=bad), self.assertRaises(ValueError):
+                verify(dict(receipt, checks=rows[:-3] + [dict(rows[-3], bootstrap=bad)] + rows[-2:]))
+        for wrong in (clean, branch, dict(bootstrap, phase="NO_CONFIGURATION"), dict(bootstrap, configurationRevision=True)):
+            with self.subTest(boot=wrong), self.assertRaises(ValueError):
+                verify(boot=wrong)
 
         proof = verify()
         self.assertEqual((proof["checks"], proof["oldReaderExit"], proof["restoredSHA256"], proof["restoredBytes"]),

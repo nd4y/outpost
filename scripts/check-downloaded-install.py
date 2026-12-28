@@ -111,12 +111,13 @@ def test_downloaded_candidate_install(args):
     _, clean = candidate.document(install / "clean-status.json")
     _, branch = candidate.document(install / "branch-status.json")
     previous = candidate.distribution.verify(args.previous_root, args.previous_manifest_sha256)
-    proof = verify_installation(selection, checked, receipt, clean, branch, previous)
+    _, bootstrap = candidate.document(install / "bootstrap-status.json")
+    proof = verify_installation(selection, checked, receipt, clean, branch, previous, bootstrap)
     proof["receiptSHA256"] = hashlib.sha256(raw).hexdigest()
     print("DOWNLOADED_CANDIDATE_PASS " + json.dumps(proof, sort_keys=True), flush=True)
 
 
-def verify_installation(selection, checked, receipt, clean, branch, expected_previous):
+def verify_installation(selection, checked, receipt, clean, branch, expected_previous, bootstrap):
     current, previous = receipt["current"], receipt["previous"]
     if (receipt.get("format") != "outpost-container-check-1" or receipt.get("fullProductAcceptance") is not False
             or receipt["architecture"] != selection["nativeArchitecture"]
@@ -128,9 +129,19 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
         raise ValueError("installation receipt differs from selected distribution or required cases")
     results = {item["test"]: item for item in receipt["checks"]}
     fresh, fence, restored = (results[name] for name in CASES[-3:])
+    staged = fresh.get("bootstrap")
+    if (not isinstance(staged, dict)
+            or set(staged) != {"planSHA256", "scriptSHA256", "node", "refusals", "previewWrites", "autoStarted", "cachedRevision"}
+            or not sha256(staged["planSHA256"]) or not sha256(staged["node"])
+            or staged["scriptSHA256"] != hashlib.sha256((HERE / "bootstrap-worker.py").read_bytes()).hexdigest()
+            or staged["node"] in (clean["node"], branch["node"]) or staged["node"] != bootstrap.get("node")
+            or bootstrap.get("phase") != "ACTIVE" or staged["autoStarted"] is not False):
+        raise ValueError("the independently bootstrapped worker was not verified")
     # Recreate the Go packaging fixture independently of the image and its metadata.
     replica_sample = b"synthetic isolated container recovery\n" * 512
     expected_numbers = (
+        (staged["refusals"], 5), (staged["previewWrites"], 0), (staged["cachedRevision"], 1),
+        (bootstrap.get("configurationRevision"), 1),
         (fresh.get("revision"), 1), (clean.get("configurationRevision"), 1),
         (fence.get("currentRevision"), 2), (branch.get("configurationRevision"), 2),
         (fence.get("previousExit"), 7), (fence.get("conflictSequence"), 1),
@@ -162,7 +173,8 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
     return dict(**selection_fields(selection), artifactId=selection["artifactId"], artifactSHA256=selection["artifactSHA256"],
                 archiveSHA256=selection["archiveSHA256"], manifestSHA256=selection["manifestSHA256"],
                 distributionManifestSHA256=current["manifestSHA256"], previousManifestSHA256=previous["manifestSHA256"],
-                priorKit=prior,
+                priorKit=prior, bootstrapScriptSHA256=staged["scriptSHA256"], bootstrapPlanSHA256=staged["planSHA256"],
+                bootstrapRefusals=staged["refusals"], bootstrapCachedRevision=staged["cachedRevision"],
                 previousRevision=previous["revision"], currentImage=receipt["image"], previousImage=receipt["previousImage"],
                 checks=len(CASES), restoredSHA256=restored["sha256"], restoredBytes=restored["bytes"],
                 oldReaderExit=fence["previousExit"], unchangedReplicaEntries=fence["unchangedReplicaEntries"],

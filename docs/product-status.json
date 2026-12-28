@@ -6458,7 +6458,8 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "scripts/bootstrap-worker.py"
       ],
       "checks": [
         {
@@ -6796,6 +6797,22 @@
         {
           "path": "scripts/test_vm_evidence.py",
           "name": "test_delayed_volume_requires_two_distinct_tests_in_order"
+        },
+        {
+          "path": "cmd/outpost/install_linux_test.go",
+          "name": "TestCLIBootstrapRequiresExplicitIsolatedPlan"
+        },
+        {
+          "path": "internal/worker/install_linux_test.go",
+          "name": "TestBootstrapPlanRejectsUntrustedInputsBeforeEnrollment"
+        },
+        {
+          "path": "internal/worker/install_linux_test.go",
+          "name": "TestBootstrapEnrollmentRequiresUnchangedApprovedPlan"
+        },
+        {
+          "path": "internal/worker/install_linux_test.go",
+          "name": "TestBootstrapActivationPreservesEnrolledState"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -10799,7 +10816,8 @@
         "scripts/package-browser-evidence.py",
         "scripts/check-downloaded-install.py",
         "scripts/test_downloaded_install.py",
-        ".github/workflows/distribution.yml"
+        ".github/workflows/distribution.yml",
+        "scripts/bootstrap-worker.py"
       ],
       "checks": [
         {
@@ -10893,6 +10911,14 @@
         {
           "path": "internal/worker/vm_unlock_linux_test.go",
           "name": "TestVMUnlockFixture"
+        },
+        {
+          "path": "cmd/outpost/install_linux_test.go",
+          "name": "TestCLIBootstrapRequiresExplicitIsolatedPlan"
+        },
+        {
+          "path": "internal/worker/install_linux_test.go",
+          "name": "TestBootstrapEnrollmentRequiresUnchangedApprovedPlan"
         }
       ],
       "acceptance": ["AT-34"],
