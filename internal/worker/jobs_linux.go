@@ -128,6 +128,7 @@ func (w *Worker) jobs(v *view) error {
 				j.NextMillis = 0
 			} else if blocked(j.ErrorCode) {
 				j.Phase = "BLOCKED"
+				j.NextMillis = 0
 			} else {
 				j.Phase = "RETRY_WAIT"
 				shift := j.Attempts

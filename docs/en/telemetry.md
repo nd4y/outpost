@@ -158,6 +158,8 @@ The [PromQL fixture](../../packaging/monitoring/rules.test.yml) tests rule state
 
 The delivery test checks `OutpostSpaceLow` and `OutpostExternalAuditFailed` separately. Synthetic free space falls from 10 bytes to 5, then 4, and returns to the 10-byte threshold. The target's audit result changes from 1 to 3, then 2, then 1. Each scenario checks the scraped sample, the evaluator's firing state and the target label. While the fault persists, a new heartbeat must arrive during a quiet window of at least four seconds. The receiver must observe one alert, one resolution after recovery and no rejected authenticated callbacks. The window covers multiple evaluations. It does not exercise the one-hour repeat interval.
 
+In the delivery drill, the count of complete copies changes from 2 to 1 to 0 and back to 2. At zero the worker reports an unknown snapshot time and omits the timestamp. A previous sample may still be visible in the time series. Check that the local age record disappears, the copy alert remains active and no separate RPO alert fires. Age reporting resumes with a fresh complete copy.
+
 ## AT-35 operator drills
 
 The six lowercase headings match the `runbook` annotations in the rules. Assign each role to an authorized recipient in the [private profile](infrastructure-profile.md). Use disposable data, isolated routes and a test receiver. Record the selected build, scope, thresholds, original times, baseline and rollback before each drill. Retain the trigger, delivery, quiet interval, recovery and rollback observations separately. An alert disappearing cannot establish recovery on its own.

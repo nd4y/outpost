@@ -243,6 +243,9 @@ func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) e
 		case errors.Is(out.err, generation.ErrMaintenanceWindow), errors.Is(out.err, generation.ErrRetirementClosed):
 			op.Work.Phase = "FAILED"
 			code = "EFFECT_UNCONFIRMED"
+		case errors.Is(out.err, generation.ErrUpgradeRequired):
+			op.Work.Phase = "FAILED"
+			code = "UPGRADE_REQUIRED"
 		case errors.Is(out.err, recovery.ErrInvalid), errors.Is(out.err, recovery.ErrConflict), errors.Is(out.err, recovery.ErrStopped):
 			op.Work.Phase = "FAILED"
 			code = "RESTORE_BLOCKED"

@@ -49,6 +49,8 @@ func statusError(e error) int {
 		// Losing a mount marker can wrap ENOENT. It says nothing about
 		// whether the requested object exists on the bound volume.
 		return http.StatusServiceUnavailable
+	case errors.Is(e, generation.ErrUpgradeRequired):
+		return http.StatusUnprocessableEntity
 	case errors.Is(e, os.ErrNotExist):
 		return http.StatusNotFound
 	case errors.Is(e, ErrConflict), errors.Is(e, generation.ErrConflict), errors.Is(e, generation.ErrRollback):
@@ -65,6 +67,10 @@ func statusError(e error) int {
 }
 func fail(w http.ResponseWriter, e error) {
 	status := statusError(e)
+	if status == http.StatusUnprocessableEntity {
+		peer.WriteCatalogUpgrade(w)
+		return
+	}
 	var detail *diskbudget.PeakError
 	if status == http.StatusInsufficientStorage && errors.As(e, &detail) {
 		jsonReply(w, status, detail)
@@ -515,6 +521,12 @@ func (c *Client) requestObserved(ctx context.Context, method, resource string, r
 			return 0, nil, nil, statefile.ErrCapacity
 		case http.StatusPreconditionFailed:
 			return 0, nil, nil, ErrIncomplete
+		case http.StatusUnprocessableEntity:
+			if ((resource == "catalog" && (method == http.MethodPut || method == http.MethodGet)) ||
+				(method == http.MethodPut && (resource == "coverage" || resource == "partition" || reclaim))) && peer.HasCatalogUpgrade(response.Header) {
+				return 0, nil, nil, generation.ErrUpgradeRequired
+			}
+			return 0, nil, nil, ErrProtocol
 		default:
 			if c.stagingReader && response.StatusCode < 500 && response.StatusCode != http.StatusTooManyRequests {
 				return 0, nil, nil, ErrProtocol
@@ -650,6 +662,9 @@ func (c *Client) FinishStep(ctx context.Context, raw []byte) (result generation.
 		payload, resumeID = nil, id
 	} else {
 		catalog, e := generation.VerifyCatalog(raw, a.Trust)
+		if errors.Is(e, generation.ErrUpgradeRequired) {
+			return result, nil, e
+		}
 		if e != nil || !c.intent.matches(catalog) {
 			return result, nil, ErrDenied
 		}

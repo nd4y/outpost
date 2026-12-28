@@ -198,6 +198,8 @@ func errorCode(e error) string {
 		return "CONFLICT"
 	case errors.Is(e, upload.ErrBlocked):
 		return "TARGET_BLOCKED"
+	case errors.Is(e, generation.ErrUpgradeRequired):
+		return "UPGRADE_REQUIRED"
 	case errors.Is(e, generation.ErrIncomplete):
 		return "DATA_INCOMPLETE"
 	default:
@@ -205,7 +207,7 @@ func errorCode(e error) string {
 	}
 }
 func blocked(code string) bool {
-	return code == "CAPACITY_BLOCKED" || code == "POLICY_BLOCKED" || code == "CONFLICT" || code == "TARGET_BLOCKED" || code == "DATA_INCOMPLETE"
+	return code == "CAPACITY_BLOCKED" || code == "POLICY_BLOCKED" || code == "CONFLICT" || code == "TARGET_BLOCKED" || code == "DATA_INCOMPLETE" || code == "UPGRADE_REQUIRED"
 }
 func (w *Worker) initState(initialize bool) error {
 	return w.state.WithLock(context.Background(), func() error {

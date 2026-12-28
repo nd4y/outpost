@@ -78,6 +78,14 @@ Before an upgrade, retain the old image ID, private profiles and independently r
 
 Artifact checks are bounded and synthetic. Actual container isolation, cached-policy startup, stop/join, image replacement, arm64 execution, cold boot, supported identity migration, manual UI acceptance and final scale remain acceptance gates. The separate [telemetry process](telemetry.md) has a durable outbound queue and short isolated evidence; complete instrumentation and operational release evidence remain open. Bounded container logs do not replace that queue.
 
+### When a catalog requires a newer reader
+
+A node recognizes the signed envelope of a newer `outpost-generation-N` catalog if it retains the existing format, domain, repository and writer epoch prefix, the final signature field and the signing convention for that version. It verifies the original bytes with the configured writer key and does not interpret the new body. An unrecognized envelope, invalid signature or different scope cannot request an upgrade.
+
+The CLI reports `UPGRADE_REQUIRED` with exit code 5. On a catalog request, the authenticated peer or ingress reports HTTP 422 with a single `Outpost-Catalog-Status: UPGRADE_REQUIRED` header. The worker blocks that replication job without a completion receipt. Other malformed responses cannot signal compatibility.
+
+Keep the volume, signed policy and old reader. Do not initialize the replica, repair the catalog as damaged or run garbage collection. An indexed future catalog stops the old reader from opening that replica. An unindexed future catalog left by an interrupted commit also prevents reclamation. A known older generation can still be recovered directly from its materialized directory with its matching owner kit. Verify the pinned compatible reader on a separate copy before a planned transition. Retry the blocked job explicitly after both sides support the format. This check grants no migration authority.
+
 ## Isolated runtime verification
 
 The two recovery readers start with different empty output directories after the source and its store have been removed. The replica reader sees the pinned catalog, its objects, public trust and a recovery-only key. The kit reader sees just the exported kit and that recovery key. The test inspects the image and read-only input mounts for each reader, checks both copies of `sample.txt` against the original 19,456 bytes and SHA-256, and matches the generation to the branch fence. `READER_ISOLATION_PASS` records these checks within the last of the nine installation stages.

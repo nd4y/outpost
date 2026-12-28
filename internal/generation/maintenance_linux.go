@@ -111,6 +111,9 @@ func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit f
 		if len(s.CatalogDamage) > 0 {
 			return ErrCatalogUnavailable
 		}
+		if e := r.checkUnindexedCatalogs(ctx, s); e != nil {
+			return e
+		}
 		// Validate *all* current complete roots before retiring any of them.
 		keep := map[string]Object{}
 		retiring := map[string]bool{}

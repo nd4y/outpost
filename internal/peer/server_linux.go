@@ -74,6 +74,31 @@ func respond(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)
 }
+
+const catalogStatusHeader = "Outpost-Catalog-Status"
+const catalogUpgradeRequired = "UPGRADE_REQUIRED"
+
+// WriteCatalogUpgrade reports an authenticated but unsupported catalog
+// envelope without reflecting any identifiers, fields or payload bytes.
+func WriteCatalogUpgrade(w http.ResponseWriter) {
+	w.Header().Set(catalogStatusHeader, catalogUpgradeRequired)
+	http.Error(w, http.StatusText(http.StatusUnprocessableEntity), http.StatusUnprocessableEntity)
+}
+
+// HasCatalogUpgrade checks the exact marker on a catalog HTTP 422 response.
+func HasCatalogUpgrade(header http.Header) bool {
+	values := header.Values(catalogStatusHeader)
+	return len(values) == 1 && values[0] == catalogUpgradeRequired
+}
+
+func failCatalog(w http.ResponseWriter, err error) {
+	if errors.Is(err, generation.ErrUpgradeRequired) {
+		WriteCatalogUpgrade(w)
+		return
+	}
+	fail(w, err)
+}
+
 func fail(w http.ResponseWriter, e error) {
 	status := http.StatusBadRequest
 	switch {
@@ -181,7 +206,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, e = generation.VerifyCatalog(raw, h.replica.Trust()); e != nil {
-			fail(w, e)
+			failCatalog(w, e)
 			return
 		}
 		if e = h.policy.grant(peer, true, time.Now()); e != nil {
@@ -273,7 +298,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		raw, e := h.replica.Catalog(ctx, id)
 		if e != nil {
-			fail(w, e)
+			if resource == "catalog" {
+				failCatalog(w, e)
+			} else {
+				fail(w, e)
+			}
 			return
 		}
 		if resource == "catalog" {

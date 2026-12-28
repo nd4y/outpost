@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -205,6 +206,9 @@ func (c *Client) StageCoverage(ctx context.Context, raw []byte, other *Client) (
 		return receipt, err
 	}
 	catalog, err := generation.VerifyCatalog(raw, a.Trust)
+	if errors.Is(err, generation.ErrUpgradeRequired) {
+		return receipt, err
+	}
 	if err != nil || !c.intent.matches(catalog) {
 		return receipt, ErrDenied
 	}

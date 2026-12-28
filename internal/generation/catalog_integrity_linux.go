@@ -34,6 +34,18 @@ func validateCatalogDamage(s state) error {
 	return nil
 }
 
+// An authenticated newer catalog is not a media failure. In particular,
+// inventory readers must not turn it into a recoverable missing row.
+func (r *Replica) catalogReadFailure(s *state, id string, cause error) error {
+	if errors.Is(cause, ErrUpgradeRequired) {
+		return cause
+	}
+	if mark := r.recordCatalogDamage(s, id); mark != nil {
+		return mark
+	}
+	return errors.Join(ErrCatalogUnavailable, cause)
+}
+
 // The caller holds the replica lock. Unknown closure blocks every GC plan;
 // other authenticated catalogs remain usable and independently reportable.
 func (r *Replica) recordCatalogDamage(s *state, id string) error {
@@ -94,8 +106,8 @@ func (r *Replica) RepairCatalogFor(ctx context.Context, id, token string, raw []
 		}
 		_, bad := s.CatalogDamage[id]
 		if !bad {
-			if _, e := r.catalogRaw(id, item); e == nil {
-				return nil
+			if _, e := r.catalogRaw(id, item); e == nil || errors.Is(e, ErrUpgradeRequired) {
+				return e
 			}
 			if e := r.recordCatalogDamage(s, id); e != nil {
 				return e
@@ -110,16 +122,28 @@ func (r *Replica) RepairCatalogFor(ctx context.Context, id, token string, raw []
 func (r *Replica) applyCatalogDiagnosis(ctx context.Context, s *state) error {
 	r.pendingMu.Lock()
 	defer r.pendingMu.Unlock()
+	// A missing file may have been restored after Open. Check the entire
+	// pending set before committing a diagnosis for any one of its members.
+	var unreadable []string
 	for _, id := range sortedIDs(r.pendingCatalogs) {
 		if e := ctx.Err(); e != nil {
 			return e
 		}
 		if item, exists := s.Generations[id]; exists {
 			if _, _, e := r.catalogEntry(id, item, true); e != nil {
-				if e = r.recordCatalogDamage(s, id); e != nil {
+				if errors.Is(e, ErrUpgradeRequired) {
 					return e
 				}
+				unreadable = append(unreadable, id)
 			}
+		}
+	}
+	for _, id := range unreadable {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := r.recordCatalogDamage(s, id); err != nil {
+			return err
 		}
 	}
 	r.pendingCatalogs = nil

@@ -63,7 +63,7 @@ func validateScrubs(s Status) error {
 		}
 		if entry.ErrorCode != "" {
 			switch entry.ErrorCode {
-			case "CANCELED", "DEADLINE", "CAPACITY_BLOCKED", "POLICY_EXPIRED", "POLICY_BLOCKED", "CONFLICT", "DATA_INCOMPLETE", "TARGET_BLOCKED", "RETRY_REQUIRED":
+			case "CANCELED", "DEADLINE", "CAPACITY_BLOCKED", "POLICY_EXPIRED", "POLICY_BLOCKED", "CONFLICT", "DATA_INCOMPLETE", "TARGET_BLOCKED", "RETRY_REQUIRED", "UPGRADE_REQUIRED":
 			default:
 				return ErrDenied
 			}

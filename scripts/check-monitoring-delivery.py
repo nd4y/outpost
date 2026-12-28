@@ -70,6 +70,9 @@ class Fixture:
                 observed, blocked, damaged, samples = self.report
                 scope = 'outpost_node="node",outpost_domain="domain"'
                 target = f'{scope},outpost_target="{AUDIT_TARGET}"'
+                snapshot = ""
+                if samples["complete_generations"] > 0:
+                    snapshot = f"{SNAPSHOT}{{{scope}}} {observed - samples['snapshot_lag_seconds']} {observed * 1000}\n"
                 return (
                     f"outpost_expected_telemetry_max_age_seconds{{{scope}}} {TELEMETRY_MAX_AGE}\n"
                     f"outpost_report_observed_timestamp_seconds{{{scope}}} {observed} {observed * 1000}\n"
@@ -78,8 +81,8 @@ class Fixture:
                     f"outpost_complete_generations{{{scope}}} {samples['complete_generations']} {observed * 1000}\n"
                     f"outpost_complete_generations_known{{{scope}}} 1 {observed * 1000}\n"
                     f"outpost_expected_rpo_seconds{{{scope}}} {RPO_SECONDS}\n"
-                    f"{SNAPSHOT}{{{scope}}} {observed - samples['snapshot_lag_seconds']} {observed * 1000}\n"
-                    f"{SNAPSHOT}_known{{{scope}}} 1 {observed * 1000}\n"
+                    f"{snapshot}"
+                    f"{SNAPSHOT}_known{{{scope}}} {int(bool(snapshot))} {observed * 1000}\n"
                     f"outpost_expected_free_bytes{{{scope}}} {SPACE_MINIMUM}\n"
                     f"outpost_space_free_bytes{{{scope}}} {samples['space_free_bytes']} {observed * 1000}\n"
                     f"outpost_space_free_bytes_known{{{scope}}} 1 {observed * 1000}\n"
@@ -296,6 +299,39 @@ def primary_scrapes_value(port, metric, expected, target=None):
     return matches_sample(primary_query(port, query), expected, target)
 
 
+def primary_complete_observation(port, count):
+    scope = 'outpost_node="node",outpost_domain="domain"'
+    report = f"outpost_report_observed_timestamp_seconds{{{scope}}}"
+    copies = f"outpost_complete_generations{{{scope}}}"
+    snapshot = f"{SNAPSHOT}{{{scope}}}"
+    known = f"{SNAPSHOT}_known{{{scope}}}"
+    age = f"outpost:local_complete_snapshot_age_seconds{{{scope}}}"
+    lag = HEALTHY_SAMPLES["snapshot_lag_seconds"]
+    query = (
+        f"({copies} == {count}) and (timestamp({copies}) == {report}) "
+        f"and ({known} == {int(count > 0)}) and (timestamp({known}) == {report}) "
+        f"and (timestamp({report}) == {report}) and ((time() - {report} >= 0) <= {TELEMETRY_MAX_AGE}) "
+        'and on (job, instance) (up{job="fixture"} == 1)'
+    )
+    if count:
+        query += f" and (timestamp({snapshot}) == {report}) and ({report} - {snapshot} == {lag})"
+    else:
+        # Explicit timestamps can keep the previous value in lookback. Only
+        # an older snapshot may remain when the current report has none.
+        query += f" unless (timestamp({snapshot}) >= {report})"
+    if not matches_sample(primary_query(port, query), count, None):
+        return False
+    if primary_query(port, f'ALERTS{{alertname="{RPO_ALERT}",{scope}}}') != []:
+        return False
+    if not count:
+        return primary_query(port, age) == []
+    current_age = (
+        f"(({age} >= {lag}) <= bool {lag + TELEMETRY_MAX_AGE}) "
+        f"and (time() - timestamp({age}) <= {TELEMETRY_MAX_AGE})"
+    )
+    return matches_sample(primary_query(port, current_age), 1, None)
+
+
 def check_primary_alert(fixture, port, alert, sample, fault, changed, target=None):
     # The space rule need not preserve scrape labels. Check ALERTS independently
     # from the raw sample, whose scrape must still be healthy.
@@ -305,6 +341,8 @@ def check_primary_alert(fixture, port, alert, sample, fault, changed, target=Non
     )
 
     def observed(value):
+        if sample == "complete_generations":
+            return primary_complete_observation(port, value)
         if sample == "snapshot_lag_seconds":
             # Use two timestamps from the same scrape. Their difference stays
             # fixed while the sample timestamp moves on each fresh report.

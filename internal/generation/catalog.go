@@ -34,6 +34,7 @@ var (
 	ErrRollback          = errors.New("stale generation or authority")
 	ErrProtected         = errors.New("generation is locally protected")
 	ErrIncomplete        = errors.New("generation dependencies unavailable or corrupt")
+	ErrUpgradeRequired   = errors.New("signed generation requires a newer reader")
 	ErrMigrationRequired = errors.New("explicit local replica migration required")
 	ErrMaintenanceWindow = errors.New("maintenance node or window does not permit deletion")
 	ErrRetirementClosed  = errors.New("retirement operation is durably closed")
@@ -168,8 +169,11 @@ func VerifyCatalog(raw []byte, t Trust) (Catalog, error) {
 // only after the signed catalog has passed every check.
 func verifyCatalogWithRefs(raw []byte, t Trust) (Catalog, map[string]Object, error) {
 	var c Catalog
-	if !t.valid() {
+	if len(raw) == 0 || len(raw) > MaxCatalog || !t.valid() {
 		return c, nil, ErrInvalid
+	}
+	if !bytes.HasPrefix(raw, []byte(`{"format":"`+Format+`",`)) {
+		return c, nil, classifyUnknownCatalog(raw, t)
 	}
 	if err := canonical(raw, &c, MaxCatalog); err != nil {
 		return c, nil, err

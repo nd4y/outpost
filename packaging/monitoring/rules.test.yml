@@ -335,6 +335,14 @@ tests:
         values: "2 1 0 2 0 0 _ 0 0 0 _ 2"
       - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="domain"}'
         values: "1 1 1 1 1 0 1 1 _ 1 _ 1"
+      # At 2m the previous value remains in lookback and would be 130 s old.
+      # With zero complete generations only the unknown marker is exported.
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x3"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1990 1990 _ 2170"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 0 1"
       - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="unconfigured"}'
         values: "30+0x11"
       - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="unconfigured"}'
@@ -393,6 +401,42 @@ tests:
         exp_alerts:
           - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
             exp_annotations: { runbook: connectivity }
+      - eval_time: 2m
+        alertname: OutpostTelemetryMissing
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+    promql_expr_test:
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 0m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 10
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 1m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 70
+      - expr: outpost_latest_complete_snapshot_timestamp_seconds
+        eval_time: 2m
+        exp_samples:
+          - labels: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 1990
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 2m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 3m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 10
 
   - name: Local RPO tracks the latest complete snapshot across scrubs and fresh reports
     start_timestamp: 2000

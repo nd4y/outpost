@@ -213,6 +213,12 @@ func (c *Client) request(ctx context.Context, op, id, mode, method, resource str
 					return result, generation.ErrIncomplete
 				case http.StatusInsufficientStorage:
 					return result, ErrCapacity
+				case http.StatusUnprocessableEntity:
+					if resource == "catalog" && (method == http.MethodGet || mode == "push" && method == http.MethodPut) &&
+						HasCatalogUpgrade(res.Header) {
+						return result, generation.ErrUpgradeRequired
+					}
+					return result, ErrProtocol
 				default:
 					return result, ErrProtocol
 				}

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Report `UPGRADE_REQUIRED` for an authenticated catalog from a newer generation format. Preserve the existing replica and prevent automatic retries of incompatible peer transfers.
+- Check loss of the last complete generation with an unknown snapshot time and verify that the local recovery point age disappears until a complete copy returns.
+
 - Check multipart planning before and after detecting object loss on separate replicas. A saved part map cannot reinstate a damaged publication.
 
 - Preview the first local worker installation from a pinned image. Bind owner approval to a specific volume and signed policy, then verify the cached revision in a new isolated process.

@@ -63,6 +63,9 @@ func (j *Job) SealedTransfer(ctx context.Context) (*SealedTransfer, error) {
 func (j *Job) sealedHeads(raw []byte, id string) (map[string]string, error) {
 	i := j.intent
 	c, err := generation.VerifyCatalog(raw, j.authority.Trust)
+	if errors.Is(err, generation.ErrUpgradeRequired) && storage.Hash(raw) == id {
+		return nil, err
+	}
 	if err != nil || storage.Hash(raw) != id || c.Sequence != i.Sequence || c.Parent != i.Parent ||
 		c.SnapshotUnix != i.SnapshotUnix || c.Policy != i.Policy || len(c.Kits) != len(j.plan.Files) {
 		return nil, ErrInvalid

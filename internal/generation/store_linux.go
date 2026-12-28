@@ -137,6 +137,9 @@ func openAt(parent *os.Root, dir string, t Trust, initialize bool, key ed25519.P
 		// admission. The first operation durably fences only unreadable roots.
 		for id, item := range s.Generations {
 			if _, _, e := p.catalogEntry(id, item, true); e != nil {
+				if errors.Is(e, ErrUpgradeRequired) {
+					return e
+				}
 				if p.pendingCatalogs == nil {
 					p.pendingCatalogs = map[string]bool{}
 				}
@@ -440,10 +443,7 @@ func (r *Replica) getWithInput(s *state, id string, fresh bool, input *receiveCa
 	}
 	c, refs, e := r.catalogEntryWithInput(id, item, fresh, input)
 	if e != nil {
-		if mark := r.recordCatalogDamage(s, id); mark != nil {
-			return c, nil, mark
-		}
-		return c, nil, errors.Join(ErrCatalogUnavailable, e)
+		return c, nil, r.catalogReadFailure(s, id, e)
 	}
 	return c, refs, nil
 }
@@ -629,10 +629,7 @@ func (r *Replica) Catalog(ctx context.Context, id string) ([]byte, error) {
 		}
 		raw, err := r.catalogRaw(id, item)
 		if err != nil {
-			if mark := r.recordCatalogDamage(s, id); mark != nil {
-				return mark
-			}
-			return errors.Join(ErrCatalogUnavailable, err)
+			return r.catalogReadFailure(s, id, err)
 		}
 		b = raw
 		return err

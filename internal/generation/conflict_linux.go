@@ -2,6 +2,7 @@ package generation
 
 import (
 	"context"
+	"errors"
 	"os"
 	"syscall"
 
@@ -203,10 +204,16 @@ func (r *Replica) ObserveCatalog(ctx context.Context, raw []byte) error {
 // cannot quarantine an otherwise usable replica.
 func (r *Replica) ObserveCatalogPair(ctx context.Context, first, second []byte) error {
 	a, err := VerifyCatalog(first, r.trust)
+	if errors.Is(err, ErrUpgradeRequired) {
+		return err
+	}
 	if err != nil {
 		return ErrInvalid
 	}
 	b, err := VerifyCatalog(second, r.trust)
+	if errors.Is(err, ErrUpgradeRequired) {
+		return err
+	}
 	if err != nil || a.Sequence != b.Sequence {
 		return ErrInvalid
 	}

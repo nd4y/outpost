@@ -467,7 +467,7 @@ func TestCLIStableErrorsDoNotExposeSensitivePaths(t *testing.T) {
 		err  error
 		code string
 		exit int
-	}{{errUsage, "INVALID_ARGUMENT", 2}, {worker.ErrDenied, "DENIED", 3}, {control.ErrRollback, "CONFLICT", 5}, {worker.ErrCapacity, "CAPACITY_BLOCKED", 6}, {context.Canceled, "CANCELED", 130}, {&os.PathError{Op: "open", Path: "private/source/name", Err: os.ErrNotExist}, "UNAVAILABLE", 7}} {
+	}{{errUsage, "INVALID_ARGUMENT", 2}, {generation.ErrUpgradeRequired, "UPGRADE_REQUIRED", 5}, {errors.Join(generation.ErrIncomplete, generation.ErrUpgradeRequired), "UPGRADE_REQUIRED", 5}, {worker.ErrDenied, "DENIED", 3}, {control.ErrRollback, "CONFLICT", 5}, {worker.ErrCapacity, "CAPACITY_BLOCKED", 6}, {context.Canceled, "CANCELED", 130}, {&os.PathError{Op: "open", Path: "private/source/name", Err: os.ErrNotExist}, "UNAVAILABLE", 7}} {
 		code, exit := failure(test.err)
 		if code != test.code || exit != test.exit {
 			t.Fatalf("wrong public error %s %d", code, exit)

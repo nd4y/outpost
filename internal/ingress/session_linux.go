@@ -311,6 +311,9 @@ func openSessionFor(ctx context.Context, o SessionOptions, mode sessionOpenMode)
 	}
 	if len(s.state.Catalog) > 0 {
 		c, e := generation.VerifyCatalog(s.state.Catalog, a.Trust)
+		if errors.Is(e, generation.ErrUpgradeRequired) {
+			return fail(e)
+		}
 		if e != nil || !i.matches(c) {
 			return fail(ErrConflict)
 		}
@@ -619,6 +622,9 @@ func (s *Session) catalogDependencies(ctx context.Context, raw []byte) ([]genera
 		}
 	}
 	c, e := generation.VerifyCatalog(raw, s.replica.Trust())
+	if errors.Is(e, generation.ErrUpgradeRequired) {
+		return nil, e
+	}
 	if e != nil || !s.intent.matches(c) {
 		return nil, ErrDenied
 	}

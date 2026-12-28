@@ -95,6 +95,52 @@ func decodeGCPlan(raw []byte, permit, expected string) (gcPlan, error) {
 	return plan, nil
 }
 
+func (r *Replica) gcDirectory(directory string, limit int) ([]os.DirEntry, error) {
+	f, e := r.root.Open(directory)
+	if e != nil {
+		return nil, e
+	}
+	entries, re := f.ReadDir(limit + 1)
+	if e := f.Close(); e != nil {
+		return nil, e
+	}
+	if (re != nil && !errors.Is(re, io.EOF)) || len(entries) > limit {
+		return nil, ErrInvalid
+	}
+	return entries, nil
+}
+
+// A newer writer may have made a catalog durable just before losing the
+// index update. Its closure is unknown even on replay of an older GC plan.
+// Check before changing the ledger or unlinking any payload. A replay never
+// adds these entries to its frozen set of candidates.
+func (r *Replica) checkUnindexedCatalogs(ctx context.Context, s *state) error {
+	entries, err := r.gcDirectory("catalogs", MaxGenerations*4)
+	if err != nil {
+		return err
+	}
+	for _, item := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		id := item.Name()
+		if _, exists := s.Generations[id]; exists {
+			continue
+		}
+		if !item.Type().IsRegular() || !validID(id) {
+			return ErrInvalid
+		}
+		raw, err := read(r.root, "catalogs/"+id, MaxCatalog)
+		if err != nil {
+			return err
+		}
+		if Hash(raw) == id && errors.Is(classifyUnknownCatalog(raw, r.trust), ErrUpgradeRequired) {
+			return ErrUpgradeRequired
+		}
+	}
+	return nil
+}
+
 func (r *Replica) gcPlan(ctx context.Context, p Permit, digest, expected string, keep map[string]Object, retiring map[string]bool, s *state) (gcPlan, string, error) {
 	var plan gcPlan
 	b, e := read(r.root, gcName(p.Operation), MaxState)
@@ -117,17 +163,9 @@ func (r *Replica) gcPlan(ctx context.Context, p Permit, digest, expected string,
 		if directory == "catalogs" {
 			limit = MaxGenerations * 4
 		}
-		f, e := r.root.Open(directory)
+		entries, e := r.gcDirectory(directory, limit)
 		if e != nil {
 			return plan, "", e
-		}
-		entries, re := f.ReadDir(limit + 1)
-		ce := f.Close()
-		if ce != nil {
-			return plan, "", ce
-		}
-		if (re != nil && !errors.Is(re, io.EOF)) || len(entries) > limit {
-			return plan, "", ErrInvalid
 		}
 		for _, item := range entries {
 			if e = ctx.Err(); e != nil {

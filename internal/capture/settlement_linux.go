@@ -2,6 +2,7 @@ package capture
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -35,6 +36,9 @@ func (j *Job) settleReceipt(ctx context.Context, s *State) error {
 		return e
 	}
 	c, e := generation.VerifyCatalog(raw, j.authority.Trust)
+	if errors.Is(e, generation.ErrUpgradeRequired) && storage.Hash(raw) == s.Generation {
+		return e
+	}
 	i := j.intent
 	if e != nil || storage.Hash(raw) != s.Generation || c.Domain != i.Domain || c.Repository != i.Repository || c.Epoch != i.Epoch || c.Sequence != i.Sequence || c.Parent != i.Parent || c.SnapshotUnix != i.SnapshotUnix || c.Policy != i.Policy {
 		return ErrInvalid

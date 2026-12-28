@@ -3,6 +3,7 @@ package generation
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"os"
 	"syscall"
 
@@ -40,6 +41,9 @@ func ReadRecordedDamageAt(ctx context.Context, root *os.Root, path string, trust
 			return ctx.Err()
 		}
 		catalog, _, err := r.catalogEntry(id, item, true)
+		if errors.Is(err, ErrUpgradeRequired) {
+			return err
+		}
 		if err != nil {
 			return ctx.Err()
 		}

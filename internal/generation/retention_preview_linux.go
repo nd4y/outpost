@@ -66,6 +66,9 @@ func (r *Replica) PreviewRetention(ctx context.Context, node string, selection R
 				continue
 			}
 			catalog, _, e := r.catalogEntry(id, s.Generations[id], true)
+			if errors.Is(e, ErrUpgradeRequired) {
+				return e
+			}
 			if e != nil {
 				return errors.Join(ErrCatalogUnavailable, e)
 			}

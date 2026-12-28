@@ -1394,6 +1394,8 @@ func failure(e error) (string, int) {
 		return "VOLUME_UNAVAILABLE", 5
 	case errors.Is(e, errUsage):
 		return "INVALID_ARGUMENT", 2
+	case errors.Is(e, generation.ErrUpgradeRequired):
+		return "UPGRADE_REQUIRED", 5
 	case errors.Is(e, generation.ErrMigrationRequired):
 		return "MIGRATION_REQUIRED", 5
 	case errors.Is(e, generation.ErrIndexRecovery):

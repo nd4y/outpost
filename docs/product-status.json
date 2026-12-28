@@ -7126,7 +7126,11 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "internal/generation",
+        "internal/peer",
+        "internal/ingress",
+        "internal/capture"
       ],
       "checks": [
         {
@@ -7388,10 +7392,58 @@
         {
           "path": "internal/generation/branch_history_linux_test.go",
           "name": "TestLegacyRetirementBlocksAmbiguousHistoryOnly"
+        },
+        {
+          "path": "internal/generation/catalog_upgrade_test.go",
+          "name": "TestCatalogUpgradeAuthenticatesFutureEnvelope"
+        },
+        {
+          "path": "internal/generation/catalog_upgrade_test.go",
+          "name": "TestCatalogUpgradeRejectsInvalidEnvelopes"
+        },
+        {
+          "path": "internal/generation/catalog_upgrade_test.go",
+          "name": "TestCatalogUpgradeSizeLimit"
+        },
+        {
+          "path": "internal/generation/disk_upgrade_linux_test.go",
+          "name": "TestDiskCatalogUpgradePreservesHistory"
+        },
+        {
+          "path": "internal/generation/disk_upgrade_linux_test.go",
+          "name": "TestDiskCatalogUpgradeBeforeDeferredDiagnosis"
+        },
+        {
+          "path": "internal/generation/disk_upgrade_linux_test.go",
+          "name": "TestDiskCatalogUpgradeBlocksUnindexedGC"
+        },
+        {
+          "path": "internal/generation/disk_upgrade_linux_test.go",
+          "name": "TestDiskInvalidFutureSignatureStillRecordsDamage"
+        },
+        {
+          "path": "internal/peer/upgrade_linux_test.go",
+          "name": "TestPeerNewerCatalogRequiresUpgradePreservesComplete"
+        },
+        {
+          "path": "internal/peer/upgrade_linux_test.go",
+          "name": "TestPeerUpgradeStatusRequiresExactCatalogResponse"
+        },
+        {
+          "path": "internal/worker/catalog_upgrade_linux_test.go",
+          "name": "TestWorkerCatalogUpgradeBlocksUntilExplicitRetry"
+        },
+        {
+          "path": "internal/ingress/catalog_upgrade_linux_test.go",
+          "name": "TestIngressFutureCatalogCannotCompleteOrFenceSession"
+        },
+        {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIStableErrorsDoNotExposeSensitivePaths"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
+      "remaining": "Verify the supported upgrade and rollback window with previously offline nodes, including oldest-supported-reader access and a process-level recovery drill. The newer-envelope checks only recognize an authenticated, incompatible version. They do not implement a migration."
     },
     {
       "id": "REQ-42",

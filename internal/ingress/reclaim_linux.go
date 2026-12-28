@@ -173,6 +173,9 @@ func (g *Registry) reclaim(ctx context.Context, request ReclaimRequest, i Intent
 			return false, err
 		}
 		catalog, err := generation.VerifyCatalog(raw, g.authority.Trust)
+		if errors.Is(err, generation.ErrUpgradeRequired) {
+			return false, err
+		}
 		if err != nil || !i.matches(catalog) || storage.Hash(raw) != grant.Generation {
 			return false, ErrConflict
 		}
@@ -262,6 +265,9 @@ func (g *Registry) slotReplayID(intent []byte, i Intent) (string, error) {
 	}
 	if len(state.Catalog) != 0 {
 		catalog, err := generation.VerifyCatalog(state.Catalog, g.authority.Trust)
+		if errors.Is(err, generation.ErrUpgradeRequired) {
+			return "", err
+		}
 		if err != nil || !i.matches(catalog) {
 			return "", ErrConflict
 		}

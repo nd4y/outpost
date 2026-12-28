@@ -210,6 +210,9 @@ func (r *Replica) verifyIndexContents(ctx context.Context, s *state) error {
 			return e
 		}
 		_, refs, e := r.catalogEntry(id, item, true)
+		if errors.Is(e, ErrUpgradeRequired) {
+			return e
+		}
 		if e != nil {
 			return errors.Join(ErrCatalogUnavailable, e)
 		}

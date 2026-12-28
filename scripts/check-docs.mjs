@@ -605,6 +605,58 @@ const requiredFlows = [
     "TestBootstrapActivationPreservesEnrolledState",
   ],
   [
+    ["REQ-41"],
+    "internal/generation/catalog_upgrade_test.go",
+    "TestCatalogUpgradeAuthenticatesFutureEnvelope",
+  ],
+  [
+    ["REQ-41"],
+    "internal/generation/catalog_upgrade_test.go",
+    "TestCatalogUpgradeRejectsInvalidEnvelopes",
+  ],
+  [["REQ-41"], "internal/generation/catalog_upgrade_test.go", "TestCatalogUpgradeSizeLimit"],
+  [
+    ["REQ-41"],
+    "internal/generation/disk_upgrade_linux_test.go",
+    "TestDiskCatalogUpgradePreservesHistory",
+  ],
+  [
+    ["REQ-41"],
+    "internal/generation/disk_upgrade_linux_test.go",
+    "TestDiskCatalogUpgradeBeforeDeferredDiagnosis",
+  ],
+  [
+    ["REQ-41"],
+    "internal/generation/disk_upgrade_linux_test.go",
+    "TestDiskCatalogUpgradeBlocksUnindexedGC",
+  ],
+  [
+    ["REQ-41"],
+    "internal/generation/disk_upgrade_linux_test.go",
+    "TestDiskInvalidFutureSignatureStillRecordsDamage",
+  ],
+  [
+    ["REQ-41"],
+    "internal/peer/upgrade_linux_test.go",
+    "TestPeerNewerCatalogRequiresUpgradePreservesComplete",
+  ],
+  [
+    ["REQ-41"],
+    "internal/peer/upgrade_linux_test.go",
+    "TestPeerUpgradeStatusRequiresExactCatalogResponse",
+  ],
+  [
+    ["REQ-41"],
+    "internal/worker/catalog_upgrade_linux_test.go",
+    "TestWorkerCatalogUpgradeBlocksUntilExplicitRetry",
+  ],
+  [
+    ["REQ-41"],
+    "internal/ingress/catalog_upgrade_linux_test.go",
+    "TestIngressFutureCatalogCannotCompleteOrFenceSession",
+  ],
+  [["REQ-41"], "cmd/outpost/main_linux_test.go", "TestCLIStableErrorsDoNotExposeSensitivePaths"],
+  [
     ["REQ-13", "REQ-22", "REQ-34", "REQ-53"],
     "internal/generation/receive_catalog_linux_test.go",
     "TestReceiveBatchCatalogBoundaries",

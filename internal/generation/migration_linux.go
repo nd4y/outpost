@@ -48,6 +48,9 @@ func (r *Replica) legacy(raw []byte) (legacyState, state, error) {
 	s := state{Format: StateFormat, Trust: old.Trust, Revision: old.Revision, HighestSequence: old.HighestSequence, HighestID: old.HighestID, Latest: old.Latest, Generations: map[string]entry{}, Pins: old.Pins, Receipts: old.Receipts}
 	for id, item := range old.Generations {
 		c, e := VerifyCatalog(item.Catalog, r.trust)
+		if errors.Is(e, ErrUpgradeRequired) && id == Hash(item.Catalog) {
+			return old, s, e
+		}
 		if e != nil || id != Hash(item.Catalog) {
 			return old, s, ErrInvalid
 		}
