@@ -25,20 +25,21 @@ type blobEvidence struct {
 	Reused bool
 }
 type cloudAudit struct {
-	backend      *storage.Backend
-	cache        readback.Cache
-	maxAge       int64
-	owned        *statefile.Store
-	blobs        map[string]storage.Blob
-	keys         map[string]generation.Object
-	baseKeys     map[string]generation.Object
-	epochs       map[string]uint64
-	group        uint64
-	proofs       map[string]blobEvidence
-	skipChecked  map[string]bool
-	verified     map[string]bool
-	partialScope string
-	afterPart    func() error // local fault hook, never configured by a remote peer
+	backend           *storage.Backend
+	cache             readback.Cache
+	maxAge            int64
+	owned             *statefile.Store
+	blobs             map[string]storage.Blob
+	keys              map[string]generation.Object
+	baseKeys          map[string]generation.Object
+	epochs            map[string]uint64
+	group             uint64
+	proofs            map[string]blobEvidence
+	skipChecked       map[string]bool
+	verified          map[string]bool
+	partialScope      string
+	independentWindow bool
+	afterPart         func() error // local fault after a durable prefix, never set by a peer
 }
 
 func validVerification(level string) bool {
@@ -57,6 +58,7 @@ func (j *Journal) newScopedAudit(ctx context.Context, b *storage.Backend, window
 		return nil, nil
 	}
 	a := &cloudAudit{backend: b, maxAge: o.MaxAgeSeconds, blobs: map[string]storage.Blob{}, keys: map[string]generation.Object{}, proofs: map[string]blobEvidence{}, skipChecked: map[string]bool{}, verified: map[string]bool{}}
+	a.independentWindow = window != ""
 	a.baseKeys = map[string]generation.Object{}
 	a.epochs = map[string]uint64{}
 	if o.Store == nil {

@@ -227,11 +227,17 @@ func (j *Journal) save(s State) error {
 	return statefile.Guard(j.Admit, "state.json", len(raw), func() error { return atomicFile(j.root, "state.json", raw) })
 }
 func (j *Journal) load() (State, error) {
-	raw, e := regular(j.root, "state.json", maxJournal)
-	if e != nil {
-		return State{}, e
+	s, _, err := j.loadSized()
+	return s, err
+}
+
+func (j *Journal) loadSized() (State, int, error) {
+	raw, err := regular(j.root, "state.json", maxJournal)
+	if err != nil {
+		return State{}, 0, err
 	}
-	return j.decodeState(raw)
+	s, err := j.decodeState(raw)
+	return s, len(raw), err
 }
 
 func (j *Journal) decodeState(raw []byte) (State, error) {
@@ -351,7 +357,7 @@ func (j *Journal) checkPreparedPart(ctx context.Context, id string, round int64)
 		return err
 	}
 	defer unlock()
-	s, err := j.load()
+	s, size, err := j.loadSized()
 	if err != nil {
 		return err
 	}
@@ -359,22 +365,31 @@ func (j *Journal) checkPreparedPart(ctx context.Context, id string, round int64)
 	if !ok || !j.tasks[id] || p.Complete || round < 0 || p.Attempts == ^uint64(0) || s.Revision == ^uint64(0) {
 		return ErrDenied
 	}
-	p.Round, p.Attempts = round, p.Attempts+1
-	s.Parts[id] = p
-	s.Revision++
-	raw, err := json.Marshal(s)
-	if err != nil || len(raw) > maxJournal {
+	// decodeState requires canonical JSON. Only these three nonnegative
+	// integers would change, so the exact size follows from their widths.
+	width := func(n uint64) int {
+		digits := 1
+		for n >= 10 {
+			n /= 10
+			digits++
+		}
+		return digits
+	}
+	size += width(s.Revision+1) - width(s.Revision)
+	size += width(p.Attempts+1) - width(p.Attempts)
+	size += width(uint64(round)) - width(uint64(p.Round))
+	if size > maxJournal {
 		return ErrDenied
 	}
 	if j.CheckWrite != nil {
-		return j.CheckWrite(ctx, "state.json", len(raw))
+		return j.CheckWrite(ctx, "state.json", size)
 	}
 	if j.Admit == nil {
 		return ctx.Err()
 	}
 	// Keep the existing admission contract for callers without a read-only
 	// capacity check. Its completion result follows the caller's policy.
-	finish, err := j.Admit("state.json", len(raw))
+	finish, err := j.Admit("state.json", size)
 	if err != nil {
 		return err
 	}

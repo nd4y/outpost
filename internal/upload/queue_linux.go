@@ -286,13 +286,16 @@ func (q *Queue) Enqueue(ctx context.Context, source *generation.Replica, raw []b
 	if _, ok := p.worker(q.worker); !ok || !queueSource(q, source) || time.Now().Unix() >= p.ExpiresUnix {
 		return ErrDenied
 	}
-	return q.edit(ctx, func(s *QueueState) error {
+	// An exact replay still validates the durable queue under its lock.
+	// Only an unfinished admission needs to resume and commit a revision.
+	replayed := errors.New("job already admitted")
+	e = q.edit(ctx, func(s *QueueState) error {
 		if old, ok := s.Jobs[p.Operation]; ok {
 			if !bytes.Equal(old.Plan, raw) {
 				return ErrConflict
 			}
 			if old.Phase != "ADMITTING" {
-				return nil
+				return replayed
 			}
 		} else {
 			if len(s.Jobs) >= q.limits.MaxJobs {
@@ -313,6 +316,10 @@ func (q *Queue) Enqueue(ctx context.Context, source *generation.Replica, raw []b
 		}
 		return q.admit(ctx, source, s, p.Operation)
 	})
+	if errors.Is(e, replayed) {
+		return nil
+	}
+	return e
 }
 func (q *Queue) admit(ctx context.Context, source *generation.Replica, s *QueueState, op string) error {
 	j := s.Jobs[op]
@@ -348,7 +355,13 @@ func (q *Queue) journal(job QueueJob, resumeAdmission bool) (*Journal, error) {
 	if e != nil {
 		return nil, e
 	}
-	if _, e = regular(r, "state.json", maxJournal); errors.Is(e, os.ErrNotExist) && resumeAdmission && job.Phase == "ADMITTING" {
+	// Only admission may create missing state. openJournalRoot
+	// reads and validates the journal on every open.
+	var stateErr error
+	if resumeAdmission && job.Phase == "ADMITTING" {
+		_, stateErr = regular(r, "state.json", maxJournal)
+	}
+	if errors.Is(stateErr, os.ErrNotExist) {
 		saved, e := regular(r, "plan.json", MaxPlan)
 		if errors.Is(e, os.ErrNotExist) {
 			e = statefile.Guard(q.Admit, name+"/plan.json", len(job.Plan), func() error { return atomicFile(r, "plan.json", job.Plan) })

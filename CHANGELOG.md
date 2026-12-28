@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stagger worker scans, verify cloud payloads as streams, preserve the queue revision on redelivery and check the evidence epoch before committing each initial readback group.
+
 - Reject plaintext restore destinations inside the source store or kit. Require current known flags for replica verification and external audit alerts. Document the six operator runbooks.
 
 - Give repeated table controls distinct row numbers in their accessible names. Translate open configuration previews in place and preserve the current page and keyboard focus. Add two browser scenarios for REQ-49.
@@ -52,6 +54,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Воркеры начинают обход частей с разных позиций и сверяют облачные объекты потоком. Повтор принятого задания сохраняет ревизию очереди. Перед сохранением каждой группы первоначальных чтений воркер проверяет актуальность подтверждений.
 
 - Восстановление отклоняет запись открытых данных внутрь исходного хранилища или комплекта. Правила проверки копий и внешнего аудита сверяют время признаков известности. Добавлены шесть инструкций для оператора.
 

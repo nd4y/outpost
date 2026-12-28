@@ -993,6 +993,18 @@
       "implementation": ["internal/generation", "internal/peer", "internal/upload"],
       "checks": [
         {
+          "path": "internal/storage/http_test.go",
+          "name": "TestPublicationRechecksSealedPartsBeforeMarker"
+        },
+        {
+          "path": "internal/upload/hash_progress_linux_test.go",
+          "name": "TestInitialSealRechecksEvidenceEpochDuringRead"
+        },
+        {
+          "path": "internal/upload/readback_linux_test.go",
+          "name": "TestInitialSealRetriesOnlyFromDurablePrefix"
+        },
+        {
           "path": "internal/upload/listing_linux_test.go",
           "name": "TestExternalRecoveryUsesSignedNamesDespiteIncompleteListings"
         },
@@ -1452,6 +1464,10 @@
       ],
       "checks": [
         {
+          "path": "internal/upload/queue_linux_test.go",
+          "name": "TestDuplicateEnqueuePreservesDurableRevision"
+        },
+        {
           "path": "internal/control/control_linux_test.go",
           "name": "TestCachedPolicySurvivesRestartWithoutRollbackOrExpiredFallback"
         },
@@ -1553,6 +1569,26 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "internal/upload/hash_progress_linux_test.go",
+          "name": "TestInitialSealRechecksEvidenceEpochDuringRead"
+        },
+        {
+          "path": "internal/upload/readback_linux_test.go",
+          "name": "TestInitialSealCheckpointLimits"
+        },
+        {
+          "path": "internal/upload/readback_linux_test.go",
+          "name": "TestInitialSealRetriesOnlyFromDurablePrefix"
+        },
+        {
+          "path": "internal/upload/queue_linux_test.go",
+          "name": "TestDuplicateEnqueuePreservesDurableRevision"
+        },
+        {
+          "path": "internal/upload/journal_coalesce_linux_test.go",
+          "name": "TestPreparedPartAdmissionMatchesCanonicalSize"
+        },
         {
           "path": "internal/storage/move_book_linux_test.go",
           "name": "TestMoveStagingInspectionPreservesUncertainAndPublishedAttempts"
@@ -2639,6 +2675,10 @@
       ],
       "checks": [
         {
+          "path": "internal/storage/http_test.go",
+          "name": "TestPublicationRechecksSealedPartsBeforeMarker"
+        },
+        {
           "path": "internal/generation/batch_linux_test.go",
           "name": "TestBatchedReceptionRestartsWithoutRepeatingVerifiedPayload"
         },
@@ -2854,6 +2894,14 @@
         "internal/sourceagent"
       ],
       "checks": [
+        {
+          "path": "internal/upload/hash_progress_linux_test.go",
+          "name": "TestInitialSealRechecksEvidenceEpochDuringRead"
+        },
+        {
+          "path": "internal/upload/readback_linux_test.go",
+          "name": "TestInitialSealRetriesOnlyFromDurablePrefix"
+        },
         {
           "path": "internal/peer/peer_linux_test.go",
           "name": "TestFalseAcknowledgementCannotCompleteSenderJob"
@@ -3533,6 +3581,10 @@
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
         {
+          "path": "internal/upload/progress_linux_test.go",
+          "name": "TestWorkerScanStaggersWithoutChangingAssignments"
+        },
+        {
           "path": "internal/storage/binding_test.go",
           "name": "TestEnsureBindingConditional"
         },
@@ -3759,6 +3811,14 @@
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
         {
+          "path": "internal/storage/http_test.go",
+          "name": "TestPublicationRechecksSealedPartsBeforeMarker"
+        },
+        {
+          "path": "internal/storage/http_test.go",
+          "name": "TestBoundedResponsePreservesReadErrorsAndLimits"
+        },
+        {
           "path": "internal/storage/binding_test.go",
           "name": "TestEnsureBindingMoveRequiresBook"
         },
@@ -3884,6 +3944,10 @@
       "state": "IN_DEVELOPMENT",
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
+        {
+          "path": "internal/storage/http_test.go",
+          "name": "TestPublicationRechecksSealedPartsBeforeMarker"
+        },
         {
           "path": "internal/upload/publication_retry_linux_test.go",
           "name": "TestPublicationHintRechecksMissingTail"
@@ -7213,6 +7277,14 @@
       ],
       "checks": [
         {
+          "path": "internal/upload/queue_linux_test.go",
+          "name": "TestDuplicateEnqueuePreservesDurableRevision"
+        },
+        {
+          "path": "internal/upload/journal_coalesce_linux_test.go",
+          "name": "TestPreparedPartAdmissionMatchesCanonicalSize"
+        },
+        {
           "path": "internal/generation/index_migration_linux_test.go",
           "name": "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory"
         },
@@ -8224,6 +8296,14 @@
         "internal/filekit/crypto.go"
       ],
       "checks": [
+        {
+          "path": "internal/storage/http_test.go",
+          "name": "TestBoundedResponsePreservesReadErrorsAndLimits"
+        },
+        {
+          "path": "internal/upload/journal_coalesce_linux_test.go",
+          "name": "TestPreparedPartAdmissionMatchesCanonicalSize"
+        },
         {
           "path": "internal/filekit/filekit_linux_test.go",
           "name": "TestRestoreRejectsOutputInsideStore"

@@ -130,7 +130,7 @@ func (j *Journal) readTargetClosure(ctx context.Context, b *storage.Backend, aud
 		if audit != nil {
 			e = audit.verify(ctx, blob.Object.ID, false)
 		} else if e = checkDescriptor(ctx, b, blob); e == nil {
-			_, e = b.ReadDescribed(ctx, blob)
+			e = b.VerifyDescribed(ctx, blob)
 		}
 		if e != nil {
 			return e
@@ -271,6 +271,28 @@ func checkpointAtSlot(a *cloudAudit, workers int, first, round int64, end, deadl
 	return a != nil && (workers != 1 || len(a.proofs) != 0 || round < first || round-first >= 3)
 }
 
+// Stagger the scan of the private, deduplicated task list. When a slot
+// expires partway through a large assignment, another owner can start near
+// a different part of the list. Keep adjacent source reads together across
+// each side of the cut. Neither the signed maps nor their owners change.
+func (j *Journal) staggerScan(tasks []Task) {
+	if len(j.plan.Workers) < 2 || len(tasks) < 2 {
+		return
+	}
+	for i, worker := range j.plan.Workers {
+		if worker.ID != j.worker {
+			continue
+		}
+		cut := len(tasks) * i / len(j.plan.Workers)
+		if cut > 0 {
+			slices.Reverse(tasks[:cut])
+			slices.Reverse(tasks[cut:])
+			slices.Reverse(tasks)
+		}
+		return
+	}
+}
+
 // Run consumes a cached signed plan. Each worker has its own journal, complete
 // keyless replica and identity key. No controller or peer RPC is needed at run time.
 func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storage.Backend, key ed25519.PrivateKey) (result Result, err error) {
@@ -349,6 +371,7 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 	if e != nil {
 		return result, e
 	}
+	j.staggerScan(tasks)
 	prepared := map[string]bool{}
 	if e = j.edit(ctx, func(s *State) error {
 		// The journal already binds these intents to the signed plan and
@@ -585,6 +608,13 @@ func (j *Journal) Run(ctx context.Context, source *generation.Replica, b *storag
 				// The new assignment may include unfinished parts.
 				continue
 			}
+		}
+		// A peer may have published while we were reading or flushing this
+		// assignment. Check once immediately after real progress. The next
+		// empty pass still backs off and a deferred write keeps its deadline.
+		if readyToPublish && madeProgress && waitUntil.IsZero() && j.plan.owner("publication", round) != j.worker {
+			idleDelay = 50 * time.Millisecond
+			continue
 		}
 		if readyToPublish && j.plan.owner("publication", round) == j.worker {
 			// Full-generation audit may outlive a part slot. A successor can

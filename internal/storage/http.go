@@ -296,6 +296,20 @@ func (b *Backend) request(ctx context.Context, method, key string, payload []byt
 	return b.requestWith(ctx, method, key, payload, requestOptions{})
 }
 
+// Content-Length is only a sizing hint. Keep the overflow byte and read
+// through EOF so a short hint or a late transport error cannot hide data.
+func readBoundedResponse(method string, body io.Reader, length int64, limit int) ([]byte, error) {
+	limited := io.LimitReader(body, int64(limit)+1)
+	const maxHint = 1 << 20
+	if method != http.MethodGet || length < bytes.MinRead || length > int64(min(limit, maxHint)) {
+		return io.ReadAll(limited)
+	}
+	// ReadFrom needs MinRead bytes free even for the final EOF probe.
+	buf := bytes.NewBuffer(make([]byte, 0, int(length)+bytes.MinRead))
+	_, err := buf.ReadFrom(limited)
+	return buf.Bytes(), err
+}
+
 func (b *Backend) requestWith(ctx context.Context, method, key string, payload []byte, options requestOptions) ([]byte, int, error) {
 	if !safeName(key, 170) || len(payload) > b.profile.MaxObjectBytes {
 		return nil, 0, ErrCapacity
@@ -414,7 +428,7 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 					return nil, last, ErrIntegrity
 				}
 				reader := b.bodyBudget.PaceResponse(ctx, res.Body)
-				data, readErr := io.ReadAll(io.LimitReader(traffic.response(reader), int64(b.profile.MaxObjectBytes)+1))
+				data, readErr := readBoundedResponse(method, traffic.response(reader), res.ContentLength, b.profile.MaxObjectBytes)
 				res.Body.Close()
 				if len(data) > b.profile.MaxObjectBytes {
 					return nil, last, ErrCapacity

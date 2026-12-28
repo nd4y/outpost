@@ -274,6 +274,63 @@ func TestQueueAdmissionBoundsBindingAndBlockedRetry(t *testing.T) {
 		t.Fatal("corrupt queue accepted")
 	}
 }
+
+func TestDuplicateEnqueuePreservesDurableRevision(t *testing.T) {
+	f := fixtureBytes(t, 32<<10)
+	ctx := t.Context()
+	q, dir := queueFor(t, f, queueLimits())
+	raw := f.plan(t, f.server(t, "s3", 0, nil), 1, 1000)
+	op := planOperation(t, raw, f.authority)
+
+	// A repeated intent must still pin the source and prepare the journal.
+	cut := errors.New("interrupted admission")
+	q.Fault = func(at string) error {
+		if at == "admission-intent" {
+			return cut
+		}
+		return nil
+	}
+	if err := q.Enqueue(ctx, f.replicas[0], raw); !errors.Is(err, cut) {
+		t.Fatal("admission intent was not interrupted", err)
+	}
+	q.Fault = nil
+	must(t, q.Enqueue(ctx, f.replicas[0], raw))
+	before, err := q.Status(ctx)
+	must(t, err)
+	pins, err := f.replicas[0].Status(ctx)
+	must(t, err)
+	if before.Jobs[op].Phase != "QUEUED" || pins.Pins[q.pin(op)].Generation != f.id {
+		t.Fatal("unfinished admission was acknowledged without recovery")
+	}
+	must(t, q.Close())
+
+	writes := 0
+	deny := func(string, int) (func(bool) error, error) {
+		writes++
+		return nil, storage.ErrCapacity
+	}
+	reopened, err := OpenQueueAdmitted(dir, f.workers[0].ID, f.authority, queueLimits(), false, deny)
+	must(t, err)
+	defer reopened.Close()
+	must(t, reopened.Enqueue(ctx, f.replicas[0], raw))
+	changed := changePlan(t, f, raw, func(p *Plan) { p.SlotMillis = 2000 })
+	if err := reopened.Enqueue(ctx, f.replicas[0], changed); !errors.Is(err, ErrConflict) || writes != 0 {
+		t.Fatal("duplicate or conflicting delivery attempted a write or rebound the plan", err, writes)
+	}
+	extra := changePlan(t, f, raw, func(p *Plan) { p.Operation = storage.Hash([]byte("new admission")) })
+	if err := reopened.Enqueue(ctx, f.replicas[0], extra); !errors.Is(err, storage.ErrCapacity) || writes != 1 {
+		t.Fatal("new admission bypassed the write quota", err, writes)
+	}
+	after, err := reopened.Status(ctx)
+	must(t, err)
+	if after.Revision != before.Revision || len(after.Jobs) != 1 || after.Jobs[op].Phase != "QUEUED" || !bytes.Equal(after.Jobs[op].Plan, raw) {
+		t.Fatal("durable queue changed on replay or rejected delivery")
+	}
+	journal, err := reopened.journal(after.Jobs[op], false)
+	must(t, err)
+	must(t, journal.Close())
+}
+
 func TestQueueInterruptedAdmissionExpiryAndCompletionCleanup(t *testing.T) {
 	for _, point := range []string{"admission-intent", "admission-pin", "job-complete"} {
 		t.Run(point, func(t *testing.T) {

@@ -3,8 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
@@ -101,6 +104,45 @@ func TestRequestGateSharesPacingAndCooldownAcrossBackends(t *testing.T) {
 	}
 }
 
+func TestBoundedResponsePreservesReadErrorsAndLimits(t *testing.T) {
+	const limit = 64 << 10
+	data := bytes.Repeat([]byte("ab"), limit/2+1)
+	for _, tc := range []struct {
+		name   string
+		length int64
+		size   int
+		err    error
+	}{
+		{"shorter than declared", limit, 1024, nil},
+		{"longer than declared", 1024, limit, nil},
+		{"unknown length", -1, limit, nil},
+		{"truncated body", limit, 1024, io.ErrUnexpectedEOF},
+		{"error after declared length", limit, limit, io.ErrClosedPipe},
+		{"overflow byte", limit, limit + 2, nil},
+		{"unknown length overflow", -1, limit + 2, nil},
+	} {
+		source := bytes.NewReader(data[:tc.size])
+		var body io.Reader = source
+		if tc.err != nil {
+			body = io.MultiReader(source, iotest.ErrReader(tc.err))
+		}
+		if tc.err == io.ErrUnexpectedEOF {
+			body = iotest.DataErrReader(body)
+		}
+		got, err := readBoundedResponse(http.MethodGet, body, tc.length, limit)
+		want := min(tc.size, limit+1)
+		if !errors.Is(err, tc.err) || !bytes.Equal(got, data[:want]) || source.Len() != tc.size-want {
+			t.Fatalf("%s: got %d bytes, %d unread, error %v", tc.name, len(got), source.Len(), err)
+		}
+	}
+	// A large hint within the admitted object limit must not reserve the
+	// entire object up front for a tiny response.
+	got, err := readBoundedResponse(http.MethodGet, bytes.NewReader(data[:1]), MaxPhysical, MaxPhysical)
+	if err != nil || !bytes.Equal(got, data[:1]) || cap(got) >= MaxPhysical {
+		t.Fatal("large sizing hint reserved the entire object", cap(got), err)
+	}
+}
+
 func TestProtocolMultipartAndImmutableReadback(t *testing.T) {
 	for _, kind := range []string{"s3", "webdav"} {
 		t.Run(kind, func(t *testing.T) {
@@ -156,6 +198,94 @@ func TestProtocolMultipartAndImmutableReadback(t *testing.T) {
 			requests := s.Snapshot().Requests
 			if e = b.Put(ctx, "too-large", make([]byte, b.profile.MaxObjectBytes+1)); !errors.Is(e, ErrCapacity) || s.Snapshot().Requests != requests {
 				t.Fatal("local size admission failed", e)
+			}
+		})
+	}
+}
+
+func TestPublicationRechecksSealedPartsBeforeMarker(t *testing.T) {
+	writer := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize))
+	maintenance := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, ed25519.SeedSize))
+	trust := generation.Trust{
+		Domain: Hash([]byte("domain")), Repository: Hash([]byte("repository")), Epoch: 1,
+		Writer: writer.Public().(ed25519.PublicKey), Maintenance: maintenance.Public().(ed25519.PublicKey),
+	}
+	const limit = 64 << 10
+	first := bytes.Repeat([]byte{'a'}, limit)
+	second := bytes.Repeat([]byte{'b'}, limit)
+	data := bytes.Join([][]byte{first, second}, nil)
+	ref := generation.Object{ID: Hash(data), Bytes: len(data)}
+	rootData := []byte("root")
+	root := generation.Object{ID: Hash(rootData), Bytes: len(rootData)}
+	blob, err := Describe(ref, data, limit)
+	if err != nil || len(blob.Parts) != 2 {
+		t.Fatal("multipart description", err)
+	}
+	raw, err := generation.SignCatalog(generation.Catalog{
+		Format: generation.Format, Domain: trust.Domain, Repository: trust.Repository, Epoch: trust.Epoch,
+		Sequence: 1, SnapshotUnix: 1, Policy: 1, KitFormat: generation.KitFormat,
+		Kits: []generation.Kit{{
+			File: Hash([]byte("file")), Version: Hash([]byte("version")), Root: root, Objects: []generation.Object{ref},
+		}},
+	}, writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := Hash(raw)
+	for _, kind := range []string{"s3", "webdav"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			s := teststore.New(t, teststore.Options{
+				Kind: kind, Namespace: Hash([]byte(trust.Domain + "/" + trust.Repository)), MaxObject: limit,
+			})
+			b := backend(t, s)
+			if err := b.PutBlob(ctx, root, rootData); err != nil {
+				t.Fatal(err)
+			}
+			for i, part := range blob.Parts {
+				if err := b.PutPart(ctx, part, data[i*limit:(i+1)*limit]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reversed := blob
+			reversed.Parts = []generation.Object{blob.Parts[1], blob.Parts[0]}
+			if err := b.SealBlob(ctx, reversed); !errors.Is(err, ErrIntegrity) || s.Snapshot().Writes["blob-"+ref.ID] != 0 {
+				t.Fatal("sealed reordered parts", err)
+			}
+			if err := b.SealBlob(ctx, blob); err != nil {
+				t.Fatal(err)
+			}
+			assertUnpublished := func() {
+				t.Helper()
+				writes := s.Snapshot().Writes
+				if writes["blob-"+id] != 0 || writes["complete-"+id] != 0 {
+					t.Fatal("published catalog or marker with a damaged dependency")
+				}
+			}
+			path := s.Path("part-" + blob.Parts[1].ID)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			var missing *MissingPart
+			if err := b.Publish(ctx, raw, trust); !errors.As(err, &missing) || missing.Part != blob.Parts[1] {
+				t.Fatal("lost part was not identified", err)
+			}
+			assertUnpublished()
+			if err := os.WriteFile(path, first, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Publish(ctx, raw, trust); !errors.Is(err, ErrIntegrity) {
+				t.Fatal("same-size corruption was not detected", err)
+			}
+			assertUnpublished()
+			if err := os.WriteFile(path, second, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Publish(ctx, raw, trust); err != nil || s.Snapshot().Writes["complete-"+id] != 1 {
+				t.Fatal("publication after repair failed", err)
+			}
+			if got, err := b.ReadBlob(ctx, ref); err != nil || !bytes.Equal(got, data) {
+				t.Fatal("repaired blob did not round-trip", err)
 			}
 		})
 	}

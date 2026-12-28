@@ -250,3 +250,51 @@ func TestVerifiedPartProgressSurvivesLocalLockAcrossSlot(t *testing.T) {
 	}
 	recoverBytes(t, f, target, f.id, f.version, f.data)
 }
+
+func TestWorkerScanStaggersWithoutChangingAssignments(t *testing.T) {
+	f := newFixture(t)
+	target := f.server(t, "s3", 0, nil)
+	for _, scenario := range []struct {
+		workers, weight int
+		assignment      string
+	}{{1, 0, ""}, {3, 0, ""}, {3, MaxWorkerWeight, ""}, {3, 0, BalancedAssignment}} {
+		f.workers[0].Weight = scenario.weight
+		raw := f.assignmentPlan(t, target, scenario.workers, 1000, scenario.assignment)
+		plan, err := Verify(raw, f.authority)
+		must(t, err)
+		original, err := plan.Tasks()
+		must(t, err)
+		if len(original) < 3 {
+			t.Fatal("need multiple tasks")
+		}
+		first := map[string]bool{}
+		for i, worker := range plan.Workers {
+			j := Journal{plan: plan, worker: worker.ID}
+			current, err := j.plan.Tasks()
+			must(t, err)
+			j.staggerScan(current)
+			if len(current) != len(original) || first[current[0].Part.ID] {
+				t.Fatal("workers did not spread their starting positions")
+			}
+			first[current[0].Part.ID] = true
+			for index, task := range current {
+				want := original[(index+len(current)*i/len(plan.Workers))%len(original)]
+				if task != want {
+					t.Fatal("source reference, offset or part changed")
+				}
+				for round := int64(0); round < 6; round++ {
+					if j.plan.owner(task.Part.ID, round) != plan.owner(want.Part.ID, round) {
+						t.Fatal("worker assignment changed")
+					}
+				}
+			}
+			unchanged, err := plan.Tasks()
+			must(t, err)
+			for k, task := range original {
+				if unchanged[k] != task {
+					t.Fatal("signed task order mutated")
+				}
+			}
+		}
+	}
+}

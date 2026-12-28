@@ -3,6 +3,8 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -98,7 +100,7 @@ func (b *Backend) ReadPart(ctx context.Context, part generation.Object) ([]byte,
 
 // SealBlob publishes its immutable descriptor only after every part is read back.
 func (b *Backend) SealBlob(ctx context.Context, blob Blob) error {
-	if _, e := b.ReadDescribed(ctx, blob); e != nil {
+	if e := b.VerifyDescribed(ctx, blob); e != nil {
 		return e
 	}
 	raw, e := json.Marshal(blob)
@@ -111,18 +113,36 @@ func (b *Backend) SealBlob(ctx context.Context, blob Blob) error {
 // ReadDescribed always reads actual parts and verifies the reconstructed hash.
 // It never accepts cached evidence, even when an uploader enables reuse.
 func (b *Backend) ReadDescribed(ctx context.Context, blob Blob) ([]byte, error) {
+	return b.readDescribed(ctx, blob, true)
+}
+
+// VerifyDescribed freshly verifies the parts and ordered object hash without
+// assembling the payload. The caller supplies the expected descriptor.
+func (b *Backend) VerifyDescribed(ctx context.Context, blob Blob) error {
+	_, err := b.readDescribed(ctx, blob, false)
+	return err
+}
+
+func (b *Backend) readDescribed(ctx context.Context, blob Blob, materialize bool) ([]byte, error) {
 	if e := blob.Validate(b.profile.MaxObjectBytes); e != nil {
 		return nil, e
 	}
-	all := make([]byte, 0, blob.Object.Bytes)
+	var all []byte
+	if materialize {
+		all = make([]byte, 0, blob.Object.Bytes)
+	}
+	digest := sha256.New()
 	for _, p := range blob.Parts {
 		raw, e := b.ReadPart(ctx, p)
 		if e != nil {
 			return nil, e
 		}
-		all = append(all, raw...)
+		digest.Write(raw)
+		if materialize {
+			all = append(all, raw...)
+		}
 	}
-	if Hash(all) != blob.Object.ID {
+	if hex.EncodeToString(digest.Sum(nil)) != blob.Object.ID {
 		return nil, ErrIntegrity
 	}
 	return all, nil
@@ -177,7 +197,11 @@ type Complete struct {
 func (b *Backend) Publish(ctx context.Context, raw []byte, trust generation.Trust) error {
 	return b.PublishChecked(ctx, raw, trust, func(ctx context.Context, refs []generation.Object) error {
 		for _, ref := range refs {
-			if _, e := b.ReadBlob(ctx, ref); e != nil {
+			blob, e := b.Descriptor(ctx, ref)
+			if e != nil {
+				return e
+			}
+			if e = b.VerifyDescribed(ctx, blob); e != nil {
 				return e
 			}
 		}

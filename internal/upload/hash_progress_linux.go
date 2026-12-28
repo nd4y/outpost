@@ -173,6 +173,10 @@ func (w hashWindow) start(ctx context.Context, descriptorPresent bool) (hashProg
 	return p, e
 }
 func (w hashWindow) commit(ctx context.Context, candidate hashProgress) (hashProgress, error) {
+	return w.commitChecked(ctx, candidate, nil)
+}
+
+func (w hashWindow) commitChecked(ctx context.Context, candidate hashProgress, check func(hashProgress) error) (hashProgress, error) {
 	result := candidate
 	e := w.store.WithLock(ctx, func() error {
 		old, e := w.load()
@@ -181,6 +185,11 @@ func (w hashWindow) commit(ctx context.Context, candidate hashProgress) (hashPro
 		}
 		if old.Epoch != candidate.Epoch {
 			return ErrConflict
+		}
+		if check != nil {
+			if err := check(old); err != nil {
+				return err
+			}
 		}
 		if old.Next > candidate.Next {
 			result = old
@@ -216,6 +225,20 @@ func (w hashWindow) sealLocked(expected hashProgress) error {
 func (a *cloudAudit) hashWindow(id string) hashWindow {
 	return hashWindow{a.cache.Store, storage.Hash([]byte(a.partialScope + "/" + a.keys[id].ID)), a.blobs[id], a.maxAge}
 }
+
+// Group only initial assembly, before there has ever been a descriptor.
+// A new attempt always commits its first part. Audits of published data,
+// revocation, expired windows and separately requested audits retain the
+// per-part durability boundary. A large part always commits on its own.
+func (a *cloudAudit) initialSeal(id string, descriptorPresent bool, p hashProgress) bool {
+	return !descriptorPresent && !a.independentWindow && a.group == 0 && a.epochs[id] == 0 &&
+		p.Epoch == 1 && !p.DescriptorSeen && !p.Sealed
+}
+
+func sealCheckpoint(parts, bytes, next int, remaining time.Duration) bool {
+	return parts >= 16 || next <= 0 || bytes+next > 1<<20 || remaining <= 250*time.Millisecond
+}
+
 func (a *cloudAudit) readParts(ctx context.Context, id string, descriptorPresent bool) (hashProgress, bool, error) {
 	w := a.hashWindow(id)
 	p, e := w.start(ctx, descriptorPresent)
@@ -223,6 +246,9 @@ func (a *cloudAudit) readParts(ctx context.Context, id string, descriptorPresent
 		return hashProgress{}, false, e
 	}
 	reused := p.Next > 0
+	base := p
+	first := true
+	deadline, bounded := ctx.Deadline()
 	for p.Next < len(w.blob.Parts) {
 		if e = ctx.Err(); e != nil {
 			return hashProgress{}, reused, e
@@ -252,14 +278,35 @@ func (a *cloudAudit) readParts(ctx context.Context, id string, descriptorPresent
 		if p.Next == len(w.blob.Parts) && hex.EncodeToString(h.Sum(nil)) != w.blob.Object.ID {
 			return hashProgress{}, reused, storage.ErrIntegrity
 		}
-		next, e := w.commit(ctx, p)
+		if !first && a.initialSeal(id, descriptorPresent, base) && p.Next < len(w.blob.Parts) {
+			remaining := time.Duration(1<<63 - 1)
+			if bounded {
+				remaining = time.Until(deadline)
+			}
+			if !sealCheckpoint(p.Next-base.Next, p.Bytes-base.Bytes, w.blob.Parts[p.Next].Bytes, remaining) {
+				continue
+			}
+		}
+		next, e := w.commitChecked(ctx, p, func(old hashProgress) error {
+			// Validate both the shared proof scope and our durable starting
+			// prefix under the same store lock. Never overwrite an overlapping
+			// writer, a vanished prefix or a newly observed descriptor.
+			if err := a.checkEpoch(id); err != nil {
+				return err
+			}
+			if old.Next < base.Next || (old.Next == base.Next && old.StateHash != base.StateHash) ||
+				(base.Next < old.Next && old.Next < p.Next) || old.DescriptorSeen != base.DescriptorSeen || old.Sealed != base.Sealed {
+				return ErrConflict
+			}
+			return nil
+		})
 		if e != nil {
 			return hashProgress{}, reused, e
 		}
 		if next.Next > p.Next {
 			reused = true
 		}
-		p = next
+		p, base, first = next, next, false
 		if a.afterPart != nil {
 			if e = a.afterPart(); e != nil {
 				return hashProgress{}, reused, e

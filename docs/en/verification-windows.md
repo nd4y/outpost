@@ -24,7 +24,13 @@ This bounds payload work per request, not the size of the signed catalog or the 
 
 ## Cloud object prefixes
 
-When cloud readback reuse is explicitly enabled, each actual physical-part read advances a private SHA-256 checkpoint bound to the operation, exact descriptor, target, reader and public trust. Only bounded hash state is saved, never a second ciphertext copy. Every part and the final logical object digest must match. A resumed prefix produces cached evidence with its original oldest read time. Zero-age fresh-only policy does not use this state.
+When a cloud object lacks reusable evidence, the worker verifies every physical part and the final logical object digest. With readback reuse enabled, it saves the SHA-256 state of the verified prefix in private storage bound to the operation, exact descriptor, target, reader and public trust. The checkpoint holds no second copy of the object. A resumed prefix retains the oldest supporting read time. A zero age limit requires fresh reads and bypasses this state.
+
+Only the initial assembly of an object that has never had an observed descriptor can group checkpoint writes. The worker saves progress after the first part read in each attempt and after the final part of the object. Between checkpoints it processes at most 16 parts and 1 MiB. It saves progress before the next part would exceed that byte limit and handles a part larger than 1 MiB on its own. If 250 ms or less remain before the attempt deadline after a read, the worker saves progress before continuing. After a crash it resumes from the last durable prefix and rereads all bytes beyond it.
+
+An audit with an existing descriptor, a separately requested audit, an expired window or a change of evidence epoch requires a checkpoint after each verified part. Before saving a prefix, the worker rechecks its durable starting point and the evidence epoch under the shared lock. A stale reader cannot replace a conflicting prefix or confirm an object using revoked evidence.
+
+`TestInitialSealCheckpointLimits` covers the checkpoint boundaries. `TestInitialSealRetriesOnlyFromDurablePrefix` checks which parts a retry reads again. `TestInitialSealRechecksEvidenceEpochDuringRead` checks revocation while a part is in flight.
 
 Expired progress restarts. Malformed or incompatible hash-state encodings fail closed and are preserved for explicit metadata recovery; immutable backup formats do not change. Known loss or corruption invalidates evidence and fences in-flight writes. A sealed prefix with no usable whole-object evidence cannot resurrect it. A never-seen descriptor during initial upload may retain an unsealed prefix. Once a descriptor has been observed, its disappearance invalidates even an unsealed prefix and requires new reads. SHA state can contain a short ciphertext suffix, so it stays in private admitted state and is never logged or exported.
 

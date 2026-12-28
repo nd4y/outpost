@@ -533,6 +533,7 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) 
 			var once sync.Once
 			var enabled atomic.Bool
 			enabled.Store(true)
+			marker := "complete-" + f.id
 			var timing failoverTiming
 			var cost failoverCost
 			before := func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
@@ -545,6 +546,9 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) 
 					return true
 				}
 				if actor != f.workers[0].ID {
+					if r.Method == http.MethodGet {
+						timing.observeRead(f.workers[1:], actor, key, marker)
+					}
 					timing.attempt(r.Method, key)
 					cost.attempt(r.Method, key)
 				}
@@ -578,6 +582,7 @@ func testWorkerSIGKILLReassignment(t *testing.T, weight int, assignment string) 
 			must(t, children[0].cmd.Process.Kill())
 			elapsed := func() time.Duration {
 				// Report on failure too, outside the measured interval and before restart.
+				defer timing.reportReads(t)
 				defer cost.report(t, target, raw, f.authority, failedAt)
 				defer timing.report(t, target, raw, f.authority, failedAt)
 				children[0].wait(t, false)

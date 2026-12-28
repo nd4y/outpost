@@ -43,6 +43,42 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // A lower-level library symbol alone cannot cover the same scenario.
 const requiredFlows = [
   [
+    ["REQ-13", "REQ-22", "REQ-28", "REQ-29"],
+    "internal/storage/http_test.go",
+    "TestPublicationRechecksSealedPartsBeforeMarker",
+  ],
+  [
+    ["REQ-28", "REQ-48"],
+    "internal/storage/http_test.go",
+    "TestBoundedResponsePreservesReadErrorsAndLimits",
+  ],
+  [
+    ["REQ-13", "REQ-19", "REQ-23"],
+    "internal/upload/hash_progress_linux_test.go",
+    "TestInitialSealRechecksEvidenceEpochDuringRead",
+  ],
+  [["REQ-19"], "internal/upload/readback_linux_test.go", "TestInitialSealCheckpointLimits"],
+  [
+    ["REQ-13", "REQ-19", "REQ-23"],
+    "internal/upload/readback_linux_test.go",
+    "TestInitialSealRetriesOnlyFromDurablePrefix",
+  ],
+  [
+    ["REQ-27"],
+    "internal/upload/progress_linux_test.go",
+    "TestWorkerScanStaggersWithoutChangingAssignments",
+  ],
+  [
+    ["REQ-18", "REQ-19", "REQ-44"],
+    "internal/upload/queue_linux_test.go",
+    "TestDuplicateEnqueuePreservesDurableRevision",
+  ],
+  [
+    ["REQ-19", "REQ-44", "REQ-48"],
+    "internal/upload/journal_coalesce_linux_test.go",
+    "TestPreparedPartAdmissionMatchesCanonicalSize",
+  ],
+  [
     ["REQ-36", "REQ-48"],
     "internal/filekit/filekit_linux_test.go",
     "TestRestoreRejectsOutputInsideStore",

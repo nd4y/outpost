@@ -3,6 +3,7 @@ package upload
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,7 +16,62 @@ import (
 type failoverTiming struct {
 	lost                             atomic.Pointer[string]
 	firstRead, firstPut, publication atomic.Pointer[time.Time]
+	reads                            [2]survivorReads
 	exits                            [2]atomic.Pointer[survivorExit]
+}
+
+// The authenticated hook sees GET attempts before the store reads their bytes.
+// Zero means unseen. Store elapsed nanoseconds plus one to retain a zero delay.
+type survivorReads struct {
+	firstMarker, lastMarker, lastPart atomic.Int64
+}
+
+func (d *failoverTiming) observeRead(workers []Worker, actor, key, marker string) {
+	published := d.publication.Load()
+	if published == nil {
+		return
+	}
+	for i := range d.reads {
+		if workers[i].ID != actor {
+			continue
+		}
+		r := &d.reads[i]
+		switch {
+		case key == marker:
+			at := time.Since(*published).Nanoseconds() + 1
+			r.firstMarker.CompareAndSwap(0, at)
+			r.lastMarker.Store(at)
+		case strings.HasPrefix(key, "part-"):
+			r.lastPart.Store(time.Since(*published).Nanoseconds() + 1)
+		}
+		return
+	}
+}
+
+// Use the same survivor order as survivor-success@exit. A publisher can read
+// the marker to confirm its PUT before fetching it again for verification.
+func (d *failoverTiming) reportReads(t *testing.T) {
+	t.Helper()
+	relative := func(at int64) string {
+		if at == 0 {
+			return "unseen"
+		}
+		return strconv.FormatInt(at-1, 10)
+	}
+	published := d.publication.Load()
+	var first, last, part, exits [2]string
+	for i := range d.reads {
+		r := &d.reads[i]
+		first[i] = relative(r.firstMarker.Load())
+		last[i] = relative(r.lastMarker.Load())
+		part[i] = relative(r.lastPart.Load())
+		exits[i] = "unseen"
+		if exit := d.exits[i].Load(); published != nil && exit != nil {
+			exits[i] = strconv.FormatInt(exit.at.Sub(*published).Nanoseconds(), 10)
+		}
+	}
+	t.Logf("SIGKILL publication-relative-ns first-marker-get=%v last-marker-get=%v last-part-get=%v survivor-exit=%v",
+		first, last, part, exits)
 }
 
 type survivorExit struct {

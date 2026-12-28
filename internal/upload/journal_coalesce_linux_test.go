@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nd4y/outpost/internal/storage"
+	"github.com/nd4y/outpost/internal/teststore"
 )
 
 func TestJournalCoalescedProgressIsAtomicAndRechecksLease(t *testing.T) {
@@ -188,5 +189,83 @@ func TestJournalWorkerCoalescesOnlyAdjacentFullBatches(t *testing.T) {
 		len(updates) != 3 || updates[0] != (counts{maxProgressBatch, 0}) ||
 		updates[1] != (counts{len(tasks), maxProgressBatch}) || updates[2] != (counts{len(tasks), len(tasks)}) {
 		t.Fatal("expected initial intents, a combined replacement and a separate final flush", updates)
+	}
+}
+
+func TestPreparedPartAdmissionMatchesCanonicalSize(t *testing.T) {
+	dir := teststore.Root(t)
+	root, err := os.OpenRoot(dir)
+	must(t, err)
+	defer root.Close()
+	id, other := storage.Hash([]byte("pending")), storage.Hash([]byte("other"))
+	j := Journal{root: root, planID: storage.Hash([]byte("plan")), worker: storage.Hash([]byte("worker")), tasks: map[string]bool{id: true, other: true}}
+	path := filepath.Join(dir, "state.json")
+	encode := func(revision, attempts uint64, round int64) []byte {
+		t.Helper()
+		s := State{Format: Format, Plan: j.planID, Worker: j.worker, Revision: revision, Phase: "TRANSFERRING",
+			Parts: map[string]Progress{
+				id:    {Round: round, Attempts: attempts, SubmittedBytes: 123},
+				other: {Round: 8, Attempts: 3, Complete: true, SubmittedBytes: 65536},
+			}}
+		data, err := json.Marshal(s)
+		must(t, err)
+		return data
+	}
+	const limit = ^uint64(0)
+	const lastRound = int64(limit >> 1)
+	for _, c := range []struct {
+		revision, attempts uint64
+		old, next          int64
+	}{
+		{0, 1, 0, 0},
+		{9, 99, 9, 10},
+		{99, 8, 100, 9},
+		{8, 9, 0, lastRound},
+		{limit - 1, limit - 1, lastRound, 0},
+	} {
+		before := encode(c.revision, c.attempts, c.old)
+		must(t, os.WriteFile(path, before, 0600))
+		want := len(encode(c.revision+1, c.attempts+1, c.next))
+		calls := 0
+		j.CheckWrite = func(_ context.Context, name string, size int) error {
+			calls++
+			if name != "state.json" || size != want {
+				t.Fatalf("case %+v: checked %q size %d, want state.json size %d", c, name, size, want)
+			}
+			return nil
+		}
+		must(t, j.checkPreparedPart(t.Context(), id, c.next))
+		after, err := os.ReadFile(path)
+		must(t, err)
+		if calls != 1 || !bytes.Equal(before, after) {
+			t.Fatal("expected one admission and no durable change", c)
+		}
+	}
+
+	checks := 0
+	j.CheckWrite = func(context.Context, string, int) error {
+		checks++
+		return storage.ErrCapacity
+	}
+	valid := encode(9, 9, 9)
+	for _, c := range []struct {
+		raw   []byte
+		round int64
+		want  error
+	}{
+		{encode(limit, 1, 0), 0, ErrDenied},
+		{encode(1, limit, 0), 0, ErrDenied},
+		{valid, -1, ErrDenied},
+		{append(valid, ' '), 10, ErrConflict},
+		{valid, 10, storage.ErrCapacity},
+	} {
+		must(t, os.WriteFile(path, c.raw, 0600))
+		if err = j.checkPreparedPart(t.Context(), id, c.round); !errors.Is(err, c.want) {
+			t.Fatalf("expected %v, got %v", c.want, err)
+		}
+	}
+	j.Guard = func(context.Context) error { return storage.ErrUnavailable }
+	if !errors.Is(j.checkPreparedPart(t.Context(), id, 10), storage.ErrUnavailable) || checks != 1 {
+		t.Fatal("invalid state or guard refusal reached admission")
 	}
 }

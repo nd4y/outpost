@@ -2,7 +2,7 @@
 
 [Русский](../ru/readback-reuse.md)
 
-Cloud audits also retain [bounded SHA-256 prefix progress](verification-windows.md#cloud-object-prefixes) after each actual multipart read. A resumed prefix retains its original age and never claims a fresh full read.
+Cloud audits save [SHA-256 prefix checkpoints](verification-windows.md#cloud-object-prefixes) after each verified part when a descriptor already exists. Only initial assembly before the first observed descriptor can group writes for up to 16 parts and 1 MiB, with a separate checkpoint for each larger part. The worker saves progress after the first part of each attempt, after the last part of the object and whenever a read leaves 250 ms or less before the deadline. After a crash the worker rereads everything beyond the last durable checkpoint. Resuming preserves the oldest read time. A change of evidence epoch invalidates prior evidence and restores per-part checkpoints.
 
 Peer and external-storage clients implement this contract through separate explicit owner policies with a maximum evidence age. Both default to disabled. They change verification cost, not placement, writer trust, object identity, retention or deletion authority.
 

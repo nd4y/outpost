@@ -499,3 +499,129 @@ func TestCloudReadbackCancellationAfterSealPreservesAge(t *testing.T) {
 		t.Fatal("sealed prefix hid missing payload", err)
 	}
 }
+
+func TestInitialSealCheckpointLimits(t *testing.T) {
+	for _, c := range []struct {
+		parts, size, next int
+		remaining         time.Duration
+		want              bool
+	}{
+		{15, 15 << 16, 1 << 16, time.Second, false},
+		{16, 16, 1, time.Second, true},
+		{2, 800 << 10, 400 << 10, time.Second, true},
+		{1, 1, 1 << 20, time.Second, true},
+		{1, 2 << 20, 1, time.Second, true},
+		{1, 1, 0, time.Second, true},
+		{1, 1, 1, 250 * time.Millisecond, true},
+		{1, 1, 1, 250*time.Millisecond + 1, false},
+	} {
+		if sealCheckpoint(c.parts, c.size, c.next, c.remaining) != c.want {
+			t.Fatalf("wrong initial seal boundary: %+v", c)
+		}
+	}
+	id := "object"
+	p := hashProgress{Epoch: 1}
+	fresh := cloudAudit{epochs: map[string]uint64{id: 0}}
+	if !fresh.initialSeal(id, false, p) || fresh.initialSeal(id, true, p) {
+		t.Fatal("incorrect initial descriptor gate")
+	}
+	for _, state := range []hashProgress{{Epoch: 1, DescriptorSeen: true}, {Epoch: 2}, {Epoch: 1, Sealed: true}} {
+		if fresh.initialSeal(id, false, state) {
+			t.Fatal("reused grouped checkpoints for a previous descriptor or window")
+		}
+	}
+	for _, a := range []cloudAudit{{group: 1}, {independentWindow: true}, {epochs: map[string]uint64{id: 1}}} {
+		if a.initialSeal(id, false, p) {
+			t.Fatal("separate or invalidated evidence used grouped checkpoints")
+		}
+	}
+}
+
+func TestInitialSealRetriesOnlyFromDurablePrefix(t *testing.T) {
+	f := fixtureBytes(t, 512<<10)
+	// Reject the third GET after the second part has been checked but before
+	// it has a durable prefix. A new audit must read that second part again.
+	var first, second, third atomic.Int32
+	var watching atomic.Bool
+	var keys [3]string
+	target := f.server(t, "s3", 0, func(w http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
+		if watching.Load() && r.Method == http.MethodGet {
+			switch key {
+			case keys[0]:
+				first.Add(1)
+			case keys[1]:
+				second.Add(1)
+			case keys[2]:
+				if third.Add(1) == 1 {
+					w.WriteHeader(http.StatusForbidden)
+					return true
+				}
+			}
+		}
+		return false
+	})
+	ctx := t.Context()
+	backend := f.backend(t, target, 0)
+	dir := filepath.Join(f.base, "seal-checkpoint")
+	must(t, os.Mkdir(dir, 0700))
+	j, err := Open(dir, f.plan(t, target, 1, 500), f.workers[0].ID, f.authority, true)
+	must(t, err)
+	defer j.Close()
+	j.Readback.MaxAgeSeconds = 3600
+	var blob storage.Blob
+	for _, candidate := range j.plan.Blobs {
+		if len(candidate.Parts) > len(blob.Parts) {
+			blob = candidate
+		}
+	}
+	if len(blob.Parts) < 4 || len(blob.Parts) > 16 {
+		t.Fatal("need a short multipart object")
+	}
+	id := blob.Object.ID
+	data, err := f.replicas[0].ReadObject(ctx, f.id, blob.Object)
+	must(t, err)
+	offset := 0
+	for idx, part := range blob.Parts {
+		if idx < len(keys) {
+			keys[idx] = "part-" + part.ID
+		}
+		must(t, backend.PutPart(ctx, part, data[offset:offset+part.Bytes]))
+		offset += part.Bytes
+	}
+	a, err := j.newAudit(ctx, backend)
+	must(t, err)
+	watching.Store(true)
+	if err := a.verify(ctx, id, true); !errors.Is(err, storage.ErrDenied) {
+		t.Fatal("expected an interrupted read", err)
+	}
+	prefix, err := a.hashWindow(id).load()
+	must(t, err)
+	if prefix.Next != 1 || prefix.Sealed || prefix.ObservedUnix <= 0 || len(a.proofs) != 0 {
+		t.Fatal("uncommitted read became durable")
+	}
+	if _, err := os.Stat(target.Path("blob-" + id)); !os.IsNotExist(err) {
+		t.Fatal("premature descriptor")
+	}
+	a.close()
+	again, err := j.newAudit(ctx, backend)
+	must(t, err)
+	defer again.close()
+	var checkpoints []int
+	again.afterPart = func() error {
+		next, err := again.hashWindow(id).load()
+		checkpoints = append(checkpoints, next.Next)
+		return err
+	}
+	must(t, again.verify(ctx, id, true))
+	if len(checkpoints) != 2 || checkpoints[0] != 2 || checkpoints[1] != len(blob.Parts) {
+		t.Fatal("wrong durable prefixes", checkpoints)
+	}
+	r := again.proofs[id]
+	if !r.Reused || r.ObservedUnix != prefix.ObservedUnix || r.Bytes != blob.Object.Bytes {
+		t.Fatal("resumed proof lost its age")
+	}
+	if first.Load() != 1 || second.Load() != 2 || third.Load() != 2 {
+		t.Fatal("wrong range read after interruption", first.Load(), second.Load(), third.Load())
+	}
+	must(t, checkDescriptor(ctx, backend, blob))
+}

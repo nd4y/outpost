@@ -4,6 +4,16 @@
 
 The [external uploader](external-upload.md) separates assignment authority, durable local intent, verified target bytes and complete-generation publication. A claim never proves that a part exists. A local intention never grants a future assignment or permission to decrypt data.
 
+## Work within an assignment
+
+A worker starts its local scan at the task count multiplied by its zero-based position in the signed worker list and divided by the worker count, rounded down. It wraps around once. This keeps most consecutive source reads together and lets a successor approach a partly processed assignment from another position. A single worker starts at the beginning. Part identities, offsets, signed order, slot ownership, weights and publication rotation stay unchanged. A worker that finishes real work while a peer owns publication can check for completion immediately. Empty checks still back off.
+
+An identical delivery of an admitted operation verifies the queue under lock and leaves its revision unchanged. Unfinished admission still has to protect the generation and open the journal. An existing intent gets a fresh capacity check based on the canonical record size and the exact widths of the updated counters. A malformed record stops the attempt.
+
+Before sealing and publishing, workers verify individual parts and their ordered object digest without keeping a second buffer for the entire object. A GET length can guide an initial allocation up to 1 MiB plus buffer overhead. The reader still enforces the target limit and checks for transport errors. The [initial assembly window](verification-windows.md#cloud-object-prefixes) applies only to objects without a previously seen descriptor.
+
+Failover logs record the first and last marker GET, the last part GET and the exit of each survivor relative to the first durable marker write. GET times describe request arrival. The publisher may read the marker to confirm its PUT. The part count includes the catalog. Only a successful exit after the final verification confirms that worker's completion.
+
 ## Bounded signed claims
 
 Normal uploads group at most 32 distinct pending physical parts in an `outpost-external-claims-1` document, capped at 32 KiB and the target's object limit. Every member retains its original individually signed claim: exact plan, part, worker, current assignment round and original expiry. An additional Ed25519 signature binds the canonical container and the ordered member list. Unknown or duplicate fields, altered scope, signatures, reordered/truncated lists, duplicates and oversized documents fail closed.
