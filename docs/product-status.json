@@ -6739,6 +6739,10 @@
         },
         {
           "path": "scripts/test_vm_evidence.py",
+          "name": "test_only_exact_guest_diagnostics_before_boot"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
           "name": "test_delayed_volume_requires_two_distinct_tests_in_order"
         }
       ],

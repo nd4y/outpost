@@ -150,6 +150,27 @@ class VMEvidenceTest(unittest.TestCase):
                 self.reject(phase, raw, 0 if cut else -9)
                 self.reject(phase, raw, float(code))
 
+    def test_only_exact_guest_diagnostics_before_boot(self):
+        timing = (b"[    0.003933] Calibrating delay loop (skipped), value calculated using timer "
+                  b"frequency.. 4000.01 BogoMIPS (lpj=8000020)")
+        bridge = (b"[    2.484014] acpi PNP0A03:00: fail to add MMCONFIG information, "
+                  b"can't access extended configuration space under this bridge")
+        prefix = timing + b"\r\n" + bridge + b"\n"
+        for phase, code in (("setup", 0), ("cut:before-complete", -9), ("verify:before-complete", 0)):
+            raw = transcript(phase)
+            with self.subTest(phase=phase):
+                parsed = verify_vm_log(phase, prefix + raw, code)
+                self.assertEqual(parsed["markers"], verify_vm_log(phase, raw, code)["markers"])
+                self.assertEqual(parsed["logSHA256"], hashlib.sha256(prefix + raw).hexdigest())
+                for diag in (timing, bridge):
+                    self.reject(phase, prefix + diag + b"\n" + raw, code)
+                    self.reject(phase, raw.replace(RUN, diag + b"\n" + RUN), code)
+                    for bad in (diag + b" error", b"do-not-log " + diag, diag[:-1], diag.split(b"] ", 1)[1]):
+                        self.reject(phase, bad + b"\n" + raw, code)
+                for bad in (b"--- SKIP: TestVMKernelFixture", b"[    0.100000] failed to mount",
+                            b"[    0.100000] I/O error", b"panic: fatal", b"Out of memory"):
+                    self.reject(phase, prefix + bad + b"\n" + raw, code)
+
     def test_ready_line_is_not_a_substring(self):
         phase = "cut:state-durable"
         ready = b"OUTPOST_VM_CUT_READY point=state-durable"

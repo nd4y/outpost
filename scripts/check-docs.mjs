@@ -481,6 +481,7 @@ const requiredFlows = [
     "test_optimized_controller_refuses_before_reading_host_state",
   ],
   [["REQ-39"], "scripts/test_vm_evidence.py", "test_all_phases_and_every_required_line"],
+  [["REQ-39"], "scripts/test_vm_evidence.py", "test_only_exact_guest_diagnostics_before_boot"],
   [
     ["REQ-39"],
     "scripts/test_vm_evidence.py",

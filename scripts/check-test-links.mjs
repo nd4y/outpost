@@ -259,6 +259,7 @@ try {
       ["REQ-39", "test_optimized_controller_refuses_before_reading_host_state"],
       ["REQ-53", "test_optimized_controller_refuses_before_reading_host_state"],
       ["REQ-39", "test_all_phases_and_every_required_line"],
+      ["REQ-39", "test_only_exact_guest_diagnostics_before_boot"],
       ["REQ-39", "test_delayed_volume_requires_two_distinct_tests_in_order"],
       ["REQ-51", "TestVMUnlockFixture"],
       ["REQ-11", "TestMaintenanceMeasuresUniqueObjectBytes"],

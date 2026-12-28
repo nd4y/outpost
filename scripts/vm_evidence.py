@@ -46,7 +46,20 @@ def cut_ready(phase: str, line: bytes) -> bool:
             and line.removesuffix(b"\n").removesuffix(b"\r") == _CUTS[phase])
 
 
+# The stock PC guest reports timer-based calibration and a PCI bridge
+# without extended configuration space before /init. Neither is a test
+# result. Keep the entire transcript covered by the original SHA-256.
+_STAMP = rb"\[ {0,6}[0-9]{1,6}\.[0-9]{6}\] "
+_BOOT_DIAGNOSTICS = (
+    re.compile(_STAMP + rb"Calibrating delay loop \(skipped\), value calculated using timer frequency\.\. "
+               rb"[0-9]{1,8}\.[0-9]{2} BogoMIPS \(lpj=[0-9]{1,12}\)"),
+    re.compile(_STAMP + rb"acpi PNP0A03:00: fail to add MMCONFIG information, "
+               rb"can't access extended configuration space under this bridge"),
+)
+
+
 def _events(raw):
+    allowed = set(_BOOT_DIAGNOSTICS)
     for frame in io.BytesIO(raw):
         line = frame.removesuffix(b"\n").removesuffix(b"\r")
         # The guest boots with panic=-1 on the Linux command line.
@@ -54,8 +67,13 @@ def _events(raw):
         if b"Command line:" in line or b"Kernel command line:" in line:
             diagnostic = re.sub(rb" panic=-1(?= |$)", b" ", line)
         if _FAILURE.search(diagnostic):
-            raise ValueError("VM reported a failed or skipped check")
+            match = next((pattern for pattern in allowed if pattern.fullmatch(line)), None)
+            if match is None or not frame.endswith(b"\n"):
+                raise ValueError("VM reported a failed or skipped check")
+            allowed.remove(match)
+            continue
         if _EVENT.search(line):
+            allowed.clear()
             if not frame.endswith(b"\n"):
                 raise ValueError("unterminated VM event")
             yield line
