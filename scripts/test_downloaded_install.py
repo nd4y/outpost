@@ -74,7 +74,8 @@ class DownloadedInstallTests(unittest.TestCase):
         selection, metadata = self.package()
         for key, wrong in (
             ("format", "outpost-ci-artifact-selection-2"), ("kind", "outpost-browser-visual-evidence-1"),
-            ("artifactId", 919), ("runId", 128), ("runAttempt", 3), ("commit", "b" * 40),
+            ("artifactId", 919), ("artifactId", 918.0), ("runId", 128), ("runAttempt", 3), ("commit", "b" * 40),
+            ("manifestSHA256", "0" * 64), ("manifestSHA256", ""),
             ("nativeArchitecture", "arm64"), ("repository", "other/outpost"),
             ("artifactURL", selection["artifactURL"] + "1"), ("artifactSHA256", sha256(b"another download")),
         ):
@@ -84,7 +85,8 @@ class DownloadedInstallTests(unittest.TestCase):
     def test_rejects_mismatched_or_expired_metadata(self):
         selection, metadata = self.package()
         for key, wrong in (
-            ("id", 919), ("expired", True), ("size_in_bytes", metadata["size_in_bytes"] + 1),
+            ("id", 919), ("id", 918.0), ("expired", True), ("size_in_bytes", metadata["size_in_bytes"] + 1),
+            ("size_in_bytes", float(metadata["size_in_bytes"])),
             ("digest", "sha256:" + sha256(b"another download")),
             ("name", metadata["name"].replace("amd64", "arm64")),
             ("workflow_run", {"id": 128, "head_sha": COMMIT}),
@@ -114,7 +116,7 @@ class DownloadedInstallTests(unittest.TestCase):
         selection, _ = self.package()
         checked = {"distributionManifestSHA256": "c" * 64}
         previous = "d" * 64
-        clean = {"node": "0" * 64, "phase": "ACTIVE", "configurationRevision": 1}
+        clean = {"node": "2" * 64, "phase": "ACTIVE", "configurationRevision": 1}
         branch = {"node": "1" * 64, "phase": "ACTIVE", "configurationRevision": 2}
         rows = [{"test": name, "state": "PASS"} for name in checks.CASES]
         rows[2].update(node=branch["node"])
@@ -124,24 +126,37 @@ class DownloadedInstallTests(unittest.TestCase):
                         currentRevision=2, generation="e" * 64, conflictSequence=1)
         prior = dict(writerRevision="b" * 40, readerRevision=COMMIT, version="f" * 64,
                      sha256=sha256(bytes(range(256)) * 256), bytes=65536)
-        rows[-1].update(sha256=sha256(ARCHIVE), bytes=len(ARCHIVE), priorKit=prior)
+        # Pin the sample from TestContainerPackagingFixture independently of the ZIP.
+        sample_sha = "64d0df35d001f0834e61831fa3139d8a205473196231b9913fd0be08115c0d74"
+        rows[-1].update(sha256=sample_sha, bytes=19456, generation=rows[-2]["generation"], priorKit=prior)
         receipt = {"format": "outpost-container-check-1", "architecture": "amd64", "fullProductAcceptance": False,
                    "image": "sha256:" + "1" * 64, "previousImage": "sha256:" + "2" * 64, "checks": rows,
                    "current": {"revision": COMMIT, "manifestSHA256": "c" * 64, "sourceDigest": "f" * 64},
-                   "previous": {"revision": "b" * 40, "manifestSHA256": previous, "sourceDigest": "0" * 64}}
+                   "previous": {"revision": "b" * 40, "manifestSHA256": previous, "sourceDigest": "3" * 64}}
 
         def verify(r=receipt, installed=clean, upgraded=branch):
             return checks.verify_installation(selection, checked, r, installed, upgraded, receipt["previous"])
 
         proof = verify()
-        self.assertEqual((proof["checks"], proof["oldReaderExit"], proof["restoredSHA256"]),
-                         (9, 7, sha256(ARCHIVE)))
+        self.assertEqual((proof["checks"], proof["oldReaderExit"], proof["restoredSHA256"], proof["restoredBytes"]),
+                         (9, 7, sample_sha, 19456))
         self.assertFalse(proof["fullProductAcceptance"] or proof["coldHostBootVerified"])
         self.assertEqual(proof["priorKit"], prior)
+        for field in ("generation", "bytes", "sha256"):
+            incomplete = {k: v for k, v in rows[-1].items() if k != field}
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                verify(dict(receipt, checks=rows[:-1] + [incomplete]))
+        for alternative in (ARCHIVE, bytes(19456)):
+            substituted = dict(rows[-1], sha256=sha256(alternative), bytes=len(alternative))
+            with self.subTest(substitutedBytes=len(alternative)), self.assertRaises(ValueError):
+                verify(dict(receipt, checks=rows[:-1] + [substituted]))
+        for invalid in ("", "e" * 63, "0" * 64):
+            with self.subTest(generation=invalid), self.assertRaises(ValueError):
+                verify(dict(receipt, checks=rows[:-2] + [dict(row, generation=invalid) for row in rows[-2:]]))
         ordinary = {k: v for k, v in rows[-1].items() if k != "priorKit"}
         with self.assertRaises(ValueError):
             verify(dict(receipt, checks=rows[:-1] + [ordinary]))
-        for bad in (None, {}, dict(prior, version="0" * 63), dict(prior, version="F" * 64),
+        for bad in (None, {}, dict(prior, version="0" * 63), dict(prior, version="F" * 64), dict(prior, version="0" * 64),
                     dict(prior, readerRevision=prior["writerRevision"]), dict(prior, writerRevision=COMMIT),
                     dict(prior, bytes=65535), dict(prior, bytes=65536.0), dict(prior, sha256=sha256(ARCHIVE)),
                     dict(prior, extra="unexpected")):
@@ -153,20 +168,31 @@ class DownloadedInstallTests(unittest.TestCase):
             verify(dict(receipt, previous=dict(receipt["previous"], revision=altered["writerRevision"]),
                         checks=rows[:-1] + [dict(ordinary, priorKit=altered)]))
         for bad in (dict(checks=rows[:-1]), dict(checks=rows[::-1]), dict(checks=rows + rows[-1:]),
-                    dict(image=receipt["previousImage"]), dict(architecture="arm64"),
+                    dict(image=receipt["previousImage"]), dict(image="sha256:" + "0" * 64), dict(architecture="arm64"),
                     dict(current=dict(receipt["current"], revision="b" * 40)),
+                    dict(current=dict(receipt["current"], sourceDigest="0" * 64)),
                     dict(previous=dict(receipt["previous"], manifestSHA256="c" * 64)), dict(fullProductAcceptance=True)):
             with self.assertRaises(ValueError):
                 verify(dict(receipt, **bad))
         for index, key, value in ((0, "state", "SKIP"), (-3, "volumeUnchanged", False),
-                                  (-2, "previousExit", 0), (-2, "unchangedReplicaEntries", 0),
-                                  (-1, "sha256", None), (-1, "bytes", 0)):
+                                  (-3, "revision", True), (-3, "revision", 1.0), (-2, "currentRevision", 2.0),
+                                  (-2, "previousExit", 0), (-2, "previousExit", 7.0), (-2, "conflictSequence", True),
+                                  (-2, "unchangedReplicaEntries", 0), (-2, "unchangedReplicaEntries", True),
+                                  (-2, "unchangedReplicaEntries", 12.0),
+                                  (-2, "generation", "d" * 64), (-1, "generation", "f" * 64),
+                                  (-1, "sha256", None), (-1, "sha256", ""), (-1, "sha256", "0" * 64),
+                                  (-1, "bytes", 0), (-1, "bytes", 19455),
+                                  (-1, "bytes", 19456.0), (-1, "bytes", True)):
             changed = list(rows)
             changed[index] = dict(rows[index], **{key: value})
-            with self.subTest(field=key), self.assertRaises(ValueError):
+            with self.subTest(row=index, field=key, value=value), self.assertRaises(ValueError):
                 verify(dict(receipt, checks=changed))
         with self.assertRaises(ValueError):
             verify(installed=dict(clean, node=branch["node"]))
+        with self.assertRaises(ValueError):
+            verify(installed=dict(clean, configurationRevision=True))
+        with self.assertRaises(ValueError):
+            verify(upgraded=dict(branch, configurationRevision=2.0))
         with self.assertRaises(ValueError):
             verify(upgraded=dict(branch, configurationRevision=1))
 

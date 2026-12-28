@@ -58,6 +58,8 @@ Artifact checks are bounded and synthetic. Actual container isolation, cached-po
 
 ## Isolated runtime verification
 
+The two recovery readers start with different empty output directories after the source and its store have been removed. The replica reader sees the pinned catalog, its objects, public trust and a recovery-only key. The kit reader sees just the exported kit and that recovery key. The test inspects the image and read-only input mounts for each reader, checks both copies of `sample.txt` against the original 19,456 bytes and SHA-256, and matches the generation to the branch fence. `READER_ISOLATION_PASS` records these checks within the last of the nine installation stages.
+
 Compile the native synthetic fixture with `CGO_ENABLED=0 go test -c -trimpath -o /build/container-fixture.test ./cmd/outpost`. Select separately verified current and previous distributions, then run:
 
 ```sh

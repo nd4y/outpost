@@ -459,6 +459,16 @@ const requiredFlows = [
   ],
   [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
+    ["REQ-04", "REQ-05", "REQ-44", "REQ-53"],
+    "internal/sourceagent/unavailable_active_linux_test.go",
+    "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable",
+  ],
+  [
+    ["REQ-09", "REQ-11", "REQ-41", "REQ-46", "REQ-51"],
+    "scripts/check-container.py",
+    "test_independent_recovery_after_source_removal",
+  ],
+  [
     ["REQ-19", "REQ-39"],
     "internal/worker/receipt_recovery_linux_test.go",
     "TestWorkerIngressVolumeLossBeforeReceipt",

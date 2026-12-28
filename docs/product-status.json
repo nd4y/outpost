@@ -372,6 +372,10 @@
         {
           "path": "internal/capture/btrfs_measured_integration_linux_test.go",
           "name": "TestNativeBtrfsMeasuredBudgetAndReplay"
+        },
+        {
+          "path": "internal/sourceagent/unavailable_active_linux_test.go",
+          "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -587,6 +591,10 @@
         {
           "path": "internal/sourceagent/asymmetric_scale_linux_test.go",
           "name": "TestAsymmetricTargetBodyLimits"
+        },
+        {
+          "path": "internal/sourceagent/unavailable_active_linux_test.go",
+          "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -8466,6 +8474,10 @@
         {
           "path": "scripts/test_vm_evidence.py",
           "name": "test_gzip_trailer_counts_towards_limit"
+        },
+        {
+          "path": "internal/sourceagent/unavailable_active_linux_test.go",
+          "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -11157,6 +11169,10 @@
         {
           "path": "scripts/test_vm_evidence.py",
           "name": "test_optimized_controller_refuses_before_reading_host_state"
+        },
+        {
+          "path": "internal/sourceagent/unavailable_active_linux_test.go",
+          "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

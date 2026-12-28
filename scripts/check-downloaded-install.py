@@ -29,7 +29,7 @@ CASES = (
 
 
 def sha256(value):
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    return isinstance(value, str) and value != "0" * 64 and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
 def selection_fields(record):
@@ -120,6 +120,7 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
     current, previous = receipt["current"], receipt["previous"]
     if (receipt.get("format") != "outpost-container-check-1" or receipt.get("fullProductAcceptance") is not False
             or receipt["architecture"] != selection["nativeArchitecture"]
+            or not all(sha256(item.get(key)) for item in (current, previous) for key in ("manifestSHA256", "sourceDigest"))
             or current["revision"] != selection["commit"] or current["revision"] == previous["revision"]
             or current["manifestSHA256"] != checked["distributionManifestSHA256"]
             or previous != expected_previous or current["sourceDigest"] == previous["sourceDigest"]
@@ -127,17 +128,27 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
         raise ValueError("installation receipt differs from selected distribution or required cases")
     results = {item["test"]: item for item in receipt["checks"]}
     fresh, fence, restored = (results[name] for name in CASES[-3:])
+    # Recreate the Go packaging fixture independently of the image and its metadata.
+    replica_sample = b"synthetic isolated container recovery\n" * 512
+    expected_numbers = (
+        (fresh.get("revision"), 1), (clean.get("configurationRevision"), 1),
+        (fence.get("currentRevision"), 2), (branch.get("configurationRevision"), 2),
+        (fence.get("previousExit"), 7), (fence.get("conflictSequence"), 1),
+        (restored.get("bytes"), len(replica_sample)),
+    )
     if (clean["node"] == branch["node"] or not sha256(clean["node"]) or not sha256(branch["node"])
-            or fresh["revision"] != 1 or fence["currentRevision"] != 2 or not sha256(fence["generation"])
-            or not all(re.fullmatch(r"sha256:[a-f0-9]{64}", receipt[key]) for key in ("image", "previousImage"))
+            or any(type(value) is not int or value != expected for value, expected in expected_numbers)
+            or not all(isinstance(image, str) and image.startswith("sha256:") and sha256(image[7:])
+                       for image in (receipt.get("image"), receipt.get("previousImage")))
             or receipt["image"] == receipt["previousImage"]
-            or clean.get("phase") != "ACTIVE" or clean["configurationRevision"] != 1 or fresh["volumeUnchanged"] is not True
+            or clean.get("phase") != "ACTIVE" or fresh["volumeUnchanged"] is not True
             or fresh["reinitialization"] != "VOLUME_UNAVAILABLE" or branch.get("phase") != "ACTIVE"
-            or branch["configurationRevision"] != 2 or branch["node"] != results["explicit_installation"]["node"]
+            or branch["node"] != results["explicit_installation"]["node"]
             or fence["before"] != "outpost-replica-state-2" or fence["after"] != "outpost-replica-state-6"
-            or fence["previousExit"] != 7 or fence["previousCode"] != "UNAVAILABLE"
-            or fence["unchangedReplicaEntries"] <= 0 or fence["conflictSequence"] != 1
-            or not sha256(restored["sha256"]) or restored["bytes"] <= 0):
+            or fence["previousCode"] != "UNAVAILABLE"
+            or type(fence.get("unchangedReplicaEntries")) is not int or fence["unchangedReplicaEntries"] <= 0
+            or not sha256(fence.get("generation")) or restored.get("generation") != fence["generation"]
+            or restored.get("sha256") != hashlib.sha256(replica_sample).hexdigest()):
         raise ValueError("the installed images did not prove reinitialization, refusal and recovery")
     # The ordinary replica fixture is made by the current helper. Verify a separate
     # export created by the selected old writer and restored by the downloaded kit CLI.

@@ -92,6 +92,52 @@ def verify_kit_restore(stdout, revision, size):
         raise ValueError("unexpected outpost-kit restore size")
 
 
+def verify_replica_restore(stdout, revision, generation, size):
+    result = outpost_result(stdout, revision, "restore-replica")
+    summary = {"files": 1, "directories": 0, "symlinks": 0, "aliases": 0, "bytes": size, "implicitDirectories": 0}
+    if (result.get("generation") != generation or result.get("checkpointMatch") is not True
+            or any(type(result.get(key)) is not int or result[key] != 1 for key in ("epoch", "sequence"))
+            or result.get("restored") != summary or any(type(v) is not int for v in result["restored"].values())):
+        raise ValueError("replica recovery differs from the selected generation or sample")
+
+
+def verify_reader_mounts(info, image, mounts):
+    # Docker may report the private scratch tmpfs separately from the bind mounts.
+    actual = sorted((m["Source"], m["Destination"], m["RW"]) for m in info["Mounts"] if m["Type"] == "bind")
+    expected = sorted((str(path), dest, not readonly) for path, dest, readonly in mounts)
+    if (info["Image"] != image or actual != expected or any(
+            m["Type"] != "bind" and (m["Type"], m["Destination"]) != ("tmpfs", "/tmp") for m in info["Mounts"])):
+        raise ValueError("unexpected recovery image or mounts")
+
+
+def prepare_recovery_key(s, meta):
+    # Only the key exporter sees the original owner. Each reader gets a whole
+    # dedicated directory, since localfs rejects file mounts crossing its root.
+    private, recovery = s.fixture / "recovery-private", s.work / "reader-key"
+    recovery.mkdir(mode=0o700)
+    mounts = [(private, "/writer", True), (recovery, "/recovery", False)]
+    result, name = s.once(s.image, ["recovery-key", "--owner", "/writer/owner.json", "--dest", "/recovery/owner.json"],
+                          entrypoint="/outpost-kit", user=f"{s.uid}:{s.gid}", mounts=mounts)
+    verify_reader_mounts(s.inspect(name), s.image, mounts)
+    if kit_result(result.stdout, s.current["revision"], "recovery-key") is not None:
+        raise ValueError("unexpected recovery-key report")
+    verify_recovery_key(s, meta)
+
+
+def verify_recovery_key(s, meta):
+    recovery = s.work / "reader-key"
+    if set(recovery.iterdir()) != {recovery / "owner.json"}:
+        raise ValueError("unexpected recovery-key files")
+    with verifier.regular(s.fixture / "recovery-private" / "owner.json", 4096) as stream:
+        owner = json.load(stream, object_pairs_hook=verifier.unique)
+    with verifier.regular(recovery / "owner.json", 4096) as stream:
+        key = json.load(stream, object_pairs_hook=verifier.unique)
+    if (not isinstance(owner, dict) or not owner.pop("signingKey", None) or key != owner
+            or set(key) != {"format", "domain", "master", "verifyKey"}
+            or key["format"] != KIT_FORMAT or key["domain"] != meta["trust"]["domain"]):
+        raise ValueError("expected only the recovery material for the selected owner")
+
+
 class Suite:
     def __init__(self, args):
         self.args = args
@@ -196,14 +242,17 @@ class Suite:
         # The standalone kit has kit.json, not the versions/ tree used by inspect.
         # Each stage has a fresh bounded tmpfs. Only the final recovery persists.
         mounts = [(self.fixture / "standalone-kit", "/kit", True),
-                  (self.fixture / "recovery-private", "/run/recovery", True)]
+                  (self.work / "reader-key", "/run/recovery", True)]
         destination = "/tmp/standalone"
         if persistent:
-            mounts.append((self.fixture / "restored", "/restored", False))
+            output = self.work / "standalone-output"
+            output.mkdir(mode=0o700)
+            mounts.append((output, "/restored", False))
             destination = "/restored/standalone"
-        result, _ = self.once(image, ["restore", "--owner", "/run/recovery/owner.json", "--store", "/kit",
-                                      "--version", meta["version"], "--dest", destination],
-                              entrypoint="/outpost-kit", user=str(self.uid) + ":" + str(self.gid), mounts=mounts)
+        result, name = self.once(image, ["restore", "--owner", "/run/recovery/owner.json", "--store", "/kit",
+                                         "--version", meta["version"], "--dest", destination],
+                                 entrypoint="/outpost-kit", user=str(self.uid) + ":" + str(self.gid), mounts=mounts)
+        verify_reader_mounts(self.inspect(name), image, mounts)
         verify_kit_restore(result.stdout, revision, meta["bytes"])
 
     def cleanup(self):
@@ -286,6 +335,7 @@ def test_explicit_installation(s):
     s.worker("config-apply", ["--input", "/run/outpost/policy.json"], old=True)
     stage_replica(s, "seed")
     assert not (s.fixture / "source-store").exists() and not (s.fixture / "sample.input").exists()
+    prepare_recovery_key(s, meta)
     s.result("explicit_installation", node=meta["node"], clearSourceAbsent=True)
 
 
@@ -531,11 +581,7 @@ def recover_prior_kit(s):
     result, name = s.once(s.image, ["restore", "--owner", "/recovery/owner.json", "--store", "/kit",
                                     "--version", version, "--dest", "/output/restored"],
                           entrypoint="/outpost-kit", user=user, mounts=mounts)
-    info = s.inspect(name)
-    actual = sorted((m["Source"], m["Destination"], m["RW"]) for m in info["Mounts"] if m["Type"] == "bind")
-    expected = sorted((str(path), dest, not readonly) for path, dest, readonly in mounts)
-    if info["Image"] != s.image or actual != expected:
-        raise ValueError("unexpected prior kit reader image or bind mounts")
+    verify_reader_mounts(s.inspect(name), s.image, mounts)
     verify_kit_restore(result.stdout, reader, len(payload))
     with verifier.regular(output / "restored" / "sample.txt", len(payload)) as stream:
         restored = stream.read(len(payload) + 1)
@@ -544,20 +590,96 @@ def recover_prior_kit(s):
     return dict(writerRevision=writer, readerRevision=reader, version=version, bytes=len(restored), sha256=digest)
 
 
+def materialize_reader_replica(s, meta, generation):
+    # Copy just the chosen catalog and its closure into a single mount.
+    # Mounting objects and catalogs separately fails localfs mount-ID checks.
+    source = s.fixture / "data/worker" / Path(meta["replica"]).relative_to("/var/lib/outpost/worker")
+    target = s.work / "reader-replica"
+    target.mkdir(mode=0o700)
+    for folder in ("catalogs", "objects"):
+        (target / folder).mkdir(mode=0o700)
+
+    def copy_verified(folder, digest, size=None):
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("invalid immutable replica name")
+        path = source / folder / digest
+        if path.resolve(strict=True) != path:
+            raise ValueError("unexpected replica input path")
+        with verifier.regular(path, 8 << 20) as stream:
+            raw = stream.read((8 << 20) + 1)
+        if (not 0 < len(raw) <= 8 << 20 or hashlib.sha256(raw).hexdigest() != digest
+                or (folder == "objects" and (type(size) is not int or len(raw) != size))):
+            raise ValueError("replica input differs from its address or length")
+        with (target / folder / digest).open("xb") as output:
+            os.chmod(output.name, 0o600)
+            output.write(raw)
+        return raw
+
+    catalog = json.loads(copy_verified("catalogs", generation), object_pairs_hook=verifier.unique)
+    if len(catalog["kits"]) != 1 or catalog["kits"][0]["version"] != meta["version"]:
+        raise ValueError("unexpected selected replica version")
+    kit = catalog["kits"][0]
+    for obj in [kit["root"], *kit["objects"]]:
+        copy_verified("objects", obj["id"], obj["bytes"])
+    return target
+
+
+def verify_sample(parent, name, size, digest):
+    output = parent / name
+    if (set(parent.iterdir()) != {output} or output.is_symlink() or set(output.iterdir()) != {output / "sample.txt"}
+            or verifier.measure(output / "sample.txt", size) != {"bytes": size, "sha256": digest}):
+        raise ValueError("unexpected recovery output or contents")
+
+
+def verify_standalone_inputs(kit):
+    # Exclude state, keys or source material accidentally included in the export.
+    for path, (_, mode, _, digest) in volume_snapshot(kit).items():
+        if stat.S_ISDIR(mode):
+            if path in (".", "objects", "versions", ".txn") or re.fullmatch("objects/[0-9a-f]{2}", path):
+                continue
+        elif path in ("store.json", "kit.json") or path == f"objects/{digest[:2]}/{digest}":
+            continue
+        raise ValueError("unexpected entry in standalone recovery kit")
+
+
 def test_independent_recovery_after_source_removal(s):
-    meta = json.loads((s.fixture / "metadata.json").read_text())
-    receipt = json.loads((s.fixture / "seed-receipt.json").read_text())
-    mounts = [(s.fixture / "data", "/var/lib/outpost", True), (s.fixture / "recovery-private", "/run/recovery", True), (s.fixture / "restored", "/restored", False)]
-    result, _ = s.once(s.image, ["restore-replica", "--require-isolation", "--store", meta["replica"], "--generation", receipt["generation"],
-                                "--key", "/run/recovery/owner.json", "--trust", "/run/recovery/trust.json", "--output", "/restored/replica"],
-                       user=str(s.uid) + ":" + str(s.gid), mounts=mounts)
-    outpost_result(result.stdout, s.current["revision"], "restore-replica")
+    meta = json.loads((s.fixture / "metadata.json").read_text(), object_pairs_hook=verifier.unique)
+    receipt = json.loads((s.fixture / "seed-receipt.json").read_text(), object_pairs_hook=verifier.unique)
+    sample = b"synthetic isolated container recovery\n" * 512
+    generation = receipt["generation"]
+    fence = s.results[-1]
+    if (any(os.path.lexists(s.fixture / item) for item in ("source-store", "sample.input"))
+            or fence["test"] != "branch_state_requires_current_reader" or fence["state"] != "PASS"
+            or fence["generation"] != generation or receipt["version"] != meta["version"]
+            or type(meta["bytes"]) is not int or meta["bytes"] != len(sample)
+            or receipt["sha256"] != meta["digest"] or meta["digest"] != hashlib.sha256(sample).hexdigest()):
+        raise ValueError("missing source removal or inconsistent recovery fixture")
+    with verifier.regular(s.fixture / "recovery-private" / "trust.json", 65536) as stream:
+        trust = json.load(stream, object_pairs_hook=verifier.unique)
+    if trust != meta["trust"] or set(trust) != {"domain", "repository", "epoch", "writer", "maintenance"}:
+        raise ValueError("unexpected public replica trust")
+    verify_recovery_key(s, meta)
+    verify_standalone_inputs(s.fixture / "standalone-kit")
+    trust_dir = s.work / "reader-trust"
+    trust_dir.mkdir(mode=0o700)
+    write_json(trust_dir / "trust.json", trust)
+    replica = materialize_reader_replica(s, meta, generation)
+    output = s.work / "replica-output"
+    output.mkdir(mode=0o700)
+    mounts = [(replica, "/replica", True), (s.work / "reader-key", "/run/recovery", True),
+              (trust_dir, "/run/trust", True), (output, "/restored", False)]
+    result, name = s.once(s.image, ["restore-replica", "--require-isolation", "--store", "/replica", "--generation", generation,
+                                   "--key", "/run/recovery/owner.json", "--trust", "/run/trust/trust.json", "--output", "/restored/replica"],
+                          user=f"{s.uid}:{s.gid}", mounts=mounts)
+    verify_reader_mounts(s.inspect(name), s.image, mounts)
+    verify_replica_restore(result.stdout, s.current["revision"], generation, meta["bytes"])
     s.restore_kit(s.image, s.current["revision"], meta, persistent=True)
-    for name in ("replica", "standalone"):
-        restored = s.fixture / "restored" / name / "sample.txt"
-        assert restored.stat().st_size == meta["bytes"] and verifier.builder.digest_file(restored) == meta["digest"]
-    s.result("independent_recovery_after_source_removal", sha256=meta["digest"], bytes=meta["bytes"],
-             priorKit=recover_prior_kit(s))
+    for method in ("replica", "standalone"):
+        verify_sample(s.work / (method + "-output"), method, meta["bytes"], meta["digest"])
+    prior = recover_prior_kit(s)
+    print(f"READER_ISOLATION_PASS outputs=2 signing=false source=false workerState=false bytes={meta['bytes']}", flush=True)
+    s.result("independent_recovery_after_source_removal", generation=generation, sha256=meta["digest"],
+             bytes=meta["bytes"], priorKit=prior)
 
 
 TESTS = [test_image_and_enforced_isolation, test_unsafe_runtime_rejected_before_profile, test_explicit_installation,
