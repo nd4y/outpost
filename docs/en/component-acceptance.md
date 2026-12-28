@@ -32,12 +32,13 @@ The earlier component record at `bc29008` reports 31 passing browser scenarios. 
 
 At `b74586a`, browser CI passed the regression for late replies after the node pagination cursor advances. The Go suite passed the management regression that marks an old report as stale after another node advances the domain's writer epoch. The product trace links both checks to REQ-37 and REQ-49. [Browser workflow](https://github.com/nd4y/outpost/actions/runs/46332748894) · [Go workflow](https://github.com/nd4y/outpost/actions/runs/46332748896) · [Product trace](../product-status.json)
 
-The [browser suite](../../scripts/browser/check.mjs) now defines 39 scenarios, up from 37. The two additions use synthetic rows in both languages.
+The [browser suite](../../scripts/browser/check.mjs) defines 40 scenarios. These three keyboard checks use synthetic data in both languages.
 
 - At 200% text size, check that navigation and scope have distinct names. Use the keyboard to reach row 51 in the generation and command result tables, keep the focused control visible and open and close the worker result.
 - Switch an open configuration preview from English to Russian and back. Check the translated labels and accessible names, unchanged data and visible focus on page 2 of 2. Count exactly one preview request.
+- Check receipt refresh, changes from another tab, removal of the final operation and a delayed response while focus is outside the journal.
 
-Use a run on the exact revision to verify the two additions. The current interface differs from the manual sample. AT-31 still requires manual checks of this version, including screen-reader use, contrast in partially visible table cells and wider device coverage.
+Use a run on the exact revision to verify these checks. The current interface differs from the manual sample. AT-31 still requires manual checks of this version, including screen-reader use, contrast in partially visible table cells and wider device coverage.
 
 ## AT-31 manual acceptance record
 

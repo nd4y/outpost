@@ -755,7 +755,7 @@ try {
     await selectScope(page, meta);
     await page
       .locator("#operations")
-      .getByRole("button", { name: "Retry same request", exact: true })
+      .getByRole("button", { name: "Retry same request, row 1", exact: true })
       .click();
     await contains(page, "#notice", "Receipt received");
     assert.equal(bodies.length, 2);
@@ -1279,7 +1279,9 @@ try {
   });
   await test("owner cannot abandon an already published command", async () => {
     const row = page.locator("#operations tbody tr").filter({ hasText: commandBody.operationId });
-    await row.getByRole("button", { name: "Review abandonment", exact: true }).press("Enter");
+    await row
+      .getByRole("button", { name: "Review abandonment, row 1", exact: true })
+      .press("Enter");
     await contains(page, "#resolution-summary", "COMMAND_PUBLISHED");
     assert.equal(await page.locator("#confirm-resolution").isDisabled(), true);
     await contains(page, "#notice", "cannot be abandoned");
@@ -1343,7 +1345,7 @@ try {
     await view.goto(meta.url);
     await selectScope(view, meta);
     const row = () => view.locator("#operations tbody tr").filter({ hasText: record.operation });
-    await row().getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row().getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#resolution-summary", original.requestDigest);
     assert.equal(await view.locator("#confirm-resolution").isDisabled(), false);
     await view.locator("#confirm-resolution").click();
@@ -1353,7 +1355,7 @@ try {
     view = await resolving.newPage();
     await view.goto(meta.url);
     await selectScope(view, meta);
-    await row().getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row().getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#resolution-summary", "ALREADY_ABANDONED");
     await view.locator("#confirm-resolution").click();
     await contains(view, "#notice", "confirmed abandonment before publication");
@@ -1362,10 +1364,14 @@ try {
     assert.equal(JSON.parse(bodies[0]).targetRequestDigest, original.requestDigest);
     await contains(view, "#operations", "Abandoned before publication");
     assert.equal(
-      await row().getByRole("button", { name: "Retry same request", exact: true }).count(),
+      await row()
+        .getByRole("button", { name: /^Retry same request/ })
+        .count(),
       0,
     );
-    await row().getByRole("button", { name: "Remove completed local record", exact: true }).click();
+    await row()
+      .getByRole("button", { name: "Remove completed local record, row 1", exact: true })
+      .click();
     await view.waitForFunction(
       () => document.querySelectorAll("#operations tbody tr").length === 15,
     );
@@ -1382,6 +1388,130 @@ try {
     ).json();
     assert.equal(resolved.state, "COMPLETE");
     await resolving.close();
+  });
+  await test("operation journal keeps keyboard focus across receipt and tab updates in both languages", async () => {
+    // Reopen two real fixture operations as if neither final receipt had reached this browser.
+    const { key, config } = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((key) => key.startsWith("outpost-operations-2-"));
+      const config = JSON.parse(localStorage.getItem(key)).records.find(
+        (r) => r.type === "config" && r.receipt?.state === "COMPLETE",
+      );
+      return { key, config };
+    });
+    assert(config);
+    delete config.receipt;
+    const command = {
+      tenant: meta.tenant,
+      node: meta.node,
+      domain: meta.domain,
+      type: "command",
+      operation: meta.pendingCommand.operationId,
+      fingerprint: meta.pendingCommand.operationId,
+      body: meta.pendingCommand,
+      saved: true,
+    };
+    const value = JSON.stringify({
+      format: "outpost-browser-journal-2",
+      revision: 1,
+      records: [config, command],
+    });
+    for (const locale of ["en", "ru"]) {
+      const ru = locale === "ru";
+      const refresh = ru ? "Обновить квитанцию" : "Refresh receipt";
+      const review = ru ? "Проверить возможность отказа" : "Review abandonment";
+      const retry = ru ? "Повторить тот же запрос" : "Retry same request";
+      const forget = ru ? "Убрать завершённую локальную запись" : "Remove completed local record";
+      const shared = await context("owner", {
+        storageState: {
+          cookies: [],
+          origins: [{ origin: meta.url, localStorage: [{ name: key, value }] }],
+        },
+      });
+      try {
+        const other = await shared.newPage();
+        const view = await shared.newPage();
+        // Both tabs share the language preference. Complete the English setup before changing it.
+        for (const tab of [other, view]) {
+          await tab.goto(meta.url);
+          await selectScope(tab, meta);
+        }
+        for (const tab of [other, view]) await tab.locator("#language").selectOption(locale);
+        const rows = view.locator("#operations tbody tr");
+        const action = (label, index, tab = view) =>
+          tab
+            .locator("#operations tbody tr")
+            .nth(index - 1)
+            .getByRole("button", {
+              name: `${label}, ${ru ? "строка" : "row"} ${index}`,
+              exact: true,
+            });
+        const delayedRead = async (control, suffix, target, expected) => {
+          const url = `${meta.url}/api/v1/tenants/${meta.tenant}/operations/${suffix}`;
+          const release = Promise.withResolvers();
+          await view.route(
+            url,
+            async (route) => {
+              await release.promise;
+              await route.continue();
+            },
+            { times: 1 },
+          );
+          try {
+            const [sent] = await Promise.all([
+              view.waitForRequest(url, { timeout: 5000 }),
+              control.press("Enter"),
+            ]);
+            assert.equal(sent.method(), "GET");
+            await view.locator("#language").focus();
+          } finally {
+            release.resolve();
+          }
+          await contains(view, target, expected);
+          assert.equal(await view.locator("#language:focus").count(), 1);
+        };
+        assert.equal(await rows.count(), 2);
+        for (const label of [refresh, review, retry]) {
+          for (const index of [1, 2]) assert.equal(await action(label, index).innerText(), label);
+        }
+        await delayedRead(
+          action(review, 2),
+          `${command.operation}/resolution`,
+          "#resolution-summary",
+          "ALREADY_ABANDONED",
+        );
+        await view.locator("#cancel-resolution").press("Enter");
+        await view.locator("#resolution-review").waitFor({ state: "hidden" });
+
+        // The other tab receives the final receipt. Retry disappears, but the table remains.
+        await action(retry, 1).focus();
+        await action(refresh, 1, other).press("Enter");
+        await action(forget, 1).waitFor({ state: "visible" });
+        assert.equal(await action(forget, 1).innerText(), forget);
+        assert.equal(await view.locator('#operations [role="region"]:focus-visible').count(), 1);
+        await delayedRead(action(refresh, 1), config.operation, "#receipt-result", "COMPLETE");
+
+        // Removing the first record changes the row number, not the focused operation.
+        await action(refresh, 2).focus();
+        await action(forget, 1, other).press("Enter");
+        await rows.nth(1).waitFor({ state: "detached" });
+        assert.equal(await rows.count(), 1);
+        assert(
+          await rows
+            .first()
+            .evaluate((el, id) => el.cells[0].textContent === id, command.operation),
+        );
+        assert(await action(refresh, 1).evaluate((el) => el.matches(":focus-visible")));
+        await view.keyboard.press("Enter");
+        await contains(view, "#receipt-result", "ABANDONED");
+        assert(await action(refresh, 1).evaluate((el) => el.matches(":focus-visible")));
+        assert.equal(await action(forget, 1).innerText(), forget);
+        await action(forget, 1).press("Enter");
+        await rows.first().waitFor({ state: "detached" });
+        assert.equal(await view.locator("#activity-title:focus-visible").count(), 1);
+      } finally {
+        await shared.close();
+      }
+    }
   });
   await test("never-admitted command requires a durable refusal and survives lost reply and reload", async () => {
     const session = await (await owner.request.get(`${meta.url}/api/v1/session`)).json();
@@ -1440,19 +1570,16 @@ try {
     await view.goto(meta.url);
     await selectScope(view, meta);
     const row = () => view.locator("#operations tbody tr").filter({ hasText: operation });
-    await row().getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row().getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#notice", "unavailable");
     assert.equal(previewRequests, 0);
     assert.equal(await view.locator("#resolution-review").isHidden(), true);
     unavailable = false;
-    await row().getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row().getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#resolution-summary", "UNSEEN_UNPUBLISHED");
     assert.equal(
       await row()
-        .getByRole("button", {
-          name: "Remove completed local record",
-          exact: true,
-        })
+        .getByRole("button", { name: /^Remove completed local record/ })
         .count(),
       0,
     );
@@ -1462,7 +1589,7 @@ try {
     view = await resolving.newPage();
     await view.goto(meta.url);
     await selectScope(view, meta);
-    await row().getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row().getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#resolution-summary", "ALREADY_ABANDONED");
     assert.equal(await view.locator(":focus").getAttribute("id"), "resolution-title");
     await view.locator("#confirm-resolution").click();
@@ -1514,16 +1641,16 @@ try {
     await selectScope(view, meta);
     const row = view.locator("#operations tbody tr").filter({ hasText: operation });
     await view.locator("#config-file").setInputFiles(meta.futureConfig);
-    await row.getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row.getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#notice", "operation conflicts");
     assert.equal(await view.locator("#resolution-review").isHidden(), true);
     await view.locator("#config-file").setInputFiles(meta.config);
-    await row.getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row.getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#resolution-summary", "UNSEEN_UNPUBLISHED");
     await view.locator("#config-file").setInputFiles(meta.futureConfig);
     assert.equal(await view.locator("#resolution-review").isHidden(), true);
     await view.locator("#config-file").setInputFiles(meta.config);
-    await row.getByRole("button", { name: "Review abandonment", exact: true }).click();
+    await row.getByRole("button", { name: "Review abandonment, row 1", exact: true }).click();
     await contains(view, "#resolution-summary", "UNSEEN_UNPUBLISHED");
     await view.locator("#confirm-resolution").click();
     await contains(view, "#operations", "Abandoned before publication");
@@ -1717,7 +1844,7 @@ try {
     await view.reload();
     await selectScope(view, meta);
     const row = view.locator("#operations tbody tr").filter({ hasText: request.operationId });
-    await row.getByRole("button", { name: "Refresh receipt", exact: true }).click();
+    await row.getByRole("button", { name: "Refresh receipt, row 1", exact: true }).click();
     await contains(view, "#receipt-result", "ADMITTED");
     await limited.close();
   });
@@ -1763,7 +1890,7 @@ try {
     await reopened
       .locator("#operations tbody tr")
       .filter({ hasText: first })
-      .getByRole("button", { name: "Refresh receipt", exact: true })
+      .getByRole("button", { name: "Refresh receipt, row 1", exact: true })
       .click();
     await contains(reopened, "#receipt-result", first);
     await shared.close();
@@ -1897,14 +2024,12 @@ try {
     assert.equal(writes, 0);
     const pending = view.locator("#operations tbody tr").filter({ hasText: seeded.pending });
     assert.equal(
-      await pending
-        .getByRole("button", { name: "Remove completed local record", exact: true })
-        .count(),
+      await pending.getByRole("button", { name: /^Remove completed local record/ }).count(),
       0,
     );
     await view
       .locator("#operations")
-      .getByRole("button", { name: "Remove completed local record", exact: true })
+      .getByRole("button", { name: "Remove completed local record, row 2", exact: true })
       .click();
     await view.locator("#send-command").click();
     await contains(view, "#notice", "State changed");
@@ -1998,7 +2123,7 @@ try {
       });
       await view
         .locator("#operations")
-        .getByRole("button", { name: "Retry same request", exact: true })
+        .getByRole("button", { name: "Retry same request, row 1", exact: true })
         .click();
       await contains(view, "#notice", "Receipt received");
       assert.equal(replay, original);

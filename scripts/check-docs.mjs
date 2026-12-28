@@ -189,6 +189,16 @@ const requiredFlows = [
     "internal/peer/ack_capacity_linux_test.go",
     "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct",
   ],
+  [
+    ["REQ-19", "REQ-27", "REQ-29"],
+    "internal/upload/queue_handoff_linux_test.go",
+    "TestQueueSIGKILLHandoffAndReplay",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/browser/check.mjs",
+    "operation journal keeps keyboard focus across receipt and tab updates in both languages",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

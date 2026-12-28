@@ -4,6 +4,14 @@
 
 `internal/upload.Queue` extends the [G3 external-upload library](external-upload.md) with persistent admission and autonomous execution of several cached signed plans. A temporarily unavailable target retries without another control-plane request. Independent targets can progress concurrently; a slow resolver or transfer consumes only its configured execution slot. This remains a Linux library candidate, with no installed service or automatic policy/credential delivery. Full G3 is **NOT_VERIFIED**.
 
+## Reassigning an interrupted upload
+
+In `TestQueueSIGKILLHandoffAndReplay`, two workers persist the same signed plan in separate queues. A third holder has neither a cloud assignment nor a login. The test stops the first process with SIGKILL while it sends a part to a local S3-compatible or WebDAV target. The second process must take over that specific part using its saved plan without contacting the control plane.
+
+The test measures the first replacement PUT and the end of the durable write from the time of the signal. AT-15 allows 120 seconds to start. This small fixture uses one-second slots and a 20-second process deadline. A long slot can delay reassignment beyond the acceptance limit. Choose the slot for the available workers and measured request times, and repeat the timing check on that profile.
+
+Publication must follow every durable part. Replaying the same plan and restarting the interrupted process must leave the published objects unchanged, produce valid receipts on both workers and allow an independent restore.
+
 ## Progress during retries
 
 A clean start leaves the queue revision unchanged. An interrupted attempt still moves from `RUNNING` to `RETRY_WAIT` in a durable transaction. Each poll locks the queue and reads its file. During one run, the worker can reuse its last validated snapshot of up to 256 KiB when the bytes match exactly. A missing, unreadable or damaged file stops the operation. Expiry and retry times are evaluated on every pass for pending work.

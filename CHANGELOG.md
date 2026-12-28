@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep keyboard focus on the same operation when a receipt changes or another tab reorders the journal. Check that a second durable queue can finish an interrupted upload and that replay preserves every published object.
+
 - Return HTTP 507 when a peer runs out of storage or quota at receipt commit. Test the same operation across a restart and measure successful cloud writers independently for each generation.
 
 - Require a pinned previous reader to open registry2 and reject registry3 without modifying either file. Check the exact child test result and registry digest in the amd64 distribution job.

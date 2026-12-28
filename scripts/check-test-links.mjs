@@ -133,6 +133,13 @@ try {
       ["REQ-53", "TestPeerCompleteJournalFullTmpfsReopensWithoutFalseAck"],
       ["REQ-44", "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct"],
       ["REQ-48", "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct"],
+      ["REQ-19", "TestQueueSIGKILLHandoffAndReplay"],
+      ["REQ-27", "TestQueueSIGKILLHandoffAndReplay"],
+      ["REQ-29", "TestQueueSIGKILLHandoffAndReplay"],
+      [
+        "REQ-49",
+        "operation journal keeps keyboard focus across receipt and tab updates in both languages",
+      ],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
       `missing-flow-${id}-${name}`,

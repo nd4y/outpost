@@ -38,7 +38,7 @@ When you switch languages in an open configuration preview, the labels, table he
 
 ## Isolated checks
 
-The [browser suite](../../scripts/browser/check.mjs) runs a real loopback mTLS management fixture with disposable identities. The 39 browser scenarios cover original report age, unknown space, bounded tables, keyboard focus, English/Russian accessibility scans, 320-pixel reflow and 200% text size, scope changes, offline/forbidden/empty states, role isolation and storage failure before mutation. It drops responses after actual command/configuration admission, reloads the page and verifies identical request bytes and operation identifiers. A competing signed policy publication rejects a stale browser preview.
+The [browser suite](../../scripts/browser/check.mjs) runs a real loopback mTLS management fixture with disposable identities. The 40 browser scenarios cover original report age, unknown space, bounded tables, keyboard focus, English/Russian accessibility scans, 320-pixel reflow and 200% text size, scope changes, offline/forbidden/empty states, role isolation and storage failure before mutation. It drops responses after actual command/configuration admission, reloads the page and verifies identical request bytes and operation identifiers. A competing signed policy publication rejects a stale browser preview.
 
 In tables with more than 50 rows, activate Next page or Previous page to move focus to the new table region. Its accessible name includes the current page and page count. In the audit view, only the most recent request for the current scope can change the rows or report an error. When a page replaces the focused results region, a focused disclosure inside it, or a Next page button that disappears, focus moves to the new region. An empty page returns focus to Load audit in those cases. A control outside the results keeps focus while it remains available. Each disclosure includes the entry number in its accessible name, for example “Details for audit entry 17”.
 
@@ -52,7 +52,9 @@ Browser lifecycle checks additionally cover simultaneous tabs, actual persistent
 
 An owner can review abandonment from a retained operation row. The service checks the original request digest and proves no published effect again at confirmation. A published or unknown effect disables confirmation. Resolution has a separate identifier persisted inside the original record, so a full 16-record journal still permits it. Lost resolution replies reuse that identifier and exact bytes; `ABANDONED` means confirmed refusal before publication, not cancellation of already running work. Only then may the local tracking record be removed.
 
-When the abandonment review opens, keyboard focus moves to its heading. Press Tab to choose an available action. Closing the review or receiving a successful confirmation returns focus to the Activity heading if focus is still in the review or on the page body. Focus on another control is preserved when the reply arrives.
+Buttons in the operation journal include the row number in their accessible names. When another tab inserts a row or a receipt changes, focus follows the same action on the same operation. If that action disappears, focus moves to the table region. If no rows remain, it moves to the Activity heading. A refresh leaves controls outside the journal alone.
+
+When the abandonment review opens, focus moves to its heading only if the initiating action still has focus. Press Tab to choose an available action. Closing the review or receiving a successful confirmation returns focus to the Activity heading if focus is still in the review or on the page body. Focus on another control is preserved when the reply arrives.
 
 Version5 [external-copy observations](external-copy-reporting.md) now carry original-age S3-compatible/WebDAV readback receipts. Unknown/missing proof and legacy-report support remain explicit; these observations do not assert current cloud health.
 

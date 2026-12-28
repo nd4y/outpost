@@ -1946,6 +1946,8 @@ async function retainedUnseenRequest(record) {
     },
   };
 }
+// Row positions can change in another tab. Keep the operation identity off the controls.
+const operationActions = new WeakMap();
 async function reviewResolution(record) {
   if (state.busy || !state.session?.roles.includes("owner")) throw new Error("DENIED");
   const epoch = state.epoch;
@@ -1998,7 +2000,9 @@ async function reviewResolution(record) {
     state.resolution.allowed ? "resolutionReady" : "resolutionUnavailable",
     state.resolution.allowed ? "info" : "error",
   );
-  $("resolution-title").focus();
+  const focused = operationActions.get(document.activeElement);
+  if (focused?.operation === record.operation && focused.key === "reviewResolution")
+    $("resolution-title").focus();
 }
 function closeResolution() {
   const panel = $("resolution-review");
@@ -2054,31 +2058,41 @@ async function submitResolution() {
   }
 }
 function renderOperations() {
+  const container = $("operations");
+  const moveFocus = container.contains(document.activeElement);
+  const focused = operationActions.get(document.activeElement);
+  let replacement;
   const records = state.journal.filter((r) => r.tenant === $("tenant").value && recordAllowed(r));
-  table(
-    $("operations"),
+  const region = table(
+    container,
     ["operationId", "node", "kind", "status", "details"],
-    records.map((r) => [
+    records.map((r, index) => [
       r.operation,
       r.node,
       r.type === "command" ? label(r.body?.kind) : tr("configuration"),
       r.receipt ? label(r.receipt.state) : tr("pending"),
       () => {
         const box = el("div", undefined, "actions");
-        box.append(button("refreshReceipt", () => readReceipt(r)));
+        const add = (key, action) => {
+          const control = button(key, action);
+          control.setAttribute("aria-label", rowLabel(key, index));
+          operationActions.set(control, { operation: r.operation, key });
+          if (focused?.operation === r.operation && focused.key === key) replacement = control;
+          box.append(control);
+        };
+        add("refreshReceipt", () => readReceipt(r));
         if (!terminal(r) && state.session?.roles.includes("owner"))
-          box.append(button("reviewResolution", () => reviewResolution(r)));
+          add("reviewResolution", () => reviewResolution(r));
         if (!terminal(r))
-          box.append(
-            button("retry", () =>
-              r.type === "command" ? submit(r) : Promise.reject(new Error("FILE")),
-            ),
+          add("retry", () =>
+            r.type === "command" ? submit(r) : Promise.reject(new Error("FILE")),
           );
-        else box.append(button("forget", () => journal.remove(r.operation)));
+        else add("forget", () => journal.remove(r.operation));
         return box;
       },
     ]),
   );
+  if (moveFocus) (replacement || region || $("activity-title")).focus();
 }
 async function loadAudit(more = false) {
   const tenant = $("tenant").value,
