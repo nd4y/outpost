@@ -1190,12 +1190,56 @@ try {
     }
   });
   await test("scope change clears previous report and missing is not empty coverage", async () => {
-    const [missing] = await Promise.all([
-      page.waitForResponse(`**/domains/${meta.otherDomain}/report`),
-      page.locator("#domain").selectOption(meta.otherDomain),
-    ]);
-    assert.equal(missing.status(), 404);
-    assert.deepEqual(await missing.json(), unavailableError);
+    // Read a clone of the exact response used by this page. Do not fetch
+    // again, supply a route or depend on a later DevTools body lookup.
+    const expected = `${meta.url}/api/v1/tenants/${meta.tenant}/nodes/${meta.node}/domains/${meta.otherDomain}/report`;
+    const probe = await page.evaluateHandle((url) => {
+      const original = window.fetch;
+      const copies = [];
+      window.fetch = function (input, init) {
+        const result = original.call(this, input, init);
+        const target = input instanceof Request ? input.url : new URL(input, location.href).href;
+        if (target === url) {
+          // Register the observer before the application's await resumes.
+          copies.push(result.then((response) => response.clone()).catch(() => null));
+        }
+        return result;
+      };
+      return {
+        restore() {
+          window.fetch = original;
+        },
+        async read() {
+          if (copies.length !== 1) throw new Error("expected one report lookup");
+          const response = await copies[0];
+          if (
+            !response ||
+            response.url !== url ||
+            response.redirected ||
+            response.status !== 404 ||
+            response.headers.get("content-type") !== "application/json"
+          )
+            throw new Error("unexpected report reply");
+          const bytes = await response.arrayBuffer();
+          if (!bytes.byteLength || bytes.byteLength > 1024)
+            throw new Error("unexpected error size");
+          return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        },
+      };
+    }, expected);
+    try {
+      const [missing] = await Promise.all([
+        page.waitForResponse(expected),
+        page.locator("#domain").selectOption(meta.otherDomain),
+      ]);
+      assert.equal(missing.request().method(), "GET");
+      assert.equal(missing.status(), 404);
+      assert.equal(await missing.finished(), null);
+      assert.deepEqual(await probe.evaluate((item) => item.read()), unavailableError);
+    } finally {
+      await probe.evaluate((item) => item.restore());
+      await probe.dispose();
+    }
     await contains(page, "#notice", "View loaded");
     await contains(page, "#report-state", "No signed report");
     assert.equal(await page.locator("#generations tbody tr").count(), 0);
@@ -1206,6 +1250,9 @@ try {
     assert.equal(await copies.filter({ hasText: meta.cloudTarget }).count(), 0);
     assert.equal(await copies.filter({ hasText: meta.pendingTarget }).count(), 0);
     assert.equal(await page.locator("#command-form button[type=submit]").isDisabled(), true);
+    console.log(
+      "MISSING_REPORT_PASS requests=1 status=404 generations=0 unknownTargets=1 commands=false",
+    );
     await page.locator("#domain").selectOption(meta.domain);
     await contains(page, "#report-state", "STALE");
   });

@@ -50,6 +50,8 @@ The command uses the permit's operation ID. A new request needs a window that ov
 
 ## Isolated checks
 
+The missing-report scenario selects another domain and observes one authenticated GET. The browser checks a clone of the response the page received, including its type, HTTP 404 and the exact error document. The application reads the original response. Neither a second request nor a synthetic reply can stand in for it. The view must clear the previous generations, show the currently assigned target as unknown and disable commands.
+
 At a viewport of 320 × 800 CSS pixels the browser checks both pages of the jobs table in English and Russian. On each page it compares Chromium’s accessibility tree with the visible table and the expected localized headings. It uses arrow keys to bring each cell and its column heading into view together and Tab to leave the region. The [visual evidence](component-acceptance.md) records `tableAccess` counts per language, including 61 rows, 14 headings across two pages, 427 named and visible cells and two keyboard exits. It excludes cell contents and raw accessibility data. Listening to a screen reader and reviewing the other tables remain separate manual checks.
 
 When the keyboard moves focus from a page button into a clipped table, the page scrolls to show the table region. If the region is taller than the viewport, it starts at the top. Background updates do not move focus. The keyboard check revisits a column group with single arrow presses if a fast scroll skipped a row. It still requires every line and the matching heading to be visible together.

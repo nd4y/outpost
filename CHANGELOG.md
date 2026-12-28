@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the original missing-report response in the browser and compare offline table coordinates independently of later journeys.
+
 - Distinguish two early guest-kernel diagnostics from skipped or failed tests. Check the original serial transcript and keep rejecting duplicate and late diagnostics.
 
 - Keep keyboard refresh feedback and focus visible together when space permits. Respect a reader who scrolls away while the response is pending.

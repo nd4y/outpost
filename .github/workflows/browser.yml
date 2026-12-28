@@ -52,7 +52,12 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           mkdir -p -m 700 "$RUNNER_TEMP/outpost-browser-data"
-          if [ "${{ steps.journeys.outcome }}" = success ]; then
+          # Compare the real cell positions even if a later journey failed.
+          # A failed journey still prevents evidence packaging and publication.
+          if [ "${{ steps.journeys.outcome }}" = success ] || {
+            test -s "$RUNNER_TEMP/outpost-browser-data/review-en.json" &&
+            test -s "$RUNNER_TEMP/outpost-browser-data/review-ru.json"
+          }; then
             export OUTPOST_REVIEW_COORDINATES="$RUNNER_TEMP/outpost-browser-data"
           fi
           OUTPOST_BROWSER_BINARY="$RUNNER_TEMP/outpost-browser.test" \
