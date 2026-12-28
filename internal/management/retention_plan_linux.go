@@ -110,7 +110,7 @@ func (r *Registry) RegisterRetentionPlan(ctx context.Context, p Principal, tenan
 		}
 		_, cfg, target, ok := r.retentionHolder(ctx, s, permit.Window.Node, domain, f, now)
 		if !ok || target.RetirementMinimumCopies == 0 || permit.Repository != f.Repository || permit.Epoch != f.Epoch ||
-			permit.Window.StartUnix >= cfg.ExpiresUnix || len(permit.Retire)*target.RetirementMinimumCopies > 64 {
+			!cfg.DomainActive(domain, now) || permit.Window.StartUnix >= cfg.DomainDeadlineUnix(domain) || len(permit.Retire)*target.RetirementMinimumCopies > 64 {
 			return ErrDenied
 		}
 		if len(s.RetentionPlans) >= maxRetentionPlans {

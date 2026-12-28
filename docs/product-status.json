@@ -1548,6 +1548,18 @@
         {
           "path": "internal/worker/offline_process_linux_test.go",
           "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestSignedDomainOfflineWindow"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestDomainOfflineWindowCacheAndRenewal"
+        },
+        {
+          "path": "internal/worker/offline_domains_linux_test.go",
+          "name": "TestWorkerOfflineDomainExpiryKeepsQueuedPushAndIndependentRestore"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -1564,7 +1576,11 @@
         "internal/worker",
         "internal/peer",
         "internal/observation",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/management/domain_policy_linux.go",
+        "internal/worker/deadline_linux.go",
+        "docs/management.openapi.json",
+        "internal/management/ui/app.js"
       ],
       "checks": [
         {
@@ -1662,10 +1678,78 @@
         {
           "path": "internal/worker/offline_process_linux_test.go",
           "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestSignedDomainOfflineWindow"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestDomainOfflineWindowCacheAndRenewal"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestDomainOfflineWindowPreservesLegacyEncoding"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestDomainOfflineWindowRestrictsCommands"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestDomainOfflineWindowStillRequiresFullIngressGrant"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementDomainPolicyShowsIndependentOfflineWindow"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementDomainDeadlineBoundsCommandsAndPreservesAcks"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementDomainDeadlineDuringCommandPublication"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementRetentionPlanObeysTargetDomainDeadline"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestDomainExpiryPreservesDiscoveryAndAttempts"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestExpiredDomainDiscoveryKeepsUnknownScopeDenied"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestDomainExpiryPreservesUploadPlanAndPin"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestDomainExpiryBoundsExternalAuditEvidence"
+        },
+        {
+          "path": "internal/worker/domain_transfer_linux_test.go",
+          "name": "TestPeerAndAttemptDeadlinesUseTheSelectedDomain"
+        },
+        {
+          "path": "internal/worker/domain_transfer_linux_test.go",
+          "name": "TestReceiverDomainRenewalLetsTheOriginalPushRetry"
+        },
+        {
+          "path": "internal/worker/offline_domains_linux_test.go",
+          "name": "TestWorkerOfflineDomainExpiryKeepsQueuedPushAndIndependentRestore"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "offline refresh retains explicitly last-known report and disables commands"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
+      "remaining": "A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
     },
     {
       "id": "REQ-19",
@@ -2617,6 +2701,18 @@
         {
           "path": "internal/worker/offline_process_linux_test.go",
           "name": "TestWorkerOfflineProcessRestartPreservesQueuePinAndRestore"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementDomainDeadlineDuringCommandPublication"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestDomainExpiryPreservesDiscoveryAndAttempts"
+        },
+        {
+          "path": "internal/worker/offline_domains_linux_test.go",
+          "name": "TestWorkerOfflineDomainExpiryKeepsQueuedPushAndIndependentRestore"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -3716,6 +3812,14 @@
         {
           "path": "internal/generation/batch_work_linux_test.go",
           "name": "TestBatchedFinalStampInvalidationIsDurableBeforePublication"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestExpiredDomainDiscoveryKeepsUnknownScopeDenied"
+        },
+        {
+          "path": "internal/worker/domain_transfer_linux_test.go",
+          "name": "TestReceiverDomainRenewalLetsTheOriginalPushRetry"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-24"],
@@ -4104,6 +4208,14 @@
         {
           "path": "internal/upload/part_intervals_linux_test.go",
           "name": "TestSuccessfulPartWriteIntervals"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestDomainExpiryPreservesUploadPlanAndPin"
+        },
+        {
+          "path": "internal/worker/domain_jobs_linux_test.go",
+          "name": "TestDomainExpiryBoundsExternalAuditEvidence"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -5832,6 +5944,10 @@
         {
           "path": "cmd/outpost/external_pins_linux_test.go",
           "name": "TestCLIExternalPinsRequiresSpecificPermittedTarget"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementDomainPolicyShowsIndependentOfflineWindow"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -8672,6 +8788,14 @@
         {
           "path": "cmd/outpost/cli_flow_linux_test.go",
           "name": "TestCLIProcessFlowSelectionRefusesBeforeFixture"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementDomainDeadlineBoundsCommandsAndPreservesAcks"
+        },
+        {
+          "path": "internal/management/domain_offline_linux_test.go",
+          "name": "TestManagementDomainDeadlineDuringCommandPublication"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -10378,6 +10502,10 @@
         {
           "path": "scripts/check-downloaded-install.py",
           "name": "test_downloaded_candidate_install"
+        },
+        {
+          "path": "internal/control/offline_window_linux_test.go",
+          "name": "TestDomainOfflineWindowPreservesLegacyEncoding"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],

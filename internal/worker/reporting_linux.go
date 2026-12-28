@@ -268,7 +268,11 @@ func (w *Worker) ManagementSnapshot(ctx context.Context, enrollment []byte, doma
 		}
 		accounted, reserved = &a, &b
 	}
-	w.observeUploadProgress(ctx, cfg, d, status, out.Jobs)
+	if cfg.DomainActive(domain, time.Now()) {
+		active, expire := domainContext(ctx, cfg, domain)
+		w.observeUploadProgress(active, cfg, d, status, out.Jobs)
+		expire()
+	}
 	latest, e := w.cache.Raw(ctx)
 	if e != nil {
 		return out, e
@@ -284,7 +288,12 @@ func (w *Worker) ManagementSnapshot(ctx context.Context, enrollment []byte, doma
 		return out, e
 	}
 	now := time.Now()
-	if cfg.Active(now) != nil {
+	if !cfg.DomainActive(domain, now) {
+		// Reporting enrollment is separate. Retain the historical receipts but
+		// do not present live progress or current audit evidence after expiry.
+		for i := range out.ExternalCopies {
+			out.ExternalCopies[i].Audit = nil
+		}
 		for i := range out.Jobs {
 			out.Jobs[i].CompletedBytes, out.Jobs[i].TotalBytes = nil, nil
 		}
@@ -407,7 +416,7 @@ func externalCopyObservations(status Status, domain, node string) ([]management.
 
 func (w *Worker) addExternalAuditObservations(ctx context.Context, cfg control.Config, d control.Domain, status Status, latest []string, copies []management.ExternalCopy) {
 	interval := d.ExternalAuditIntervalSeconds
-	if interval == 0 || len(latest) == 0 || cfg.Active(time.Now()) != nil || w.check(ctx) != nil {
+	if interval == 0 || len(latest) == 0 || !cfg.DomainActive(d.Trust.Domain, time.Now()) || w.check(ctx) != nil {
 		return
 	}
 	selected := scheduledExternalCopies(status, d, latest, w.node)
@@ -436,7 +445,7 @@ func (w *Worker) addExternalAuditObservations(ctx context.Context, cfg control.C
 		if record.Receipt != nil {
 			observed = record.Receipt.ObservedUnix
 		}
-		expires := min(cfg.ExpiresUnix, record.PolicyExpiresUnix, observed+interval)
+		expires := min(cfg.DomainDeadlineUnix(d.Trust.Domain), record.PolicyExpiresUnix, observed+interval)
 		if observed >= copy.VerifiedUnix && expires > observed {
 			copy.Audit = &management.ExternalAuditObservation{State: record.State, ObservedUnix: observed,
 				FinishedUnix: record.FinishedUnix, ExpiresUnix: expires}

@@ -2,6 +2,8 @@
 
 [Русский](../ru/management-ui.md)
 
+The domain view shows the effective deadline and the transfer authority observed when the policy was fetched. An open tab also warns when its device clock reaches that time. Refresh the policy after a signed renewal. If the service omits both fields, the interface marks the domain window as unknown and uses the existing command grants. See [domain deadlines](management-api.md).
+
 The management service serves its embedded interface at `/`, with `/ui/app.js`, `/ui/journal.js` and `/ui/app.css`. These are exact, authenticated GET routes on the configured management origin. The same client-certificate identity and local role/scope assignments apply to the interface and API. No external scripts, fonts, analytics, payload proxy or decryption keys are involved. Direct API authorization remains authoritative.
 
 Choose an enrolled node and domain to inspect sources, placement, routes, storage targets, signed reports, generations, queues and space. A report's original observation time remains visible. Missing values mean unknown, not zero. The job table can show part bytes confirmed by the reporting worker against the full signed external upload plan. Copy readiness is shown by the job phase and separate target evidence. A completed transfer is not proof of target readback or trusted restore. Refresh after an outage; changing scope clears the previous view.

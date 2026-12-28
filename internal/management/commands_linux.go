@@ -144,8 +144,10 @@ func (r *Registry) admitCommandPolicy(ctx context.Context, s registryState, p Pr
 	if cfg.Revision != input.ExpectedRevision {
 		return enrollment, "", ErrConflict
 	}
-	a, e := cfg.CommandAuthority(input.Authority, r.owner, time.Now())
-	if e != nil || input.Validate(a) != nil || a.Tenant != tenant || command.Identity(a.Service) != identity(r.signer.Public().(ed25519.PublicKey)) || input.ExpiresUnix <= time.Now().Unix() || input.ExpiresUnix > cfg.ExpiresUnix || input.ExpiresUnix > time.Now().Unix()+86400 {
+	now := time.Now()
+	a, e := cfg.CommandAuthority(input.Authority, r.owner, now)
+	if e != nil || input.Validate(a) != nil || a.Tenant != tenant || command.Identity(a.Service) != identity(r.signer.Public().(ed25519.PublicKey)) ||
+		input.ExpiresUnix <= now.Unix() || input.ExpiresUnix > cfg.DomainDeadlineUnix(input.Domain) || input.ExpiresUnix > now.Unix()+86400 {
 		return enrollment, "", ErrDenied
 	}
 	if plan, exists := s.RetentionPlans[input.Operation]; exists {
@@ -278,6 +280,9 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 		} else if configuration != o.Configuration {
 			return ErrConflict
 		}
+		if input.ExpiresUnix <= time.Now().Unix() {
+			return ErrDenied
+		}
 		envelope := command.Envelope{Format: command.EnvelopeFormat, Actor: o.Audit.Actor, Service: identity(r.signer.Public().(ed25519.PublicKey)), Node: node, Sequence: o.Audit.Sequence, ConfigurationDigest: o.Configuration, AdmittedUnix: o.Audit.ObservedUnix, Request: input}
 		raw, e := command.SignEnvelope(envelope, r.owner, r.signer)
 		if e != nil {
@@ -290,9 +295,10 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 		if e = r.point("management-command-envelope-durable"); e != nil {
 			return e
 		}
-		// Persisting an intent or envelope can outlast the independently signed
+		// A durable write can outlast the domain-bounded command or the
 		// retirement window. Keep the intent for closure, without exposing it.
-		if expiredRetirementWindow(s, input.Operation, time.Now().Unix()) {
+		now := time.Now().Unix()
+		if input.ExpiresUnix <= now || expiredRetirementWindow(s, input.Operation, now) {
 			return ErrDenied
 		}
 		o.Envelope = envelopeID

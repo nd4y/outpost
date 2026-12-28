@@ -20,6 +20,27 @@ type result struct {
 	advanced      bool
 }
 
+// Recheck the domain under the journal lock. Waiting for another writer may
+// consume the remaining window even if the scheduler selected an active job.
+func (w *Worker) beginJob(v *view, j control.Job) error {
+	return w.update(v.ctx, func(s *Status) error {
+		if controlRevision(s.Controls) != controlRevision(v.controls) {
+			v.cancel()
+			return context.Canceled
+		}
+		now := time.Now()
+		if !v.cfg.DomainActive(j.Domain, now) {
+			return control.ErrInactive
+		}
+		state := s.Jobs[j.Operation]
+		state.Phase = "RUNNING"
+		state.Attempts++
+		state.UpdatedUnix = now.Unix()
+		s.Jobs[j.Operation] = state
+		return nil
+	})
+}
+
 func (w *Worker) jobs(v *view) error {
 	results := make(chan result, v.cfg.Limits.Parallel)
 	running := map[string]bool{}
@@ -32,15 +53,18 @@ func (w *Worker) jobs(v *view) error {
 				break
 			}
 			key := "capture-coverage/" + domain
-			if local.ingress == nil || running[key] || v.paused(domain, "") || time.Now().Before(coverageNext[domain]) {
+			now := time.Now()
+			if local.ingress == nil || running[key] || v.paused(domain, "") || now.Before(coverageNext[domain]) || !v.cfg.DomainActive(domain, now) {
 				continue
 			}
 			running[key] = true
 			started++
 			go func() {
-				ctx, cancel := context.WithTimeout(v.ctx, v.cfg.Limits.OperationTimeout())
+				active, expire := domainContext(v.ctx, v.cfg, domain)
+				defer expire()
+				ctx, cancel := context.WithTimeout(active, v.cfg.Limits.OperationTimeout())
 				defer cancel()
-				paused := func(op string) bool { return v.paused(domain, op) }
+				paused := func(op string) bool { return !v.cfg.DomainActive(domain, time.Now()) || v.paused(domain, op) }
 				advanced, err := local.ingress.AdvanceRelayedIntent(ctx, paused)
 				if err == nil && !advanced {
 					advanced, err = local.ingress.AdvanceCoverage(ctx, paused)
@@ -98,7 +122,8 @@ func (w *Worker) jobs(v *view) error {
 				j.Phase = "COMPLETE"
 				j.Receipt = r.receipt
 				j.NextMillis = 0
-			} else if v.ctx.Err() != nil && (errors.Is(r.err, context.Canceled) || errors.Is(r.err, context.DeadlineExceeded)) {
+			} else if (v.ctx.Err() != nil || !v.cfg.DomainActive(r.job.Domain, time.Now())) &&
+				(errors.Is(r.err, context.Canceled) || errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, control.ErrInactive)) {
 				j.Phase = "QUEUED"
 				j.NextMillis = 0
 			} else if blocked(j.ErrorCode) {
@@ -165,21 +190,14 @@ func (w *Worker) jobs(v *view) error {
 				continue
 			}
 			old := s.Jobs[j.Operation]
-			if old.Phase != "QUEUED" && old.Phase != "RETRY_WAIT" || old.NextMillis > time.Now().UnixMilli() {
+			now := time.Now()
+			if old.Phase != "QUEUED" && old.Phase != "RETRY_WAIT" || old.NextMillis > now.UnixMilli() || !v.cfg.DomainActive(j.Domain, now) {
 				continue
 			}
-			e = w.update(v.ctx, func(s *Status) error {
-				if controlRevision(s.Controls) != controlRevision(v.controls) {
-					v.cancel()
-					return context.Canceled
-				}
-				state := s.Jobs[j.Operation]
-				state.Phase = "RUNNING"
-				state.Attempts++
-				state.UpdatedUnix = time.Now().Unix()
-				s.Jobs[j.Operation] = state
-				return nil
-			})
+			e = w.beginJob(v, j)
+			if errors.Is(e, control.ErrInactive) {
+				continue
+			}
 			if e != nil {
 				v.cancel()
 				joined := drain()

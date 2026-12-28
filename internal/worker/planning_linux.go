@@ -20,6 +20,11 @@ func (w *Worker) planUpload(ctx context.Context, v *view, j control.Job, source 
 	if !v.autonomy.Permits(j) {
 		return nil, ErrDenied
 	}
+	if !v.cfg.DomainActive(j.Domain, time.Now()) {
+		return nil, control.ErrInactive
+	}
+	ctx, expire := domainContext(ctx, v.cfg, j.Domain)
+	defer expire()
 	grant, _, ok := v.cfg.UploadDelegation(j.Delegation)
 	d, domain := v.cfg.DomainByID(j.Domain)
 	if !ok || !domain {
@@ -92,10 +97,10 @@ func (w *Worker) discoverUploads(v *view) error {
 			v.cancel()
 			return ErrDenied
 		}
-		if v.paused(g.Trust.Domain, "") {
+		if v.paused(g.Trust.Domain, "") || !v.cfg.DomainActive(g.Trust.Domain, time.Now()) {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(v.ctx, time.Duration(v.cfg.Limits.AttemptMillis)*time.Millisecond)
+		ctx, cancel := discoveryContext(v, g.Trust.Domain)
 		local := v.domains[g.Trust.Domain]
 		var entries []generation.InventoryEntry
 		var e error
@@ -115,7 +120,7 @@ func (w *Worker) discoverUploads(v *view) error {
 		if v.ctx.Err() != nil {
 			return nil
 		}
-		if e = w.recordDiscoveryID(v.ctx, v, id, len(entries), e); e != nil {
+		if e = w.recordDiscoveryID(v.ctx, v, g.Trust.Domain, id, len(entries), e); e != nil {
 			v.cancel()
 			return e
 		}

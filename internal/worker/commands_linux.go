@@ -153,7 +153,7 @@ func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error)
 					return e
 				}
 				return state.update(ctx, func(s *Status) error {
-					if s.Controls == nil || s.Controls.Revision >= command.MaxSafeInteger || cfg.Active(time.Now()) != nil || env.Active(time.Now()) != nil {
+					if s.Controls == nil || s.Controls.Revision >= command.MaxSafeInteger || !cfg.DomainActive(env.Request.Domain, time.Now()) || env.Active(time.Now()) != nil {
 						return ErrDenied
 					}
 					if command.Scheduled(env.Request.Kind) {

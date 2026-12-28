@@ -58,6 +58,7 @@ func (l Limits) OperationTimeout() time.Duration {
 }
 
 type Domain struct {
+	OfflineUntilUnix             int64             `json:"offlineUntilUnix,omitempty"`
 	RetirementMinimumCopies      int               `json:"retirementMinimumCopies,omitempty"`
 	CaptureStagingPeers          []string          `json:"captureStagingPeers,omitempty"`
 	CaptureAutomaticPeers        []string          `json:"captureAutomaticPeers,omitempty"`
@@ -130,6 +131,39 @@ func (c Config) DomainByID(id string) (Domain, bool) {
 	return Domain{}, false
 }
 
+func (c Config) validWindow() bool {
+	return c.NotBefore > 0 && c.NotBefore < c.ExpiresUnix && c.ExpiresUnix <= 1<<40
+}
+
+func (c Config) domainDeadline(d Domain) int64 {
+	until := d.OfflineUntilUnix
+	if until == 0 {
+		until = c.ExpiresUnix
+	}
+	if !c.validWindow() || until <= c.NotBefore || until > c.ExpiresUnix {
+		return 0
+	}
+	return until
+}
+
+// DomainDeadlineUnix returns the exclusive end of the signed domain window.
+// An omitted deadline inherits the node expiry. Unknown or invalid windows
+// return zero so they cannot fall back to a longer period of authority.
+func (c Config) DomainDeadlineUnix(id string) int64 {
+	d, ok := c.DomainByID(id)
+	if !ok || id == "" {
+		return 0
+	}
+	return c.domainDeadline(d)
+}
+
+// DomainActive checks the time window of a domain in an already verified
+// configuration. Independently signed grants still require their own checks.
+func (c Config) DomainActive(id string, now time.Time) bool {
+	until := c.DomainDeadlineUnix(id)
+	return until != 0 && now.Unix() >= c.NotBefore && now.Unix() < until
+}
+
 func (c Config) permitsCaptureIngress(d Domain, a ingress.Authority) bool {
 	if d.Placement.HasEdge(a.Source, a.Ingress, "push") {
 		return true
@@ -158,7 +192,7 @@ func (c Config) Active(now time.Time) error {
 	return nil
 }
 func (c Config) validate(owner ed25519.PublicKey) error {
-	if (c.Format != Format && c.Format != SettlementConfigFormat) || (c.Format == Format && len(c.Settlements) != 0) || !storage.ID(c.Node) || c.Revision == 0 || c.NotBefore <= 0 || c.ExpiresUnix <= c.NotBefore || c.ExpiresUnix > 1<<40 || c.Limits.Validate() != nil || len(c.Nodes) < 1 || len(c.Nodes) > 128 || len(c.Targets) > 128 || len(c.Domains) > 128 || len(c.Jobs) > 64 || len(c.Ingress) > 128 || len(c.Settlements) > 128 || len(c.Replication) > 128 {
+	if (c.Format != Format && c.Format != SettlementConfigFormat) || (c.Format == Format && len(c.Settlements) != 0) || !storage.ID(c.Node) || c.Revision == 0 || !c.validWindow() || c.Limits.Validate() != nil || len(c.Nodes) < 1 || len(c.Nodes) > 128 || len(c.Targets) > 128 || len(c.Domains) > 128 || len(c.Jobs) > 64 || len(c.Ingress) > 128 || len(c.Settlements) > 128 || len(c.Replication) > 128 {
 		return ErrDenied
 	}
 	nodes := map[string]policy.Node{}
@@ -186,6 +220,9 @@ func (c Config) validate(owner ed25519.PublicKey) error {
 	}
 	domains := map[string]Domain{}
 	for _, d := range c.Domains {
+		if c.domainDeadline(d) == 0 {
+			return ErrDenied
+		}
 		if len(d.CaptureStagingPeers) > 4 || len(d.CaptureStagingPeers) != 0 &&
 			(c.Format != SettlementConfigFormat || !slices.Contains(d.Placement.Holders, c.Node)) {
 			return ErrDenied

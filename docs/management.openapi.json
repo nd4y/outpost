@@ -726,7 +726,9 @@
             "name": "include",
             "in": "query",
             "required": false,
-            "schema": { "enum": ["declared-upload-volume", "declared-peer-volume"] },
+            "schema": {
+              "enum": ["declared-upload-volume", "declared-peer-volume"]
+            },
             "description": "The legacy request may include declared upload volumes. The peer option requires PeerVolumeRequest and returns the same upload volumes plus the exact catalog volume of one explicit signed peer job."
           },
           {
@@ -746,9 +748,15 @@
               "application/json": {
                 "schema": {
                   "oneOf": [
-                    { "$ref": "#/components/schemas/Preview" },
-                    { "$ref": "#/components/schemas/UploadVolumePreview" },
-                    { "$ref": "#/components/schemas/PeerVolumePreview" }
+                    {
+                      "$ref": "#/components/schemas/Preview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UploadVolumePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PeerVolumePreview"
+                    }
                   ]
                 }
               }
@@ -832,8 +840,12 @@
             "application/json": {
               "schema": {
                 "oneOf": [
-                  { "$ref": "#/components/schemas/SignedMutation" },
-                  { "$ref": "#/components/schemas/PeerVolumeRequest" }
+                  {
+                    "$ref": "#/components/schemas/SignedMutation"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PeerVolumeRequest"
+                  }
                 ]
               }
             }
@@ -2831,57 +2843,85 @@
             "name": "tenant",
             "in": "path",
             "required": true,
-            "schema": { "$ref": "#/components/schemas/ID" }
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
           },
           {
             "name": "node",
             "in": "path",
             "required": true,
-            "schema": { "$ref": "#/components/schemas/ID" }
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
           },
           {
             "name": "domain",
             "in": "path",
             "required": true,
-            "schema": { "$ref": "#/components/schemas/ID" }
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
           },
           {
             "name": "include",
             "in": "query",
             "required": false,
             "description": "Include the earliest retained authenticated whole-generation restore for each node and generation.",
-            "schema": { "const": "earliest-retained-whole-restore" }
+            "schema": {
+              "const": "earliest-retained-whole-restore"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Latest matching evidence for each reported local generation",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/VerifiedRestores" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifiedRestores"
+                }
+              }
             }
           },
           "403": {
             "description": "Denied",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
             }
           },
           "404": {
             "description": "Unavailable or outside scope",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
             }
           },
           "429": {
             "description": "Bounded concurrency exhausted",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
             }
           },
           "503": {
             "description": "State or dependency unavailable",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
             }
           }
         }
@@ -4330,8 +4370,12 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "mutation": { "$ref": "#/components/schemas/SignedMutation" },
-          "peerOperation": { "$ref": "#/components/schemas/ID" },
+          "mutation": {
+            "$ref": "#/components/schemas/SignedMutation"
+          },
+          "peerOperation": {
+            "$ref": "#/components/schemas/ID"
+          },
           "catalog": {
             "type": "string",
             "contentEncoding": "base64",
@@ -4346,8 +4390,12 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "format": { "const": "outpost-management-preview-with-peer-volume-1" },
-          "preview": { "$ref": "#/components/schemas/Preview" },
+          "format": {
+            "const": "outpost-management-preview-with-peer-volume-1"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/Preview"
+          },
           "uploadVolumes": {
             "$ref": "#/components/schemas/UploadVolumePreview/properties/uploadVolumes"
           },
@@ -4355,15 +4403,39 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "operationId": { "$ref": "#/components/schemas/ID" },
-              "domain": { "$ref": "#/components/schemas/ID" },
-              "generation": { "$ref": "#/components/schemas/ID" },
-              "from": { "$ref": "#/components/schemas/ID" },
-              "to": { "$ref": "#/components/schemas/ID" },
-              "mode": { "enum": ["push", "pull"] },
-              "uniqueObjectBytes": { "type": "integer", "minimum": 1, "maximum": 274877906944 },
-              "uniqueObjects": { "type": "integer", "minimum": 1, "maximum": 32768 },
-              "catalogBytes": { "type": "integer", "minimum": 1, "maximum": 8388608 }
+              "operationId": {
+                "$ref": "#/components/schemas/ID"
+              },
+              "domain": {
+                "$ref": "#/components/schemas/ID"
+              },
+              "generation": {
+                "$ref": "#/components/schemas/ID"
+              },
+              "from": {
+                "$ref": "#/components/schemas/ID"
+              },
+              "to": {
+                "$ref": "#/components/schemas/ID"
+              },
+              "mode": {
+                "enum": ["push", "pull"]
+              },
+              "uniqueObjectBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 274877906944
+              },
+              "uniqueObjects": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768
+              },
+              "catalogBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8388608
+              }
             },
             "required": [
               "operationId",
@@ -5375,8 +5447,12 @@
         "additionalProperties": false,
         "required": ["format", "documentDigest", "items"],
         "properties": {
-          "format": { "const": "outpost-management-verified-restores-1" },
-          "documentDigest": { "$ref": "#/components/schemas/ID" },
+          "format": {
+            "const": "outpost-management-verified-restores-1"
+          },
+          "documentDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
           "items": {
             "type": "array",
             "maxItems": 256,
@@ -5385,20 +5461,41 @@
               "additionalProperties": false,
               "required": ["operationId", "generation", "target", "verifiedUnix", "scope"],
               "properties": {
-                "operationId": { "$ref": "#/components/schemas/ID" },
-                "generation": { "$ref": "#/components/schemas/ID" },
-                "target": { "$ref": "#/components/schemas/ID" },
-                "verifiedUnix": { "type": "integer", "minimum": 1, "maximum": 1125899906842624 },
-                "scope": { "enum": ["WHOLE_GENERATION", "SELECTED_VERSIONS"] },
+                "operationId": {
+                  "$ref": "#/components/schemas/ID"
+                },
+                "generation": {
+                  "$ref": "#/components/schemas/ID"
+                },
+                "target": {
+                  "$ref": "#/components/schemas/ID"
+                },
+                "verifiedUnix": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1125899906842624
+                },
+                "scope": {
+                  "enum": ["WHOLE_GENERATION", "SELECTED_VERSIONS"]
+                },
                 "logicalMeasurement": {
                   "type": "object",
                   "description": "Newest authenticated whole-generation restore in the exact selected report, independent of its newest selected restore.",
                   "additionalProperties": false,
                   "required": ["operationId", "logicalBytes", "measuredUnix"],
                   "properties": {
-                    "operationId": { "$ref": "#/components/schemas/ID" },
-                    "logicalBytes": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,17})$" },
-                    "measuredUnix": { "type": "integer", "minimum": 1, "maximum": 1125899906842624 }
+                    "operationId": {
+                      "$ref": "#/components/schemas/ID"
+                    },
+                    "logicalBytes": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,17})$"
+                    },
+                    "measuredUnix": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1125899906842624
+                    }
                   }
                 },
                 "earliestRetainedWholeRestore": {
@@ -5407,8 +5504,14 @@
                   "additionalProperties": false,
                   "required": ["operationId", "verifiedUnix"],
                   "properties": {
-                    "operationId": { "$ref": "#/components/schemas/ID" },
-                    "verifiedUnix": { "type": "integer", "minimum": 1, "maximum": 1125899906842624 }
+                    "operationId": {
+                      "$ref": "#/components/schemas/ID"
+                    },
+                    "verifiedUnix": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1125899906842624
+                    }
                   }
                 }
               }
@@ -5519,12 +5622,22 @@
           {
             "if": {
               "properties": {
-                "kind": { "const": "retention" },
-                "phase": { "const": "COMPLETE" }
+                "kind": {
+                  "const": "retention"
+                },
+                "phase": {
+                  "const": "COMPLETE"
+                }
               }
             },
-            "then": { "required": ["retentionProof"] },
-            "else": { "not": { "required": ["retentionProof"] } }
+            "then": {
+              "required": ["retentionProof"]
+            },
+            "else": {
+              "not": {
+                "required": ["retentionProof"]
+              }
+            }
           },
           {
             "if": {
@@ -6088,6 +6201,16 @@
               "required": ["authority", "kinds", "expiresUnix"]
             },
             "maxItems": 128
+          },
+          "offlineUntilUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776,
+            "description": "Exclusive end of this signed domain window in Unix seconds. Inherits expiresUnix when the domain has no earlier deadline."
+          },
+          "transferState": {
+            "enum": ["ACTIVE", "INACTIVE"],
+            "description": "Domain time window at the instant of observation. ACTIVE alone does not establish a route or an active command grant."
           }
         },
         "required": [
@@ -6105,7 +6228,9 @@
           "nodes",
           "targets",
           "sources",
-          "capabilities"
+          "capabilities",
+          "offlineUntilUnix",
+          "transferState"
         ],
         "description": "At most 2 MiB encoded JSON. Opaque selected-domain assignments only, without endpoints, credentials, private paths or other-domain configuration. Historical inactive policy is not an active route. Grants are filtered by current actor role, current enrollment/policy and signer. Every mutation is authorized again. This view is not a signed configuration or proof of backup coverage."
       },
@@ -6179,9 +6304,21 @@
             "type": "string",
             "enum": ["VERIFIED_CIPHERTEXT", "MISSING", "INVALID_CONTENT", "UNAVAILABLE"]
           },
-          "observedUnix": { "type": "integer", "minimum": 1, "maximum": 1099511627776 },
-          "finishedUnix": { "type": "integer", "minimum": 1, "maximum": 1099511627776 },
-          "expiresUnix": { "type": "integer", "minimum": 1, "maximum": 1099511627776 }
+          "observedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "finishedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "expiresUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          }
         },
         "required": ["state", "observedUnix", "finishedUnix", "expiresUnix"]
       },
@@ -6266,7 +6403,14 @@
                 }
               },
               "not": {
-                "anyOf": [{ "required": ["receiptDigest"] }, { "required": ["audit"] }]
+                "anyOf": [
+                  {
+                    "required": ["receiptDigest"]
+                  },
+                  {
+                    "required": ["audit"]
+                  }
+                ]
               }
             }
           },

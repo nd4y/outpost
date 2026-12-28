@@ -29,7 +29,7 @@ func (w *Worker) ApplyRetentionProtection(ctx context.Context, domain string, ra
 			return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, _ []byte) error {
 				d, exists := cfg.DomainByID(domain)
 				node, known := cfg.NodeByID(w.node)
-				if !exists || !known || node.Class != "trusted" || !slices.Contains(d.Placement.Holders, w.node) ||
+				if !exists || !known || !cfg.DomainActive(domain, time.Now()) || node.Class != "trusted" || !slices.Contains(d.Placement.Holders, w.node) ||
 					d.Trust.Repository != trust.Repository || d.Trust.Epoch != trust.Epoch ||
 					!bytes.Equal(d.Trust.Writer, trust.Writer) || !bytes.Equal(d.Trust.Maintenance, trust.Maintenance) {
 					return ErrDenied

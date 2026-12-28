@@ -6,7 +6,21 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/nd4y/outpost/internal/control"
 )
+
+// Keep the view and other domains alive when a shorter signed window ends.
+// Re-check the window on entry even when a caller has an earlier deadline.
+func domainContext(ctx context.Context, c control.Config, domain string) (context.Context, context.CancelFunc) {
+	until := c.DomainDeadlineUnix(domain)
+	if until == 0 || time.Now().Unix() < c.NotBefore {
+		closed, cancel := context.WithCancel(ctx)
+		cancel()
+		return closed, cancel
+	}
+	return context.WithDeadline(ctx, time.Unix(until, 0))
+}
 
 type requestBody struct {
 	io.ReadCloser
@@ -25,13 +39,13 @@ func (b *requestBody) Read(p []byte) (int, error) {
 
 // A canceled context does not interrupt a server body read or response write.
 // Bound the connection deadlines and join cancellation before normal reset.
-func (w *Worker) requestContext(out http.ResponseWriter, r *http.Request, v *view) (context.Context, func(), error) {
+func (w *Worker) requestContext(out http.ResponseWriter, r *http.Request, v *view, domain string) (context.Context, func(), error) {
 	deadline := time.Now().Add(time.Duration(v.cfg.Limits.AttemptMillis) * time.Millisecond)
 	leaf, e := x509.ParseCertificate(w.cert.Certificate[0])
 	if e != nil {
 		return nil, nil, e
 	}
-	for _, expires := range []time.Time{leaf.NotAfter, r.TLS.PeerCertificates[0].NotAfter, time.Unix(v.cfg.ExpiresUnix, 0)} {
+	for _, expires := range []time.Time{leaf.NotAfter, r.TLS.PeerCertificates[0].NotAfter, time.Unix(v.cfg.DomainDeadlineUnix(domain), 0)} {
 		if expires.Before(deadline) {
 			deadline = expires
 		}

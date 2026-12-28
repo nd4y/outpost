@@ -6,6 +6,16 @@ Design contract published before implementation under REQ-37/38/45. The [OpenAPI
 
 The service stores owner-signed enrollment/configuration, bounded signed node reports, scoped commands and audit records. Workers keep executing admitted cached policy when it is unavailable. A report is an observation at its signed time; receiving it again never refreshes data age. Missing, stale, incomplete, corrupt and complete are separate states. Backup creation, target readback and successful trusted restore have separate fields and provenance.
 
+## Independent domain deadlines
+
+Set `offlineUntilUnix` on a domain in the owner-signed configuration. Use Unix seconds, strictly after the node's `notBefore` and at or before its `expiresUnix`. Omit the field to inherit the node deadline. For example, a node policy valid for 30 days can allow one domain to work offline for two days and another for the entire 30. The time is absolute. Polling, reconnecting or restarting a worker does not renew it. Each independent grant, certificate and operation timeout still applies.
+
+At the exclusive deadline the worker stops starting that domain's transfers and bounds active I/O. It retains queued work, pins, published generations and receipts. Other domains keep their own windows. A permitted peer trying to use an expired receiver can retry after renewal. No new remote commands can start under expired authority. Local owner recovery from a complete copy remains available without the control plane. A disconnected node cannot learn a shorter deadline before it receives the signed update.
+
+To renew, sign a higher revision with an active deadline and check that all affected senders and receivers have accepted it. Keep the operation and generation identifiers for a retry. The selected-domain API exposes the node window (`configurationState`, `expiresUnix`) and the effective domain window (`transferState`, `offlineUntilUnix`) separately. An active time window still requires placement, an eligible route and the relevant grants. A report of a prior success is historical evidence.
+
+For this development API, upgrade strict clients and workers before enabling the extension. Previous strict decoders reject a domain containing the new field. Omitted deadlines retain the legacy signed encoding. To remove an override, first review the resulting longer window and publish a new signed revision. Keep a compatible reader for cached configurations and signed history. Do not copy an old cache over a newer revision.
+
 ## Identity and scope
 
 TLS 1.3 with verified client certificates is mandatory. Principals are certificate public-key identities, explicitly assigned tenant/domain scopes and roles by private owner configuration. Roles are owner, operator, viewer, recovery and node. A trusted storage node is not automatically an owner or recovery principal. Node identities can report/fetch only their enrolled scope. Unknown or revoked identities fail closed. A relay requires an explicit per-recipient grant and cannot alter signed documents.

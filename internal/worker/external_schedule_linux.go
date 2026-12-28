@@ -118,12 +118,18 @@ func (w *Worker) ScheduledExternalAuditStatus(ctx context.Context, operation str
 		d.ExternalAuditIntervalSeconds == 0 || !d.Placement.PermitsCloud(w.node, record.Job.Target) {
 		return result, ErrDenied
 	}
+	if !c.DomainActive(record.Job.Domain, time.Now()) {
+		return result, control.ErrInactive
+	}
 	store, err := statefile.OpenAt(w.root, externalScheduleDirectory, 4096, false)
 	if err != nil {
 		return result, err
 	}
 	defer store.Close()
 	result, err = readScheduledExternalAudit(store, w.externalAuditScope(record.Job, d.ExternalAuditIntervalSeconds))
+	if err == nil && !c.DomainActive(record.Job.Domain, time.Now()) {
+		return ExternalAuditStatus{}, control.ErrInactive
+	}
 	if err == nil && result.Receipt != nil {
 		now := time.Now().Unix()
 		if result.Receipt.ObservedUnix > now || now-result.Receipt.ObservedUnix >= d.ExternalAuditIntervalSeconds ||
@@ -186,10 +192,13 @@ func (w *Worker) scheduleExternalAudit(v *view, status Status, running map[strin
 	for _, d := range v.cfg.Domains {
 		interval := d.ExternalAuditIntervalSeconds
 		local := v.domains[d.Trust.Domain]
-		if interval == 0 || local == nil || v.paused(d.Trust.Domain, "") || status.Controls.paused(d.Trust.Domain, "") {
+		if interval == 0 || local == nil || v.paused(d.Trust.Domain, "") || status.Controls.paused(d.Trust.Domain, "") ||
+			!v.cfg.DomainActive(d.Trust.Domain, time.Now()) {
 			continue
 		}
-		entries, err := local.replica.Recorded(v.ctx)
+		active, expire := domainContext(v.ctx, v.cfg, d.Trust.Domain)
+		entries, err := local.replica.Recorded(active)
+		expire()
 		if err != nil {
 			continue
 		}
@@ -199,6 +208,9 @@ func (w *Worker) scheduleExternalAudit(v *view, status Status, running map[strin
 		}
 		copies := scheduledExternalCopies(status, d, recent, w.node)
 		for _, copy := range copies {
+			if !v.cfg.DomainActive(d.Trust.Domain, time.Now()) {
+				break
+			}
 			j := copy.Job
 			latest := j.Generation == recent[0]
 			if v.requestGates[j.Target] == nil || running["external-audit/"+j.Operation] || v.paused(j.Domain, j.Operation) || status.Controls.paused(j.Domain, j.Operation) {
@@ -234,7 +246,7 @@ func (w *Worker) scheduleExternalAudit(v *view, status Status, running map[strin
 			}
 		}
 	}
-	if selected == nil {
+	if selected == nil || !v.cfg.DomainActive(selected.job.Domain, time.Now()) {
 		if store != nil {
 			store.Close()
 		}
@@ -250,6 +262,9 @@ func (w *Worker) scheduleExternalAudit(v *view, status Status, running map[strin
 }
 
 func (w *Worker) externalRepairJob(v *view, original control.Job, repair upload.MissingRepair) (control.Job, bool) {
+	if !v.cfg.DomainActive(original.Domain, time.Now()) {
+		return control.Job{}, false
+	}
 	raw, grant, ok := v.cfg.UploadDelegation(original.Delegation)
 	if !ok || original.Domain != grant.Trust.Domain || original.Target != grant.Profile.ID() ||
 		original.Operation != upload.DelegatedOperation(raw, original.Generation) {
@@ -274,7 +289,9 @@ func (w *Worker) admitExternalRepair(v *view, status Status, original control.Jo
 	if _, exists := status.Jobs[job.Operation]; !exists && w.point("external-repair-before-admission") != nil {
 		return
 	}
-	_ = w.admitDerived(v.ctx, v, []control.Job{job})
+	ctx, expire := domainContext(v.ctx, v.cfg, job.Domain)
+	defer expire()
+	_ = w.admitDerived(ctx, v, []control.Job{job})
 }
 
 func (w *Worker) writeScheduledAudit(ctx context.Context, store *statefile.Store, record ExternalAuditStatus) error {
@@ -292,21 +309,28 @@ func (w *Worker) commitScheduledAudit(ctx context.Context, store *statefile.Stor
 	// Fence the result write against policy replacement, including missing and
 	// integrity results. No network request is made while holding this lock.
 	return w.cache.WithCurrent(ctx, time.Now(), func(current control.Config, _ []byte) error {
-		if current.Revision != revision {
+		if current.Revision != revision || !current.DomainActive(domain, time.Now()) {
 			return control.ErrInactive
 		}
-		status, err := w.Status(ctx)
+		active, expire := domainContext(ctx, current, domain)
+		defer expire()
+		status, err := w.Status(active)
 		if err != nil {
 			return err
 		}
 		if status.Controls.paused(domain, record.Operation) {
 			return ErrDenied
 		}
-		return w.writeScheduledAudit(ctx, store, record)
+		return w.writeScheduledAudit(active, store, record)
 	})
 }
 
 func (w *Worker) runScheduledExternalAudit(v *view, store *statefile.Store, selected externalAuditCandidate) {
+	if !v.cfg.DomainActive(selected.job.Domain, time.Now()) {
+		return
+	}
+	active, expire := domainContext(v.ctx, v.cfg, selected.job.Domain)
+	defer expire()
 	record := selected.record
 	window := scheduledExternalProfile(record.Operation, selected.interval)
 	relative := externalAuditDirectory(record.Operation, record.Window)
@@ -314,13 +338,13 @@ func (w *Worker) runScheduledExternalAudit(v *view, store *statefile.Store, sele
 		if _, err := w.root.Stat(relative); !errors.Is(err, os.ErrNotExist) {
 			return // an existing window without a schedule record is unresolved
 		}
-		if err := w.writeScheduledAudit(v.ctx, store, record); err != nil {
+		if err := w.writeScheduledAudit(active, store, record); err != nil {
 			return
 		}
 	}
 	_, directoryError := w.root.Stat(relative)
 	initialize := !record.Ready && errors.Is(directoryError, os.ErrNotExist)
-	ctx, cancel := context.WithTimeout(v.ctx, v.cfg.Limits.OperationTimeout())
+	ctx, cancel := context.WithTimeout(active, v.cfg.Limits.OperationTimeout())
 	defer cancel()
 	proof, err := w.auditRetainedUpload(ctx, record.Operation, window, initialize, v.requestGates[record.Target], v.cfg.Revision)
 	if _, e := w.root.Stat(relative + "/scope.json"); e == nil {
@@ -355,8 +379,8 @@ func (w *Worker) runScheduledExternalAudit(v *view, store *statefile.Store, sele
 	default:
 		record.State = "UNAVAILABLE"
 	}
-	if record.FinishedUnix > 0 && record.FinishedUnix < v.cfg.ExpiresUnix {
-		record.PolicyExpiresUnix = v.cfg.ExpiresUnix
+	if deadline := v.cfg.DomainDeadlineUnix(selected.job.Domain); record.FinishedUnix > 0 && record.FinishedUnix < deadline {
+		record.PolicyExpiresUnix = deadline
 	}
 	bounded, stop := context.WithTimeout(context.WithoutCancel(v.ctx), 5*time.Second)
 	defer stop()

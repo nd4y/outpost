@@ -49,6 +49,8 @@ type DomainPolicy struct {
 	ConfigurationDigest   string              `json:"configurationDigest"`
 	ConfigurationState    string              `json:"configurationState"`
 	ExpiresUnix           int64               `json:"expiresUnix"`
+	OfflineUntilUnix      int64               `json:"offlineUntilUnix"`
+	TransferState         string              `json:"transferState"`
 	Placement             policy.Placement    `json:"placement"`
 	Nodes                 []PolicyNode        `json:"nodes"`
 	Targets               []PolicyTarget      `json:"targets"`
@@ -97,10 +99,17 @@ func (r *Registry) DomainPolicy(ctx context.Context, p Principal, tenant, node, 
 		out.ConfigurationRevision = cfg.Revision
 		out.ConfigurationDigest = storage.Hash(raw)
 		out.ExpiresUnix = cfg.ExpiresUnix
-		active := cfg.Active(now) == nil
 		out.ConfigurationState = "INACTIVE"
-		if active {
+		if cfg.Active(now) == nil {
 			out.ConfigurationState = "ACTIVE"
+		}
+		// The node can still receive policy updates when this domain's
+		// independent authority for transfers and new commands has ended.
+		out.OfflineUntilUnix = cfg.DomainDeadlineUnix(domain)
+		active := cfg.DomainActive(domain, now)
+		out.TransferState = "INACTIVE"
+		if active {
+			out.TransferState = "ACTIVE"
 		}
 		out.Placement = d.Placement
 		// Nil lists are explicit empty arrays in the public contract.
@@ -141,7 +150,7 @@ func (r *Registry) DomainPolicy(ctx context.Context, p Principal, tenant, node, 
 			if active && g.NotBefore <= now.Unix() && now.Unix() < g.ExpiresUnix {
 				state = "ACTIVE"
 			}
-			out.Sources = append(out.Sources, PolicySource{g.Source, g.Profile, g.Ingress, g.Revision, g.ExpiresUnix, state})
+			out.Sources = append(out.Sources, PolicySource{g.Source, g.Profile, g.Ingress, g.Revision, min(g.ExpiresUnix, out.OfflineUntilUnix), state})
 		}
 		// A pending enrollment blocks command admission on this node. Do not
 		// advertise grants that the existing mutation path cannot currently use.
@@ -171,7 +180,7 @@ func (r *Registry) DomainPolicy(ctx context.Context, p Principal, tenant, node, 
 					continue
 				}
 				sort.Strings(kinds)
-				expires := min(a.ExpiresUnix, cfg.ExpiresUnix, enrollment.ExpiresUnix, now.Unix()+86400)
+				expires := min(a.ExpiresUnix, out.OfflineUntilUnix, enrollment.ExpiresUnix, now.Unix()+86400)
 				out.Capabilities = append(out.Capabilities, CommandCapability{Authority: append([]byte(nil), raw...), Kinds: kinds, ExpiresUnix: expires})
 			}
 		}

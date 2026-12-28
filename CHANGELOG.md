@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow each signed domain to stop transfers and new remote commands before the node policy expires. Preserve interrupted work for renewal and show the effective window in both operator languages.
+
 - Check the live requirements matrix before collecting Go results. Remove a duplicate link in REQ-33 without dropping any test.
 
 - Record the Chromium version and eight unrounded keyboard focus measurements in the browser evidence. Reject missing, duplicated or out-of-range results before packaging.

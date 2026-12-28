@@ -56,10 +56,16 @@ func (w *Worker) serveIngress(out http.ResponseWriter, r *http.Request, domain s
 		http.Error(out, "denied", 403)
 		return
 	}
+	if !v.cfg.DomainActive(domain, time.Now()) {
+		w.mu.Unlock()
+		out.Header().Set("Retry-After", "1")
+		http.Error(out, "inactive", http.StatusServiceUnavailable)
+		return
+	}
 	v.requests.Add(1)
 	w.mu.Unlock()
 	defer v.requests.Done()
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := domainContext(r.Context(), v.cfg, domain)
 	stop := context.AfterFunc(v.ctx, cancel)
 	defer stop()
 	defer cancel()

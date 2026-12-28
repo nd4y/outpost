@@ -94,6 +94,12 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 		http.Error(out, "inactive", 503)
 		return
 	}
+	d, ok := v.cfg.DomainByID(domain)
+	if !ok {
+		w.mu.Unlock()
+		http.Error(out, "denied", 403)
+		return
+	}
 	if required, e := strconv.ParseUint(r.Header.Get("Outpost-Required-Revision"), 10, 64); e == nil && required > v.cfg.Revision {
 		if _, known := v.cfg.NodeByID(remote); known {
 			w.mu.Unlock()
@@ -102,7 +108,6 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 			return
 		}
 	}
-	d, ok := v.cfg.DomainByID(domain)
 	local := v.domains[domain]
 	allowed := false
 	for _, rule := range v.cfg.Replication {
@@ -112,7 +117,17 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 			break
 		}
 	}
-	if !ok || !allowed || local == nil || v.paused(domain, "") {
+	if !allowed {
+		w.mu.Unlock()
+		http.Error(out, "denied", 403)
+		return
+	}
+	if !v.cfg.DomainActive(domain, time.Now()) {
+		w.mu.Unlock()
+		http.Error(out, "inactive", 503)
+		return
+	}
+	if local == nil || v.paused(domain, "") {
 		w.mu.Unlock()
 		http.Error(out, "denied", 403)
 		return
@@ -129,7 +144,7 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 	v.requests.Add(1)
 	w.mu.Unlock()
 	defer v.requests.Done()
-	ctx, cleanup, e := w.requestContext(out, r, v)
+	ctx, cleanup, e := w.requestContext(out, r, v, domain)
 	if e != nil {
 		http.Error(out, "unavailable", 503)
 		return
@@ -149,11 +164,11 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 			raw, e = json.Marshal(inventoryReply{inventoryFormat, domain, d.Trust.Repository, d.Trust.Epoch, r.Header.Get("Outpost-Replication"), entries})
 		}
 	}
-	if e != nil || ctx.Err() != nil {
+	if e != nil || ctx.Err() != nil || !v.cfg.DomainActive(domain, time.Now()) {
 		http.Error(out, "unavailable", 503)
 		return
 	}
-	if e != nil || len(raw) > maxInventory {
+	if len(raw) > maxInventory {
 		http.Error(out, "capacity", 507)
 		return
 	}
@@ -168,6 +183,9 @@ func (w *Worker) inventory(ctx context.Context, v *view, rule control.Replicatio
 	local := v.domains[rule.Domain]
 	if !ok || local == nil || rule.Executor() != w.node {
 		return nil, ErrDenied
+	}
+	if !v.cfg.DomainActive(rule.Domain, time.Now()) {
+		return nil, control.ErrInactive
 	}
 	if rule.Mode == "push" {
 		return local.replica.Inventory(ctx)
@@ -186,6 +204,9 @@ func (w *Worker) discoveryRequest(ctx context.Context, v *view, rule control.Rep
 	d, ok := v.cfg.DomainByID(rule.Domain)
 	if !ok {
 		return nil, ErrDenied
+	}
+	if !v.cfg.DomainActive(rule.Domain, time.Now()) {
+		return nil, control.ErrInactive
 	}
 	node, ok := v.cfg.NodeByID(rule.Peer())
 	if !ok || !w.certificateCurrent() {
@@ -261,9 +282,9 @@ func (w *Worker) discoveryState() (DiscoveryStatus, error) {
 func (w *Worker) recordDiscovery(ctx context.Context, v *view, rule control.Replication, count int, result error) error {
 	d, _ := v.cfg.DomainByID(rule.Domain)
 	id := rule.ID(d.Trust)
-	return w.recordDiscoveryID(ctx, v, id, count, result)
+	return w.recordDiscoveryID(ctx, v, rule.Domain, id, count, result)
 }
-func (w *Worker) recordDiscoveryID(ctx context.Context, v *view, id string, count int, result error) error {
+func (w *Worker) recordDiscoveryID(ctx context.Context, v *view, domain, id string, count int, result error) error {
 	return w.state.WithLock(ctx, func() error {
 		s, e := w.discoveryState()
 		if e != nil {
@@ -272,7 +293,11 @@ func (w *Worker) recordDiscoveryID(ctx context.Context, v *view, id string, coun
 		if s.Revision != v.cfg.Revision {
 			return ErrDenied
 		}
-		entry := DiscoveryRoute{Phase: "DISCOVERED", Generations: count, CheckedUnix: time.Now().Unix(), ErrorCode: errorCode(result)}
+		now := time.Now()
+		if !v.cfg.DomainActive(domain, now) {
+			return nil // keep the last outcome if the window closed during the scan
+		}
+		entry := DiscoveryRoute{Phase: "DISCOVERED", Generations: count, CheckedUnix: now.Unix(), ErrorCode: errorCode(result)}
 		if result != nil {
 			entry.Phase = "RETRY_WAIT"
 			if blocked(entry.ErrorCode) {
@@ -334,6 +359,9 @@ func (w *Worker) resetDiscovery(ctx context.Context, v *view) error {
 	})
 }
 func (w *Worker) admitDiscovered(ctx context.Context, v *view, rule control.Replication, entries []generation.InventoryEntry) error {
+	if !v.cfg.DomainActive(rule.Domain, time.Now()) {
+		return control.ErrInactive
+	}
 	if !validInventory(entries) {
 		return peer.ErrProtocol
 	}
@@ -381,6 +409,9 @@ func (w *Worker) admitDerived(ctx context.Context, v *view, jobs []control.Job) 
 	}
 	return w.update(ctx, func(s *Status) error {
 		for _, j := range jobs {
+			if !v.cfg.DomainActive(j.Domain, time.Now()) {
+				return control.ErrInactive
+			}
 			if !v.autonomy.Permits(j) || j.Executor != w.node {
 				return ErrDenied
 			}
@@ -405,12 +436,21 @@ func (w *Worker) admitDerived(ctx context.Context, v *view, jobs []control.Job) 
 	})
 }
 
+func discoveryContext(v *view, domain string) (context.Context, context.CancelFunc) {
+	active, expire := domainContext(v.ctx, v.cfg, domain)
+	ctx, cancel := context.WithTimeout(active, time.Duration(v.cfg.Limits.AttemptMillis)*time.Millisecond)
+	return ctx, func() {
+		cancel()
+		expire()
+	}
+}
+
 // Discovery has its own bounded workers so an unavailable source does not
 // stop already queued transfers. The view joins all of them before closing.
 func (w *Worker) discover(v *view) error {
 	rules := []control.Replication{}
 	for _, r := range v.cfg.Replication {
-		if r.Executor() == w.node && !v.paused(r.Domain, "") {
+		if r.Executor() == w.node && !v.paused(r.Domain, "") && v.cfg.DomainActive(r.Domain, time.Now()) {
 			rules = append(rules, r)
 		}
 	}
@@ -433,7 +473,10 @@ func (w *Worker) discover(v *view) error {
 					if v.ctx.Err() != nil {
 						return
 					}
-					ctx, cancel := context.WithTimeout(v.ctx, time.Duration(v.cfg.Limits.AttemptMillis)*time.Millisecond)
+					if !v.cfg.DomainActive(rule.Domain, time.Now()) {
+						continue
+					}
+					ctx, cancel := discoveryContext(v, rule.Domain)
 					entries, e := w.inventory(ctx, v, rule)
 					if e == nil {
 						e = w.admitDiscovered(ctx, v, rule, entries)

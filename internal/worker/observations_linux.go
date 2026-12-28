@@ -117,6 +117,12 @@ func (w *Worker) serveObservations(out http.ResponseWriter, r *http.Request, par
 		http.Error(out, "denied", 403)
 		return
 	}
+	if !v.cfg.DomainActive(domain, time.Now()) {
+		w.mu.Unlock()
+		out.Header().Set("Retry-After", "1")
+		http.Error(out, "inactive", http.StatusServiceUnavailable)
+		return
+	}
 	select {
 	case v.metadata <- struct{}{}:
 	default:
@@ -129,7 +135,7 @@ func (w *Worker) serveObservations(out http.ResponseWriter, r *http.Request, par
 	v.requests.Add(1)
 	w.mu.Unlock()
 	defer v.requests.Done()
-	ctx, cleanup, e := w.requestContext(out, r, v)
+	ctx, cleanup, e := w.requestContext(out, r, v, domain)
 	if e != nil {
 		http.Error(out, "unavailable", 503)
 		return
@@ -181,7 +187,7 @@ func (w *Worker) serveObservations(out http.ResponseWriter, r *http.Request, par
 			response, e = json.Marshal(b)
 		}
 	}
-	if e != nil || ctx.Err() != nil || !g.Active(time.Now()) {
+	if e != nil || ctx.Err() != nil || !g.Active(time.Now()) || !v.cfg.DomainActive(domain, time.Now()) {
 		http.Error(out, "unavailable", 503)
 		return
 	}
@@ -308,7 +314,7 @@ func (w *Worker) observeOne(ctx context.Context, v *view, raw []byte, g observat
 		return e
 	}
 	now := time.Now()
-	if !g.Active(now) {
+	if !g.Active(now) || !v.cfg.DomainActive(g.Trust.Domain, now) {
 		return observation.ErrDenied
 	}
 	stale := false
@@ -333,7 +339,7 @@ func (w *Worker) observeOne(ctx context.Context, v *view, raw []byte, g observat
 		defer cancel()
 		guard := func() error {
 			now := time.Now()
-			if !g.Active(now) || v.cfg.Active(now) != nil || !w.certificateCurrent() ||
+			if !g.Active(now) || !v.cfg.DomainActive(g.Trust.Domain, now) || !w.certificateCurrent() ||
 				v.paused(g.Trust.Domain, "") || now.Unix() < window.StartedUnix {
 				return observation.ErrDenied
 			}
@@ -395,10 +401,11 @@ func (w *Worker) observe(v *view) error {
 				v.cancel()
 				return e
 			}
-			if !g.Target(w.node) || v.paused(g.Trust.Domain, "") {
+			if !g.Target(w.node) || !v.cfg.DomainActive(g.Trust.Domain, time.Now()) || v.paused(g.Trust.Domain, "") {
 				continue
 			}
-			ctx, cancel := context.WithTimeout(v.ctx, time.Duration(v.cfg.Limits.AttemptMillis)*time.Millisecond)
+			active, expire := domainContext(v.ctx, v.cfg, g.Trust.Domain)
+			ctx, cancel := context.WithTimeout(active, time.Duration(v.cfg.Limits.AttemptMillis)*time.Millisecond)
 			var id string
 			local := v.domains[g.Trust.Domain]
 			if local == nil {
@@ -415,6 +422,7 @@ func (w *Worker) observe(v *view) error {
 				}
 			}
 			cancel()
+			expire()
 			if v.ctx.Err() != nil {
 				return nil
 			}

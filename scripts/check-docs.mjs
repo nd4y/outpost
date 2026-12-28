@@ -215,6 +215,86 @@ const requiredFlows = [
     "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally",
   ],
   [
+    ["REQ-17", "REQ-18"],
+    "internal/control/offline_window_linux_test.go",
+    "TestSignedDomainOfflineWindow",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "internal/control/offline_window_linux_test.go",
+    "TestDomainOfflineWindowCacheAndRenewal",
+  ],
+  [
+    ["REQ-18", "REQ-50"],
+    "internal/control/offline_window_linux_test.go",
+    "TestDomainOfflineWindowPreservesLegacyEncoding",
+  ],
+  [
+    ["REQ-18"],
+    "internal/control/offline_window_linux_test.go",
+    "TestDomainOfflineWindowRestrictsCommands",
+  ],
+  [
+    ["REQ-18"],
+    "internal/control/offline_window_linux_test.go",
+    "TestDomainOfflineWindowStillRequiresFullIngressGrant",
+  ],
+  [
+    ["REQ-18", "REQ-37"],
+    "internal/management/domain_offline_linux_test.go",
+    "TestManagementDomainPolicyShowsIndependentOfflineWindow",
+  ],
+  [
+    ["REQ-18", "REQ-45"],
+    "internal/management/domain_offline_linux_test.go",
+    "TestManagementDomainDeadlineBoundsCommandsAndPreservesAcks",
+  ],
+  [
+    ["REQ-18", "REQ-19", "REQ-45"],
+    "internal/management/domain_offline_linux_test.go",
+    "TestManagementDomainDeadlineDuringCommandPublication",
+  ],
+  [
+    ["REQ-18"],
+    "internal/management/domain_offline_linux_test.go",
+    "TestManagementRetentionPlanObeysTargetDomainDeadline",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "internal/worker/domain_jobs_linux_test.go",
+    "TestDomainExpiryPreservesDiscoveryAndAttempts",
+  ],
+  [
+    ["REQ-18", "REQ-24"],
+    "internal/worker/domain_jobs_linux_test.go",
+    "TestExpiredDomainDiscoveryKeepsUnknownScopeDenied",
+  ],
+  [
+    ["REQ-18", "REQ-27"],
+    "internal/worker/domain_jobs_linux_test.go",
+    "TestDomainExpiryPreservesUploadPlanAndPin",
+  ],
+  [
+    ["REQ-18", "REQ-27"],
+    "internal/worker/domain_jobs_linux_test.go",
+    "TestDomainExpiryBoundsExternalAuditEvidence",
+  ],
+  [
+    ["REQ-18"],
+    "internal/worker/domain_transfer_linux_test.go",
+    "TestPeerAndAttemptDeadlinesUseTheSelectedDomain",
+  ],
+  [
+    ["REQ-18", "REQ-24"],
+    "internal/worker/domain_transfer_linux_test.go",
+    "TestReceiverDomainRenewalLetsTheOriginalPushRetry",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/worker/offline_domains_linux_test.go",
+    "TestWorkerOfflineDomainExpiryKeepsQueuedPushAndIndependentRestore",
+  ],
+  [
     ["REQ-45", "REQ-48"],
     "internal/worker/command_pressure_linux_test.go",
     "TestWorkerPauseCompletesThroughBusyManagementAPI",

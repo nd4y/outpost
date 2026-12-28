@@ -132,6 +132,12 @@ const words = {
     ingress: "Ingress",
     revision: "Revision",
     expires: "Expires",
+    offlineUntil: "Domain offline deadline",
+    transferState: "Transfer authority when the policy was retrieved",
+    transferActive: "Active",
+    transferInactive: "Inactive",
+    deadlineReached:
+      "The deadline has passed on this device’s clock. Refresh the policy before issuing commands.",
     class: "Class",
     protocol: "Protocol",
     maxObject: "Maximum object bytes",
@@ -373,6 +379,11 @@ const words = {
     ingress: "Приёмник",
     revision: "Ревизия",
     expires: "Срок действия",
+    offlineUntil: "Срок автономной работы домена",
+    transferState: "Полномочия на передачу при получении политики",
+    transferActive: "Действовали",
+    transferInactive: "Не действовали",
+    deadlineReached: "По часам устройства срок истёк. Обновите политику перед отправкой команд.",
     class: "Класс",
     protocol: "Протокол",
     maxObject: "Предельный размер объекта, байт",
@@ -578,6 +589,7 @@ const state = {
   nodes: [],
   cursor: "",
   policy: null,
+  deadlineReached: false,
   report: null,
   reportIssue: null,
   retrieved: 0,
@@ -606,7 +618,29 @@ const commandInView = (record) =>
   record.tenant === $("tenant").value &&
   record.node === $("node").value &&
   record.domain === $("domain").value;
-const commandsBlocked = () => state.loading || state.reportIssue === "failed";
+// Older policies omit both fields. A malformed or partial pair does not grant authority.
+function domainDeadline(p) {
+  const until = p.offlineUntilUnix;
+  if (until === undefined && p.transferState === undefined) return null;
+  return Number.isSafeInteger(until) &&
+    until > 0 &&
+    until <= 2 ** 40 &&
+    Number.isSafeInteger(p.expiresUnix) &&
+    until <= p.expiresUnix &&
+    ["ACTIVE", "INACTIVE"].includes(p.transferState)
+    ? until
+    : 0;
+}
+function commandsBlocked() {
+  const p = state.policy;
+  if (state.loading || state.reportIssue === "failed" || p?.configurationState !== "ACTIVE")
+    return true;
+  const until = domainDeadline(p);
+  return (
+    until !== null &&
+    (!until || p.transferState !== "ACTIVE" || state.deadlineReached || Date.now() >= until * 1000)
+  );
+}
 const nodePath = (s) => {
   if (!ID.test(s.tenant) || !ID.test(s.node)) throw new Error("INVALID");
   return `/api/v1/tenants/${s.tenant}/nodes/${s.node}`;
@@ -1068,6 +1102,7 @@ async function loadDomain() {
     )
       throw new Error("INVALID");
     state.policy = p;
+    state.deadlineReached = false;
   } catch (e) {
     if (epoch !== state.epoch) return;
     state.policy = null;
@@ -1126,7 +1161,32 @@ async function loadDomain() {
   if (error) showError(error);
   else notice("loaded");
 }
+let domainTimer;
+function checkDomainDeadline() {
+  clearTimeout(domainTimer);
+  const warning = $("domain-expiry");
+  if (!warning || state.loading || !state.policy) return;
+  const remaining = domainDeadline(state.policy) * 1000 - Date.now();
+  if (!state.deadlineReached && remaining > 0) {
+    domainTimer = setTimeout(checkDomainDeadline, Math.min(remaining, 60000));
+    return;
+  }
+  // The device clock can stop new actions, never change the server's observation.
+  if (!warning.textContent) warning.textContent = tr("deadlineReached");
+  if (state.deadlineReached) return;
+  state.deadlineReached = true;
+  const moveFocus = document.activeElement?.closest(
+    "#command-fields, #command-review, #generations tbody",
+  );
+  invalidateCommand();
+  $("command-fields").disabled = true;
+  for (const button of $("generations").querySelectorAll("tbody button")) button.disabled = true;
+  renderOperations();
+  if (moveFocus) $("commands-title").focus();
+}
+document.addEventListener("visibilitychange", checkDomainDeadline);
 function renderPolicy() {
+  clearTimeout(domainTimer);
   const p = state.policy,
     box = $("policy-details");
   box.replaceChildren();
@@ -1140,15 +1200,30 @@ function renderPolicy() {
     $("command-fields").disabled = true;
     return;
   }
+  const until = domainDeadline(p);
   pairs(box, [
     ["repository", p.repository],
     ["epoch", p.writerEpoch],
     ["digest", p.configurationDigest],
     ["expires", date(p.expiresUnix)],
+    ["offlineUntil", date(until)],
+    [
+      "transferState",
+      until
+        ? tr(p.transferState === "ACTIVE" ? "transferActive" : "transferInactive")
+        : tr("unknown"),
+    ],
     ["allowedClasses", p.placement.allowedClasses.map(label).join(", ")],
     ["holders", p.placement.holders.join(", ")],
     ["transit", (p.placement.transit || []).join(", ")],
   ]);
+  if (until && p.transferState === "ACTIVE") {
+    const warning = el("div");
+    warning.id = "domain-expiry";
+    warning.setAttribute("role", "status");
+    box.append(warning);
+    checkDomainDeadline();
+  }
   for (const [title, headers, rows] of [
     [
       "sources",
@@ -1630,11 +1705,15 @@ async function reviewCommand() {
       ...body,
       operationId: "",
       authority: capability.authority,
-      expiresUnix: Math.min(capability.expiresUnix, Math.floor(Date.now() / 1000) + 3600),
+      expiresUnix: Math.min(
+        capability.expiresUnix,
+        domainDeadline(p) ?? capability.expiresUnix,
+        Math.floor(Date.now() / 1000) + 3600,
+      ),
     },
   };
   if (!existing) record.body.operationId = record.operation;
-  if (key !== scopeKey() || edit !== state.edit) return;
+  if (key !== scopeKey() || edit !== state.edit || commandsBlocked()) return;
   state.command = record;
   $("command-summary").textContent = JSON.stringify(
     {

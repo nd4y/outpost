@@ -63,8 +63,8 @@ func (w *Worker) RenewIngress(ctx context.Context, domain string, previous, fres
 				if e := bounded.Err(); e != nil {
 					return e
 				}
-				if e := c.Active(time.Now()); e != nil {
-					return e
+				if !c.DomainActive(domain, time.Now()) {
+					return control.ErrInactive
 				}
 				return w.check(check)
 			}

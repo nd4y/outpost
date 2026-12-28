@@ -23,7 +23,7 @@ func (w *Worker) withLocalUploadQueue(ctx context.Context, domain, operation str
 	}
 	return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, _ []byte) error {
 		d, ok := cfg.DomainByID(domain)
-		if !ok || !slices.Contains(d.Placement.Holders, w.node) {
+		if !ok || !slices.Contains(d.Placement.Holders, w.node) || (write && !cfg.DomainActive(domain, time.Now())) {
 			return ErrDenied
 		}
 		path := w.relative(filepath.Join(DomainDirectory(w.dir, d.Trust), "uploads", operation))
@@ -39,6 +39,9 @@ func (w *Worker) withLocalUploadQueue(ctx context.Context, domain, operation str
 		q.Guard = func(ctx context.Context) error {
 			if e := cfg.Active(time.Now()); e != nil {
 				return e
+			}
+			if write && !cfg.DomainActive(domain, time.Now()) {
+				return control.ErrInactive
 			}
 			return w.check(ctx)
 		}

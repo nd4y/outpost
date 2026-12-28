@@ -323,11 +323,12 @@ func peerPolicy(c control.Config, d control.Domain, self string, inbound bool, j
 			p.AllowedClasses = append(p.AllowedClasses, class)
 		}
 	}
+	expires := c.DomainDeadlineUnix(d.Trust.Domain)
 	if !inbound {
 		p.ReadbackMaxAgeSeconds = d.PeerReadbackMaxAgeSeconds
 		p.RequiredRevision = job.PeerRevision
 		n, _ := c.NodeByID(job.Peer)
-		p.Peers[job.Peer] = peer.Grant{Class: n.Class, Push: job.Kind == "push", Pull: true, History: c.Autonomous(job), Repair: job.Repair != "", ExpiresUnix: c.ExpiresUnix}
+		p.Peers[job.Peer] = peer.Grant{Class: n.Class, Push: job.Kind == "push", Pull: true, History: c.Autonomous(job), Repair: job.Repair != "", ExpiresUnix: expires}
 		return p
 	}
 	for _, j := range c.Jobs {
@@ -337,7 +338,7 @@ func peerPolicy(c control.Config, d control.Domain, self string, inbound bool, j
 		n, _ := c.NodeByID(j.Executor)
 		g := p.Peers[j.Executor]
 		g.Class = n.Class
-		g.ExpiresUnix = c.ExpiresUnix
+		g.ExpiresUnix = expires
 		g.Repair = g.Repair || j.Repair != ""
 		if j.Kind == "push" {
 			g.Push = true
@@ -356,7 +357,7 @@ func peerPolicy(c control.Config, d control.Domain, self string, inbound bool, j
 		n, _ := c.NodeByID(rule.Executor())
 		g := p.Peers[rule.Executor()]
 		g.Class = n.Class
-		g.ExpiresUnix = c.ExpiresUnix
+		g.ExpiresUnix = expires
 		g.History = true
 		g.Repair = g.Repair || rule.Repair
 		g.Pull = true
@@ -891,10 +892,16 @@ func (w *Worker) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		http.Error(out, "denied", 403)
 		return
 	}
+	if !v.cfg.DomainActive(parts[2], time.Now()) {
+		w.mu.Unlock()
+		out.Header().Set("Retry-After", "1")
+		http.Error(out, "inactive", http.StatusServiceUnavailable)
+		return
+	}
 	v.requests.Add(1)
 	w.mu.Unlock()
 	defer v.requests.Done()
-	ctx, cleanup, e := w.requestContext(out, r, v)
+	ctx, cleanup, e := w.requestContext(out, r, v, parts[2])
 	if e != nil {
 		http.Error(out, "unavailable", 503)
 		return
@@ -914,6 +921,14 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 	local := v.domains[j.Domain]
 	if !ok || local == nil {
 		return nil, ErrDenied
+	}
+	if !v.cfg.DomainActive(j.Domain, time.Now()) {
+		return nil, control.ErrInactive
+	}
+	ctx, expire := domainContext(ctx, v.cfg, j.Domain)
+	defer expire()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if j.Kind == "push" || j.Kind == "pull" {
 		n, _ := v.cfg.NodeByID(j.Peer)
@@ -977,7 +992,12 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 		return nil, e
 	}
 	defer queue.Close()
-	queue.Guard = w.check
+	queue.Guard = func(ctx context.Context) error {
+		if !v.cfg.DomainActive(j.Domain, time.Now()) {
+			return control.ErrInactive
+		}
+		return w.check(ctx)
+	}
 	queue.ObserveHTTPAttempt = func(ctx context.Context, attempt upload.HTTPAttempt) {
 		_ = w.writeExternalHTTPAttempt(ctx, attempt)
 	}

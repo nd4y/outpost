@@ -17,7 +17,7 @@ import (
 // A retry cannot create work, change its immutable binding or clear a hold.
 func (w *Worker) retryJob(cfg control.Config, s *Status, operation string) (JobState, error) {
 	j, ok := s.Jobs[operation]
-	if !ok || j.Job.Executor != w.node || s.Rejected[operation] != "" || j.Phase != "BLOCKED" || cfg.Active(time.Now()) != nil {
+	if !ok || j.Job.Executor != w.node || s.Rejected[operation] != "" || j.Phase != "BLOCKED" || !cfg.DomainActive(j.Job.Domain, time.Now()) {
 		return j, ErrDenied
 	}
 	for _, want := range cfg.Jobs {
@@ -49,7 +49,12 @@ func (w *Worker) retryUpload(ctx context.Context, cfg control.Config, j JobState
 		return e
 	}
 	defer q.Close()
-	return q.RetryCommand(ctx, j.Job.Operation, token)
+	active, cancel := domainContext(ctx, cfg, j.Job.Domain)
+	defer cancel()
+	if !cfg.DomainActive(j.Job.Domain, time.Now()) {
+		return control.ErrInactive
+	}
+	return q.RetryCommand(active, j.Job.Operation, token)
 }
 
 func (w *Worker) finishRetryCommand(ctx context.Context, state *Worker, raw []byte, env command.Envelope, op CommandRecord) ([]byte, error) {

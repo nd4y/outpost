@@ -74,8 +74,8 @@ func (w *Worker) RecoverIngressReceipt(ctx context.Context, domain string, item 
 				if e := bounded.Err(); e != nil {
 					return e
 				}
-				if e := c.Active(time.Now()); e != nil {
-					return e
+				if !c.DomainActive(domain, time.Now()) {
+					return control.ErrInactive
 				}
 				if _, e := ingress.VerifyReceiptRecovery(item.Grant, item.Authority, item.Intent, w.owner, time.Now()); e != nil {
 					return e

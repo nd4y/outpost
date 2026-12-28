@@ -66,9 +66,9 @@ func (w *Worker) auditRetainedUpload(ctx context.Context, operation string, p Ex
 	if gate != nil && c.Revision != revision {
 		return result, control.ErrInactive
 	}
-	active, expire := context.WithDeadline(ctx, time.Unix(c.ExpiresUnix, 0))
-	defer expire()
-	status, err := w.Status(active)
+	policy, stopPolicy := context.WithDeadline(ctx, time.Unix(c.ExpiresUnix, 0))
+	defer stopPolicy()
+	status, err := w.Status(policy)
 	if err != nil {
 		return result, err
 	}
@@ -83,6 +83,11 @@ func (w *Worker) auditRetainedUpload(ctx context.Context, operation string, p Ex
 	if gate != nil && (d.ExternalAuditIntervalSeconds == 0 || p != scheduledExternalProfile(operation, d.ExternalAuditIntervalSeconds)) {
 		return result, ErrDenied
 	}
+	if !c.DomainActive(job.Domain, time.Now()) {
+		return result, control.ErrInactive
+	}
+	active, expire := domainContext(policy, c, job.Domain)
+	defer expire()
 	budget, err := w.budgetFor(active, c, false)
 	if err != nil {
 		return result, err
@@ -126,7 +131,7 @@ func (w *Worker) auditRetainedUpload(ctx context.Context, operation string, p Ex
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(cached, now) {
+		if !bytes.Equal(cached, now) || !c.DomainActive(job.Domain, time.Now()) {
 			return control.ErrInactive
 		}
 		status, err := w.Status(ctx)

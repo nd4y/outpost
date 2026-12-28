@@ -90,7 +90,7 @@ func (r *Registry) prepareRetentionDraft(ctx context.Context, s registryState, t
 		return out, ErrConflict
 	}
 	_, cfg, target, ok := r.retentionHolder(ctx, s, permit.Window.Node, domain, fence, now)
-	if !ok || target.RetirementMinimumCopies == 0 || permit.Window.StartUnix >= cfg.ExpiresUnix ||
+	if !ok || target.RetirementMinimumCopies == 0 || !cfg.DomainActive(domain, now) || permit.Window.StartUnix >= cfg.DomainDeadlineUnix(domain) ||
 		permit.Repository != fence.Repository || permit.Epoch != fence.Epoch ||
 		expected != nil && (!bytes.Equal(target.Trust.Writer, expected.Writer) || !bytes.Equal(target.Trust.Maintenance, expected.Maintenance)) {
 		return out, ErrDenied
@@ -160,8 +160,12 @@ func (r *Registry) prepareRetentionDraft(ctx context.Context, s registryState, t
 	if e := r.checkRetentionRevision(ctx, s.Revision); e != nil {
 		return out, e
 	}
-	if permit.Window.ExpiresUnix <= time.Now().Unix() || cfg.Active(time.Now()) != nil {
+	now = time.Now()
+	if permit.Window.ExpiresUnix <= now.Unix() || cfg.Active(now) != nil {
 		return out, ErrConflict
+	}
+	if !cfg.DomainActive(domain, now) {
+		return out, ErrDenied
 	}
 	out = RetentionDraft{
 		Format: "outpost-retention-draft-1", State: "INSUFFICIENT_EVIDENCE", Authorization: "NONE",

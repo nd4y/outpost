@@ -876,8 +876,16 @@ try {
         posts++;
         return route.abort("failed");
       });
+      await view.clock.install();
       await view.goto(meta.url);
-      await selectScope(view, meta);
+      const policyURL = "**/domains/**/policy";
+      const [initial] = await Promise.all([
+        view.waitForResponse(policyURL),
+        selectScope(view, meta),
+      ]);
+      const originalPolicy = await initial.json();
+      assert.equal(originalPolicy.transferState, "ACTIVE");
+      assert.equal(originalPolicy.offlineUntilUnix, originalPolicy.expiresUnix);
       const review = view.locator("#command-form button[type=submit]");
       const refresh = view.locator("#refresh");
       const row = view.locator("#operations tbody tr").filter({ hasText: pending.operation });
@@ -1026,6 +1034,78 @@ try {
         assert.equal(await view.locator("#kind:focus-visible").count(), 1);
         assert.equal(posts, 0);
       }
+
+      // Keep the real grant in these projections. The selected domain can close
+      // before the node policy, even while a command is open for confirmation.
+      const project = async (offlineUntilUnix, transferState) => {
+        await view.route(
+          policyURL,
+          (route) =>
+            route.fulfill({ json: { ...originalPolicy, offlineUntilUnix, transferState } }),
+          { times: 1 },
+        );
+        await refresh.press("Enter");
+        await contains(view, "#notice", "View loaded");
+      };
+      const detail = (title) =>
+        view
+          .locator("#policy-details dt")
+          .filter({ hasText: title })
+          .locator("xpath=following-sibling::dd[1]")
+          .textContent();
+      const deadline = "Domain offline deadline";
+      const authority = "Transfer authority when the policy was retrieved";
+      await project(); // Both absent on older servers.
+      assert.equal(await detail(deadline), "Unknown");
+      assert.equal(await detail(authority), "Unknown");
+      assert(await review.isEnabled());
+      for (const invalid of [null, 0, undefined]) {
+        await project(invalid, "ACTIVE");
+        assert.equal(await detail(deadline), "Unknown");
+        assert.equal(await detail(authority), "Unknown");
+        assert(await review.isDisabled());
+        assert(await retry(false).isDisabled());
+      }
+      const until = await view.evaluate(() => Math.floor(Date.now() / 1000) + 60);
+      assert(until < originalPolicy.expiresUnix);
+      const displayed = (locale) =>
+        view.evaluate(
+          ({ until, locale }) =>
+            new Date(until * 1000).toLocaleString(locale, { timeZoneName: "short" }),
+          { until, locale },
+        );
+      await project(until, "INACTIVE");
+      assert.equal(await detail(deadline), await displayed("en"));
+      assert.equal(await detail(authority), "Inactive");
+      assert(await review.isDisabled());
+      assert(await retry(false).isDisabled());
+      await project(until, "ACTIVE");
+      assert.equal(await detail(authority), "Active");
+      assert(await retry(false).isEnabled());
+      await view.locator("#kind").selectOption("pause");
+      await view.locator("#job").fill(id);
+      await review.press("Enter");
+      await view.locator("#send-command:focus-visible").waitFor();
+      assert.equal(
+        JSON.parse(await view.locator("#command-summary").innerText()).expires,
+        await displayed("en"),
+      );
+      await view.clock.fastForward(61000);
+      await contains(view, "#domain-expiry", "on this device’s clock");
+      assert.equal(await detail(authority), "Active");
+      assert(await view.locator("#command-review").isHidden());
+      assert.equal(await view.locator("#commands-title:focus").count(), 1);
+      await view.locator("#language").selectOption("ru");
+      assert.equal(await detail("Срок автономной работы домена"), await displayed("ru"));
+      assert.equal(await detail("Полномочия на передачу при получении политики"), "Действовали");
+      await contains(view, "#domain-expiry", "По часам устройства срок истёк");
+      assert(await review.isDisabled());
+      assert(await retry(true).isDisabled());
+      assert(await view.locator("#generations tbody button").first().isDisabled());
+      assert(await receipt(true).isEnabled());
+      assert(await abandon(true).isEnabled());
+      assert(await view.locator("#config-fields").isEnabled());
+      assert.equal(posts, 0);
     } catch (error) {
       // Teardown must not hide a failed transition or session check.
       await isolated.close().catch(() => {});

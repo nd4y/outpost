@@ -1,5 +1,7 @@
 # Outpost
 
+Set [an offline deadline per domain](docs/en/management-api.md) to pause one domain while other backups continue.
+
 The [browser evidence archive](docs/en/component-acceptance.md) includes the Chromium version and eight keyboard focus contrast measurements.
 
 The [Go test report](docs/en/component-acceptance.md) lists skipped and partially exercised checks for each tested revision. Use the exact source tree to interpret the result.

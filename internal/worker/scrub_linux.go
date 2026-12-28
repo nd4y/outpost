@@ -104,7 +104,7 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 	v.nextScrubScan = now.Add(time.Second)
 	enabled := false
 	for _, d := range v.cfg.Domains {
-		if d.ScrubIntervalSeconds > 0 && !v.paused(d.Trust.Domain, "") {
+		if d.ScrubIntervalSeconds > 0 && v.cfg.DomainActive(d.Trust.Domain, now) && !v.paused(d.Trust.Domain, "") {
 			enabled = true
 			break
 		}
@@ -122,7 +122,7 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 	candidates := []scrubCandidate{}
 	inventory := map[scrubScope]map[string]bool{}
 	for _, d := range v.cfg.Domains {
-		if d.ScrubIntervalSeconds == 0 || v.paused(d.Trust.Domain, "") || status.Controls.paused(d.Trust.Domain, "") {
+		if d.ScrubIntervalSeconds == 0 || !v.cfg.DomainActive(d.Trust.Domain, now) || v.paused(d.Trust.Domain, "") || status.Controls.paused(d.Trust.Domain, "") {
 			continue
 		}
 		local := v.domains[d.Trust.Domain]
@@ -184,6 +184,9 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 			v.cancel()
 			return context.Canceled
 		}
+		if !v.cfg.DomainActive(chosen.domain.Trust.Domain, time.Now()) {
+			return nil
+		}
 		if s.Format == LegacyFormat {
 			return ErrDenied
 		}
@@ -238,13 +241,16 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 	if e != nil {
 		return e
 	}
+	if window == "" {
+		return nil
+	}
 	if e = w.point("worker-scrub-intent-durable"); e != nil {
 		return e
 	}
 	running["scrub/"+chosen.key] = true
 	go func() {
 		deadline := time.Now().Add(time.Duration(v.cfg.Limits.AttemptMillis) * time.Millisecond)
-		expiry := time.Unix(v.cfg.ExpiresUnix, 0)
+		expiry := time.Unix(v.cfg.DomainDeadlineUnix(chosen.domain.Trust.Domain), 0)
 		if expiry.Before(deadline) {
 			deadline = expiry
 		}
@@ -257,8 +263,8 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 		if e == nil {
 			e = ctx.Err()
 		}
-		if e == nil {
-			e = v.cfg.Active(time.Now())
+		if e == nil && !v.cfg.DomainActive(chosen.domain.Trust.Domain, time.Now()) {
+			e = control.ErrInactive
 		}
 		results <- result{scrub: &scrubResult{chosen.key, window, checked, e}}
 	}()
