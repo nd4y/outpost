@@ -218,3 +218,7 @@ Report6 and view6 carry the latest scoped scheduled audit alongside that histori
 ## Never-admitted request refusal
 
 Owner-only POST `/api/v1/tenants/{tenant}/operations/{operation}/refusal-preview` verifies the retained original command or signed configuration. POST to the sibling `/refusal` confirms the separately identified resolution and atomically fences both IDs. This requires the admitted healthy registry journal copy;404 alone is not absence proof. Receipt reads and ordinary resolution retries support lost replies. See the [service contract](management-service.md#never-admitted-request-refusal) and [browser flow](management-ui.md#never-admitted-request-refusal).
+
+## Pause under load
+
+`TestWorkerPauseCompletesThroughBusyManagementAPI` holds both ordinary request slots open during a peer upload. Ordinary queries must return HTTP 429 before and after the command. The owner submits `pause` through the management API. The worker must cancel the active PUT, apply the pause and acknowledge that exact operation. After releasing the two slots, compare the final receipt with the worker's signed acknowledgement. HTTP 202 alone only confirms admission.

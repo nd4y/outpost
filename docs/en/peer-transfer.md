@@ -154,3 +154,9 @@ The corruption fixture requires an actual injected data fault and forwards cance
 The [G3 trace](../g3-trace.json) links scoped implementation checks to all six gate requirements. The [external-upload candidate](external-upload.md) extends REQ-27 coverage with three independent processes, cached signed assignment, SIGKILL takeover, multipart adapters and complete external-target recovery. Peer tests alone remain prerequisites. Real S3-compatible/WebDAV limits and ACLs, power loss, large history, long partitions, low-memory deployment, full traffic accounting and heavy G1-G3 acceptance remain open. Keep the [roadmap](roadmap.md) and private deployment holds in force.
 
 The current peer client uses operation-bound [verification windows](verification-windows.md). New peers return `target-window-read` or `local-window-read` with the oldest supporting read time; legacy peers retain full-read receipts. Metadata presence never substitutes for the mandatory final hash verification. A new operation starts a fresh window. Payload work is bounded per request, while the final catalog/stamp scan still needs large-scale acceptance.
+
+## When the only bridge is offline
+
+In `TestAsynchronousBridgeOnlyTransferAndRestore`, B creates a successor after the bridge A stops. The source then goes offline. B and C cannot contact each other directly. A failed push from B and an outbound pull from C must remain retryable without a receipt. A and C must independently restore the previous version.
+
+Retry each operation with its original identifier. First B sends the successor to A. Once B is gone, C initiates a separate HTTPS connection to A and retrieves the same generation. The test checks the first request within 60 seconds of each explicit retry and restores both versions at C with the bridge offline. Route discovery by a scheduler and physical network isolation need separate evidence.

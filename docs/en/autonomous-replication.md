@@ -21,3 +21,9 @@ Durable derived jobs retain exact operation binding, retries, receipts and curre
 Short checks cover two-generation catch-up through an intermediate, independent old/new recovery with the original sender offline, unchanged receipts after restart, denied reverse inventory, route withdrawal and peer configuration lag. A slow authorized request body is interrupted on withdrawal before the replacement view starts. Race checks cover the discovery/queue/request lifetime. Long outage and final-scale acceptance remain open.
 
 Optional `repair: true` separately authorizes [detected-damage repair](integrity-repair.md). Pull receivers inspect their local needs; push senders use `GET /v1/DOMAIN/repair-needs` under the exact current rule. Its bounded `outpost-repair-needs-1` response binds domain, repository, epoch and rule, and lists generation, sequence and an opaque damage token. Derived repair operations bind that token as well as the rule and generation. They preserve previous transfer receipts. Removing repair permission withdraws these jobs; ordinary replication alone cannot request repair metadata or replace damaged objects.
+
+## Restart during a transfer with the control plane offline
+
+`TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally` stops the worker just before publication. After reopening, the worker must still have the signed configuration, queue entry and source pin. A valid certificate for a different node at the same address must fail before any HTTP request. The job waits to retry and keeps its pin.
+
+When the authorized receiver returns, the worker must verify the staged objects, send no duplicate object bytes, record both receipts and release the pin. The test stops both workers and restores the local file at the receiver using a read-only key. It uses a controlled worker stop and a new instance in the same process.

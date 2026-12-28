@@ -199,6 +199,21 @@ const requiredFlows = [
     "scripts/browser/check.mjs",
     "operation journal keeps keyboard focus across receipt and tab updates in both languages",
   ],
+  [
+    ["REQ-15", "REQ-24", "REQ-25", "REQ-40"],
+    "internal/peer/peer_linux_test.go",
+    "TestAsynchronousBridgeOnlyTransferAndRestore",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-24", "REQ-40"],
+    "internal/worker/offline_resume_linux_test.go",
+    "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally",
+  ],
+  [
+    ["REQ-45", "REQ-48"],
+    "internal/worker/command_pressure_linux_test.go",
+    "TestWorkerPauseCompletesThroughBusyManagementAPI",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {
@@ -306,6 +321,7 @@ validateG1Evidence(
   catalog.gates.G1,
 );
 execFileSync(process.execPath, [path.join(root, "scripts/g1-evidence.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/g3-assignment-evidence.test.mjs")]);
 assert.equal(g1Trace.schemaVersion, 1);
 assert.equal(g1Trace.gate, "G1");
 assert.deepEqual(

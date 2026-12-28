@@ -1142,6 +1142,10 @@
       ],
       "checks": [
         {
+          "path": "internal/peer/peer_linux_test.go",
+          "name": "TestAsynchronousBridgeOnlyTransferAndRestore"
+        },
+        {
           "path": "internal/policy/placement_test.go",
           "name": "TestPlacementPushThenPullRoute"
         },
@@ -1418,6 +1422,10 @@
       ],
       "checks": [
         {
+          "path": "internal/worker/offline_resume_linux_test.go",
+          "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
+        },
+        {
           "path": "internal/control/control_linux_test.go",
           "name": "TestHTTPSRelayPreservesSignatureAndOfflineRecipientCache"
         },
@@ -1463,6 +1471,10 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "internal/worker/offline_resume_linux_test.go",
+          "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
+        },
         {
           "path": "internal/upload/queue_linux_test.go",
           "name": "TestDuplicateEnqueuePreservesDurableRevision"
@@ -1570,6 +1582,10 @@
         "internal/upload"
       ],
       "checks": [
+        {
+          "path": "internal/worker/offline_resume_linux_test.go",
+          "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
+        },
         {
           "path": "internal/upload/queue_handoff_linux_test.go",
           "name": "TestQueueSIGKILLHandoffAndReplay"
@@ -3329,6 +3345,14 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "internal/worker/offline_resume_linux_test.go",
+          "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
+        },
+        {
+          "path": "internal/peer/peer_linux_test.go",
+          "name": "TestAsynchronousBridgeOnlyTransferAndRestore"
+        },
         {
           "path": "internal/worker/worker_linux_test.go",
           "name": "TestWorkerTransfersThroughOutboundOnlyReplicaAndOfflineCache"
@@ -6131,6 +6155,14 @@
       ],
       "checks": [
         {
+          "path": "internal/worker/offline_resume_linux_test.go",
+          "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
+        },
+        {
+          "path": "internal/peer/peer_linux_test.go",
+          "name": "TestAsynchronousBridgeOnlyTransferAndRestore"
+        },
+        {
           "path": "internal/peer/peer_linux_test.go",
           "name": "TestAuthorizationTLSScopesAndNoRedirect"
         },
@@ -7750,6 +7782,10 @@
       ],
       "checks": [
         {
+          "path": "internal/worker/command_pressure_linux_test.go",
+          "name": "TestWorkerPauseCompletesThroughBusyManagementAPI"
+        },
+        {
           "path": "internal/worker/report_progress_linux_test.go",
           "name": "TestWorkerReportsDurablyConfirmedRunningUploadBytes"
         },
@@ -8338,9 +8374,14 @@
         "internal/filekit/crypto.go",
         ".github/workflows/distribution.yml",
         "scripts/testdata/registry/predecessor_linux_test.go",
-        "internal/peer"
+        "internal/peer",
+        "internal/worker"
       ],
       "checks": [
+        {
+          "path": "internal/worker/command_pressure_linux_test.go",
+          "name": "TestWorkerPauseCompletesThroughBusyManagementAPI"
+        },
         {
           "path": "internal/peer/ack_capacity_linux_test.go",
           "name": "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct"

@@ -222,47 +222,115 @@ func restore(t *testing.T, f *fixture, n *node, id, version string, want []byte)
 func TestAsynchronousBridgeOnlyTransferAndRestore(t *testing.T) {
 	f := newFixture(t)
 	first, v1 := f.seal(t, 1, "")
-	server := f.endpoint(t, f.a, f.policy(f.a, f.b, f.c), nil)
+	bridgePolicy := f.policy(f.a, f.b, f.c)
+	server := f.endpoint(t, f.a, bridgePolicy, nil)
 	push := f.client(t, f.b, f.a, server.URL, f.policy(f.b, f.a))
 	pull := f.client(t, f.c, f.a, server.URL, f.policy(f.c, f.a))
 	one, e := push.Push(testContext, generation.Hash([]byte("push one")), first, f.b.replica)
 	must(t, e)
-	if one.Receipt.Verification != "client-full-readback" || one.TargetReceipt.Verification != "target-window-read" {
-		t.Fatal(one)
+	if one.Receipt.Verification != "client-full-readback" || one.TargetReceipt == nil || one.TargetReceipt.Verification != "target-window-read" {
+		t.Fatal("first generation lacks sender or target verification")
 	}
 	_, e = pull.Pull(testContext, generation.Hash([]byte("pull one")), first, f.c.replica)
 	must(t, e)
+
+	// A goes offline before B seals a real successor. Remove the source before
+	// either transfer so only B can supply the new bytes.
+	server.Close()
 	changed := append([]byte(nil), f.old...)
 	copy(changed[1<<20:], bytes.Repeat([]byte{37}, 8192))
 	must(t, os.WriteFile(f.input, changed, 0640))
 	second, v2 := f.seal(t, 2, first)
-	_, e = push.Push(testContext, generation.Hash([]byte("push two")), second, f.b.replica)
-	must(t, e)
-	// B is no longer available when C's later outbound-only window begins.
-	push.Close()
-	must(t, f.b.replica.Close())
-	must(t, f.b.journal.Close())
 	must(t, f.source.Close())
-	must(t, os.RemoveAll(f.b.dir))
 	must(t, os.RemoveAll(filepath.Join(f.base, "source-store")))
 	must(t, os.Remove(f.input))
-	result, e := pull.Pull(testContext, generation.Hash([]byte("pull two")), second, f.c.replica)
-	must(t, e)
+	pushJob := push.binding(generation.Hash([]byte("push two")), second, "push")
+	pullJob := pull.binding(generation.Hash([]byte("pull two")), second, "pull")
+	checkUnavailable := func(from, forbidden *node, client *Client, binding Binding, result Result, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrUnavailable) || result.Receipt != (Receipt{}) || result.TargetReceipt != nil {
+			t.Fatal("bridge outage did not leave the transfer unavailable", binding.Kind, err)
+		}
+		job, err := from.journal.Read(testContext, binding)
+		must(t, err)
+		if job.Attempt != 1 || job.Phase != "RETRYABLE" || job.LastReceipt != nil {
+			t.Fatal("bridge outage recorded a non-retryable job or a false receipt", binding.Kind)
+		}
+		if _, err := NewClient(server.URL, forbidden.id, from.cert, f.ca.roots, client.policy, from.journal, f.trust, testLimits); !errors.Is(err, ErrDenied) {
+			t.Fatal("implicit bypass route", binding.Kind, err)
+		}
+		client.Close()
+	}
+	result, e := push.Push(testContext, pushJob.Operation, second, f.b.replica)
+	checkUnavailable(f.b, f.c, push, pushJob, result, e)
+	result, e = pull.Pull(testContext, pullJob.Operation, second, f.c.replica)
+	checkUnavailable(f.c, f.b, pull, pullJob, result, e)
+	for _, n := range []*node{f.a, f.c} {
+		status, err := n.replica.Status(testContext)
+		must(t, err)
+		if status.LatestComplete != first || len(status.Complete) != 1 || len(status.Receiving) != 0 {
+			t.Fatal("unavailable bridge changed the last good replica")
+		}
+		// Isolate each export from the other holder and the final recovery.
+		outage := *f
+		outage.base = testRoot(t)
+		restore(t, &outage, n, first, v1, f.old)
+	}
+
+	// Open one HTTPS window at a time. Measure when the explicit retry reaches
+	// A, independently of the transfer duration and without changing the grants.
+	resume := func(from *node, previous *Client, binding Binding) Result {
+		t.Helper()
+		var firstRequest atomic.Pointer[time.Time]
+		opened := time.Now()
+		bridge := f.endpoint(t, f.a, bridgePolicy, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Outpost-Operation") == binding.Operation && r.Header.Get("Outpost-Mode") == binding.Kind {
+					now := time.Now()
+					firstRequest.CompareAndSwap(nil, &now)
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		defer bridge.Close()
+		client := f.client(t, from, f.a, bridge.URL, previous.policy)
+		defer client.Close()
+		var resumed Result
+		var err error
+		if binding.Kind == "push" {
+			resumed, err = client.Push(testContext, binding.Operation, second, from.replica)
+		} else {
+			resumed, err = client.Pull(testContext, binding.Operation, second, from.replica)
+		}
+		must(t, err)
+		start := firstRequest.Load()
+		if start == nil || start.Sub(opened) > 60*time.Second {
+			t.Fatal("bridge transfer did not start within 60 seconds", binding.Kind)
+		}
+		job, err := from.journal.Read(testContext, binding)
+		must(t, err)
+		if job.Attempt != 2 || job.Phase != "COMPLETE" || job.LastReceipt == nil || *job.LastReceipt != resumed.Receipt || resumed.CleanupPending {
+			t.Fatal("bridge retry did not settle the original transfer", binding.Kind)
+		}
+		t.Logf("bridge retry mode=%s first-request-ns=%d", binding.Kind, start.Sub(opened).Nanoseconds())
+		return resumed
+	}
+	sent := resume(f.b, push, pushJob)
+	if sent.TargetReceipt == nil || sent.TargetReceipt.Target != f.a.id || sent.TargetReceipt.Generation != second {
+		t.Fatal("bridge did not confirm the successor")
+	}
+	// B is no longer available when C's later outbound-only window begins.
+	must(t, f.b.replica.Close())
+	must(t, f.b.journal.Close())
+	must(t, os.RemoveAll(f.b.dir))
+	result = resume(f.c, pull, pullJob)
 	if result.Receipt.Target != f.c.id || result.Receipt.Verification != "local-window-read" {
-		t.Fatal(result)
-	}
-	if _, e = NewClient(server.URL, f.b.id, f.c.cert, f.ca.roots, f.policy(f.c, f.a), f.c.journal, f.trust, testLimits); !errors.Is(e, ErrDenied) {
-		t.Fatal("implicit bypass route", e)
-	}
-	server.Close()
-	_, e = pull.Pull(testContext, generation.Hash([]byte("bridge lost")), generation.Hash([]byte("unavailable next")), f.c.replica)
-	if e == nil {
-		t.Fatal("unavailable bridge reported delivery")
+		t.Fatal("outbound recipient did not verify its copy")
 	}
 	status, e := f.c.replica.Status(testContext)
 	must(t, e)
-	if status.LatestComplete != second {
-		t.Fatal("old complete lost")
+	if status.LatestComplete != second || len(status.Complete) != 2 || len(status.Receiving) != 0 {
+		t.Fatal("catch-up did not retain both complete generations")
 	}
 	restore(t, f, f.c, first, v1, f.old)
 	restore(t, f, f.c, second, v2, changed)
