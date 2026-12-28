@@ -354,3 +354,80 @@ for (const stream of [
   misplaced.map((line) => line.replace(history.Package, p + "other")),
 ])
   await assert.rejects(historyReport(stream), /offline history/);
+
+const worker = { Package: p + "worker" };
+const link = { ...worker, Test: "TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic" };
+const linkMatrix = encode([
+  {
+    id: "REQ-27",
+    checks: [{ path: "internal/worker/link_budget_linux_test.go", name: link.Test }],
+  },
+]);
+const linkLine =
+  "    link_budget_linux_test.go:165: REQ-27 independent-link held-puts=2 " +
+  "independent-put-bytes=4096 independent-get-bytes=4096 shared-readbacks=2\n";
+const linkEvents = (lines, end = "pass") =>
+  [
+    { ...worker, Action: "start" },
+    { ...link, Action: "run" },
+    ...lines.map((line) => output(link, line)),
+    { ...link, Action: end },
+    { ...worker, Action: "pass" },
+  ].map((event) => JSON.stringify(event));
+const linkReport = (stream) => goTestReport(stream, linkMatrix, commit, tree);
+const combined = await linkReport([
+  ...historyEvents([shortLine]),
+  ...handoffEvents(complete),
+  ...timingEvents([bridgeRow]).slice(0, -1),
+  ...linkEvents(["private link diagnostic", linkLine]).slice(1),
+]);
+assert.deepEqual(combined.independentLink, {
+  heldPuts: 2,
+  independentPutBytes: 4096,
+  independentGetBytes: 4096,
+  sharedReadbacks: 2,
+});
+assert.deepEqual(combined.offlineHistory, measured.offlineHistory);
+assert.deepEqual(combined.queueHandoff, measured.queueHandoff);
+assert.deepEqual(combined.bridgeResume, measured.bridgeResume);
+assert.equal(combined.fullAcceptance, false);
+assert(!JSON.stringify(combined).includes("private link diagnostic"));
+assert(!Object.hasOwn(measured, "independentLink"));
+for (const lines of [
+  [],
+  [linkLine, linkLine],
+  [linkLine + linkLine],
+  [linkLine.replace("held-puts=2", "held-puts=1")],
+  [linkLine.replace("put-bytes=4096", "put-bytes=4095")],
+  [linkLine.replace("get-bytes=4096", "get-bytes=4097")],
+  [linkLine.replaceAll("4096", "8192")],
+  [linkLine.replace("shared-readbacks=2", "shared-readbacks=1")],
+  [linkLine.replace(" shared-readbacks=2", "")],
+  [linkLine.replace("4096", "04096")],
+  [linkLine.replace("4096", "4096.0")],
+  [linkLine.replace("link_budget_linux_test.go", "other_linux_test.go")],
+  [linkLine.trimEnd() + " extra"],
+])
+  await assert.rejects(linkReport(linkEvents(lines)), /independent link/);
+const [startLink, runLink, outputLink, passLink, endWorker] = linkEvents([linkLine]);
+const linkAction = (Action) => JSON.stringify({ ...link, Action });
+const child = { ...link, Test: link.Test + "/child" };
+for (const stream of [
+  linkEvents([linkLine], "skip"),
+  [startLink, outputLink, runLink, passLink, endWorker],
+  [startLink, runLink, passLink, outputLink, endWorker],
+  [startLink, runLink, linkAction("pause"), outputLink, linkAction("cont"), passLink, endWorker],
+  [startLink, runLink, JSON.stringify(output(child, linkLine)), passLink, endWorker],
+  [
+    startLink,
+    runLink,
+    outputLink,
+    JSON.stringify({ ...child, Action: "run" }),
+    JSON.stringify({ ...child, Action: "skip" }),
+    passLink,
+    endWorker,
+  ],
+  linkEvents([linkLine]).map((line) => line.replace(worker.Package, p + "peer")),
+  timingEvents([bridgeRow, linkLine]),
+])
+  await assert.rejects(linkReport(stream), /independent link/);

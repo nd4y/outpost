@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Confirm that a third target can upload and read back a part while S3-compatible and WebDAV targets in a shared group are waiting to write. Require the byte counts in the Go report.
+
 - Provide an offline keyboard and screen reader exercise with synthetic responses and a signed preview file. Verify it in Chromium separately from the authenticated browser journeys.
 - Wait for a stable table before measuring contrast. Check both signed permits and the original receipt when another owner profile submits a conflicting request.
 

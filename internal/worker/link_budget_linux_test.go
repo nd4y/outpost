@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,9 +17,36 @@ import (
 func TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic(t *testing.T) {
 	f := newFixture(t)
 	b := boundBootstrapFixture(t, f)
+	// Only the second phase uses this key. Hold each authenticated PUT after
+	// receipt of its body but before the server creates the part.
+	probe := bytes.Repeat([]byte{0x3a}, 4<<10)
+	probeKey := "part-" + storage.Hash(probe)
+	entered := [2]chan context.Context{make(chan context.Context), make(chan context.Context)}
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	hold := func(i int) teststore.Hook {
+		return func(_ http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
+			if key != probeKey {
+				return false
+			}
+			select {
+			case entered[i] <- r.Context():
+			case <-release:
+				return true
+			case <-r.Context().Done():
+				return true
+			}
+			select {
+			case <-release:
+				return false
+			case <-r.Context().Done():
+				return true
+			}
+		}
+	}
 	servers := []*teststore.Server{
-		teststore.New(t, teststore.Options{Kind: "s3", Namespace: storage.Hash([]byte("link-s3"))}),
-		teststore.New(t, teststore.Options{Kind: "webdav", Namespace: storage.Hash([]byte("link-dav"))}),
+		teststore.New(t, teststore.Options{Kind: "s3", Namespace: storage.Hash([]byte("link-s3")), BeforePartWrite: hold(0)}),
+		teststore.New(t, teststore.Options{Kind: "webdav", Namespace: storage.Hash([]byte("link-dav")), BeforePartWrite: hold(1)}),
 		teststore.New(t, teststore.Options{Kind: "webdav", Namespace: storage.Hash([]byte("other-link"))}),
 	}
 	profiles := externalBudgetFixture(t, f, &b, servers...)
@@ -79,4 +108,60 @@ func TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic(t *testing.T) {
 		t.Fatal("shared link exceeded its configured allowance", shared)
 	}
 	t.Logf("two protocols shared 256 KiB of HTTP bodies in %s", shared)
+
+	// Keep the original deadline. Both shared request slots must be occupied
+	// before starting the independent PUT and its mandatory readback.
+	var pending sync.WaitGroup
+	defer func() {
+		cancel()
+		resume()
+		pending.Wait()
+	}()
+	put := func(i int) result {
+		scoped, meter := storage.WithHTTPMeter(ctx, profiles[i])
+		err := clients[i].Put(scoped, probeKey, probe)
+		return result{index: i, counts: meter.Snapshot(), err: err}
+	}
+	verify := func(r result) {
+		t.Helper()
+		c, n := r.counts, int64(len(probe))
+		if r.err != nil || !c.Valid() || c.Incomplete || c.Requests != 2 || c.PutRequests != 1 ||
+			c.GetRequests != 1 || c.RequestBytes != n || c.ResponseBytes != n {
+			t.Fatal("link probe did not complete one PUT and exact readback", r.index)
+		}
+		s := servers[r.index]
+		got, err := os.ReadFile(s.Path(probeKey))
+		if err != nil || !bytes.Equal(got, probe) || s.Snapshot().Writes[probeKey] != 1 {
+			t.Fatal("link probe did not store the expected part exactly once", r.index)
+		}
+	}
+	for i := range entered {
+		pending.Go(func() { done <- put(i) })
+	}
+	var held [2]context.Context
+	for i := range entered {
+		select {
+		case held[i] = <-entered[i]:
+		case <-ctx.Done():
+			t.Fatal("shared PUT did not reach its write barrier", i)
+		case <-done:
+			t.Fatal("shared request finished before both PUTs reached the barrier")
+		}
+	}
+	independent := put(2)
+	verify(independent)
+	for i, request := range held {
+		if request.Err() != nil || servers[i].Snapshot().Writes[probeKey] != 0 {
+			t.Fatal("shared PUT did not remain pending during independent readback", i)
+		}
+	}
+	resume()
+	var readbacks int64
+	for range held {
+		r := <-done
+		verify(r)
+		readbacks += r.counts.GetRequests
+	}
+	t.Logf("REQ-27 independent-link held-puts=%d independent-put-bytes=%d independent-get-bytes=%d shared-readbacks=%d",
+		len(held), independent.counts.RequestBytes, independent.counts.ResponseBytes, readbacks)
 }

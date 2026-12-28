@@ -10,6 +10,8 @@ import { createGoTestObserver } from "./go-test-events.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const modulePath = "github.com/nd4y/outpost/";
+const workerPackage = modulePath + "internal/worker";
+const linkTest = "TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic";
 const uploadPackage = modulePath + "internal/upload";
 const handoffTest = "TestQueueSIGKILLHandoffAndReplay";
 const handoffCases = new Map([
@@ -58,6 +60,25 @@ function historyMeasurement(output, expectedUpdates) {
     "inconsistent offline history measurement",
   );
   return values;
+}
+
+function independentLinkMeasurement(output) {
+  const fields =
+    /^[ \t]*(?:link_budget_linux_test\.go:[1-9]\d*: )?REQ-27 independent-link held-puts=([1-9]\d*) independent-put-bytes=([1-9]\d*) independent-get-bytes=([1-9]\d*) shared-readbacks=([1-9]\d*)(?:\r?\n)?$/.exec(
+      output,
+    );
+  assert(fields, "malformed independent link measurement");
+  const [heldPuts, independentPutBytes, independentGetBytes, sharedReadbacks] = fields
+    .slice(1)
+    .map(Number);
+  assert(
+    heldPuts === 2 &&
+      independentPutBytes === 4096 &&
+      independentGetBytes === independentPutBytes &&
+      sharedReadbacks === heldPuts,
+    "inconsistent independent link measurement",
+  );
+  return { heldPuts, independentPutBytes, independentGetBytes, sharedReadbacks };
 }
 
 function handoffTiming(output) {
@@ -144,9 +165,10 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   assert([3, 180].includes(expectedUpdates), "invalid offline history profile");
   const suite = createGoTestObserver();
   const bridge =
-    modulePath +
-    "internal/worker#TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode";
+    workerPackage + "#TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode";
   const queueHandoff = {};
+  let linkActive = false;
+  let independentLink;
   let historyActive = false;
   let offlineHistory;
   let activeProtocol;
@@ -156,6 +178,13 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
     assert(line.length > 0 && line.length <= 1 << 20, "invalid Go event length");
     const event = JSON.parse(line);
     suite.accept(event);
+    const fromLink = event.Package === workerPackage && event.Test === linkTest;
+    if (fromLink && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
+      linkActive = event.Action === "run" || event.Action === "cont";
+    if (event.Action === "output" && event.Output.includes("REQ-27 independent-link")) {
+      assert(fromLink && linkActive && !independentLink, "unexpected independent link measurement");
+      independentLink = independentLinkMeasurement(event.Output);
+    }
     const fromHistory = event.Package === historyPackage && event.Test === historyTest;
     if (fromHistory && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
       historyActive = event.Action === "run" || event.Action === "cont";
@@ -213,6 +242,11 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   }
   const results = suite.finish();
   const report = linkGoTests(matrix, results, commit, tree);
+  const link = workerPackage + "#" + linkTest;
+  if (results.has(link)) {
+    assert(results.get(link) === "pass" && independentLink, "missing successful independent link");
+    report.independentLink = independentLink;
+  }
   const history = historyPackage + "#" + historyTest;
   if (results.has(history)) {
     assert(results.get(history) === "pass" && offlineHistory, "missing successful offline history");
@@ -239,6 +273,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const stream = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const updates = process.env.OUTPOST_OFFLINE_180 === "1" ? 180 : 3;
   const result = await goTestReport(stream, matrix, commit, tree, updates);
+  assert(result.independentLink, "missing independent link test in full suite");
   assert(result.offlineHistory, "missing offline history test in full suite");
   assert(result.bridgeResume, "missing bridge test in full suite");
   assert(result.queueHandoff, "missing queue handoff test in full suite");

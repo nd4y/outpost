@@ -61,6 +61,8 @@ Use `externalLinkBudgets` to group credential-bearing target profiles that share
 
 Each group shares one allowance for reading outgoing request bodies and consuming incoming response bodies, including verification and retries. A reader reserves up to 32 KiB at a time and spends that allowance across short reads. Any unused tail at the end of the body stays reserved. The existing request deadline includes time spent pacing. The allowance covers the HTTP bodies this process consumes for these targets. Measure transport buffering, TLS, TCP and IP overhead, peer replication and traffic from other processes when choosing combined rates for a real shared link.
 
+To check independence, the worker test first meters two 64 KiB writes and their readbacks on a shared 128 KiB/s allowance. It then holds one S3-compatible PUT and one WebDAV PUT at the test servers, after receipt and before storage. While both requests remain open, a WebDAV target in a separate request and link group must store and return all 4096 bytes of a different part. The test releases the two waiting requests and verifies both readbacks. The Go report records the two pending requests, both byte counts and the two final readbacks under `independentLink`. This measures progress under a controlled delay in one worker. Measure independent network capacity at the intended sites separately.
+
 ## WebDAV targets without conditional PUT
 
 In the signed storage profile set `kind` to `webdav`, `writeMode` to `webdav-move-1`, and `maxStagingAttempts` to a value from 1 to 8. Keep `noDelete` enabled. Selecting this mode changes the target profile ID. Sign and distribute the matching target, placement and upload authorization together. The old profile has both new fields omitted.
