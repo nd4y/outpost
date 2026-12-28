@@ -45,6 +45,9 @@ jobs:
         run: |
           python3 scripts/test_container_versions.py
           python3 scripts/test_downloaded_install.py
+          python3 -B scripts/test_guest_evidence.py
+          python3 -B scripts/test_vm_evidence.py
+          python3 -B -O scripts/test_vm_evidence.py
       - name: Verify the registry format boundary with a pinned reader
         shell: bash
         run: |

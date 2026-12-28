@@ -235,8 +235,24 @@ func TestPublicationRechecksSealedPartsBeforeMarker(t *testing.T) {
 	for _, kind := range []string{"s3", "webdav"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
+			// A temporary provider limit can differ from the bound namespace
+			// layout. Keep the same endpoint, credentials and part size throughout.
+			var reduced atomic.Bool
+			var refused atomic.Int32
+			replacement := bytes.Repeat([]byte{'c'}, limit)
+			nextRef := generation.Object{ID: Hash(replacement), Bytes: len(replacement)}
 			s := teststore.New(t, teststore.Options{
 				Kind: kind, Namespace: Hash([]byte(trust.Domain + "/" + trust.Repository)), MaxObject: limit,
+				Before: func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
+					if r.Method != http.MethodPut || !reduced.Load() || len(body) <= limit-1 {
+						return false
+					}
+					if key == "part-"+nextRef.ID && r.ContentLength == limit && bytes.Equal(body, replacement) {
+						refused.Add(1)
+					}
+					w.WriteHeader(http.StatusRequestEntityTooLarge)
+					return true
+				},
 			})
 			b := backend(t, s)
 			if err := b.PutBlob(ctx, root, rootData); err != nil {
@@ -287,6 +303,75 @@ func TestPublicationRechecksSealedPartsBeforeMarker(t *testing.T) {
 			if got, err := b.ReadBlob(ctx, ref); err != nil || !bytes.Equal(got, data) {
 				t.Fatal("repaired blob did not round-trip", err)
 			}
+			t.Run("provider-413", func(t *testing.T) {
+				ctx := t.Context()
+				next, err := generation.VerifyCatalog(raw, trust)
+				if err != nil {
+					t.Fatal(err)
+				}
+				prefix := replacement[:limit-1]
+				nextRoot := generation.Object{ID: Hash(prefix), Bytes: len(prefix)}
+				next.Sequence, next.Parent, next.SnapshotUnix = 2, id, 2
+				next.Kits[0].Root, next.Kits[0].Objects = nextRoot, []generation.Object{nextRef}
+				next.Kits[0].Version = Hash([]byte("next-version"))
+				signed, err := generation.SignCatalog(next, writer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				nextID := Hash(signed)
+				checkOld := func() {
+					t.Helper()
+					if got, err := b.Catalog(ctx, id, trust); err != nil || !bytes.Equal(got, raw) {
+						t.Fatal("prior publication changed", err)
+					}
+					if got, err := b.ReadBlob(ctx, ref); err != nil || !bytes.Equal(got, data) {
+						t.Fatal("prior multipart value changed", err)
+					}
+				}
+				reduced.Store(true)
+				if err := b.PutBlob(ctx, nextRoot, prefix); err != nil {
+					t.Fatal("provider refused its exact limit", err)
+				}
+				if got, err := b.ReadBlob(ctx, nextRoot); err != nil || !bytes.Equal(got, prefix) {
+					t.Fatal("provider limit bytes differ", err)
+				}
+				over := append(bytes.Clone(replacement), 'd')
+				requests := s.Snapshot().Requests
+				if err := b.PutPart(ctx, generation.Object{ID: Hash(over), Bytes: len(over)}, over); !errors.Is(err, ErrCapacity) || s.Snapshot().Requests != requests {
+					t.Fatal("part above the advertised limit escaped local admission", err)
+				}
+				if err := b.PutBlob(ctx, nextRef, replacement); !errors.Is(err, ErrCapacity) || refused.Load() != 1 {
+					t.Fatal("expected one HTTP 413 at the advertised limit", err, refused.Load())
+				}
+				if err := b.Publish(ctx, signed, trust); !errors.Is(err, ErrNotFound) {
+					t.Fatal("missing replacement descriptor did not block publication", err)
+				}
+				writes := s.Snapshot().Writes
+				if writes["part-"+nextRef.ID] != 0 || writes["blob-"+nextRef.ID] != 0 ||
+					writes["blob-"+nextID] != 0 || writes["complete-"+nextID] != 0 {
+					t.Fatal("oversized part or incomplete generation became durable")
+				}
+				checkOld()
+				reduced.Store(false)
+				if err := b.PutBlob(ctx, nextRef, replacement); err != nil {
+					t.Fatal("retry after provider correction failed", err)
+				}
+				if err := b.Publish(ctx, signed, trust); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := b.Catalog(ctx, nextID, trust); err != nil || !bytes.Equal(got, signed) {
+					t.Fatal("new publication differs", err)
+				}
+				if got, err := b.ReadBlob(ctx, nextRef); err != nil || !bytes.Equal(got, replacement) {
+					t.Fatal("replacement bytes differ", err)
+				}
+				writes = s.Snapshot().Writes
+				if writes["part-"+nextRoot.ID] != 1 || writes["part-"+nextRef.ID] != 1 ||
+					writes["complete-"+nextID] != 1 || writes["complete-"+id] != 1 {
+					t.Fatal("unexpected durable writes across provider limit change")
+				}
+				checkOld()
+			})
 		})
 	}
 }

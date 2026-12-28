@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a complete serial transcript for each guest power-loss and volume-ordering phase. Check remote HTTP 413 at the advertised part size and confirm that the previous generation remains readable.
+
 - Restore a standalone kit written and exported by the preceding distribution with the downloaded reader. Verify the writer and reader revisions and the recovered 65,536 bytes on both native architectures.
 - Check the restored SQLite data even with Python optimization enabled. Reject a mismatched version and report the exact length and timings of the disconnected history exercise.
 

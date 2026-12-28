@@ -12,7 +12,7 @@ import json
 import os
 import pathlib
 import selectors
-import signal
+import runpy
 import stat
 import subprocess
 import time
@@ -39,6 +39,8 @@ def checked_file(name, expected):
 
 
 def resource_admission():
+    if not __debug__:
+        raise RuntimeError("guest resource checks require assertions")
     assert os.getuid() != 0 and not pathlib.Path("/dev/kvm").exists()
     assert set(os.listdir("/sys/class/net")) == {"lo"}
     assert os.statvfs("/").f_flag & os.ST_RDONLY
@@ -151,7 +153,7 @@ def write_newc(path, members):
     assert path.stat().st_size <= 128 << 20
 
 
-def run_guest(cfg, inputs, modules, workspace, disk, phase, private):
+def run_guest(cfg, inputs, modules, workspace, disk, phase, private, validator):
     resource_admission()
     initrd = workspace / (phase.replace(":", "-") + ".cpio.gz")
     write_initrd(initrd, inputs, modules, phase, private)
@@ -166,40 +168,39 @@ def run_guest(cfg, inputs, modules, workspace, disk, phase, private):
     selector = selectors.DefaultSelector()
     selector.register(proc.stdout, selectors.EVENT_READ)
     buffer = b""
-    markers = []
+    cut_ready = validator["cut_ready"]
     expected_cut = phase.startswith("cut:")
     cut_at = None
     try:
         with log.open("xb") as output:
             while True:
-                if time.monotonic() - start > 600 or output.tell() > 8 << 20:
+                if time.monotonic() - start > 600:
                     raise RuntimeError("owned guest exceeded its fixed deadline/log bound")
                 for key, _ in selector.select(0.25):
                     chunk = os.read(key.fd, 65536)
                     if not chunk:
                         selector.unregister(proc.stdout)
                         continue
+                    if output.tell() + len(chunk) > 8 << 20:
+                        raise RuntimeError("guest serial log limit exceeded")
                     output.write(chunk)
                     output.flush()
-                    buffer += chunk
-                    while b"\n" in buffer:
-                        line, buffer = buffer.split(b"\n", 1)
-                        text = line.decode(errors="replace").strip()
-                        if "OUTPOST_VM_" in text:
-                            markers.append(text)
-                        if expected_cut and "OUTPOST_VM_CUT_READY point=" + phase[4:] in text:
+                    if expected_cut and cut_at is None:
+                        # Keep a partial serial line for the next chunk. The final
+                        # transcript must prove the preceding boot and RUN as well.
+                        *lines, buffer = (buffer + chunk).split(b"\n")
+                        if any(cut_ready(phase, line) for line in lines):
                             cut_at = time.monotonic()
                             proc.kill()
                 if proc.poll() is not None and not selector.get_map():
                     break
             code = proc.wait(timeout=10)
-        if expected_cut:
-            assert cut_at is not None and code == -signal.SIGKILL
-            result = {"status": "EXPECTED_GUEST_KERNEL_POWER_CUT", "exitCode": code, "seconds": time.monotonic() - start, "markers": markers}
-        else:
-            assert code == 0 and any("OUTPOST_VM_PHASE_DONE phase=" + phase + " code=0" in line for line in markers), "guest phase failed; preserved " + str(log)
-            result = {"status": "PASS", "exitCode": code, "seconds": time.monotonic() - start, "markers": markers}
-        result["logSHA256"] = digest(log)
+        elapsed = time.monotonic() - start
+        if expected_cut and cut_at is None:
+            raise RuntimeError("guest exited before the requested cut")
+        with log.open("rb") as stream:
+            result = validator["verify_vm_log"](phase, stream.read((8 << 20) + 1), code)
+        result["seconds"] = elapsed
         result["initrdSHA256"] = digest(initrd)
         (workspace / (phase.replace(":", "-") + ".result.json")).write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps({"phase": phase, "status": result["status"], "seconds": result["seconds"]}), flush=True)
@@ -215,6 +216,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("guest execution requires assertions")
+    # Keep the newc writer usable by the separate storage harness. Only the
+    # power-loss controller needs the adjacent serial validator.
+    validator_file = pathlib.Path(__file__).with_name("vm_evidence.py")
+    validator_hash = digest(validator_file)
+    validator = runpy.run_path(str(validator_file))
     cfg = json.loads(pathlib.Path(args.config).read_text())
     assert cfg["schemaVersion"] == 1
     resources = resource_admission()
@@ -237,7 +245,7 @@ def main():
     env = {**os.environ, "LD_LIBRARY_PATH": cfg["libraryPath"]}
     with (workspace / "mkfs.log").open("xb") as log:
         subprocess.run([cfg["mke2fs"], "-q", "-F", "-t", "ext4", "-b", "4096", "-E", "lazy_itable_init=0,lazy_journal_init=0", "-U", str(uuid.uuid4()), str(disk)], check=True, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=120)
-    results = {"setup": run_guest(cfg, inputs, modules, workspace, disk, "setup", [])}
+    results = {"setup": run_guest(cfg, inputs, modules, workspace, disk, "setup", [], validator)}
     private_dir = workspace / "boot-private"
     private_dir.mkdir(mode=0o700)
     private = []
@@ -251,12 +259,15 @@ def main():
         os.chmod(destination, 0o600)
         private.append(destination)
     for point in POINTS:
-        results["cut:" + point] = run_guest(cfg, inputs, modules, workspace, disk, "cut:" + point, private)
-        results["verify:" + point] = run_guest(cfg, inputs, modules, workspace, disk, "verify:" + point, private)
+        results["cut:" + point] = run_guest(cfg, inputs, modules, workspace, disk, "cut:" + point, private, validator)
+        results["verify:" + point] = run_guest(cfg, inputs, modules, workspace, disk, "verify:" + point, private, validator)
     for phase in ["volume-absent", "volume-wrong", "volume-readonly", "volume-delayed", "volume-status"]:
-        results[phase] = run_guest(cfg, inputs, modules, workspace, disk, phase, private)
+        results[phase] = run_guest(cfg, inputs, modules, workspace, disk, phase, private, validator)
     summary = {"status": "PASS_BOUNDED_GUEST_KERNEL_POWERLOSS_AND_BOOT_ORDERING", "source": cfg["source"], "selectedCLICommit": cfg["selectedCLICommit"], "resources": resources, "diskBytes": DISK_BYTES, "sourceBytesPerVersion": 2 << 20, "results": results,
                "scope": "TCG guest kernel and its volatile state, ext4 commit=60 and a regular raw file with QEMU directsync; only QEMU is SIGKILLed at the cut marker. Negative unflushed-write loss and independently selected actual CLI restores are required. This is not physical host/storage-controller power loss, real unlock ordering or 100GiB acceptance."}
+    if digest(validator_file) != validator_hash:
+        raise RuntimeError("guest verifier changed during the run")
+    summary["serialValidatorSHA256"] = validator_hash
     summary["resources"]["memoryPeakBytes"] = int(pathlib.Path("/sys/fs/cgroup/memory.peak").read_text())
     events = {name: int(value) for name, value in (line.split() for line in pathlib.Path("/sys/fs/cgroup/memory.events").read_text().splitlines())}
     assert events["oom"] == 0 and events["oom_kill"] == 0
