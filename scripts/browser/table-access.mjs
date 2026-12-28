@@ -127,6 +127,10 @@ function observeTable(wrap) {
       maxY: wrap.scrollHeight - wrap.clientHeight,
       edges: bounds.map((r) => [r.left - left, r.right - right]),
       counts: seen.map((set) => set.size),
+      clip: [top - box.top, box.bottom - bottom],
+      heading: bounds.map((r) => r.bottom - r.top),
+      firstMissing: seen.map((s) => rows.findIndex((r) => !s.has(r))),
+      rowHeight: Math.ceil(rows[0].getBoundingClientRect().height),
     };
   };
 }
@@ -136,8 +140,31 @@ async function sweep(page, region, rows, counts, deadline) {
   try {
     let point = await probe.evaluate((read) => read());
     assert(point.x === 0 && point.y === 0 && point.maxX > 0 && point.maxY > 0);
+    const geometry = () => {
+      // Only counters and rounded CSS pixel dimensions, no text or IDs.
+      console.log(
+        "TABLE_GEOMETRY",
+        JSON.stringify({
+          rows,
+          page: counts.pages,
+          counts: point.counts,
+          firstMissing: point.firstMissing,
+          clip: point.clip.map(Math.ceil),
+          heading: point.heading.map(Math.ceil),
+          rowHeight: point.rowHeight,
+          x: Math.round(point.x),
+          y: Math.round(point.y),
+          maxX: point.maxX,
+          maxY: point.maxY,
+          moves: [counts.horizontalMoves, counts.verticalMoves],
+        }),
+      );
+    };
     const move = async (key, steps, settle) => {
-      assert(Date.now() < deadline, "keyboard sweep deadline");
+      if (Date.now() >= deadline) {
+        geometry();
+        assert.fail("keyboard sweep deadline");
+      }
       const horizontal = key === "ArrowRight";
       const before = horizontal ? point.x : point.y;
       for (let i = 0; i < steps; i++) await page.keyboard.press(key);
@@ -170,18 +197,31 @@ async function sweep(page, region, rows, counts, deadline) {
         await move("ArrowRight", 1, true);
       }
       assert(point.edges[start][0] >= -1, "column inaccessible on left");
-      for (;;) {
-        const distance = down ? point.maxY - point.y : point.y;
-        // The scroll extent is rounded to a whole pixel. Text must still fit exactly.
-        if (distance <= 1) break;
-        // Observe every burst. Slow down before an edge to keep the outer
-        // viewport from receiving an extra keystroke.
-        const near = distance <= 240;
-        await move(down ? "ArrowDown" : "ArrowUp", near ? 1 : 2, near);
-      }
-      for (let col = start; col <= end; col++)
-        assert.equal(point.counts[col], rows, "not all job cells visible with their heading");
+      const pass = async (forward, fine) => {
+        for (;;) {
+          const distance = forward ? point.maxY - point.y : point.y;
+          // The scroll extent is rounded to a whole pixel. Text must still fit exactly.
+          if (distance <= 1) break;
+          // Observe every burst. Slow down before an edge to keep the outer
+          // viewport from receiving an extra keystroke.
+          const near = distance <= 240;
+          await move(forward ? "ArrowDown" : "ArrowUp", near || fine ? 1 : 2, near);
+        }
+      };
+      await pass(down, false);
       down = !down;
+      const complete = () => point.counts.slice(start, end + 1).every((n) => n === rows);
+      if (!complete()) {
+        // A compositor can coalesce a burst of arrows between paints.
+        // Revisit only incomplete columns in the opposite direction,
+        // observing individual keystrokes with the same visibility rule.
+        await pass(down, true);
+        down = !down;
+      }
+      if (!complete()) {
+        geometry();
+        assert.fail("not all job cells visible with their heading");
+      }
       start = end + 1;
     }
     counts.visibleCells += point.counts.reduce((sum, n) => sum + n, 0);

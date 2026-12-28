@@ -18,6 +18,8 @@ In the outbound-only PULL test, the source has already disconnected when the fol
 
 The [native capacity check](../../scripts/check-capacity-fixtures.py) runs on amd64 and arm64 using the local image from the installation check. Each test container uses a read-only root, no external network, an unprivileged user and its own temporary volumes. The peer journal and telemetry queue each fill a separate 1 MiB volume and reopen it. The move test fences the original before activation and verifies the copy across three distinct mounts. `OUTPOST_CAPACITY_FIXTURES` identifies the source, architecture, image, test binaries and durations including container startup. Any skipped or incomplete test fails this check. These three checks supplement the ordinary Go run. They do not measure physical disk performance or simulate a host power loss.
 
+A test failure reports the test name, a fixed error category, exit and out-of-memory status, and a source line when recognized. The runner omits raw output and paths. It can finish the other isolated cases after removing the failed container. A failure still blocks the job. Unexpected ownership, isolation or cleanup stops the run immediately.
+
 The observation renewal test starts with a valid grant and an expired domain. The local collector must retain the old proof. After a signed renewal, the collector must detect the damaged object and keep the same proof until the object is repaired and read again. A pending generation stays unpublished throughout verification.
 
 The browser test for report recovery waits for the response to the exact delayed session request. Canceling the request or timing it out cannot demonstrate that the interface ignored a late authorization after a refresh.

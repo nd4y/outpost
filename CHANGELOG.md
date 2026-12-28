@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bring the job table into view on keyboard page turns. Report native storage failures by test and category without publishing raw logs.
+
 - Check keyboard access to every job cell and its localized heading on two narrow-screen pages. Preserve only counts from the accessibility tree and scrolling checks.
 
 - Measure automatic PULL recovery after bridge outages. Run separate native tests for full peer and telemetry journals and safe volume transitions on both architectures.

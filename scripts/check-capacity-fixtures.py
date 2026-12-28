@@ -32,6 +32,34 @@ FIXTURES = (
      "OUTPOST_FENCED_VOLUME_FIXTURE=/fixture",
      (("/fixture/original", 16), ("/fixture/candidate", 16), ("/fixture/authority", 16))),
 )
+TEST_SOURCES = {
+    "peer": ("ack_capacity_linux_test.go", "peer_linux_test.go"),
+    "telemetry": ("outbox_space_linux_test.go",),
+    "volume": ("transition_linux_test.go",),
+}
+FAILURE_CLASSES = (
+    ("TEST_TIMEOUT", (b"test timed out after", b"context deadline exceeded")),
+    ("PANIC", (b"panic:", b"fatal error:")),
+    ("SKIP", (b"--- SKIP:",)),
+    ("MOUNT_PERMISSIONS", (b"isolated non-root journal fixture required", b"non-root telemetry test user")),
+    ("MOUNT_FLAGS", (b"expected a restricted private tmpfs", b"missing telemetry mount restriction")),
+    ("MOUNT_GEOMETRY", (b"empty 1 MiB journal fixture", b"empty private 1 MiB tmpfs",
+                        b"dedicated tmpfs root", b"nonempty or ambiguous telemetry mount")),
+    ("ENOSPC", (b"no space left on device",)),
+    ("PERMISSION", (b"permission denied", b"operation not permitted")),
+    ("READ_ONLY", (b"read-only file system",)),
+    ("UNSUPPORTED", (b"operation not supported", b"function not implemented")),
+    ("MISSING_PATH", (b"no such file or directory",)),
+    ("FILESYSTEM_BOUNDARY", (b"local filesystem boundary rejected", b"outside admitted")),
+    ("JOURNAL_COMMIT", (b"want one HTTP 507 at receipt commit", b"failed journal commit acknowledged")),
+    ("SPACE_RECOVERY", (b"space recovery were not observed", b"telemetry reservation was not fully released",
+                        b"expected kernel ENOSPC", b"could not fill the isolated telemetry filesystem")),
+    ("VOLUME_UNAVAILABLE", (b"required runtime volume unavailable",)),
+    ("CAPACITY", (b"capacity reservation denied", b"telemetry capacity reached")),
+    ("PEER", (b"invalid peer protocol response", b"peer operation denied", b"peer unavailable")),
+    ("FILE_KIT", (b"invalid or unsupported file kit",)),
+    ("ASSERTION", (b"--- FAIL:",)),
+)
 
 
 def command(args, timeout=15, env=None):
@@ -78,6 +106,28 @@ def require_pass(package, test, output):
                + rb"--- PASS: " + name + rb" \([0-9]+\.[0-9]+s\)\nPASS\n")
     if not re.fullmatch(pattern, output):
         raise ValueError(f"{test} missing exact successful execution proof")
+
+
+def failure_details(package, state, docker_exit, stdout, stderr):
+    # No paths, assertion contents, stack traces or daemon errors leave the runner.
+    output = stdout[:65536] + b"\n" + stderr[:65536]
+    source = None
+    for match in re.finditer(rb"(?m)^[ \t]+([a-z_]+_test\.go):([1-9][0-9]{0,5}): ", output):
+        name = match[1].decode("ascii")
+        if name in TEST_SOURCES[package]:
+            source = name + ":" + match[2].decode("ascii")
+            break
+    if state["OOMKilled"]:
+        reason = "OOM"
+    elif docker_exit is None:
+        reason = "ATTACH_TIMEOUT"
+    elif state["Status"] != "exited" or state["Error"]:
+        reason = "CONTAINER_STATE"
+    else:
+        default = "EXIT" if docker_exit or state["ExitCode"] else "STDERR" if stderr else "TRANSCRIPT"
+        reason = next((name for name, tokens in FAILURE_CLASSES if any(t in output for t in tokens)), default)
+    return {"class": reason, "source": source, "dockerExit": docker_exit,
+            "exit": state["ExitCode"] if state["Status"] == "exited" else None, "oom": state["OOMKilled"]}
 
 
 def check_isolation(info, image, binary):
@@ -134,18 +184,33 @@ def check_fixture(args, image, ordinal, package, test, opt_in, mounts):
             raise RuntimeError(f"{test} could not create a cleanly isolated container")
         check_isolation(info, image, binary)
         start = time.monotonic_ns()
-        output = command([*DOCKER, "start", "--attach", container], timeout=55)
+        try:
+            run = subprocess.run([*DOCKER, "start", "--attach", container], cwd=ROOT, timeout=55, capture_output=True)
+            docker_exit, stdout, stderr = run.returncode, run.stdout, run.stderr
+        except subprocess.TimeoutExpired as exc:
+            docker_exit, stdout, stderr = None, exc.stdout or b"", exc.stderr or b""
         elapsed = (time.monotonic_ns() - start + 999_999) // 1_000_000
         stopped, = json.loads(command([*DOCKER, "container", "inspect", container]))
         state = stopped["State"]
-        if state["Status"] != "exited" or state["ExitCode"] != 0 or state["OOMKilled"] or state["Error"]:
-            raise RuntimeError(f"{test} did not exit cleanly")
-        require_pass(package, test, output)
+        if (stopped["Id"] != container or stopped["Config"]["Labels"].get(LABEL) != token
+                or type(state["ExitCode"]) is not int or type(state["OOMKilled"]) is not bool):
+            raise ValueError("unverified fixture container state")
         if verifier.measure(binary)["sha256"] != digest:
             raise ValueError("fixture binary changed during execution")
+        clean = (docker_exit == 0 and not stderr and state["Status"] == "exited"
+                 and state["ExitCode"] == 0 and not state["OOMKilled"] and not state["Error"])
+        if clean:
+            try:
+                require_pass(package, test, stdout)
+            except ValueError:
+                clean = False
+        result = {"ordinal": ordinal, "test": test, "status": "PASS" if clean else "FAIL",
+                  "elapsedMS": elapsed, "binarySHA256": digest}
+        if not clean:
+            result.update(failure_details(package, state, docker_exit, stdout, stderr))
     finally:
         command([*DOCKER, "rm", "--force", container])
-    return {"ordinal": ordinal, "test": test, "status": "PASS", "elapsedMS": elapsed, "binarySHA256": digest}
+    return result
 
 
 def main():
@@ -164,6 +229,9 @@ def main():
     receipt = {"schema": 1, "sourceCommit": args.source_commit, "architecture": args.architecture,
                "imageID": image, "observedUTC": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "results": results}
+    if any(item["status"] != "PASS" for item in results):
+        print("OUTPOST_CAPACITY_FIXTURES_FAILED " + json.dumps(receipt, separators=(",", ":")))
+        raise SystemExit(1)
     print("OUTPOST_CAPACITY_FIXTURES " + json.dumps(receipt, separators=(",", ":")))
 
 
