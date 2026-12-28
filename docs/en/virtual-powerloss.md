@@ -24,7 +24,7 @@ python3 scripts/check-vm-powerloss.py --config PRIVATE_CONFIG
 
 The owner-controlled JSON contains `schemaVersion: 1`; a new absolute `workspace`; six `inputs` entries named `qemu`, `kernel`, `helper`, `busybox`, `outpost` and `outpost-kit`, each with `path`/`sha256`; ordered `modules` with the same fields; `bios`/`biosSHA256`, `qemuData`, `libraryPath`, `mke2fs` and `debugfs`; and the source and independent CLI selection for reporting. These local inputs are not shared job arguments.
 
-The controller creates one new 2 GiB regular raw file and formats only that file. It refuses existing output. Initial admission requires the 20 percent free reserve plus disk and scratch space. Devices, existing images and live backup datasets cannot be formatting targets. Resource, log and phase limits remain enforced.
+The controller creates one new 2 GiB regular raw file and formats only that file. It refuses existing output. Initial admission requires more than 20 percent of the volume free plus 4976 MiB, rounded up per file to the filesystem block size. This covers the 2048 MiB disk, 1024 MiB of scratch space and 14 retained boot images and logs of at most 128 and 8 MiB each. Formatting preserves the allocation. Each boot checks the remaining budget again. Writes stop before exceeding the file limits, including the gzip trailer. This check cannot reserve space against other writers. Devices, existing images and live backup datasets cannot be formatting targets. Resource, log and phase limits remain enforced.
 
 ## Crash and recovery
 

@@ -2750,6 +2750,10 @@
         {
           "path": "internal/worker/offline_domains_linux_test.go",
           "name": "TestWorkerOfflineDomainExpiryKeepsQueuedPushAndIndependentRestore"
+        },
+        {
+          "path": "internal/worker/receipt_recovery_linux_test.go",
+          "name": "TestWorkerIngressVolumeLossBeforeReceipt"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -6716,6 +6720,26 @@
         {
           "path": "internal/worker/vm_unlock_linux_test.go",
           "name": "TestVMUnlockFixture"
+        },
+        {
+          "path": "internal/worker/receipt_recovery_linux_test.go",
+          "name": "TestWorkerIngressVolumeLossBeforeReceipt"
+        },
+        {
+          "path": "internal/ingress/http_linux_test.go",
+          "name": "TestIngressUnavailableVolumeIsNotAMissingObject"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_optimized_controller_refuses_before_reading_host_state"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_all_phases_and_every_required_line"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_delayed_volume_requires_two_distinct_tests_in_order"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -8430,6 +8454,14 @@
         {
           "path": "internal/filekit/maintenance_bytes_linux_test.go",
           "name": "TestMaintenanceMeasuresUniqueObjectBytes"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_strict_reserve_before_disk_and_each_boot"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_gzip_trailer_counts_towards_limit"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -10126,6 +10158,10 @@
         {
           "path": "cmd/outpost/btrfs_capacity_linux_test.go",
           "name": "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"
+        },
+        {
+          "path": "internal/ingress/http_linux_test.go",
+          "name": "TestIngressUnavailableVolumeIsNotAMissingObject"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -11105,6 +11141,18 @@
         {
           "path": "internal/worker/discovery_linux_test.go",
           "name": "TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_strict_reserve_before_disk_and_each_boot"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_writer_refuses_before_append"
+        },
+        {
+          "path": "scripts/test_vm_evidence.py",
+          "name": "test_optimized_controller_refuses_before_reading_host_state"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Check the VM serial protocol offline, including with assertions disabled."""
 
+import gzip
 import hashlib
+import io
+from pathlib import Path
+import runpy
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 if __package__:
     from .vm_evidence import cut_ready, verify_vm_log
@@ -19,6 +26,78 @@ SETUP = b"OUTPOST_VM_SETUP_PASS retained-cases=4 source-plaintext-and-cache-remo
 REFUSED = b"OUTPOST_VM_VOLUME_REFUSED actual-cli=true fallback-state=false"
 INITIALIZED = b"OUTPOST_VM_VOLUME_ACCEPTED phase=volume-initialize identity-stable=true"
 STATUS = b"OUTPOST_VM_VOLUME_ACCEPTED phase=volume-status identity-stable=true"
+
+
+class VMReserveTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.vm = runpy.run_path(str(Path(__file__).with_name("check-vm-powerloss.py")))
+
+    def test_strict_reserve_before_disk_and_each_boot(self):
+        phases = ["setup"] + [op + ":" + point for point in POINTS for op in ("cut", "verify")]
+        phases += ["volume-absent", "volume-wrong", "volume-readonly", "volume-delayed", "volume-status"]
+        self.assertEqual(self.vm["PHASES"], tuple(phases))
+        require = self.vm["require_workspace_space"]
+        volume = SimpleNamespace(f_frsize=4096, f_blocks=5 * (1 << 20))
+        for i, phase in enumerate([None] + phases):
+            with self.subTest(phase=phase):
+                # The initial 4976 MiB include the raw disk. From setup on, the
+                # disk and all finished boots are already charged to the volume.
+                mib = 4976 if i == 0 else 1024 + (15 - i) * (128 + 8)
+                threshold = volume.f_blocks // 5 + (mib << 20) // volume.f_frsize
+                for difference in (-1, 0):
+                    volume.f_bavail = threshold + difference
+                    with self.assertRaisesRegex(RuntimeError, "reserve"):
+                        require(volume, phase)
+                volume.f_bavail = threshold + 1
+                require(volume, phase)
+        volume.f_bavail = volume.f_blocks // 5 + (3 << 30) // volume.f_frsize + 1
+        with self.assertRaisesRegex(RuntimeError, "reserve"):
+            require(volume)
+        volume.f_frsize = 0
+        with self.assertRaisesRegex(RuntimeError, "capacity"):
+            require(volume)
+
+    def test_writer_refuses_before_append(self):
+        stream = io.BytesIO()
+        writer = self.vm["BoundedOutput"](stream, 8)
+        writer.write(b"123")
+        with self.assertRaisesRegex(RuntimeError, "limit"):
+            writer.write(b"456789")
+        self.assertEqual(stream.getvalue(), b"123")
+        writer.write(b"45678")
+        with self.assertRaisesRegex(RuntimeError, "limit"):
+            writer.write(b"x")
+        self.assertEqual(stream.getvalue(), b"12345678")
+
+    def test_gzip_trailer_counts_towards_limit(self):
+        write = self.vm["write_newc"]
+        with tempfile.TemporaryDirectory() as root:
+            paths = [Path(root) / name / "fixture.cpio.gz" for name in ("normal", "exact", "short")]
+            for path in paths:
+                path.parent.mkdir()
+            normal, exact, short = paths
+            write(normal, {})
+            self.assertIn(b"TRAILER!!!", gzip.decompress(normal.read_bytes()))
+            size = normal.stat().st_size
+            with mock.patch.dict(write.__globals__, MAX_INITRD_BYTES=size):
+                write(exact, {})
+            self.assertEqual(exact.read_bytes(), normal.read_bytes())
+            with mock.patch.dict(write.__globals__, MAX_INITRD_BYTES=size - 1):
+                with self.assertRaisesRegex(RuntimeError, "limit"):
+                    write(short, {})
+            self.assertLess(short.stat().st_size, size)
+
+    def test_optimized_controller_refuses_before_reading_host_state(self):
+        with mock.patch.object(self.vm["os"], "getuid", return_value=0, create=True) as uid:
+            if __debug__:
+                with self.assertRaises(AssertionError):
+                    self.vm["resource_admission"]()
+                uid.assert_called_once_with()
+            else:
+                with self.assertRaisesRegex(RuntimeError, "require assertions"):
+                    self.vm["resource_admission"]()
+                uid.assert_not_called()
 
 
 def transcript(phase):

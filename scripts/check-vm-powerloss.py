@@ -18,9 +18,51 @@ import subprocess
 import time
 import uuid
 
-POINTS = ["object-durable", "before-complete", "state-durable", "retirement-durable"]
+POINTS = ("object-durable", "before-complete", "state-durable", "retirement-durable")
+PHASES = ("setup",) + tuple(f"{op}:{point}" for point in POINTS for op in ("cut", "verify")) + (
+    "volume-absent", "volume-wrong", "volume-readonly", "volume-delayed", "volume-status",
+)
 MAX_MEMORY = 768 << 20
 DISK_BYTES = 2 << 30
+SCRATCH_BYTES = 1 << 30
+MAX_INITRD_BYTES = 128 << 20
+MAX_LOG_BYTES = 8 << 20
+
+
+def require_workspace_space(volume, phase=None):
+    """Reserve each retained image and log, including the phase about to start."""
+    block = volume.f_frsize
+    if block <= 0 or volume.f_blocks <= 0:
+        raise RuntimeError("unknown guest workspace capacity")
+
+    def blocks(size):
+        return (size + block - 1) // block
+
+    # Once setup starts the disk is already allocated. Earlier phases' files
+    # are also reflected in f_bavail. Keep the separate scratch allowance.
+    remaining = len(PHASES) if phase is None else len(PHASES) - PHASES.index(phase)
+    needed = blocks(SCRATCH_BYTES) + remaining * (blocks(MAX_INITRD_BYTES) + blocks(MAX_LOG_BYTES))
+    if phase is None:
+        needed += blocks(DISK_BYTES)
+    if 5 * (volume.f_bavail - needed) <= volume.f_blocks:
+        raise RuntimeError("insufficient guest workspace reserve")
+
+
+class BoundedOutput:
+    """Reject an excessive write before it reaches disk, including gzip close."""
+
+    def __init__(self, stream, limit):
+        self.stream = stream
+        self.name = getattr(stream, "name", "")
+        self.limit = limit
+
+    def write(self, data):
+        if self.stream.tell() + len(data) > self.limit:
+            raise RuntimeError("guest output limit exceeded")
+        return self.stream.write(data)
+
+    def flush(self):
+        self.stream.flush()
 
 
 def digest(path):
@@ -129,7 +171,9 @@ result=$?
 
 def write_newc(path, members):
     """Stream a bounded guest initramfs for either isolated VM harness."""
-    with path.open("xb") as output, gzip.GzipFile(fileobj=output, mode="wb", compresslevel=1, mtime=0) as archive:
+    with path.open("xb") as output, gzip.GzipFile(
+        fileobj=BoundedOutput(output, MAX_INITRD_BYTES), mode="wb", compresslevel=1, mtime=0,
+    ) as archive:
         def entry(index, name, mode, payload):
             encoded = name.encode() + b"\0"
             special = stat.S_ISCHR(mode)
@@ -150,11 +194,13 @@ def write_newc(path, members):
             entry(index, name, mode, payload)
         entry(len(members) + 1, "TRAILER!!!", 0, b"")
     os.chmod(path, 0o600)
-    assert path.stat().st_size <= 128 << 20
+    if path.stat().st_size > MAX_INITRD_BYTES:
+        raise RuntimeError("guest initramfs limit exceeded")
 
 
 def run_guest(cfg, inputs, modules, workspace, disk, phase, private, validator):
     resource_admission()
+    require_workspace_space(os.statvfs(workspace), phase)
     initrd = workspace / (phase.replace(":", "-") + ".cpio.gz")
     write_initrd(initrd, inputs, modules, phase, private)
     command = [str(inputs["qemu"]), "-no-user-config", "-nodefaults", "-machine", "pc,dump-guest-core=off", "-accel", "tcg,thread=single", "-cpu", "max", "-smp", "1", "-m", "384", "-display", "none", "-monitor", "none", "-serial", "stdio", "-nic", "none", "-no-reboot", "-bios", cfg["bios"], "-L", cfg["qemuData"], "-kernel", str(inputs["kernel"]), "-initrd", str(initrd), "-append", "console=ttyS0 panic=-1 rdinit=/init outpost_vm_fixture=1", "-object", "rng-random,id=rng0,filename=/dev/urandom", "-device", "virtio-rng-pci,rng=rng0"]
@@ -172,7 +218,8 @@ def run_guest(cfg, inputs, modules, workspace, disk, phase, private, validator):
     expected_cut = phase.startswith("cut:")
     cut_at = None
     try:
-        with log.open("xb") as output:
+        with log.open("xb") as stream:
+            output = BoundedOutput(stream, MAX_LOG_BYTES)
             while True:
                 if time.monotonic() - start > 600:
                     raise RuntimeError("owned guest exceeded its fixed deadline/log bound")
@@ -181,8 +228,6 @@ def run_guest(cfg, inputs, modules, workspace, disk, phase, private, validator):
                     if not chunk:
                         selector.unregister(proc.stdout)
                         continue
-                    if output.tell() + len(chunk) > 8 << 20:
-                        raise RuntimeError("guest serial log limit exceeded")
                     output.write(chunk)
                     output.flush()
                     if expected_cut and cut_at is None:
@@ -199,7 +244,7 @@ def run_guest(cfg, inputs, modules, workspace, disk, phase, private, validator):
         if expected_cut and cut_at is None:
             raise RuntimeError("guest exited before the requested cut")
         with log.open("rb") as stream:
-            result = validator["verify_vm_log"](phase, stream.read((8 << 20) + 1), code)
+            result = validator["verify_vm_log"](phase, stream.read(MAX_LOG_BYTES + 1), code)
         result["seconds"] = elapsed
         result["initrdSHA256"] = digest(initrd)
         (workspace / (phase.replace(":", "-") + ".result.json")).write_text(json.dumps(result, indent=2) + "\n")
@@ -233,8 +278,7 @@ def main():
     workspace = pathlib.Path(cfg["workspace"])
     assert workspace.is_absolute() and not workspace.exists() and not workspace.parent.is_symlink()
     workspace.mkdir(mode=0o700)
-    volume = os.statvfs(workspace)
-    assert volume.f_bavail * volume.f_frsize > volume.f_blocks * volume.f_frsize // 5 + DISK_BYTES + (1 << 30)
+    require_workspace_space(os.statvfs(workspace))
     disk = workspace / "guest-data.raw"
     fd = os.open(disk, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
@@ -244,7 +288,7 @@ def main():
         os.close(fd)
     env = {**os.environ, "LD_LIBRARY_PATH": cfg["libraryPath"]}
     with (workspace / "mkfs.log").open("xb") as log:
-        subprocess.run([cfg["mke2fs"], "-q", "-F", "-t", "ext4", "-b", "4096", "-E", "lazy_itable_init=0,lazy_journal_init=0", "-U", str(uuid.uuid4()), str(disk)], check=True, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=120)
+        subprocess.run([cfg["mke2fs"], "-q", "-F", "-t", "ext4", "-b", "4096", "-E", "nodiscard,lazy_itable_init=0,lazy_journal_init=0", "-U", str(uuid.uuid4()), str(disk)], check=True, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=120)
     results = {"setup": run_guest(cfg, inputs, modules, workspace, disk, "setup", [], validator)}
     private_dir = workspace / "boot-private"
     private_dir.mkdir(mode=0o700)
@@ -258,10 +302,7 @@ def main():
         assert destination.is_file() and 0 < destination.stat().st_size < 65536
         os.chmod(destination, 0o600)
         private.append(destination)
-    for point in POINTS:
-        results["cut:" + point] = run_guest(cfg, inputs, modules, workspace, disk, "cut:" + point, private, validator)
-        results["verify:" + point] = run_guest(cfg, inputs, modules, workspace, disk, "verify:" + point, private, validator)
-    for phase in ["volume-absent", "volume-wrong", "volume-readonly", "volume-delayed", "volume-status"]:
+    for phase in PHASES[1:]:
         results[phase] = run_guest(cfg, inputs, modules, workspace, disk, phase, private, validator)
     summary = {"status": "PASS_BOUNDED_GUEST_KERNEL_POWERLOSS_AND_BOOT_ORDERING", "source": cfg["source"], "selectedCLICommit": cfg["selectedCLICommit"], "resources": resources, "diskBytes": DISK_BYTES, "sourceBytesPerVersion": 2 << 20, "results": results,
                "scope": "TCG guest kernel and its volatile state, ext4 commit=60 and a regular raw file with QEMU directsync; only QEMU is SIGKILLed at the cut marker. Negative unflushed-write loss and independently selected actual CLI restores are required. This is not physical host/storage-controller power loss, real unlock ordering or 100GiB acceptance."}

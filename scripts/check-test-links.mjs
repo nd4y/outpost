@@ -248,6 +248,18 @@ try {
       ["REQ-39", "TestFencedVolumeRejectsTmpfsBeforeEnrollment"],
       ["REQ-39", "TestFencedVolumeRetiresBeforeActivationAndPreservesCopy"],
       ["REQ-39", "TestVMUnlockFixture"],
+      ["REQ-19", "TestWorkerIngressVolumeLossBeforeReceipt"],
+      ["REQ-39", "TestWorkerIngressVolumeLossBeforeReceipt"],
+      ["REQ-39", "TestIngressUnavailableVolumeIsNotAMissingObject"],
+      ["REQ-48", "TestIngressUnavailableVolumeIsNotAMissingObject"],
+      ["REQ-44", "test_strict_reserve_before_disk_and_each_boot"],
+      ["REQ-53", "test_strict_reserve_before_disk_and_each_boot"],
+      ["REQ-44", "test_gzip_trailer_counts_towards_limit"],
+      ["REQ-53", "test_writer_refuses_before_append"],
+      ["REQ-39", "test_optimized_controller_refuses_before_reading_host_state"],
+      ["REQ-53", "test_optimized_controller_refuses_before_reading_host_state"],
+      ["REQ-39", "test_all_phases_and_every_required_line"],
+      ["REQ-39", "test_delayed_volume_requires_two_distinct_tests_in_order"],
       ["REQ-51", "TestVMUnlockFixture"],
       ["REQ-11", "TestMaintenanceMeasuresUniqueObjectBytes"],
       ["REQ-44", "TestMaintenanceMeasuresUniqueObjectBytes"],
@@ -349,6 +361,18 @@ try {
         );
       },
     ]),
+    [
+      "missing-guest-check",
+      false,
+      (v) => {
+        v.requirements
+          .find((r) => r.id === "REQ-39")
+          .checks.push({
+            path: "scripts/test_vm_evidence.py",
+            name: "test_missing_guest_assertion",
+          });
+      },
+    ],
     [
       "missing-container-check",
       false,

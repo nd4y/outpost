@@ -24,7 +24,31 @@ import (
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/storage"
+	"github.com/nd4y/outpost/internal/volume"
 )
+
+func TestIngressUnavailableVolumeIsNotAMissingObject(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"unavailable", ErrUnavailable, http.StatusServiceUnavailable},
+		{"volume", volume.ErrUnavailable, http.StatusServiceUnavailable},
+		{"missing-marker", errors.Join(volume.ErrUnavailable, os.ErrNotExist), http.StatusServiceUnavailable},
+		{"missing-object", os.ErrNotExist, http.StatusNotFound},
+		{"denied", errors.Join(ErrDenied, volume.ErrUnavailable), http.StatusForbidden},
+		{"malformed", ErrProtocol, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			fail(w, tc.err)
+			if w.Code != tc.want || w.Body.String() != http.StatusText(tc.want)+"\n" {
+				t.Fatalf("expected generic HTTP %d, got %d with %d body bytes", tc.want, w.Code, w.Body.Len())
+			}
+		})
+	}
+}
 
 type testCA struct {
 	cert   *x509.Certificate

@@ -24,6 +24,7 @@ import (
 	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
+	"github.com/nd4y/outpost/internal/volume"
 )
 
 var ErrUnavailable = errors.New("source ingress unavailable or retry required")
@@ -44,6 +45,10 @@ func statusError(e error) int {
 	switch {
 	case errors.Is(e, ErrDenied):
 		return http.StatusForbidden
+	case errors.Is(e, volume.ErrUnavailable), errors.Is(e, ErrUnavailable):
+		// Losing a mount marker can wrap ENOENT. It says nothing about
+		// whether the requested object exists on the bound volume.
+		return http.StatusServiceUnavailable
 	case errors.Is(e, os.ErrNotExist):
 		return http.StatusNotFound
 	case errors.Is(e, ErrConflict), errors.Is(e, generation.ErrConflict), errors.Is(e, generation.ErrRollback):

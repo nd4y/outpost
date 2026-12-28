@@ -42,6 +42,8 @@ Before acknowledging, the source must durably save its verified receipt/checkpoi
 
 A completed operation can acknowledge its exact original receipt after its capture intent expires. The cleanup-only client cannot begin or access payload. Registry routing still requires current owner authority and current worker placement/TLS; expiry does not renew those grants. Reopening cleanup cannot initialize a slot. An incomplete operation cannot use this path.
 
+If a receiver loses its bound volume, the ingress API returns HTTP 503 even when the underlying error reports a missing volume marker. HTTP 404 describes a missing object on an available volume. A durable replica alone cannot acknowledge the capture while the receipt is missing. Recover the original volume and reopen the worker before retrying the same operation. The existing permission and placement checks still apply.
+
 403 means denied authority; 404 absent scoped object; 409 operation/lineage conflict; 412 incomplete data; 429 request capacity; 503 temporary unavailability; 507 storage admission refused. None permits a broader route. Expiry/rollback preserve retained data. Unknown files are never removed; interrupted temporary files need explicit owned-file reconciliation.
 
 The [expired-operation settlement workflow](source-settlement.md) retrieves only an already durable original receipt under fresh owner permission and current receiver policy. It preserves original verification age and the independent-copy threshold. Missing receipt or expired observation permission remains pending; an immutable write intent is never renewed by settlement.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Return HTTP 503 when the receiver loses its bound volume, including a missing marker before the capture receipt. Check replay and restore over HTTPS after rebinding the original volume.
+- Include all retained boot images and logs in the power-loss fixture budget. Enforce file limits before writing and recheck the remaining reserve before each boot.
+
 - Match unresolved contrast checks to the corresponding rows and columns in read-only offline review tables in both languages.
 
 - Keep keyboard focus and the outline of a newly selected table page in view. Wait for continuous arrow scrolling to finish before sending the last keystrokes.

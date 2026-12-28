@@ -459,6 +459,34 @@ const requiredFlows = [
   ],
   [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
+    ["REQ-19", "REQ-39"],
+    "internal/worker/receipt_recovery_linux_test.go",
+    "TestWorkerIngressVolumeLossBeforeReceipt",
+  ],
+  [
+    ["REQ-39", "REQ-48"],
+    "internal/ingress/http_linux_test.go",
+    "TestIngressUnavailableVolumeIsNotAMissingObject",
+  ],
+  [
+    ["REQ-44", "REQ-53"],
+    "scripts/test_vm_evidence.py",
+    "test_strict_reserve_before_disk_and_each_boot",
+  ],
+  [["REQ-44"], "scripts/test_vm_evidence.py", "test_gzip_trailer_counts_towards_limit"],
+  [["REQ-53"], "scripts/test_vm_evidence.py", "test_writer_refuses_before_append"],
+  [
+    ["REQ-39", "REQ-53"],
+    "scripts/test_vm_evidence.py",
+    "test_optimized_controller_refuses_before_reading_host_state",
+  ],
+  [["REQ-39"], "scripts/test_vm_evidence.py", "test_all_phases_and_every_required_line"],
+  [
+    ["REQ-39"],
+    "scripts/test_vm_evidence.py",
+    "test_delayed_volume_requires_two_distinct_tests_in_order",
+  ],
+  [
     ["REQ-11", "REQ-44", "REQ-53"],
     "internal/filekit/maintenance_bytes_linux_test.go",
     "TestMaintenanceMeasuresUniqueObjectBytes",
@@ -675,6 +703,27 @@ for (const item of product.requirements) {
         new RegExp(`^def ${check.name}\\(`, "m").test(source),
         `Stale artifact check: ${item.id} ${check.name}`,
       );
+      continue;
+    }
+    if (check.path === "scripts/test_vm_evidence.py") {
+      assert(/^test_[a-z0-9_]{5,160}$/.test(check.name));
+      const source = read(check.path);
+      const classes = source
+        .split(/(?=^class )/m)
+        .filter((part) => /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u.test(part));
+      const methods = classes.flatMap((part) =>
+        Array.from(part.matchAll(/^    def (test_[a-z0-9_]+)\(self\):\r?$/gm), (m) => m[1]),
+      );
+      assert.equal(
+        methods.filter((name) => name === check.name).length,
+        1,
+        `Stale guest check ${item.id} ${check.name}`,
+      );
+      assert(/^if __name__ == "__main__":\r?\n    unittest\.main\(\)\s*$/m.test(source));
+      const lines = read(".github/workflows/distribution.yml")
+        .split(/\r?\n/)
+        .map((s) => s.trim());
+      for (const flags of ["-B", "-B -O"]) assert(lines.includes(`python3 ${flags} ${check.path}`));
       continue;
     }
     if (check.path === "scripts/browser/check.mjs") {
