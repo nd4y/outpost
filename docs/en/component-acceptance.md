@@ -8,6 +8,8 @@ Before running Go, the documentation check reads the current matrix and rejects 
 
 The prototype job records a single `GO_CHECK_REPORT` after the ordinary Go suite exits successfully. The [event reader](../../scripts/go-test-events.mjs) tracks package, test and subtest completion. The [matrix check](../../scripts/go-test-matrix.mjs) expects a result for each Go test named in [product status](../product-status.json). A missing or ambiguous reference, a failed test or an incomplete stream stops the check.
 
+Subtest names can contain slashes. The event reader uses the nearest active parent. For example, `data` and `data/file` run as siblings in `TestSelectPrefixSegmentBoundary`. A skipped `data/file` still marks the top-level check as partial. If no parent is running, the reader rejects the stream.
+
 Match `commit` and `tree` to the actual checkout. For a pull request, the runner may have checked out a merge commit. Compare the tree before applying a result to the proposed code. Compare `matrixSHA256` to the exact bytes of the matrix. `observed` counts all top-level tests observed and `mapped` counts only unique Go checks in the matrix. A shared test counts once overall and once under each applicable requirement.
 
 `skip` lists skipped top-level checks. `partial` lists passing checks with at least one skipped descendant. The remaining linked checks count as `pass`. A requirement with no Go checks has three zero counters. Review other tools, gated runs and manual results separately. The report cannot infer unexecuted branches or certify a whole scenario.

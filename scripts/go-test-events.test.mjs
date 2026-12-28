@@ -93,6 +93,66 @@ assert.deepEqual(
   ]),
 );
 
+// TestSelectPrefixSegmentBoundary in internal/policy has siblings "data"
+// and "data/file". A completed or paused prefix is not their common parent.
+const prefix = "TestSelectPrefixSegmentBoundary";
+const group = event("run", prefix);
+const endGroup = event("pass", prefix);
+const segment = prefix + "/data";
+const file = segment + "/file";
+for (const status of ["pass", "skip"]) {
+  const result = new Map([[first + "#" + prefix, status === "pass" ? "pass" : "partial"]]);
+  for (const parallel of [false, true]) {
+    assert.deepEqual(
+      observe([
+        start,
+        group,
+        event("run", segment),
+        event(parallel ? "pause" : "pass", segment),
+        event("run", file),
+        event(status, file),
+        event("run", prefix + "/database/file"),
+        event("pass", prefix + "/database/file"),
+        ...(parallel ? [event("cont", segment), event("pass", segment)] : []),
+        endGroup,
+        pass,
+      ]),
+      result,
+    );
+  }
+}
+assert.throws(
+  () =>
+    observe([
+      start,
+      group,
+      event("run", segment),
+      event("pass", segment),
+      endGroup,
+      event("run", file),
+    ]),
+  /Subtest outside a running parent/,
+);
+assert.throws(
+  () => observe([start, group, event("pause", prefix), event("run", file)]),
+  /Subtest outside a running parent/,
+);
+// Match the nearest running ancestor even if a more specific one has finished.
+const nested = segment + "/early";
+assert.throws(
+  () =>
+    observe([
+      start,
+      group,
+      event("run", segment),
+      event("run", nested),
+      event("pass", nested),
+      event("run", nested + "/late"),
+      event("pass", segment),
+    ]),
+  /Parent finished before its subtests/,
+);
+
 const complete = [start, run, child, childPass, done, pass];
 for (let length = 0; length < complete.length; length++) {
   assert.throws(() => observe(complete.slice(0, length)), "accepted a truncated stream");

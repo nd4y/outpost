@@ -25,7 +25,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24.18.0
-          package-manager-cache: false
       - name: Native formatting, unit checks and build
         env:
           GOMAXPROCS: 2

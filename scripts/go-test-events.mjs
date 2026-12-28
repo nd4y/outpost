@@ -50,13 +50,17 @@ export function createGoTestObserver() {
         assert(topName.test(name) && !runningRoots, "Invalid top-level Go test start");
         runningRoots++;
       } else {
-        // A single t.Run can include slashes, e.g. action + "/" + crash point.
-        // Match the closest observed ancestor, not a fabricated intermediate.
-        while (slash > 0 && !parent) {
-          parent = tests.get(name.slice(0, slash));
+        // A slash can be part of a sibling's name. Only an active prefix can
+        // own the new test, even when a longer match already ran or paused.
+        while (slash > 0) {
+          const candidate = tests.get(name.slice(0, slash));
+          if (candidate && !candidate.done && !candidate.paused) {
+            parent = candidate;
+            break;
+          }
           slash = name.lastIndexOf("/", slash - 1);
         }
-        assert(parent && !parent.done && !parent.paused, "Subtest outside a running parent");
+        assert(parent, "Subtest outside a running parent");
         parent.children++;
       }
       tests.set(name, {
