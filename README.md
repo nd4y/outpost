@@ -1,5 +1,7 @@
 # Outpost
 
+The [installation checks](docs/en/distribution.md) cover a fresh volume and an upgrade on separate fixtures. For recovery evidence, see [capture timing](docs/en/asymmetric-source.md) and [external readback](docs/en/external-upload.md).
+
 See how [retention protects a restore](docs/en/generation-replicas.md) and [loss assessment](docs/en/integrity-repair.md) distinguishes an offline copy from a lost version. The [telemetry test](docs/en/telemetry.md) also restores a backup while the queue volume is full.
 
 A [bridge outage](docs/en/peer-transfer.md) can leave a new generation pending. The [worker restart test](docs/en/autonomous-replication.md) checks that the original pin survives and a different node at the same address cannot receive requests. See [upload measurements](docs/en/external-upload.md) and [monitoring recovery](docs/en/telemetry.md).

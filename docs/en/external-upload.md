@@ -89,6 +89,8 @@ The [bounded signing receipt](../s3-signing-evidence.json) records six focused a
 
 ## Complete generations and recovery
 
+`TestExternalPublicationReadbackTimeoutResumesBothProtocols` (AT-16) stalls a controlled HTTPS response after status 200 and one byte of the second part. For S3 and WebDAV, the request must time out while the caller still has time to retry. The client must account for the partial response, release its single request slot and leave the previous version recoverable. The failed attempt must publish no marker. A retry through the same client must verify the whole part without rewriting it, publish once and allow independent recovery of both versions. This covers conditional PUT. WebDAV MOVE and each configured endpoint require their own checks.
+
 When retrying an already prepared part, the worker checks its current volume guard, spool quota and physical free-space reserve before network work. The worker reads the capacity ledger and then checks the live volume again before proceeding. Durable preparation and verified completion still reserve space and update the journal through their normal admission paths.
 
 The [polling receipt](../upload-idle-evidence.json) records38/39 original versus5/5 candidate marker GETs per2.1s, real idle-process restart and cancellation, and ordinary old/new cloud restoration on both protocols. The unchanged12s rotation/lost-part test fails on both original and candidate binaries while sharing the HDD with a full-size job, including without race instrumentation. That regression and the150ms throughput profile remain unaccepted; no identical retry or relaxed assertion is used.

@@ -229,6 +229,17 @@ const requiredFlows = [
     "internal/telemetry/outbox_space_linux_test.go",
     "TestTelemetryFullTmpfsReopensWithoutFalseAck",
   ],
+  [
+    ["REQ-04", "REQ-05", "REQ-42"],
+    "internal/sourceagent/asymmetric_linux_test.go",
+    "TestAsymmetricDeferredTimingScope",
+  ],
+  [
+    ["REQ-13", "REQ-28"],
+    "internal/upload/body_timeout_linux_test.go",
+    "TestExternalPublicationReadbackTimeoutResumesBothProtocols",
+  ],
+  [["REQ-39", "REQ-51"], "scripts/check-container.py", "test_current_clean_installation"],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {
@@ -337,6 +348,7 @@ validateG1Evidence(
 );
 execFileSync(process.execPath, [path.join(root, "scripts/g1-evidence.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/g3-assignment-evidence.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/full-external-evidence.test.mjs")]);
 assert.equal(g1Trace.schemaVersion, 1);
 assert.equal(g1Trace.gate, "G1");
 assert.deepEqual(

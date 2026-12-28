@@ -100,6 +100,10 @@ The [candidate receipt](../ci-candidate-evidence.json) now records actual artifa
 
 ## Downloaded-candidate installation evidence
 
+`test_current_clean_installation` (AT-25/34) adds an eighth check on a second empty volume. The current image probes and enrolls that volume, initializes its worker with enforced isolation and accepts the signed profile. A second initialization must fail with `VOLUME_UNAVAILABLE` and exit code 5 while preserving the original files, marker and metadata. A new process then has to admit revision 1, report `ACTIVE` for the expected node and stop cleanly. The harness writes `clean-status.json` and the `current_clean_installation` result in `receipt.json`.
+
+The original upgrade and rollback sequence uses a different fixture. Earlier seven-check receipts only cover their recorded versions and checks. A new worker process does not test a host reboot.
+
 The [downloaded installation receipt](../downloaded-install-evidence.json) records real Actions candidates: previous `f2f3321` and current `0ad4d17`. Independent job/API, ZIP, archive, manifest, SBOM and binary checks precede execution. On the recorded amd64 HDD fixture all seven existing container scenarios pass: enforced isolation, unsafe-start refusal, volume enrollment, cached startup, policy update, upgrade, SIGTERM, rollback, missing/read-only volume refusal and independent replica/kit recovery after removing the source cache. Worker binaries come from the downloaded candidates; only the private synthetic helper is compiled separately. All 23 owned test containers are removed, while images and fixture evidence are retained.
 
 This is a 19 KiB synthetic installation/recovery case. Nine cgroup peaks were observed and fourteen short-lived peaks remain unknown; it does not replace the independent 128 MiB downloaded-reader or 100 GiB acceptance. Both architectures pass native CI, but HDD execution here is amd64 only. Cold host boot, actual infrastructure/endpoint admission and full-product acceptance remain open. The receipt retains both prerequisite/observer failures; no Dockerfile permissions, test thresholds or scanner rules were weakened.

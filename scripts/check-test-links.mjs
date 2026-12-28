@@ -160,6 +160,13 @@ try {
       ["REQ-35", "TestCLIReplicaLossAcrossMaterializedHolders"],
       ["REQ-42", "TestTelemetryFullTmpfsReopensWithoutFalseAck"],
       ["REQ-43", "TestTelemetryFullTmpfsReopensWithoutFalseAck"],
+      ["REQ-04", "TestAsymmetricDeferredTimingScope"],
+      ["REQ-05", "TestAsymmetricDeferredTimingScope"],
+      ["REQ-42", "TestAsymmetricDeferredTimingScope"],
+      ["REQ-13", "TestExternalPublicationReadbackTimeoutResumesBothProtocols"],
+      ["REQ-28", "TestExternalPublicationReadbackTimeoutResumesBothProtocols"],
+      ["REQ-39", "test_current_clean_installation"],
+      ["REQ-51", "test_current_clean_installation"],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
       `missing-flow-${id}-${name}`,

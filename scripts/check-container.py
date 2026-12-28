@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -175,8 +176,9 @@ class Suite:
         self.results.append({"test": name, "state": "PASS", **values})
         print("PASS " + name, flush=True)
 
-    def worker_mounts(self, data_readonly=False):
-        return [(self.fixture / "data", "/var/lib/outpost", data_readonly), (self.fixture / "private", "/run/outpost", True)]
+    def worker_mounts(self, data_readonly=False, *, fixture=None):
+        fixture = self.fixture if fixture is None else fixture
+        return [(fixture / "data", "/var/lib/outpost", data_readonly), (fixture / "private", "/run/outpost", True)]
 
     def worker(self, operation, extra=(), old=False, expected=0, **kwargs):
         return self.once(self.old_image if old else self.image,
@@ -247,18 +249,25 @@ def test_unsafe_runtime_rejected_before_profile(s):
     s.result("unsafe_runtime_rejected_before_profile", cases=3)
 
 
-def test_explicit_installation(s):
+def prepare_installation(s, fixture):
     s.once(s.helper_image, ["-test.run=^TestContainerPackagingFixture$", "-test.count=1"],
-           user=str(s.uid) + ":" + str(s.gid), mounts=[(s.fixture.parent, "/fixtures", False)],
-           env=["OUTPOST_CONTAINER_FIXTURE=/fixtures/container-fixture-current"])
-    meta = json.loads((s.fixture / "metadata.json").read_text())
-    mounts = [(s.fixture / "data", "/var/lib/outpost", False), (s.fixture / "private", "/run/outpost", False)]
+           user=str(s.uid) + ":" + str(s.gid), mounts=[(fixture.parent, "/fixtures", False)],
+           env=["OUTPOST_CONTAINER_FIXTURE=/fixtures/" + fixture.name])
+    meta = json.loads((fixture / "metadata.json").read_text())
+    if any((fixture / "data").iterdir()):
+        raise ValueError("expected an empty installation volume")
+    mounts = [(fixture / "data", "/var/lib/outpost", False), (fixture / "private", "/run/outpost", False)]
     for args in (["volume-probe", "--store", "/var/lib/outpost", "--output", "/run/outpost/probe.json"],
                  ["volume-enroll", "--store", "/var/lib/outpost", "--input", "/run/outpost/probe.json", "--node", meta["node"], "--epoch", "1", "--output", "/run/outpost/binding.json"]):
         s.once(s.image, [*args, "--require-isolation"], user=str(s.uid) + ":" + str(s.gid), mounts=mounts)
-    bootstrap = json.loads((s.fixture / "private/bootstrap-template.json").read_text())
-    bootstrap["volume"] = json.loads((s.fixture / "private/binding.json").read_text())
-    write_json(s.fixture / "private/worker.json", bootstrap)
+    bootstrap = json.loads((fixture / "private/bootstrap-template.json").read_text())
+    bootstrap["volume"] = json.loads((fixture / "private/binding.json").read_text())
+    write_json(fixture / "private/worker.json", bootstrap)
+    return meta, bootstrap["volume"]
+
+
+def test_explicit_installation(s):
+    meta, _ = prepare_installation(s, s.fixture)
     # First real initialization and revision1 use the previous candidate.
     s.worker("worker-init", old=True)
     s.worker("config-apply", ["--input", "/run/outpost/policy.json"], old=True)
@@ -269,10 +278,48 @@ def test_explicit_installation(s):
     s.result("explicit_installation", node=meta["node"], clearSourceAbsent=True)
 
 
+def run_cached_worker(s, stage, fixture, meta, old, revision):
+    image = s.old_image if old else s.image
+    expected = (s.previous if old else s.current)["revision"]
+    state_path = fixture / "data/worker/state/worker.json"
+    bind_mounts = s.worker_mounts(fixture=fixture)
+    prior = state_path.stat()
+    name = s.create(image, ["worker-run", *([] if old else ["--require-isolation"]), "--bootstrap", "/run/outpost/worker.json"],
+                    user=str(s.uid) + ":" + str(s.gid), mounts=bind_mounts)
+    command(["docker", "start", name])
+    deadline = time.monotonic() + 45
+    while True:
+        running = s.inspect(name)
+        if not running["State"]["Running"]:
+            raise AssertionError(f"{stage} worker exited before policy admission: {running['State']['ExitCode']}")
+        with state_path.open("rb") as f:
+            current = os.fstat(f.fileno())
+            observed = json.load(f)
+        replaced = (current.st_ino, current.st_ctime_ns) != (prior.st_ino, prior.st_ctime_ns)
+        if replaced and observed["phase"] == "ACTIVE" and observed["configurationRevision"] == revision:
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{stage} did not admit cached revision {revision}: "
+                                 f"{observed['phase']} revision {observed['configurationRevision']}")
+        time.sleep(0.25)
+    mounts = {(m["Destination"], m["RW"]) for m in running["Mounts"] if m["Type"] == "bind"}
+    assert mounts == {("/var/lib/outpost", True), ("/run/outpost", False)}
+    result, _ = s.worker("worker-status", old=old, mounts=bind_mounts)
+    if running["Image"] != image:
+        raise ValueError(f"{stage} worker started from the wrong image")
+    status = outpost_result(result.stdout, expected, "worker-status")
+    if (status["phase"] != "ACTIVE" or type(status["configurationRevision"]) is not int
+            or status["configurationRevision"] != revision or status["node"] != meta["node"]):
+        raise AssertionError(f"{stage} worker reported a different node, phase or configuration revision")
+    command(["docker", "stop", "--time", "10", name], timeout=15)
+    stopped = s.inspect(name)["State"]
+    assert not stopped["Running"] and not stopped["OOMKilled"] and stopped["ExitCode"] == 0
+    return status
+
+
 def test_cached_start_upgrade_stop_and_rollback(s):
     meta = json.loads((s.fixture / "metadata.json").read_text())
     replica = s.fixture / "data" / Path(meta["replica"]).relative_to("/var/lib/outpost")
-    state_path = s.fixture / "data/worker/state/worker.json"
     def closure():
         return {p.relative_to(replica).as_posix(): verifier.builder.digest_file(p) for folder in ("catalogs", "objects") for p in (replica / folder).rglob("*") if p.is_file()}
     before = closure()
@@ -285,38 +332,57 @@ def test_cached_start_upgrade_stop_and_rollback(s):
         s.restore_kit(image, expected, meta)
         if stage == "current":
             s.worker("config-apply", ["--input", "/run/outpost/policy-next.json"])
-        prior = state_path.stat()
-        name = s.create(image, ["worker-run", *([] if old else ["--require-isolation"]), "--bootstrap", "/run/outpost/worker.json"],
-                        user=str(s.uid) + ":" + str(s.gid), mounts=s.worker_mounts())
-        command(["docker", "start", name])
-        deadline = time.monotonic() + 45
-        while True:
-            running = s.inspect(name)
-            if not running["State"]["Running"]:
-                raise AssertionError(f"{stage} worker exited before policy admission: {running['State']['ExitCode']}")
-            with state_path.open("rb") as f:
-                current = os.fstat(f.fileno())
-                observed = json.load(f)
-            replaced = (current.st_ino, current.st_ctime_ns) != (prior.st_ino, prior.st_ctime_ns)
-            if replaced and observed["phase"] == "ACTIVE" and observed["configurationRevision"] == revision:
-                break
-            if time.monotonic() >= deadline:
-                raise AssertionError(f"{stage} did not admit cached revision {revision}: "
-                                     f"{observed['phase']} revision {observed['configurationRevision']}")
-            time.sleep(0.25)
-        mounts = {(m["Destination"], m["RW"]) for m in running["Mounts"] if m["Type"] == "bind"}
-        assert mounts == {("/var/lib/outpost", True), ("/run/outpost", False)}
-        result, _ = s.worker("worker-status", old=old)
-        if running["Image"] != image:
-            raise ValueError(f"{stage} worker started from the wrong image")
-        status = outpost_result(result.stdout, expected, "worker-status")
-        assert status["phase"] == "ACTIVE" and status["configurationRevision"] == revision and status["node"] == meta["node"]
-        command(["docker", "stop", "--time", "10", name], timeout=15)
-        stopped = s.inspect(name)["State"]
-        assert not stopped["Running"] and not stopped["OOMKilled"] and stopped["ExitCode"] == 0
+        status = run_cached_worker(s, stage, s.fixture, meta, old, revision)
         assert closure() == before
         write_json(s.work / (stage + "-status.json"), status)
     s.result("cached_start_upgrade_stop_and_rollback", ciphertextObjects=len(before), revision=2)
+
+
+def volume_snapshot(root):
+    # Detect replacements and metadata changes even if the bytes are restored.
+    entries = {}
+    for path in (root, *root.rglob("*")):
+        info = path.lstat()
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError("unexpected entry type in installation volume")
+        digest = verifier.measure(path)["sha256"] if stat.S_ISREG(info.st_mode) else None
+        entries[path.relative_to(root).as_posix()] = (info.st_ino, info.st_mode, info.st_ctime_ns, digest)
+    return entries
+
+
+def test_current_clean_installation(s):
+    # Do not expose the upgrade fixture, even to the synthetic profile generator.
+    fixture = s.work / "clean-install" / "container-fixture-clean"
+    fixture.parent.mkdir(mode=0o700)
+    meta, binding = prepare_installation(s, fixture)
+    mounts = s.worker_mounts(fixture=fixture)
+    data = fixture / "data"
+    marker = data / ".outpost-volume-1"
+    if (binding["scope"] != meta["node"] or type(binding["epoch"]) is not int or binding["epoch"] != 1
+            or binding["sentinelDigest"] != verifier.measure(marker, 1024)["sha256"]):
+        raise AssertionError("incorrect volume binding after enrollment")
+
+    for operation, extra, flag in (("worker-init", [], "initialized"),
+                                   ("config-apply", ["--input", "/run/outpost/policy.json"], "configurationAccepted")):
+        result, _ = s.worker(operation, extra, mounts=mounts)
+        report = outpost_result(result.stdout, s.current["revision"], operation)
+        if report["node"] != meta["node"] or report[flag] is not True:
+            raise AssertionError(f"current image did not confirm {operation} for the enrolled node")
+
+    before = volume_snapshot(data)
+    if "worker/state/worker.json" not in before or verifier.measure(marker, 1024)["sha256"] != binding["sentinelDigest"]:
+        raise AssertionError("missing worker state or changed volume marker")
+    refused, _ = s.worker("worker-init", expected=5, mounts=mounts)
+    error = json.loads(refused.stderr, object_pairs_hook=verifier.unique)
+    if refused.stdout.strip() or error != {"format": CLI_FORMAT, "error": {"code": "VOLUME_UNAVAILABLE", "exitCode": 5}}:
+        raise AssertionError("unexpected repeated initialization result")
+    if volume_snapshot(data) != before:
+        raise AssertionError("refused initialization changed the enrolled volume")
+
+    # config-apply caches the policy. Only a fresh worker process can admit it.
+    status = run_cached_worker(s, "clean", fixture, meta, old=False, revision=1)
+    write_json(s.work / "clean-status.json", status)
+    s.result("current_clean_installation", revision=1, reinitialization="VOLUME_UNAVAILABLE", volumeUnchanged=True)
 
 
 def test_compose_profile_preserves_runtime_constraints(s):
@@ -366,7 +432,8 @@ def test_independent_recovery_after_source_removal(s):
 
 TESTS = [test_image_and_enforced_isolation, test_unsafe_runtime_rejected_before_profile, test_explicit_installation,
          test_cached_start_upgrade_stop_and_rollback, test_compose_profile_preserves_runtime_constraints,
-         test_missing_or_readonly_volume_fails_without_fallback, test_independent_recovery_after_source_removal]
+         test_missing_or_readonly_volume_fails_without_fallback, test_independent_recovery_after_source_removal,
+         test_current_clean_installation]
 
 
 def main():

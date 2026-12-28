@@ -84,6 +84,8 @@ The earlier comparison with the base generation's aggregate minimum was invalid 
 
 ## Recorded physical 100 GiB result
 
+The documentation check runs `scripts/full-external-evidence.test.mjs` against this historical receipt. It checks the identities of the producer and reader, three phases per protocol, patch traffic, unchanged dependencies, read-only downloads and seven distinct recoveries with matching hashes and attributes. Negative cases include missing or duplicated records and a false claim of product acceptance. This checks the published report. The original private logs and a new end-to-end profile run require separate evidence.
+
 The [full-size receipt](../full-external-100gib-evidence.json) binds the isolated S3-compatible and WebDAV run to implementation commit `d94229181d1b5c982e81cd4aaf195555665b2dd7`. Each target retained the base, edited and unchanged generations. The harness launched three uploader processes per phase. The 8 MiB edit used 35,144,625 received PUT body bytes per target. Each unchanged pass sent 3,930,210 bytes of signed catalog parts and zero bytes of dependency parts. Both adapters downloaded all three generations using 29,121 GETs and 107,433,933,291 response body bytes per target.
 
 The historical `actors` and `peak` accumulated across phases on each target. Both `unchanged` records show `parts=1`, `actors=3` and `peak=3`. The three processes and cumulative counters do not establish three successful concurrent writers in every phase. The receipt contains no phase-specific overlap durations.

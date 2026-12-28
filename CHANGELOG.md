@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check first startup on a clean volume with the current image. Capture separate timing for deferred readers and test stalled HTTPS reads during external publication. Verify the recorded 100 GiB external report, including all seven recoveries.
+
 - Check shared data during a concurrent restore and signed cleanup. Distinguish missing holders from confirmed loss across two copies. Restore an encrypted backup on a separate filesystem through three telemetry write failures.
 
 - Exercise a real successor while the relay is offline, resume a cached transfer with the control plane unavailable and match an emergency pause to its signed acknowledgement under load. Publish bounded S3 and WebDAV timings for three concurrent workers.

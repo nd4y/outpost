@@ -238,6 +238,10 @@
       ],
       "checks": [
         {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricDeferredTimingScope"
+        },
+        {
           "path": "internal/sourceagent/schedule_linux_test.go",
           "name": "TestSourceScheduleReconcilesAcceptedHeadAndRestoresSuccessiveGenerations"
         },
@@ -376,6 +380,10 @@
         "internal/policy"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricDeferredTimingScope"
+        },
         {
           "path": "internal/sourceagent/native_release_linux_test.go",
           "name": "TestNativeReleaseTicketFollowsDurableCheckpointWithoutExecutionLease"
@@ -996,6 +1004,10 @@
       "state": "IN_DEVELOPMENT",
       "implementation": ["internal/generation", "internal/peer", "internal/upload"],
       "checks": [
+        {
+          "path": "internal/upload/body_timeout_linux_test.go",
+          "name": "TestExternalPublicationReadbackTimeoutResumesBothProtocols"
+        },
         {
           "path": "internal/storage/http_test.go",
           "name": "TestPublicationRechecksSealedPartsBeforeMarker"
@@ -3864,6 +3876,10 @@
       "implementation": ["internal/storage", "internal/upload"],
       "checks": [
         {
+          "path": "internal/upload/body_timeout_linux_test.go",
+          "name": "TestExternalPublicationReadbackTimeoutResumesBothProtocols"
+        },
+        {
           "path": "internal/storage/http_test.go",
           "name": "TestPublicationRechecksSealedPartsBeforeMarker"
         },
@@ -5869,6 +5885,10 @@
       ],
       "checks": [
         {
+          "path": "scripts/check-container.py",
+          "name": "test_current_clean_installation"
+        },
+        {
           "path": "cmd/outpost/volume_transition_linux_test.go",
           "name": "TestCLIFencedVolumePermitKeepsPrivateOwnerKeyOffline"
         },
@@ -6732,6 +6752,10 @@
         "scripts/verify-release.py"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/asymmetric_linux_test.go",
+          "name": "TestAsymmetricDeferredTimingScope"
+        },
         {
           "path": "internal/telemetry/outbox_space_linux_test.go",
           "name": "TestTelemetryFullTmpfsReopensWithoutFalseAck"
@@ -9912,6 +9936,10 @@
         "scripts/package-browser-evidence.py"
       ],
       "checks": [
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_current_clean_installation"
+        },
         {
           "path": "scripts/check-container.py",
           "name": "test_explicit_installation"

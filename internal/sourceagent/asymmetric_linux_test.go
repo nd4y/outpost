@@ -605,6 +605,31 @@ type asymmetricResult struct {
 	SealedSeconds, ReleasedSeconds, CompleteSeconds, FollowerSeconds float64
 	Milestones                                                       *Milestones
 	Traffic                                                          asymmetricSnapshot
+	deferred                                                         asymmetricDeferredTiming // private to the producer, never part of the result JSON
+}
+
+type asymmetricDeferredTiming struct {
+	started, cObserved time.Time
+	readback           [2]int64
+	cUpdatedUnix       int64
+}
+
+// Keep the monotonic readings until both captures have durable recovery
+// artifacts. UTC anchors correlate separate processes but cannot establish
+// elapsed time on their own if the wall clock changes.
+func (r asymmetricResult) deferredTimingLine(name, phase string, ready time.Time) (string, error) {
+	d := r.deferred
+	if !storage.ID(r.Generation) || d.started.IsZero() || d.cObserved.IsZero() || ready.IsZero() ||
+		d.readback[0] <= 0 || d.readback[1] <= 0 || d.cUpdatedUnix <= 0 ||
+		!d.cObserved.After(d.started) || ready.Before(d.cObserved) {
+		return "", errors.New("incomplete or unordered deferred capture observations")
+	}
+	return fmt.Sprintf("ASYMMETRIC_DEFERRED_TIMING case=%s phase=%s generation=%s captureStartedUTC=%s "+
+		"aReadbackUnix=%d bReadbackUnix=%d cPullUpdatedUnix=%d cCompleteObservedUTC=%s cCompleteObservedNS=%d "+
+		"caseArtifactsReadyUTC=%s caseArtifactsReadyNS=%d independent-process-consumers=pending",
+		name, phase, r.Generation, d.started.UTC().Format(time.RFC3339Nano),
+		d.readback[0], d.readback[1], d.cUpdatedUnix, d.cObserved.UTC().Format(time.RFC3339Nano), d.cObserved.Sub(d.started).Nanoseconds(),
+		ready.UTC().Format(time.RFC3339Nano), ready.Sub(d.started).Nanoseconds()), nil
 }
 
 type asymmetricExpected struct {
@@ -720,6 +745,42 @@ func TestAsymmetricVerificationTimingScope(t *testing.T) {
 	retained := map[string]asymmetricExpected{"z": {}, "b": {}, "a": {}}
 	if got := asymmetricRecoveryOrder("z", retained); !slices.Equal(got, []string{"z", "a", "b"}) {
 		t.Fatal("current recovery must precede all retained history", got)
+	}
+}
+
+func TestAsymmetricDeferredTimingScope(t *testing.T) {
+	started := time.Date(2026, 1, 2, 4, 0, 0, 1, time.FixedZone("fixture", 3600))
+	ready := started.Add(10 * time.Second)
+	r := asymmetricResult{Generation: storage.Hash([]byte("generation"))}
+	before, err := json.Marshal(r)
+	must(t, err)
+	r.deferred = asymmetricDeferredTiming{
+		started: started, cObserved: started.Add(3 * time.Second),
+		readback: [2]int64{11, 12}, cUpdatedUnix: 13,
+	}
+	after, err := json.Marshal(r)
+	must(t, err)
+	if !bytes.Equal(before, after) {
+		t.Fatal("producer-only timing changed the capture result JSON")
+	}
+	line, err := r.deferredTimingLine("split-single", "base", ready)
+	must(t, err)
+	if line != "ASYMMETRIC_DEFERRED_TIMING case=split-single phase=base generation="+r.Generation+
+		" captureStartedUTC=2026-01-02T03:00:00.000000001Z aReadbackUnix=11 bReadbackUnix=12 cPullUpdatedUnix=13"+
+		" cCompleteObservedUTC=2026-01-02T03:00:03.000000001Z cCompleteObservedNS=3000000000"+
+		" caseArtifactsReadyUTC=2026-01-02T03:00:10.000000001Z caseArtifactsReadyNS=10000000000 independent-process-consumers=pending" {
+		t.Fatal("incorrect deferred timing or completion claim", line)
+	}
+	if _, err := r.deferredTimingLine("split-single", "base", started); err == nil {
+		t.Fatal("accepted artifacts before follower completion")
+	}
+	r.deferred.cObserved = started.Add(-time.Second)
+	if _, err := r.deferredTimingLine("split-single", "base", ready); err == nil {
+		t.Fatal("accepted follower completion before capture")
+	}
+	r.deferred = asymmetricDeferredTiming{}
+	if _, err := r.deferredTimingLine("split-single", "base", ready); err == nil {
+		t.Fatal("accepted a capture without deferred observations")
 	}
 }
 
@@ -861,7 +922,11 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 		must(t, err)
 		job := control.Replication{Domain: f.grant.Trust.Domain, From: x.ids[0], To: x.ids[2], Mode: "pull", Epoch: 1, PeerRevision: 1}.Job(f.grant.Trust, r.Generation)
 		if done := state.Jobs[job.Operation]; done.Phase == "COMPLETE" {
-			cObserved = time.Since(started)
+			if x.deferRecoveries {
+				r.deferred.cObserved = time.Now()
+			} else {
+				cObserved = time.Since(started)
+			}
 			if state.Node != x.ids[2] || !reflect.DeepEqual(done.Job, job) || done.UpdatedUnix <= 0 {
 				t.Fatal("completion does not identify the assigned follower pull")
 			}
@@ -918,6 +983,9 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	}
 	readback, err := asymmetricReadbackTimes(x.ids, verified)
 	must(t, err)
+	if x.deferRecoveries {
+		r.deferred.started, r.deferred.readback, r.deferred.cUpdatedUnix = started, readback, cUpdatedUnix
+	}
 	// Measure the existing serial checks after catch-up, never publication time.
 	// Check this capture first so retained versions cannot inflate its timings.
 	var restored [3]time.Duration

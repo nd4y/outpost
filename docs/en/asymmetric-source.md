@@ -68,6 +68,10 @@ The cohosted 0.5 CPU / 512 MiB profile includes shared resource and deliberate p
 
 ## Streaming rehearsal and fresh readers
 
+With deferred recovery each generation gets a separate `ASYMMETRIC_DEFERRED_TIMING` line. The line binds the case, phase and generation to the start of capture, both readback timestamps and the last update of C's pull. `cCompleteObservedNS` measures when the producer first observed C complete. `caseArtifactsReadyNS` measures when both generations were ready for readers after the fixture removed its input and synced the directory. Both durations start at that generation's capture. The two phases share the same readiness instant.
+
+Use the UTC fields to correlate reader logs only after checking clock continuity. The monotonic intervals belong to the producer process. Independent recovery stays `pending` until separate readers verify the bytes and metadata.
+
 The [streaming receipt](../asymmetric-streaming-evidence.json) records the deferred-recovery branch at 128 MiB: all four matched cases and eight captures pass. After the producer finished, 24 separate processes using the selected older standalone reader restored both versions from each of the three holders. Every restored byte, mode and mtime matched the saved input hash and deterministic oracle. Each no-network reader mounted only immutable ciphertext/catalogs, owner read-only recovery material/public trust, the pinned executable and an empty output directory. Source files, global index, runtime state and operational keys were absent from that namespace. Hardlink recovery views share the holders' immutable inodes and do not count as extra physical copies. The separate original 128 MiB control retains its 36 in-process byte/attribute restores.
 
 | Case            | Phase   | Initial object bodies, bytes | All source request bodies, bytes | Seal, s | Provider release, s | Follower ready, s | Actual large PUT overlap |

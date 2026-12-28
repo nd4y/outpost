@@ -242,7 +242,15 @@ func TestAsymmetricSourceScale(t *testing.T) {
 					}
 					must(t, os.Remove(input))
 					syncDirectory(x.f.tree)
+					// Both generations become available to the independent reader
+					// harness together. No restore has been observed at this point.
+					ready := time.Now()
 					t.Logf("ASYMMETRIC_SCALE_INPUT_REMOVED name=%s bytes=%d", name, size)
+					for _, phase := range []string{"base", "patched"} {
+						line, err := results[phase].deferredTimingLine(name, phase, ready)
+						must(t, err)
+						t.Log(line)
+					}
 				}
 				completedCases++
 				t.Logf("ASYMMETRIC_SCALE_CASE_PASS name=%s bytes=%d retained-generations=2 physical-holders=3 independent-process-consumers=pending", name, size)
