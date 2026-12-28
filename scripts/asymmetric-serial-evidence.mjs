@@ -109,6 +109,7 @@ function traffic(r, log, i, name, phase) {
   const largest = [0, 0];
   const forwardedTo = [0, 0, 0];
   const end = [0n, 0n];
+  let lastStop = 0n;
   const objects = new Set();
   let handoffs = 0;
   let forwarded = 0;
@@ -125,10 +126,14 @@ function traffic(r, log, i, name, phase) {
     largest[n] = Math.max(largest[n], put.Bytes);
     const start = timestamp(put.Start);
     const stop = timestamp(put.End);
-    assert(start <= stop);
+    assert(start < stop, "Expected a positive PUT duration");
+    // The producer appends PUTs in completion order, including small bodies.
+    assert(stop >= lastStop, "PUT completion times out of order");
+    lastStop = stop;
     if (put.Bytes > MiB) {
+      // The other PUT ends no later than this one. Touching endpoints do not overlap.
       if (start < end[1 - n]) overlap = true;
-      if (stop > end[n]) end[n] = stop;
+      end[n] = stop;
     }
     // Same deterministic partition as ingress.CoverageHolder.
     const assignedToA = "02468ace".includes(put.Object[0]) === a < b;
@@ -247,9 +252,13 @@ function capture(data, name, phase, r, log) {
   const observed = timestamp(timing.cCompleteObservedUTC);
   assert(timestamp(timing.captureStartedUTC) < observed && observed <= ready);
   const elapsed = count(timing.cCompleteObservedNS);
+  const completeNS = Math.round(r.CompleteSeconds * 1e9);
+  assert(elapsed >= completeNS && elapsed <= Math.round(r.FollowerSeconds * 1e9));
+  // C only starts pulling after A and B complete. Its 100 Mbit/s input gate
+  // reserves 80 ns per body byte, independently of the sender's output gate.
   assert(
-    elapsed >= Math.round(r.CompleteSeconds * 1e9) &&
-      elapsed <= Math.round(r.FollowerSeconds * 1e9),
+    BigInt(elapsed) - BigInt(completeNS) >= 80n * BigInt(metrics.targets[2]),
+    "C delivery exceeds 100 Mbit/s",
   );
   assert(count(timing.caseArtifactsReadyNS) >= elapsed);
   const m = r.Milestones;

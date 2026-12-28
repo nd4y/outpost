@@ -361,13 +361,95 @@ for (const alternate of [
   rejectBoth(mixed, { readBytes: (key) => blobs.get(key) ?? alternate.blobs.get(key) });
 }
 
-function alterProducer(row, change) {
+function alterProducer(row, change, phase = "patched") {
   const result = JSON.parse(blobs.get(row.resultSHA256));
   const log = blobs.get(row.producerLogSHA256).toString();
-  const old = JSON.stringify(result.Results.patched);
+  const old = JSON.stringify(result.Results[phase]);
   const updated = change(log, result);
   row.resultSHA256 = save(result);
-  row.producerLogSHA256 = save(updated.replace(old, JSON.stringify(result.Results.patched)));
+  row.producerLogSHA256 = save(updated.replace(old, JSON.stringify(result.Results[phase])));
+}
+
+// Give all large PUTs adjacent, non-overlapping intervals. Only the first
+// boundary can witness concurrency, even on a baseline with many objects.
+for (const index of [1, 3]) {
+  const expectedCase = data.cases[index].name;
+  const one = (manifest) =>
+    validateAsymmetricSerialCaseEvidence(
+      { ...manifest, cases: [manifest.cases[index]] },
+      { ...options, expectedCase },
+    );
+  function timeline(claim, edit = () => {}) {
+    const changed = structuredClone(data);
+    alterProducer(
+      changed.cases[index],
+      (log, result) => {
+        const base = result.Results.base;
+        const puts = base.Traffic.Puts;
+        const start = Date.parse(puts[0].Start);
+        for (const [i, put] of puts.entries()) {
+          put.Start = new Date(start + i * 1000).toISOString();
+          put.End = new Date(start + (i + 1) * 1000).toISOString();
+        }
+        edit(puts);
+        base.LargeWriteOverlap = claim;
+        return log;
+      },
+      "base",
+    );
+    return changed;
+  }
+  const overlapByOne = (puts) => {
+    puts[0].End = puts[0].End.replace(".000Z", ".000000001Z");
+  };
+  for (const [manifest, overlap] of [
+    [timeline(false), false],
+    [timeline(true, overlapByOne), true],
+  ]) {
+    for (const report of [one(manifest), validateAsymmetricSerialEvidence(manifest, options)]) {
+      const base = report.captures.find((r) => r.name === expectedCase && r.phase === "base");
+      assert.equal(base.overlap, overlap);
+    }
+  }
+  for (const manifest of [
+    timeline(true),
+    timeline(false, overlapByOne),
+    // Reversing completion order used to make disjoint PUTs look concurrent.
+    timeline(true, (puts) => {
+      [puts[0], puts[1]] = [puts[1], puts[0]];
+    }),
+    timeline(false, (puts) => {
+      puts[0].Start = puts[0].End;
+    }),
+  ]) {
+    assert.throws(() => one(manifest));
+    assert.throws(() => validateAsymmetricSerialEvidence(manifest, options));
+  }
+}
+
+// C starts only after A/B complete. Hold C's wall and monotonic observations
+// fixed at 45 s and move the start of its available interval by one ns.
+for (const phase of ["base", "patched"]) {
+  function followerWindow(lateNS) {
+    const changed = structuredClone(data);
+    alterProducer(
+      changed.cases[0],
+      (log, result) => {
+        const capture = result.Results[phase];
+        const cBytes = capture.InitialBytes + 1024;
+        const startNS = 45e9 - 80 * cBytes + lateNS;
+        capture.CompleteSeconds = startNS / 1e9;
+        assert.equal(Math.round(capture.CompleteSeconds * 1e9), startNS);
+        return log;
+      },
+      phase,
+    );
+    return changed;
+  }
+  const exact = followerWindow(0);
+  assert.equal(validateAsymmetricSerialCaseEvidence(single(exact), caseOptions).checkedRestores, 6);
+  assert.equal(validateAsymmetricSerialEvidence(exact, options).checkedRestores, 24);
+  rejectBoth(followerWindow(1));
 }
 
 // The source identity must stay stable across both captures of one case.

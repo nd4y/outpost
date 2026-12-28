@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject impossible follower timings and unordered or empty PUT intervals in the four-case serial transfer report.
+
 - Exercise observation renewal across signed domain expiry and reactivation. Verify that only a successful reread can replace the prior proof.
 
 - Record computed foreground and background colors for ordinary table text and check its unrounded contrast. Leave ambiguous, mixed and clipped content available for manual review.
