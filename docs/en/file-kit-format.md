@@ -60,6 +60,10 @@ GC authenticates every retained root under the same exclusive lock, validates it
 
 SIGKILL tests exercise actual process death at object write/sync/link/durability, descriptor write/sync/rename/durability, repack publication, retirement and object deletion. They verify retained roots and pre-created kits after reopening and after GC. These tests do not certify power-loss behavior of hardware, distributed retention pins, cloud visibility or runtime disk-loss fencing; those have separate gates.
 
+After a successful `outpost-kit retire` or `outpost-kit repack`, use `garbageObjectBytesRemoved` for the total length of objects removed by that operation and `retainedObjectBytes` for the length of the objects left in the store. A repack may write replacements before removing old objects. To measure net growth, compare the retained totals of two completed runs.
+
+Each object ID counts once, including encoded descriptor parts. Version envelopes, exported kits and filesystem allocation overhead are outside these counters. An absent value means there is no confirmed measurement. A zero is a confirmed result. Use filesystem measurements to check how much space actually became available.
+
 ## Bounds and dependencies
 
 The [machine-readable limits](../g1-acceptance.json) specify 128 GiB maximum file size, 524288 blocks, 64 MiB descriptor, 128 KiB root, 256 aliases and bounded attributes (256 names, 64 KiB per value, 1 MiB total). The trusted producer must remain within these limits. Owner-authenticated descriptors are required before typed payload parsing; unsigned storage input cannot manufacture new descriptors. File objects must be regular files confined to the selected kit.

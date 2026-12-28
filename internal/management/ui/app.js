@@ -579,6 +579,7 @@ const state = {
   cursor: "",
   policy: null,
   report: null,
+  reportIssue: null,
   retrieved: 0,
   epoch: 0,
   edit: 0,
@@ -600,6 +601,12 @@ const scope = () => ({
   domain: $("domain").value,
 });
 const scopeKey = () => JSON.stringify(scope());
+const commandInView = (record) =>
+  record.type === "command" &&
+  record.tenant === $("tenant").value &&
+  record.node === $("node").value &&
+  record.domain === $("domain").value;
+const commandsBlocked = () => state.loading || state.reportIssue === "failed";
 const nodePath = (s) => {
   if (!ID.test(s.tenant) || !ID.test(s.node)) throw new Error("INVALID");
   return `/api/v1/tenants/${s.tenant}/nodes/${s.node}`;
@@ -879,6 +886,7 @@ function resetView() {
   state.abort = new AbortController();
   state.policy = null;
   state.report = null;
+  state.reportIssue = null;
   state.retrieved = 0;
   state.command = null;
   state.resolution = null;
@@ -1042,6 +1050,7 @@ async function loadDomain() {
   $("command-review").hidden = true;
   $("command-fields").disabled = true;
   $("config-fields").disabled = true;
+  renderOperations();
   notice("loading");
   let error = null;
   try {
@@ -1102,12 +1111,13 @@ async function loadDomain() {
     if (epoch !== state.epoch || key !== scopeKey()) return;
     state.report = r;
     state.retrieved = Date.now();
-    state.reportOffline = false;
+    state.reportIssue = null;
   } catch (e) {
     if (epoch !== state.epoch) return;
-    state.reportOffline = true;
+    // A confirmed absence of a signed report is distinct from a failed read.
+    state.reportIssue = e.message === "UNAVAILABLE" && e.status === 404 ? "missing" : "failed";
     if (e.message === "DENIED") state.report = null;
-    if (e.message !== "UNAVAILABLE" || e.status !== 404) error = e;
+    if (state.reportIssue === "failed") error = e;
   }
   state.loading = false;
   renderPolicy();
@@ -1186,7 +1196,7 @@ function renderPolicy() {
     kinds.map((k) => [k, label(k)]),
     $("kind").value,
   );
-  $("command-fields").disabled = state.loading || !kinds.length;
+  $("command-fields").disabled = commandsBlocked() || !kinds.length;
   commandFields();
 }
 const externalAuditLabels = new Map([
@@ -1340,7 +1350,7 @@ function verifiedRestoreProjection(report, proof) {
 function assignedCopyObservation(report) {
   const p = state.policy;
   if (
-    state.reportOffline ||
+    state.reportIssue ||
     report.state !== "CURRENT" ||
     report.inventoryState !== "OBSERVED" ||
     !p ||
@@ -1365,7 +1375,7 @@ function assignedCopyObservation(report) {
 function renderReport() {
   const r = state.report;
   $("report-state").textContent = r
-    ? `${tr("reportState")}: ${label(r.state)}${state.reportOffline ? ` · ${tr("lastKnown")}` : ""}`
+    ? `${tr("reportState")}: ${label(r.state)}${state.reportIssue ? ` · ${tr("lastKnown")}` : ""}`
     : tr("reportAbsent");
   $("report-age").textContent = r
     ? `${tr("observed")}: ${date(r.observedUnix)} · ${tr("retrieved")}: ${date(Math.floor(state.retrieved / 1000))} · ${tr("reportSequence")}: ${r.sequence} · ${tr("inventory")}: ${label(r.inventoryState)}`
@@ -1559,6 +1569,7 @@ async function fileBytes(input, max) {
   return new Uint8Array(await file.arrayBuffer());
 }
 async function reviewCommand() {
+  if (commandsBlocked()) return;
   const edit = state.edit;
   const s = scope(),
     key = scopeKey(),
@@ -1643,7 +1654,12 @@ async function reviewCommand() {
   notice(existing ? "operationReused" : "reviewed");
 }
 async function submit(record, configBody) {
-  if (state.busy) return;
+  // A refresh may finish while admission waits on a Web Lock or a session read.
+  // Never send a superseded command when the view returns to service.
+  const epoch = commandInView(record) ? state.epoch : null;
+  const interrupted = () =>
+    (epoch !== null && epoch !== state.epoch) || (commandInView(record) && commandsBlocked());
+  if (state.busy || interrupted()) return;
   state.busy = true;
   $("send-command").disabled = true;
   $("apply-config").disabled = true;
@@ -1651,21 +1667,18 @@ async function submit(record, configBody) {
     await journal.dispatch(async () => {
       if (state.storageInvalid) throw new Error("STORAGE");
       await currentAuthority(record);
+      if (interrupted()) return;
       if (record.type === "config" && (!configBody || configBody.previewDigest !== record.digest))
         throw new Error("FILE");
       record = await journal.admit(record); // Shared durable request precedes every remote effect.
       await currentAuthority(record);
+      if (interrupted()) return;
       const body =
         record.type === "command"
           ? record.body
           : { ...configBody, operationId: record.operation, expectedRevision: record.expected };
       if (!body || body.operationId !== record.operation) throw new Error("FILE");
-      if (
-        record.type === "command" &&
-        scopeKey() ===
-          JSON.stringify({ tenant: record.tenant, node: record.node, domain: record.domain })
-      )
-        state.command = record;
+      if (commandInView(record)) state.command = record;
       let result;
       try {
         result = await api(
@@ -2074,9 +2087,11 @@ function renderOperations() {
         const box = el("div", undefined, "actions");
         const add = (key, action) => {
           const control = button(key, action);
+          if (key === "retry" && commandInView(r)) control.disabled = commandsBlocked();
           control.setAttribute("aria-label", rowLabel(key, index));
           operationActions.set(control, { operation: r.operation, key });
-          if (focused?.operation === r.operation && focused.key === key) replacement = control;
+          if (!control.disabled && focused?.operation === r.operation && focused.key === key)
+            replacement = control;
           box.append(control);
         };
         add("refreshReceipt", () => readReceipt(r));

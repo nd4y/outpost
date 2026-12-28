@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { readAsymmetricSerialTranscript } from "./asymmetric-serial-transcript.mjs";
 
 const MiB = 2 ** 20;
 const physicalBytes = 100 * 1024 * MiB;
@@ -40,43 +41,6 @@ function timestamp(value) {
   const ms = Date.parse(match[1] + match[3]);
   assert(positive(ms));
   return BigInt(ms) * 1_000_000n + BigInt((match[2] ?? "").padEnd(9, "0"));
-}
-
-// Parse only the markers emitted by the selected verbose Go test. The result
-// document contains the original PUT intervals, also logged by the producer.
-function producerLog(text, name, size, epoch) {
-  const lines = text.split(/\r?\n/).map((line) => line.trim().replace(/^\S+\.go:\d+: /, ""));
-  const marker = (prefix) =>
-    lines
-      .filter((line) => line.startsWith(prefix + " "))
-      .map((line) => line.slice(prefix.length + 1));
-  assert(!lines.some((line) => /^(--- (?:FAIL|SKIP):|FAIL\b|panic:)/.test(line)));
-  assert(lines.includes("PASS") && lines.filter(Boolean).at(-1) === "ASYMMETRIC_SCALE_TERMINAL=0");
-  assert.equal(lines.filter((line) => line.startsWith("ASYMMETRIC_SCALE_TERMINAL=")).length, 1);
-  for (const test of ["TestAsymmetricSourceScale", "TestAsymmetricSourceScale/" + name]) {
-    assert.equal(lines.filter((line) => line.startsWith("--- PASS: " + test + " (")).length, 1);
-  }
-  assert.deepEqual(marker("ASYMMETRIC_SCALE_SERIAL_CASE_PASS"), [
-    `name=${name} bytes=${size} fixture-epoch=${epoch} independent-process-consumers=pending`,
-  ]);
-  assert.deepEqual(marker("ASYMMETRIC_SCALE_CASE_PASS"), [
-    `name=${name} bytes=${size} retained-generations=2 physical-holders=3 independent-process-consumers=pending`,
-  ]);
-  assert.deepEqual(marker("ASYMMETRIC_SCALE_INPUT_REMOVED"), [`name=${name} bytes=${size}`]);
-  const pair = (prefix) => {
-    const matches = marker(prefix);
-    assert.equal(matches.length, 2, prefix);
-    return matches;
-  };
-  return {
-    oracle: marker("ASYMMETRIC_ORACLE"),
-    captures: pair("ASYMMETRIC_CAPTURE"),
-    timing: pair("ASYMMETRIC_DEFERRED_TIMING"),
-    bodies: pair("ASYMMETRIC_TARGET_BODIES"),
-    pending: pair("ASYMMETRIC_RECOVERY_PENDING"),
-    budgets: pair("ASYMMETRIC_SCALE_BUDGET"),
-    handoffs: pair("ASYMMETRIC_PRESEAL"),
-  };
 }
 
 function checkSourceOracle(data, events) {
@@ -477,7 +441,7 @@ function validateCases(data, commit, readBytes, expectedNames) {
         new Set(result.Replicas).size === 3,
     );
     assert(result.Replicas.every((path) => typeof path === "string" && path.length > 0));
-    const log = producerLog(
+    const log = readAsymmetricSerialTranscript(
       artifact(readBytes, row.producerLogSHA256),
       name,
       data.sourceBytes,

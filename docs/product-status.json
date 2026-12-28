@@ -1003,6 +1003,10 @@
         {
           "path": "cmd/outpost/external_recovery_linux_test.go",
           "name": "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies"
+        },
+        {
+          "path": "internal/filekit/maintenance_bytes_linux_test.go",
+          "name": "TestMaintenanceMeasuresUniqueObjectBytes"
         }
       ],
       "acceptance": ["AT-04", "AT-05", "AT-12"],
@@ -4831,6 +4835,10 @@
         {
           "path": "cmd/outpost/external_pins_linux_test.go",
           "name": "TestCLIExternalPinsRequiresSpecificPermittedTarget"
+        },
+        {
+          "path": "internal/filekit/maintenance_bytes_linux_test.go",
+          "name": "TestMaintenanceBytesRequireDurableGC"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -8197,6 +8205,10 @@
         {
           "path": "cmd/outpost/btrfs_capacity_linux_test.go",
           "name": "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"
+        },
+        {
+          "path": "internal/filekit/maintenance_bytes_linux_test.go",
+          "name": "TestMaintenanceMeasuresUniqueObjectBytes"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -10800,6 +10812,14 @@
         {
           "path": "internal/sourceagent/ingress_at03_linux_test.go",
           "name": "TestIngressAT03RecoveryProgress"
+        },
+        {
+          "path": "internal/filekit/maintenance_bytes_linux_test.go",
+          "name": "TestMaintenanceMeasuresUniqueObjectBytes"
+        },
+        {
+          "path": "internal/filekit/maintenance_bytes_linux_test.go",
+          "name": "TestMaintenanceBytesRequireDurableGC"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

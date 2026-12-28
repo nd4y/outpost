@@ -7,6 +7,8 @@ import {
 
 const MiB = 2 ** 20;
 const size = 128 * MiB;
+const allowance = 5167382528; // 6.5 copies of 128 MiB plus 4 GiB.
+const reserve = 2048 * MiB;
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 const commit = "1".repeat(40);
 const readerCommit = "2".repeat(40);
@@ -38,7 +40,17 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
   for (const name of ["complete-single", "complete-paired", "split-single", "split-paired"]) {
     const paired = name.endsWith("-paired");
     const split = name.startsWith("split-");
-    const log = [];
+    const log = [
+      "=== RUN   TestAsymmetricSourceScale",
+      "=== RUN   TestAsymmetricSourceScale/" + name,
+      "ASYMMETRIC_SCALE_ADMISSION free-bytes=" +
+        (reserve + allowance) +
+        " reserve-bytes=" +
+        reserve +
+        " overlap-bytes=" +
+        allowance,
+      "ASYMMETRIC_OBSERVATION_WINDOW max-age-seconds=3600 poll-seconds=1 max-bytes-per-pass=67108864",
+    ];
     const result = {
       Bytes: size,
       Replicas: ["a", "b", "c"],
@@ -373,6 +385,75 @@ alterProducer(changedSource.cases[0], (log, result) => {
   return log.slice(0, last) + log.slice(last).replace(source, other);
 });
 rejectBoth(changedSource);
+
+// Mutate only synthetic transcripts and rehash every replacement. The case
+// and four-case checks must both reject errors even with matching digests.
+const producerLines = blobs.get(data.cases[0].producerLogSHA256).toString().trimEnd().split("\n");
+function withProducerLog(log) {
+  const changed = structuredClone(data);
+  const digest = save(log);
+  assert.notEqual(digest, data.cases[0].producerLogSHA256);
+  changed.cases[0].producerLogSHA256 = digest;
+  return changed;
+}
+
+for (const [i, line] of producerLines.entries()) {
+  const before = producerLines.slice(0, i);
+  const after = producerLines.slice(i + 1);
+  for (const replacement of [[], [line, line]]) {
+    rejectBoth(withProducerLog([...before, ...replacement, ...after, ""].join("\n")));
+  }
+  if (i > 0) {
+    const swapped = producerLines.slice();
+    [swapped[i - 1], swapped[i]] = [swapped[i], swapped[i - 1]];
+    rejectBoth(withProducerLog(swapped.join("\n") + "\n"));
+  }
+}
+
+const transcript = producerLines.join("\n") + "\n";
+for (const [from, to] of [
+  ["free-bytes=" + (reserve + allowance), "free-bytes=" + (reserve + allowance - 1)],
+  ["reserve-bytes=" + reserve, "reserve-bytes=0"],
+  ["reserve-bytes=" + reserve, "reserve-bytes=1"],
+  ["overlap-bytes=" + allowance, "overlap-bytes=" + (allowance - 1)],
+  ["overlap-bytes=" + allowance, "overlap-bytes=702227152896"],
+  ["free-bytes=" + (reserve + allowance), "free-bytes=18446744073709551616"],
+  ["max-age-seconds=3600", "max-age-seconds=345600"],
+  ["poll-seconds=1", "poll-seconds=0"],
+  ["max-bytes-per-pass=67108864", "max-bytes-per-pass=0"],
+  ["=== RUN   TestAsymmetricSourceScale\n", "=== RUN   Other\n"],
+  ["(250524.64s)", "(250524.64s) quoted"],
+  ["\nPASS\n", "\nfixture.go:17: PASS\n"],
+  ["\nPASS\n", "\n--- SKIP: TestUnexpected (0.00s)\nPASS\n"],
+  ["\nPASS\n", "\n=== RUN   TestUnexpected\nPASS\n"],
+  ["\nPASS\n", "\nASYMMETRIC_RESTORE unexpected\nPASS\n"],
+]) {
+  rejectBoth(withProducerLog(transcript.replace(from, to)));
+}
+
+// Accommodate Go's optional parent name and file/line prefixes, CRLF and
+// resource observations from the outer controller. Check exact uint64 math.
+const hugeReserve = 2n ** 54n;
+const hugeFree = hugeReserve + BigInt(allowance);
+const verbose = transcript
+  .replace("reserve-bytes=" + reserve, "reserve-bytes=" + hugeReserve)
+  .replace("free-bytes=" + (reserve + allowance), "free-bytes=" + hugeFree)
+  .replace(
+    "ASYMMETRIC_SCALE_SERIAL_CASE_PASS",
+    "=== NAME  TestAsymmetricSourceScale\nASYMMETRIC_SCALE_SERIAL_CASE_PASS",
+  )
+  .replace(/^(ASYMMETRIC_[A-Z_]+ )/gm, "    asymmetric_linux_test.go:159: $1")
+  .replace("\nPASS\n", "\nPASS\nmemory.swap.current=0\n")
+  .replaceAll("\n", "\r\n");
+const alternateLog = withProducerLog(verbose);
+assert.deepEqual(validateAsymmetricSerialEvidence(alternateLog, options), checked);
+assert.equal(
+  validateAsymmetricSerialCaseEvidence(single(alternateLog), caseOptions).checkedRestores,
+  6,
+);
+rejectBoth(
+  withProducerLog(verbose.replace("free-bytes=" + hugeFree, "free-bytes=" + (hugeFree - 1n))),
+);
 
 for (const mutate of [
   (d) =>

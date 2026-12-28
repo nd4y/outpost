@@ -808,6 +808,7 @@ try {
           ru ? "Запрошенные данные недоступны" : "Requested data is unavailable",
         );
         await contains(page, "#report-state", lastKnown);
+        assert(await page.locator("#command-form button[type=submit]").isDisabled());
         assert.equal(await page.locator("#report-age").innerText(), age);
         assert.equal(await page.locator("#generations tbody tr").count(), 1);
         assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
@@ -826,11 +827,158 @@ try {
         ru ? "Представление загружено" : "View loaded",
       );
       assert(!(await page.locator("#report-state").innerText()).includes(lastKnown));
+      assert(await page.locator("#command-form button[type=submit]").isEnabled());
       assert.equal(
         (await page.locator("#report-age").innerText()).split(" · ")[0],
         age.split(" · ")[0],
       );
       assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
+    }
+
+    // Delay the session check for an explicit journal retry. A failed report
+    // must stop both entry points, even if the response arrives after recovery.
+    const { actor } = await (await owner.request.get(`${meta.url}/api/v1/session`)).json();
+    const pending = {
+      tenant: meta.tenant,
+      node: meta.node,
+      domain: meta.domain,
+      type: "command",
+      operation: meta.pendingCommand.operationId,
+      fingerprint: meta.pendingCommand.operationId,
+      body: meta.pendingCommand,
+      saved: true,
+    };
+    const storage = {
+      name: `outpost-operations-2-${actor}`,
+      value: JSON.stringify({
+        format: "outpost-browser-journal-2",
+        revision: 1,
+        records: [pending],
+      }),
+    };
+    const isolated = await context("owner", {
+      storageState: { cookies: [], origins: [{ origin: meta.url, localStorage: [storage] }] },
+    });
+    try {
+      const view = await isolated.newPage();
+      let posts = 0;
+      await view.route("**/commands", (route) => {
+        posts++;
+        return route.abort("failed");
+      });
+      await view.goto(meta.url);
+      await selectScope(view, meta);
+      const review = view.locator("#command-form button[type=submit]");
+      const refresh = view.locator("#refresh");
+      const row = view.locator("#operations tbody tr").filter({ hasText: pending.operation });
+      const action = (label) => row.getByRole("button", { name: label, exact: true });
+      const retry = (ru) =>
+        action(ru ? "Повторить тот же запрос, строка 1" : "Retry same request, row 1");
+      const receipt = (ru) =>
+        action(ru ? "Обновить квитанцию, строка 1" : "Refresh receipt, row 1");
+      const abandon = (ru) =>
+        action(ru ? "Проверить возможность отказа, строка 1" : "Review abandonment, row 1");
+      const idle = () => view.locator("#send-command:enabled").waitFor({ state: "attached" });
+      const job = view.locator("#jobs tbody tr").nth(1);
+      const id = await job.locator("td").first().innerText();
+      assert.match(id, /^[0-9a-f]{64}$/);
+      for (const ru of [false, true]) {
+        const age = await view.locator("#report-age").innerText();
+        const policy = await view.locator("#policy-state").innerText();
+        const gate = Promise.withResolvers();
+        const session = "**/api/v1/session";
+        await view.route(
+          session,
+          async (route) => {
+            await gate.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        try {
+          await Promise.all([view.waitForRequest(session), retry(ru).press("Enter")]);
+          await view.route(report, (route) => route.abort("failed"), { times: 1 });
+          await refresh.press("Enter");
+          await contains(view, "#notice", ru ? "Связь недоступна" : "Connection unavailable");
+          assert.equal(await view.locator("#policy-state").innerText(), policy);
+          assert.equal(await view.locator("#report-age").innerText(), age);
+          assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
+          for (const russian of [ru, !ru]) {
+            if (russian !== ru) await view.locator("#language").selectOption(russian ? "ru" : "en");
+            await contains(
+              view,
+              "#report-state",
+              russian ? "Показано последнее известное состояние" : "Last known view",
+            );
+            assert(await review.isDisabled());
+            assert(await retry(russian).isDisabled());
+            assert(await view.locator("#generations tbody button").first().isDisabled());
+            assert(await receipt(russian).isEnabled());
+            assert(await abandon(russian).isEnabled());
+          }
+          if (!ru) {
+            // Complete one session lookup offline and the other only after recovery.
+            gate.resolve();
+            await idle();
+            await receipt(true).press("Enter");
+            await contains(view, "#receipt-result", "ADMITTED");
+            await abandon(true).press("Enter");
+            await contains(view, "#resolution-summary", pending.operation);
+            await view.locator("#cancel-resolution").press("Enter");
+            assert(await retry(true).isDisabled());
+          }
+
+          // Project a later observation on the same policy and job. The fixture
+          // exercises rendering and command admission, not a worker transfer.
+          const step = ru ? 2 : 1;
+          await view.route(
+            report,
+            async (route) => {
+              const response = await route.fetch();
+              const body = await response.json();
+              body.state = "CURRENT";
+              body.sequence += step;
+              body.observedUnix += step;
+              Object.assign(body.jobs[1], {
+                phase: "RUNNING",
+                completedBytes: step * 8,
+                totalBytes: 32,
+                updatedUnix: body.observedUnix,
+              });
+              await route.fulfill({ response, json: body });
+            },
+            { times: 1 },
+          );
+          await refresh.press("Enter");
+          await contains(view, "#notice", ru ? "View loaded" : "Представление загружено");
+          await contains(
+            view,
+            "#report-state",
+            ru ? "Current when retrieved" : "Актуален на момент получения",
+          );
+          const lastKnown = ru ? "Last known view" : "Показано последнее известное состояние";
+          assert(!(await view.locator("#report-state").innerText()).includes(lastKnown));
+          assert.equal(await job.locator("td").first().innerText(), id);
+          assert((await job.innerText()).includes(`${step * 8} / 32`));
+          assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
+        } finally {
+          gate.resolve();
+        }
+        await idle();
+        assert(await retry(!ru).isEnabled());
+        assert(await review.isEnabled());
+        assert.equal(posts, 0);
+        await view.locator("#kind").selectOption("pause");
+        await view.locator("#job").fill(id);
+        await review.press("Enter");
+        await view.locator("#send-command:focus-visible").waitFor();
+        assert.equal(JSON.parse(await view.locator("#command-summary").innerText()).job, id);
+        await view.locator("#cancel-review").press("Enter");
+        assert.equal(await view.locator("#kind:focus-visible").count(), 1);
+        assert.equal(posts, 0);
+      }
+    } finally {
+      await isolated.close();
     }
   });
   await test("forbidden response removes previously displayed coverage", async () => {

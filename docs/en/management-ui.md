@@ -36,6 +36,8 @@ Navigation is named “Sections” and the selection region is named “Scope”
 
 When you switch languages in an open configuration preview, the labels, table headings, page controls and missing values update in place. The preview keeps its data, page and keyboard focus without another preview request.
 
+An operator can still read a receipt if the policy request succeeds but the node report fails. While the report is loading or unavailable, the interface disables new commands and retries for the selected tenant, node and domain. Refresh the view after connectivity returns. A delayed permission response cannot dispatch a command from the previous view. A successful read restores the actions allowed by the policy. A confirmed missing report (HTTP 404) and a report marked `STALE` remain distinct from a failed read.
+
 ## Isolated checks
 
 The [browser suite](../../scripts/browser/check.mjs) runs a real loopback mTLS management fixture with disposable identities. The 40 browser scenarios cover original report age, unknown space, bounded tables, keyboard focus, English/Russian accessibility scans, 320-pixel reflow and 200% text size, scope changes, offline/forbidden/empty states, role isolation and storage failure before mutation. It drops responses after actual command/configuration admission, reloads the page and verifies identical request bytes and operation identifiers. A competing signed policy publication rejects a stale browser preview.

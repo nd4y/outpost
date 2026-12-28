@@ -332,6 +332,16 @@ const requiredFlows = [
   ],
   [["REQ-39", "REQ-51"], "internal/worker/vm_unlock_linux_test.go", "TestVMUnlockFixture"],
   [
+    ["REQ-11", "REQ-44", "REQ-53"],
+    "internal/filekit/maintenance_bytes_linux_test.go",
+    "TestMaintenanceMeasuresUniqueObjectBytes",
+  ],
+  [
+    ["REQ-33", "REQ-53"],
+    "internal/filekit/maintenance_bytes_linux_test.go",
+    "TestMaintenanceBytesRequireDurableGC",
+  ],
+  [
     ["REQ-04", "REQ-05", "REQ-42"],
     "internal/sourceagent/asymmetric_linux_test.go",
     "TestAsymmetricDeferredTimingScope",

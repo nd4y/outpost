@@ -1,5 +1,7 @@
 # Outpost
 
+The [maintenance report](docs/en/file-kit-format.md) shows how many encoded bytes the store removed and kept. If the [operator interface](docs/en/management-ui.md) cannot read a node report, it blocks new commands and retries for that selection.
+
 The [history test](docs/en/generation-replicas.md) restores the old version while the next transfer is interrupted. The [operator interface](docs/en/component-acceptance.md) keeps the last report visible when the reporting service is unavailable.
 
 The [retention check](docs/en/generation-replicas.md) protects unfinished transfers even when a signed permit names them. You can [list retained generations by external target](docs/en/external-upload.md) without contacting storage.

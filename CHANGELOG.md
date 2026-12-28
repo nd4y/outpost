@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure stored object bytes after repacking and retirement. Check the admission and event order of each serial capture. Block commands when a report read fails, including delayed retries.
+
 - Add optional isolated guest tests for measured Btrfs quotas and two independent LUKS2 boots. Verify that the worker refuses both a locked disk and an unlocked disk before it is mounted.
 
 - Check the referenced bytes and potential growth of retained Btrfs snapshots before creating another one. Keep exact retries available when space runs low.
@@ -92,6 +94,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Добавлен учёт объёма объектов после переупаковки и удаления версий. Проверка последовательного захвата учитывает допуск по месту и порядок событий. При ошибке чтения отчёта интерфейс блокирует отправку команд, включая задержанные повторы.
 
 - Добавлены отдельные гостевые проверки квот Btrfs и холодного старта с LUKS2. Проверяем отказ запуска с заблокированным томом и после разблокировки до монтирования.
 

@@ -16,6 +16,10 @@ type MaintenanceStats struct {
 	PayloadObjectsReplaced int   `json:"payloadObjectsReplaced"`
 	GarbageObjectsRemoved  int   `json:"garbageObjectsRemoved"`
 	RetiredVersions        int   `json:"retiredVersions"`
+	// Encoded object lengths, including descriptor parts, for this store only.
+	// Absence means GC was not confirmed. Zero is a measured result.
+	GarbageObjectBytesRemoved *int64 `json:"garbageObjectBytesRemoved,omitempty"`
+	RetainedObjectBytes       *int64 `json:"retainedObjectBytes,omitempty"`
 }
 
 func (s *Store) versions() ([]string, error) {
@@ -92,7 +96,7 @@ func (s *Store) objectInventory() (map[string]int64, error) {
 
 // gcLocked verifies every current descriptor and refuses unknown or missing
 // references. Independent exported kits own separate physical dependencies.
-func (s *Store) gcLocked(ctx context.Context) (int, error) {
+func (s *Store) gcLocked(ctx context.Context, stats *MaintenanceStats) (int, error) {
 	versions, err := s.versions()
 	if err != nil {
 		return 0, err
@@ -129,10 +133,15 @@ func (s *Store) gcLocked(ctx context.Context) (int, error) {
 			return 0, ErrInvalid
 		}
 	}
+	// objectInventory bounds both the number of objects and each length.
+	// Require the entire inventory to fit even if these limits change.
+	const _ int64 = 2 * MaxBlocks * MaxObject
+	var removedBytes, retainedBytes int64
 	removed := 0
 	dirty := map[string]bool{}
-	for id := range objects {
+	for id, size := range objects {
 		if _, ok := keep[id]; ok {
+			retainedBytes += size
 			continue
 		}
 		if err = ctx.Err(); err != nil {
@@ -142,6 +151,7 @@ func (s *Store) gcLocked(ctx context.Context) (int, error) {
 			return removed, err
 		}
 		removed++
+		removedBytes += size
 		dirty["objects/"+id[:2]] = true
 		if err = s.checkpoint("gc-object-removed"); err != nil {
 			return removed, err
@@ -152,7 +162,14 @@ func (s *Store) gcLocked(ctx context.Context) (int, error) {
 			return removed, err
 		}
 	}
-	return removed, s.checkpoint("gc-durable")
+	if err = s.checkpoint("gc-durable"); err != nil {
+		return removed, err
+	}
+	if stats != nil {
+		stats.GarbageObjectBytesRemoved = &removedBytes
+		stats.RetainedObjectBytes = &retainedBytes
+	}
+	return removed, nil
 }
 
 func (s *Store) GC(ctx context.Context) (int, error) {
@@ -164,7 +181,7 @@ func (s *Store) GC(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	defer unlock()
-	return s.gcLocked(ctx)
+	return s.gcLocked(ctx, nil)
 }
 
 func (s *Store) Retire(ctx context.Context, ids []string) (MaintenanceStats, error) {
@@ -213,7 +230,7 @@ func (s *Store) Retire(ctx context.Context, ids []string) (MaintenanceStats, err
 			return result, err
 		}
 	}
-	result.GarbageObjectsRemoved, err = s.gcLocked(ctx)
+	result.GarbageObjectsRemoved, err = s.gcLocked(ctx, &result)
 	result.Stats = s.Stats
 	return result, err
 }
@@ -385,7 +402,7 @@ func (s *Store) RepackWithOptions(ctx context.Context, options RepackOptions) (M
 		}
 	}
 	result.NewPayloadObjects = len(newPayload)
-	result.GarbageObjectsRemoved, err = s.gcLocked(ctx)
+	result.GarbageObjectsRemoved, err = s.gcLocked(ctx, &result)
 	result.Stats = s.Stats
 	return result, err
 }
