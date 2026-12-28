@@ -122,19 +122,36 @@ class DownloadedInstallTests(unittest.TestCase):
         rows[-2].update(before="outpost-replica-state-2", after="outpost-replica-state-6",
                         previousExit=7, previousCode="UNAVAILABLE", unchangedReplicaEntries=12,
                         currentRevision=2, generation="e" * 64, conflictSequence=1)
-        rows[-1].update(sha256=sha256(ARCHIVE), bytes=len(ARCHIVE))
+        prior = dict(writerRevision="b" * 40, readerRevision=COMMIT, version="f" * 64,
+                     sha256=sha256(bytes(range(256)) * 256), bytes=65536)
+        rows[-1].update(sha256=sha256(ARCHIVE), bytes=len(ARCHIVE), priorKit=prior)
         receipt = {"format": "outpost-container-check-1", "architecture": "amd64", "fullProductAcceptance": False,
                    "image": "sha256:" + "1" * 64, "previousImage": "sha256:" + "2" * 64, "checks": rows,
                    "current": {"revision": COMMIT, "manifestSHA256": "c" * 64, "sourceDigest": "f" * 64},
                    "previous": {"revision": "b" * 40, "manifestSHA256": previous, "sourceDigest": "0" * 64}}
 
         def verify(r=receipt, installed=clean, upgraded=branch):
-            return checks.verify_installation(selection, checked, r, installed, upgraded, previous)
+            return checks.verify_installation(selection, checked, r, installed, upgraded, receipt["previous"])
 
         proof = verify()
         self.assertEqual((proof["checks"], proof["oldReaderExit"], proof["restoredSHA256"]),
                          (9, 7, sha256(ARCHIVE)))
         self.assertFalse(proof["fullProductAcceptance"] or proof["coldHostBootVerified"])
+        self.assertEqual(proof["priorKit"], prior)
+        ordinary = {k: v for k, v in rows[-1].items() if k != "priorKit"}
+        with self.assertRaises(ValueError):
+            verify(dict(receipt, checks=rows[:-1] + [ordinary]))
+        for bad in (None, {}, dict(prior, version="0" * 63), dict(prior, version="F" * 64),
+                    dict(prior, readerRevision=prior["writerRevision"]), dict(prior, writerRevision=COMMIT),
+                    dict(prior, bytes=65535), dict(prior, bytes=65536.0), dict(prior, sha256=sha256(ARCHIVE)),
+                    dict(prior, extra="unexpected")):
+            with self.subTest(prior=bad), self.assertRaises(ValueError):
+                verify(dict(receipt, checks=rows[:-1] + [dict(ordinary, priorKit=bad)]))
+        # Two matching claims from the same receipt cannot select a different old writer.
+        altered = dict(prior, writerRevision="c" * 40)
+        with self.assertRaises(ValueError):
+            verify(dict(receipt, previous=dict(receipt["previous"], revision=altered["writerRevision"]),
+                        checks=rows[:-1] + [dict(ordinary, priorKit=altered)]))
         for bad in (dict(checks=rows[:-1]), dict(checks=rows[::-1]), dict(checks=rows + rows[-1:]),
                     dict(image=receipt["previousImage"]), dict(architecture="arm64"),
                     dict(current=dict(receipt["current"], revision="b" * 40)),

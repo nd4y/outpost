@@ -62,6 +62,7 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	bridge = f.endpoint(t, f.a, policy(f.a, f.b), nil)
 	push = f.client(t, f.b, f.a, bridge.URL, policy(f.b, f.a))
 	current, version, body := first, firstVersion, firstBody
+	maintenanceRuns := 0
 	progressStarted := time.Now()
 	for seq := uint64(2); seq <= updates+1; seq++ {
 		previous := current
@@ -76,11 +77,13 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 			must(t, e)
 			_, e = n.replica.Maintain(testContext, permit)
 			must(t, e)
+			maintenanceRuns++
 		}
 		if updates == 180 && (seq-1)%30 == 0 {
 			t.Logf("offline catch-up fixture: sealed and maintained %d/%d updates while the third node remains closed; elapsed=%s", seq-1, updates, time.Since(progressStarted).Round(time.Millisecond))
 		}
 	}
+	offlineUpdates := time.Since(progressStarted)
 	for _, n := range []*node{f.a, f.b} {
 		s, e := n.replica.Status(testContext)
 		must(t, e)
@@ -123,6 +126,7 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	if s.LatestComplete != first || len(s.Complete) != 1 || len(s.Receiving) != 1 || s.Receiving[0] != current {
 		t.Fatal("interrupted catch-up replaced the old complete generation", s)
 	}
+	completeBefore := len(s.Complete)
 	binding := pull.binding(op, current, "pull")
 	pending, e := f.c.journal.Read(testContext, binding)
 	must(t, e)
@@ -132,7 +136,13 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	// Export into a separate directory so the post-switch restore must start fresh.
 	isolated := *f
 	isolated.base = testRoot(t)
-	restore(t, &isolated, f.c, first, firstVersion, firstBody)
+	timedRestore := func(target *fixture, checkpoint, version string, want []byte) time.Duration {
+		t.Helper()
+		start := time.Now()
+		restore(t, target, f.c, checkpoint, version, want)
+		return time.Since(start)
+	}
+	pendingRestore := timedRestore(&isolated, first, firstVersion, firstBody)
 	after, e := f.c.replica.Status(testContext)
 	must(t, e)
 	job, e := f.c.journal.Read(testContext, binding)
@@ -142,7 +152,10 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	}
 	t.Log("offline pending restore on C verified bytes, mode and aliases before switching with object GET blocked and PULL still retryable")
 	blockObjects.Store(false)
+	// This is an explicit retry of the same PULL, not automatic route discovery.
+	retryStarted := time.Now()
 	resumed, e := pull.Pull(testContext, op, current, f.c.replica)
+	manualPull := time.Since(retryStarted)
 	must(t, e)
 	bridge.Close()
 	job, e = f.c.journal.Read(testContext, binding)
@@ -150,12 +163,21 @@ func TestOfflineHistoryAcrossMaintenanceAndPolicyChange(t *testing.T) {
 	if job.Attempt != 2 || job.Phase != "COMPLETE" || job.LastReceipt == nil || *job.LastReceipt != resumed.Receipt {
 		t.Fatal("the original PULL did not finish on retry")
 	}
+	if job.Counters != resumed.Counters || job.Counters.ObjectBytesReceived <= 0 {
+		t.Fatal("the retry did not persist its received object bytes")
+	}
 	s, e = f.c.replica.Status(testContext)
 	must(t, e)
 	if s.HighestSequence != updates+1 || len(s.Complete) != 2 || s.LatestComplete != current || len(s.Receiving) != 0 {
 		t.Fatal("catch-up replayed obsolete history or missed the final generation", s)
 	}
-	restore(t, f, f.c, first, firstVersion, firstBody)
-	restore(t, f, f.c, current, version, body)
+	initialRestore := timedRestore(f, first, firstVersion, firstBody)
+	latestRestore := timedRestore(f, current, version, body)
 	t.Logf("simulated daily updates=%d, remote complete before/after=1/2, authority days=187", updates)
+	t.Logf("OUTPOST_OFFLINE_HISTORY updates=%d authorityDays=%d fileBytes=%d finalSequence=%d maintenanceRuns=%d offlineUpdatesNS=%d "+
+		"completeBefore=%d completeAfter=%d pullAttempts=%d receivedObjectBytes=%d "+
+		"pendingRestoreNS=%d manualPullNS=%d initialRestoreNS=%d latestRestoreNS=%d",
+		updates, authorityLifetime/day, len(firstBody), s.HighestSequence, maintenanceRuns, offlineUpdates.Nanoseconds(),
+		completeBefore, len(s.Complete), job.Attempt, job.Counters.ObjectBytesReceived,
+		pendingRestore.Nanoseconds(), manualPull.Nanoseconds(), initialRestore.Nanoseconds(), latestRestore.Nanoseconds())
 }

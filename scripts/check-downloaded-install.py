@@ -110,18 +110,19 @@ def test_downloaded_candidate_install(args):
     raw, receipt = candidate.document(install / "receipt.json")
     _, clean = candidate.document(install / "clean-status.json")
     _, branch = candidate.document(install / "branch-status.json")
-    proof = verify_installation(selection, checked, receipt, clean, branch, args.previous_manifest_sha256)
+    previous = candidate.distribution.verify(args.previous_root, args.previous_manifest_sha256)
+    proof = verify_installation(selection, checked, receipt, clean, branch, previous)
     proof["receiptSHA256"] = hashlib.sha256(raw).hexdigest()
     print("DOWNLOADED_CANDIDATE_PASS " + json.dumps(proof, sort_keys=True), flush=True)
 
 
-def verify_installation(selection, checked, receipt, clean, branch, previous_digest):
+def verify_installation(selection, checked, receipt, clean, branch, expected_previous):
     current, previous = receipt["current"], receipt["previous"]
     if (receipt.get("format") != "outpost-container-check-1" or receipt.get("fullProductAcceptance") is not False
             or receipt["architecture"] != selection["nativeArchitecture"]
             or current["revision"] != selection["commit"] or current["revision"] == previous["revision"]
             or current["manifestSHA256"] != checked["distributionManifestSHA256"]
-            or previous["manifestSHA256"] != previous_digest or current["sourceDigest"] == previous["sourceDigest"]
+            or previous != expected_previous or current["sourceDigest"] == previous["sourceDigest"]
             or [(item["test"], item["state"]) for item in receipt["checks"]] != [(name, "PASS") for name in CASES]):
         raise ValueError("installation receipt differs from selected distribution or required cases")
     results = {item["test"]: item for item in receipt["checks"]}
@@ -138,9 +139,19 @@ def verify_installation(selection, checked, receipt, clean, branch, previous_dig
             or fence["unchangedReplicaEntries"] <= 0 or fence["conflictSequence"] != 1
             or not sha256(restored["sha256"]) or restored["bytes"] <= 0):
         raise ValueError("the installed images did not prove reinitialization, refusal and recovery")
+    # The ordinary replica fixture is made by the current helper. Verify a separate
+    # export created by the selected old writer and restored by the downloaded kit CLI.
+    prior = restored.get("priorKit")
+    sample = bytes(range(256)) * 256
+    if (not isinstance(prior, dict) or set(prior) != {"writerRevision", "readerRevision", "version", "bytes", "sha256"}
+            or prior["writerRevision"] != previous["revision"] or prior["readerRevision"] != current["revision"]
+            or not sha256(prior["version"]) or type(prior["bytes"]) is not int or prior["bytes"] != len(sample)
+            or prior["sha256"] != hashlib.sha256(sample).hexdigest()):
+        raise ValueError("the previous writer and the downloaded reader did not prove independent kit recovery")
     return dict(**selection_fields(selection), artifactId=selection["artifactId"], artifactSHA256=selection["artifactSHA256"],
                 archiveSHA256=selection["archiveSHA256"], manifestSHA256=selection["manifestSHA256"],
-                distributionManifestSHA256=current["manifestSHA256"], previousManifestSHA256=previous_digest,
+                distributionManifestSHA256=current["manifestSHA256"], previousManifestSHA256=previous["manifestSHA256"],
+                priorKit=prior,
                 previousRevision=previous["revision"], currentImage=receipt["image"], previousImage=receipt["previousImage"],
                 checks=len(CASES), restoredSHA256=restored["sha256"], restoredBytes=restored["bytes"],
                 oldReaderExit=fence["previousExit"], unchangedReplicaEntries=fence["unchangedReplicaEntries"],

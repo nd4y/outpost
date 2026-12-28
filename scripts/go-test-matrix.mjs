@@ -16,6 +16,49 @@ const handoffCases = new Map([
   [handoffTest + "/s3", "s3"],
   [handoffTest + "/webdav", "webdav"],
 ]);
+const historyPackage = modulePath + "internal/peer";
+const historyTest = "TestOfflineHistoryAcrossMaintenanceAndPolicyChange";
+const historyFields = [
+  "updates",
+  "authorityDays",
+  "fileBytes",
+  "finalSequence",
+  "maintenanceRuns",
+  "offlineUpdatesNS",
+  "completeBefore",
+  "completeAfter",
+  "pullAttempts",
+  "receivedObjectBytes",
+  "pendingRestoreNS",
+  "manualPullNS",
+  "initialRestoreNS",
+  "latestRestoreNS",
+];
+const historyLine = new RegExp(
+  "^[ \\t]*(?:offline_history_linux_test\\.go:[1-9]\\d*: )?OUTPOST_OFFLINE_HISTORY " +
+    historyFields.map((field) => field + "=([1-9]\\d{0,15})").join(" ") +
+    "(?:\\r?\\n)?$",
+);
+
+function historyMeasurement(output, expectedUpdates) {
+  const fields = historyLine.exec(output);
+  assert(fields, "malformed offline history measurement");
+  const values = Object.fromEntries(historyFields.map((key, i) => [key, Number(fields[i + 1])]));
+  // The explicit retry measures a complete transfer, not the bridge discovery deadline.
+  assert(
+    Object.values(values).every(Number.isSafeInteger) &&
+      values.updates === expectedUpdates &&
+      values.authorityDays === 187 &&
+      values.fileBytes === 65536 &&
+      values.finalSequence === expectedUpdates + 1 &&
+      values.maintenanceRuns === 2 * expectedUpdates &&
+      values.completeBefore === 1 &&
+      values.completeAfter === 2 &&
+      values.pullAttempts === 2,
+    "inconsistent offline history measurement",
+  );
+  return values;
+}
 
 function handoffTiming(output) {
   const fields =
@@ -97,12 +140,15 @@ export function linkGoTests(matrixBytes, results, commit, tree) {
   return report;
 }
 
-export async function goTestReport(lines, matrix, commit, tree) {
+export async function goTestReport(lines, matrix, commit, tree, expectedUpdates = 3) {
+  assert([3, 180].includes(expectedUpdates), "invalid offline history profile");
   const suite = createGoTestObserver();
   const bridge =
     modulePath +
     "internal/worker#TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode";
   const queueHandoff = {};
+  let historyActive = false;
+  let offlineHistory;
   let activeProtocol;
   let active = false;
   let timing;
@@ -110,6 +156,16 @@ export async function goTestReport(lines, matrix, commit, tree) {
     assert(line.length > 0 && line.length <= 1 << 20, "invalid Go event length");
     const event = JSON.parse(line);
     suite.accept(event);
+    const fromHistory = event.Package === historyPackage && event.Test === historyTest;
+    if (fromHistory && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
+      historyActive = event.Action === "run" || event.Action === "cont";
+    if (event.Action === "output" && event.Output.includes("OUTPOST_OFFLINE_HISTORY")) {
+      assert(
+        fromHistory && historyActive && !offlineHistory,
+        "unexpected offline history measurement",
+      );
+      offlineHistory = historyMeasurement(event.Output, expectedUpdates);
+    }
     // The two sequential subtests own separate samples. Output events alone
     // cannot establish a test run or a successful replay and recovery.
     const protocol = event.Package === uploadPackage && handoffCases.get(event.Test);
@@ -157,6 +213,11 @@ export async function goTestReport(lines, matrix, commit, tree) {
   }
   const results = suite.finish();
   const report = linkGoTests(matrix, results, commit, tree);
+  const history = historyPackage + "#" + historyTest;
+  if (results.has(history)) {
+    assert(results.get(history) === "pass" && offlineHistory, "missing successful offline history");
+    report.offlineHistory = offlineHistory;
+  }
   if (results.has(bridge)) {
     assert(results.get(bridge) === "pass" && timing, "missing successful bridge timing");
     report.bridgeResume = timing;
@@ -176,7 +237,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [commit, tree] = process.argv.slice(2);
   const matrix = readFileSync(new URL("../docs/product-status.json", import.meta.url));
   const stream = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  const result = await goTestReport(stream, matrix, commit, tree);
+  const updates = process.env.OUTPOST_OFFLINE_180 === "1" ? 180 : 3;
+  const result = await goTestReport(stream, matrix, commit, tree, updates);
+  assert(result.offlineHistory, "missing offline history test in full suite");
   assert(result.bridgeResume, "missing bridge test in full suite");
   assert(result.queueHandoff, "missing queue handoff test in full suite");
   console.log("GO_CHECK_REPORT", JSON.stringify(result));

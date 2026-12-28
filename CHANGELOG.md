@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Restore a standalone kit written and exported by the preceding distribution with the downloaded reader. Verify the writer and reader revisions and the recovered 65,536 bytes on both native architectures.
+- Check the restored SQLite data even with Python optimization enabled. Reject a mismatched version and report the exact length and timings of the disconnected history exercise.
+
 - Check keyboard reading of the expanded worker result in both languages at 320 CSS pixels and double text size. Preserve counts of exposed lines in the browser evidence.
 
 - Prepare a private replica root before sealing the two cold-copy checkpoints. Check both recoveries even when separate volume mounts are unavailable.

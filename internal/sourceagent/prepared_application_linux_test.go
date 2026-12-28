@@ -23,7 +23,8 @@ const preparedSQLiteProducer = `import json,os,pathlib,sqlite3,sys,time
 source,out,marker=sys.argv[1],pathlib.Path(sys.argv[2]),int(sys.argv[3])
 out.mkdir(mode=0o700)
 live=sqlite3.connect(source)
-assert live.execute('pragma journal_mode=wal').fetchone()[0]=='wal'
+if live.execute('pragma journal_mode=wal').fetchone()!=('wal',):
+ raise SystemExit('PRODUCER_WAL_UNAVAILABLE')
 with live:
  live.execute('create table if not exists accounts(id integer primary key,balance integer not null)')
  live.execute('create table if not exists metadata(marker integer not null)')
@@ -41,9 +42,12 @@ target=out/'application.sqlite'
 snapshot=int(time.time())
 copy=sqlite3.connect(target)
 reader.backup(copy,pages=8,sleep=0.01)
-assert copy.execute('pragma integrity_check').fetchone()[0]=='ok'
-assert copy.execute('select marker from metadata').fetchone()[0]==marker
-assert copy.execute('select sum(balance) from accounts').fetchone()[0]==1000
+if copy.execute('pragma integrity_check').fetchall()!=[('ok',)]:
+ raise SystemExit('EXPORT_INTEGRITY_FAILED')
+if copy.execute('select marker from metadata').fetchall()!=[(marker,)]:
+ raise SystemExit('EXPORT_MARKER_MISMATCH')
+if copy.execute('select sum(balance) from accounts').fetchone()!=(1000,):
+ raise SystemExit('EXPORT_BALANCE_MISMATCH')
 copy.execute('pragma journal_mode=delete')
 copy.close();reader.close();live.rollback();live.close()
 os.chmod(target,0o600)
@@ -53,22 +57,32 @@ print(json.dumps({'snapshotUnix':snapshot,'completedUnix':int(time.time()),'libr
 `
 const preparedSQLiteRestore = `import json,pathlib,sqlite3,sys
 p=pathlib.Path(sys.argv[1]);c=sqlite3.connect(p.as_uri()+'?mode=ro',uri=True)
-assert c.execute('pragma integrity_check').fetchone()[0]=='ok'
-marker=c.execute('select marker from metadata').fetchone()[0]
-assert marker==int(sys.argv[2])
-assert c.execute('select balance from accounts order by id').fetchall()==[(100+marker,),(900-marker,)]
+if c.execute('pragma integrity_check').fetchall()!=[('ok',)]:
+ raise SystemExit('RESTORE_INTEGRITY_FAILED')
+markers=c.execute('select marker from metadata').fetchall()
+if markers!=[(int(sys.argv[2]),)]:
+ raise SystemExit('RESTORE_MARKER_MISMATCH')
+marker=markers[0][0]
+if c.execute('select id,balance from accounts order by id').fetchall()!=[(1,100+marker),(2,900-marker)]:
+ raise SystemExit('RESTORE_BALANCE_MISMATCH')
 rows=c.execute('select id,value from payload order by id').fetchall()
-assert len(rows)==512
-assert all(value==bytes([n%251])*1024 for n,value in rows)
+if len(rows)!=512:
+ raise SystemExit('RESTORE_ROW_COUNT_MISMATCH')
+if any(n!=i or value!=bytes([i%251])*1024 for i,(n,value) in enumerate(rows)):
+ raise SystemExit('RESTORE_PAYLOAD_MISMATCH')
 c.close();print(json.dumps({'marker':marker,'integrity':'ok','rows':len(rows)}))
 `
 
-func nativePreparedCommand(t *testing.T, script string, args ...string) []byte {
-	t.Helper()
+func runNativePrepared(script string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	argv := append([]string{"-c", script}, args...)
-	raw, e := exec.CommandContext(ctx, "python3", argv...).CombinedOutput()
+	argv := append([]string{"-I", "-c", script}, args...)
+	return exec.CommandContext(ctx, "python3", argv...).CombinedOutput()
+}
+
+func nativePreparedCommand(t *testing.T, script string, args ...string) []byte {
+	t.Helper()
+	raw, e := runNativePrepared(script, args...)
 	if e != nil {
 		t.Fatalf("isolated native application: %v %s", e, raw)
 	}
@@ -76,6 +90,8 @@ func nativePreparedCommand(t *testing.T, script string, args ...string) []byte {
 }
 
 func TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites(t *testing.T) {
+	// Ambient Python optimization must never turn a wrong version into a pass.
+	t.Setenv("PYTHONOPTIMIZE", "1")
 	f := newFixture(t)
 	ctx := context.Background()
 	must(t, f.a.Close())
@@ -144,6 +160,14 @@ func TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites(t 
 			t.Fatal("restored native archive differs")
 		}
 		nativePreparedCommand(t, preparedSQLiteRestore, file, []string{"1", "2"}[index])
+		if index == 0 {
+			rejected, err := runNativePrepared(preparedSQLiteRestore, file, "2")
+			exit, ok := err.(*exec.ExitError)
+			if !ok || exit.ExitCode() != 1 || string(rejected) != "RESTORE_MARKER_MISMATCH\n" {
+				t.Fatalf("expected rejection of wrong SQLite version: %v %q", err, rejected)
+			}
+			t.Log("SQLite consumer rejected the wrong version with RESTORE_MARKER_MISMATCH under ambient PYTHONOPTIMIZE=1")
+		}
 	}
 	t.Log("two native SQLite online backups independently restored; integrity_check, committed balances, marker and 512 payload rows verified without original application or export paths")
 }

@@ -248,3 +248,109 @@ await assert.rejects(
   goTestReport([...substituted, ...handoffEvents(complete)], handoffMatrix, commit, tree),
   /queue handoff timing/,
 );
+
+const history = { Package: p + "peer", Test: "TestOfflineHistoryAcrossMaintenanceAndPolicyChange" };
+const historyMatrix = encode([
+  {
+    id: "REQ-26",
+    checks: [{ path: "internal/peer/offline_history_linux_test.go", name: history.Test }],
+  },
+]);
+const shortHistory = {
+  updates: 3,
+  authorityDays: 187,
+  fileBytes: 65536,
+  finalSequence: 4,
+  maintenanceRuns: 6,
+  offlineUpdatesNS: 123456789,
+  completeBefore: 1,
+  completeAfter: 2,
+  pullAttempts: 2,
+  receivedObjectBytes: 67123,
+  pendingRestoreNS: 1234,
+  manualPullNS: 60_000_000_001,
+  initialRestoreNS: 3210,
+  latestRestoreNS: 4321,
+};
+const longHistory = { ...shortHistory, updates: 180, finalSequence: 181, maintenanceRuns: 360 };
+function historyLine(values) {
+  const fields = Object.entries(values).map(([field, value]) => field + "=" + value);
+  return (
+    "    offline_history_linux_test.go:178: OUTPOST_OFFLINE_HISTORY " + fields.join(" ") + "\n"
+  );
+}
+function historyEvents(lines, end = "pass") {
+  return [
+    { Package: history.Package, Action: "start" },
+    { ...history, Action: "run" },
+    ...lines.map((line) => output(history, line)),
+    { ...history, Action: end },
+    { Package: history.Package, Action: "pass" },
+  ].map((event) => JSON.stringify(event));
+}
+const oldSummary =
+  "simulated daily updates=3, remote complete before/after=1/2, authority days=187";
+const shortLine = historyLine(shortHistory);
+const fullEvents = historyEvents([historyLine(longHistory)]);
+const historyReport = (stream, updates) =>
+  goTestReport(stream, historyMatrix, commit, tree, updates);
+const measured = await historyReport([
+  ...historyEvents([oldSummary, shortLine]),
+  ...timingEvents([bridgeRow]),
+  ...handoffEvents(complete),
+]);
+assert.deepEqual(measured.offlineHistory, shortHistory);
+assert.deepEqual(measured.queueHandoff, both.queueHandoff);
+assert.deepEqual(measured.bridgeResume, both.bridgeResume);
+assert(!JSON.stringify(measured).includes(oldSummary));
+assert(!Object.hasOwn(both, "offlineHistory"));
+const extended = await historyReport(fullEvents, 180);
+assert.deepEqual(extended.offlineHistory, longHistory);
+assert.equal(extended.fullAcceptance, false);
+await assert.rejects(historyReport(fullEvents), /offline history/);
+await assert.rejects(historyReport(historyEvents([shortLine]), 180), /offline history/);
+for (const mode of [true, "180", null, 0, 4])
+  await assert.rejects(historyReport(fullEvents, mode), /offline history profile/);
+for (const field of Object.keys(shortHistory)) {
+  const omitted = { ...shortHistory };
+  delete omitted[field];
+  await assert.rejects(historyReport(historyEvents([historyLine(omitted)])), /offline history/);
+  const zero = historyLine({ ...shortHistory, [field]: 0 });
+  await assert.rejects(historyReport(historyEvents([zero])), /offline history/);
+}
+for (const patch of [
+  { authorityDays: 186 },
+  { fileBytes: 131072 },
+  { finalSequence: 181 },
+  { maintenanceRuns: 5 },
+  { completeBefore: 2 },
+  { completeAfter: 1 },
+  { pullAttempts: 1 },
+  { receivedObjectBytes: Number.MAX_SAFE_INTEGER + 1 },
+  { pendingRestoreNS: "1.5" },
+  { manualPullNS: "01" },
+  { initialRestoreNS: -1 },
+  { latestRestoreNS: true },
+  { extra: "untrusted" },
+]) {
+  const row = historyLine({ ...shortHistory, ...patch });
+  await assert.rejects(historyReport(historyEvents([row])), /offline history/);
+}
+for (const lines of [
+  [oldSummary],
+  [shortLine, shortLine],
+  [shortLine.replace("latestRestoreNS", "initialRestoreNS")],
+  [shortLine.replace("offline_history_linux_test.go", "other_linux_test.go")],
+  [shortLine + "extra"],
+])
+  await assert.rejects(historyReport(historyEvents(lines)), /offline history/);
+await assert.rejects(historyReport(historyEvents([shortLine], "skip")), /offline history/);
+const misplaced = historyEvents([shortLine]);
+const [begin, run, sampleLine, pass, finish] = misplaced;
+for (const stream of [
+  [begin, sampleLine, run, pass, finish],
+  [begin, run, pass, sampleLine, finish],
+  [begin, run, sampleLine.replace(history.Test, history.Test + "/child"), pass, finish],
+  misplaced.map((line) => line.replace(history.Package, p + "other")),
+])
+  await assert.rejects(historyReport(stream), /offline history/);

@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -76,13 +77,19 @@ def outpost_result(stdout, revision, operation):
     return result
 
 
-def verify_kit_restore(stdout, revision, size):
+def kit_result(stdout, revision, operation):
     report = json.loads(stdout, object_pairs_hook=verifier.unique)
     if (not isinstance(report, dict) or report.get("format") != KIT_FORMAT
-            or report.get("operation") != "restore" or report.get("revision") != revision
-            or not isinstance(report.get("result"), dict) or type(report["result"].get("size")) is not int
-            or report["result"]["size"] != size):
-        raise ValueError("unexpected outpost-kit restore report or revision")
+            or report.get("operation") != operation or report.get("revision") != revision
+            or "result" not in report):
+        raise ValueError("unexpected outpost-kit report or revision")
+    return report["result"]
+
+
+def verify_kit_restore(stdout, revision, size):
+    result = kit_result(stdout, revision, "restore")
+    if not isinstance(result, dict) or type(result.get("size")) is not int or result["size"] != size:
+        raise ValueError("unexpected outpost-kit restore size")
 
 
 class Suite:
@@ -464,6 +471,79 @@ def test_branch_state_requires_current_reader(s):
              currentRevision=2, generation=seed["generation"], conflictSequence=1)
 
 
+def recover_prior_kit(s):
+    # Create all predecessor material with the selected previous distribution.
+    writer, reader = s.previous["revision"], s.current["revision"]
+    if writer == reader or s.old_image == s.image:
+        raise ValueError("prior kit requires distinct writer and reader images")
+    root = s.work / "prior-kit"
+    root.mkdir(mode=0o700)
+    private, recovery, output = root / "writer", root / "recovery", root / "output"
+    for directory in (private, recovery, output):
+        directory.mkdir(mode=0o700)
+    user = f"{s.uid}:{s.gid}"
+    payload = bytes(range(256)) * 256
+    digest = hashlib.sha256(payload).hexdigest()
+
+    def previous(operation, *args, mounts=()):
+        result, name = s.once(s.old_image, [operation, "--owner", "/writer/owner.json", *args],
+                              entrypoint="/outpost-kit", user=user, mounts=[(private, "/writer", False), *mounts])
+        if s.inspect(name)["Image"] != s.old_image:
+            raise ValueError("unexpected prior kit writer image")
+        return kit_result(result.stdout, writer, operation)
+
+    owner = previous("keygen")
+    if (not isinstance(owner, dict) or not isinstance(owner.get("domain"), str)
+            or not re.fullmatch("[0-9a-f]{64}", owner["domain"])):
+        raise ValueError("invalid prior kit domain")
+    sample = root / "sample.input"
+    with sample.open("xb") as source:
+        os.fchmod(source.fileno(), 0o600)
+        source.write(payload)
+    backup = previous("backup", "--store", "/writer/store", "--source", "/sample.input", "--name", "sample.txt",
+                      mounts=[(sample, "/sample.input", True)])
+    sample.unlink()
+    if (not isinstance(backup, dict) or type(backup.get("sourceBytes")) is not int or backup["sourceBytes"] != len(payload)
+            or not isinstance(backup.get("version"), str) or not re.fullmatch("[0-9a-f]{64}", backup["version"])):
+        raise ValueError("invalid prior kit backup version or source size")
+    version = backup["version"]
+    exported = previous("export", "--store", "/writer/store", "--version", version, "--dest", "/writer/kit")
+    if not isinstance(exported, dict):
+        raise ValueError("invalid prior kit export report")
+    kit = private / "kit"
+    with verifier.regular(kit / "kit.json", 128 << 10) as stream:
+        envelope = json.load(stream, object_pairs_hook=verifier.unique)
+    if (not isinstance(envelope, dict) or envelope.get("format") != KIT_FORMAT
+            or envelope.get("version") != version or envelope.get("domain") != owner["domain"]):
+        raise ValueError("exported kit differs from the previous backup")
+    if previous("recovery-key", "--dest", "/recovery/owner.json", mounts=[(recovery, "/recovery", False)]) is not None:
+        raise ValueError("invalid prior kit recovery-key report")
+    if set(recovery.iterdir()) != {recovery / "owner.json"}:
+        raise ValueError("unexpected prior kit recovery files")
+    with verifier.regular(recovery / "owner.json", 4096) as stream:
+        key = json.load(stream, object_pairs_hook=verifier.unique)
+    if (not isinstance(key, dict) or set(key) != {"format", "domain", "master", "verifyKey"}
+            or key["format"] != KIT_FORMAT or key["domain"] != owner["domain"]):
+        raise ValueError("expected a recovery-only key for the previous kit")
+
+    # No writer directory, signing key, source or original store in this namespace.
+    mounts = [(kit, "/kit", True), (recovery, "/recovery", True), (output, "/output", False)]
+    result, name = s.once(s.image, ["restore", "--owner", "/recovery/owner.json", "--store", "/kit",
+                                    "--version", version, "--dest", "/output/restored"],
+                          entrypoint="/outpost-kit", user=user, mounts=mounts)
+    info = s.inspect(name)
+    actual = sorted((m["Source"], m["Destination"], m["RW"]) for m in info["Mounts"] if m["Type"] == "bind")
+    expected = sorted((str(path), dest, not readonly) for path, dest, readonly in mounts)
+    if info["Image"] != s.image or actual != expected:
+        raise ValueError("unexpected prior kit reader image or bind mounts")
+    verify_kit_restore(result.stdout, reader, len(payload))
+    with verifier.regular(output / "restored" / "sample.txt", len(payload)) as stream:
+        restored = stream.read(len(payload) + 1)
+    if restored != payload or hashlib.sha256(restored).hexdigest() != digest:
+        raise ValueError("prior kit recovery differs from the original sample")
+    return dict(writerRevision=writer, readerRevision=reader, version=version, bytes=len(restored), sha256=digest)
+
+
 def test_independent_recovery_after_source_removal(s):
     meta = json.loads((s.fixture / "metadata.json").read_text())
     receipt = json.loads((s.fixture / "seed-receipt.json").read_text())
@@ -476,7 +556,8 @@ def test_independent_recovery_after_source_removal(s):
     for name in ("replica", "standalone"):
         restored = s.fixture / "restored" / name / "sample.txt"
         assert restored.stat().st_size == meta["bytes"] and verifier.builder.digest_file(restored) == meta["digest"]
-    s.result("independent_recovery_after_source_removal", sha256=meta["digest"], bytes=meta["bytes"])
+    s.result("independent_recovery_after_source_removal", sha256=meta["digest"], bytes=meta["bytes"],
+             priorKit=recover_prior_kit(s))
 
 
 TESTS = [test_image_and_enforced_isolation, test_unsafe_runtime_rejected_before_profile, test_explicit_installation,
