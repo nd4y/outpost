@@ -201,9 +201,12 @@ def browser_fixture(work):
                                                    "url": "https://synthetic-private.invalid", "html": "<p>PRIVATE_DOM</p>"}))
     for language, counts, targets in (
         ("en", {"rules": 2, "nodes": 7, "colorContrastNodes": 3},
-         {"unlocated": 1, "cells": [[1, 1, 1, 0], [1, 1, 1, 1]]}),
+         {"unlocated": 1, "cells": [[1, 1, 1, 0], [1, 1, 1, 1]],
+          "colors": [[0, 0, 0, 255, 255, 255], None]}),
         ("ru", {"rules": 1, "nodes": 4, "colorContrastNodes": 4},
-         {"unlocated": 0, "cells": [[1, 1, 1, 0], [1, 1, 2, 0], [2, 51, 3, 1], [65535, 65535, 65535, 65535]]}),
+         {"unlocated": 0, "cells": [[1, 1, 1, 0], [1, 1, 2, 0], [2, 51, 3, 1], [65535, 65535, 65535, 65535]],
+          "colors": [[117, 117, 117, 255, 255, 255], [255, 255, 255, 0, 0, 0],
+                     [10, 11, 255, 255, 255, 255], [124, 114, 144, 255, 255, 255]]}),
     ):
         (folder / f"axe-{language}.json").write_text(json.dumps({
             "violations": [], "incomplete": counts, "tableTargets": targets,
@@ -239,13 +242,26 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
         "en": {"rules": 2, "nodes": 7, "colorContrastNodes": 3},
         "ru": {"rules": 1, "nodes": 4, "colorContrastNodes": 4},
     }
-    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == {
-        lang: json.loads((folder / f"axe-{lang}.json").read_text())["tableTargets"] for lang in ("en", "ru")
-    }
+    # Independent WCAG sRGB reference values. Channels 10 and 11 straddle
+    # 0.04045, and the final sample passes by less than one millionth.
+    expected = {"en": [21, None], "ru": [4.607518093747377, 21, 8.383987205164035, 4.500000635232022]}
+    assert evidence["axeTableTargets"] == receipt["axeTableTargets"]
+    assert set(evidence["axeTableTargets"]) == set(expected)
+    for lang, reference in expected.items():
+        original_targets = json.loads((folder / f"axe-{lang}.json").read_text())["tableTargets"]
+        actual = evidence["axeTableTargets"][lang]
+        ratios = actual["ratios"]
+        assert actual == {**original_targets, "ratios": ratios}
+        assert isinstance(ratios, list) and len(ratios) == len(reference)
+        for value, wanted in zip(ratios, reference):
+            if wanted is None:
+                assert value is None
+            else:
+                assert type(value) in (float, int) and abs(value - wanted) <= 1e-14
 
     # Even an empty manual-review queue from axe cannot certify the keyboard journey.
     empty = {"rules": 0, "nodes": 0, "colorContrastNodes": 0}
-    no_targets = {"unlocated": 0, "cells": []}
+    no_targets = {"unlocated": 0, "cells": [], "colors": []}
     for lang in ("en", "ru"):
         (folder / f"axe-{lang}.json").write_text(json.dumps({
             "violations": [], "incomplete": empty, "tableTargets": no_targets,
@@ -254,7 +270,9 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
     receipt = module.package(folder, output, work / "visual-no-incomplete.tar.gz", select(root))
     evidence = json.loads((output / "visual-evidence.json").read_text())
     assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {"en": empty, "ru": empty}
-    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == {"en": no_targets, "ru": no_targets}
+    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == {
+        lang: {**no_targets, "ratios": []} for lang in ("en", "ru")
+    }
     assert evidence["state"] == "AUTOMATED_PASS_VISUAL_REVIEW_PENDING"
     assert receipt["manualAcceptance"] is False
     assert evidence["manualKeyboardAcceptance"] is False and evidence["productAcceptance"] is False
@@ -288,8 +306,8 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
     # A full contrast review queue must retain all eight focus measurements.
     path.write_text(json.dumps(initial))
     full = {"rules": 1, "nodes": 4096, "colorContrastNodes": 4096}
-    targets = {"en": {"unlocated": 4096, "cells": []},
-               "ru": {"unlocated": 0, "cells": [[1, row, 1, 0] for row in range(1, 4097)]}}
+    targets = {"en": {"unlocated": 4096, "cells": [], "colors": []},
+               "ru": {"unlocated": 0, "cells": [[1, row, 1, 0] for row in range(1, 4097)], "colors": [None] * 4096}}
     for lang, values in targets.items():
         (folder / f"axe-{lang}.json").write_text(json.dumps({
             "violations": [], "incomplete": full, "tableTargets": values,
@@ -297,7 +315,9 @@ def test_browser_publication_requires_exact_keyboard_measurements(root, digest, 
     output = work / "visual-full-queue"
     receipt = module.package(folder, output, work / "visual-full-queue.tar.gz", select(root))
     evidence = json.loads((output / "visual-evidence.json").read_text())
-    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == targets
+    assert evidence["axeTableTargets"] == receipt["axeTableTargets"] == {
+        lang: {**values, "ratios": [None] * len(values["cells"])} for lang, values in targets.items()
+    }
     assert evidence["focusContrast"] == receipt["focusContrast"] == focus
     assert evidence["manualKeyboardAcceptance"] is False and receipt["manualAcceptance"] is False
 
@@ -314,9 +334,12 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
             screen = folder / "desktop-en.png"; screen.unlink(); screen.symlink_to(folder / "owner.key")
         reject(lambda: module.package(folder, work / ("bad-visual-" + str(i)), work / ("bad-visual-" + str(i) + ".tar.gz"), select(root)))
 
+    def locations(unlocated, cells):
+        return {"unlocated": unlocated, "cells": cells, "colors": [None] * len(cells)}
+
     counts = {"rules": 1, "nodes": 3, "colorContrastNodes": 3}
     cell, child = [1, 2, 3, 0], [1, 2, 3, 2]
-    targets = {"unlocated": 1, "cells": [cell, child]}
+    targets = locations(1, [cell, child])
     valid = {"violations": [], "incomplete": counts, "tableTargets": targets}
     invalid = [
         {**valid, "violations": [{"id": "color-contrast"}]},
@@ -326,10 +349,13 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
         {**valid, "url": "https://synthetic-private.invalid"},
         {**valid, "incomplete": {**counts, "html": "<p>PRIVATE_DOM</p>"}},
         {**valid, "incomplete": [{"id": "color-contrast", "nodes": []}]},
-        {**valid, "incomplete": {"rules": 0, "nodes": 0}, "tableTargets": {"unlocated": 0, "cells": []}},
-        {**valid, "incomplete": {"rules": 0, "nodes": 0, "colorContrastNodes": 0}, "tableTargets": {"unlocated": 0}},
+        {**valid, "incomplete": {"rules": 0, "nodes": 0}, "tableTargets": locations(0, [])},
+        {**valid, "incomplete": {"rules": 0, "nodes": 0, "colorContrastNodes": 0},
+         "tableTargets": {"unlocated": 0, "colors": []}},
+        {**valid, "incomplete": {"rules": 0, "nodes": 0, "colorContrastNodes": 0},
+         "tableTargets": {"unlocated": 0, "cells": []}},
         {**valid, "incomplete": {"rules": 1, "nodes": 4097, "colorContrastNodes": 4097},
-         "tableTargets": {"unlocated": 4096, "cells": [cell]}},
+         "tableTargets": locations(4096, [cell])},
     ]
     for patch in ({"rules": True}, {"colorContrastNodes": -1}, {"nodes": 3.0},
                   {"rules": 0}, {"rules": 4}, {"colorContrastNodes": 4},
@@ -337,14 +363,15 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
         broken = {**counts, **patch}
         # Isolate count validation from the independent coordinate checks.
         invalid.append({**valid, "incomplete": broken,
-                        "tableTargets": {"unlocated": max(0, broken["colorContrastNodes"]), "cells": []}})
+                        "tableTargets": locations(max(0, broken["colorContrastNodes"]), [])})
     for malformed in (
-        None, [], {}, {"cells": [cell, child, [2, 2, 3, 0]]}, {"unlocated": 3},
+        None, [], {}, {"cells": [cell, child, [2, 2, 3, 0]], "colors": [None] * 3},
+        {"unlocated": 3, "colors": []}, {"unlocated": 1, "cells": [cell, child]},
         {**targets, "url": "SYNTHETIC_PRIVATE_SENTINEL"},
-        {"unlocated": -1, "cells": [cell, child, [2, 2, 3, 0], [2, 2, 3, 1]]},
-        {"unlocated": 4, "cells": []}, {"unlocated": 3, "cells": {}},
-        {**targets, "cells": [cell, cell]}, {**targets, "cells": [cell]},
-        {**targets, "cells": [cell, child, [2, 2, 3, 0]]},
+        {**targets, "ratios": [None, None]},
+        locations(-1, [cell, child, [2, 2, 3, 0], [2, 2, 3, 1]]),
+        locations(4, []), {"unlocated": 3, "cells": {}, "colors": []},
+        locations(1, [cell, cell]), locations(1, [cell]), locations(1, [cell, child, [2, 2, 3, 0]]),
     ):
         invalid.append({**valid, "tableTargets": malformed})
     for value in (True, 1.0, "1", None):
@@ -355,6 +382,21 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
             bad_cells.append([*cell[:index], value, *cell[index + 1:]])
     for value in bad_cells:
         invalid.append({**valid, "tableTargets": {**targets, "cells": [value, child]}})
+    for colors in (None, {}, [], [None], [None] * 3):
+        invalid.append({**valid, "tableTargets": {**targets, "colors": colors}})
+    black_white = [0, 0, 0, 255, 255, 255]
+    bad_samples = [
+        False, "ffffff", {"html": "SYNTHETIC_PRIVATE_SENTINEL"}, [], black_white[:-1], [*black_white, 255],
+        [119, 119, 119, 255, 255, 255],
+        [154, 108, 90, 255, 255, 255],  # 4.499999851006519, which rounds to 4.5.
+    ]
+    # Keep the other channels at high contrast to isolate each input type and bound.
+    for sample in (black_white, black_white[::-1]):
+        for index, channel in enumerate(sample):
+            for value in ((-1, False, True, 0.0, "0", None) if channel == 0 else (256,)):
+                bad_samples.append([*sample[:index], value, *sample[index + 1:]])
+    for sample in bad_samples:
+        invalid.append({**valid, "tableTargets": {**targets, "colors": [None, sample]}})
     for lang in ("en", "ru"):
         module, folder = browser_fixture(work)
         path = folder / f"axe-{lang}.json"

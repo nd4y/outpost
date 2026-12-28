@@ -64,6 +64,8 @@ The archive requires each combination exactly once and accepts finite ratios fro
 
 The arrays `axeTableTargets.en.cells` and `axeTableTargets.ru.cells` list unresolved contrast targets in the order reported by the accessibility scan. Each entry gives the table in document order, row including the header, column and element within the cell. The first three positions start at 1. The last is 0 for the cell itself or a one-based descendant in document order. `unlocated` counts all remaining contrast findings, including ambiguous matches and targets outside tables. Check those in the live fixture too. The archive retains neither selectors nor page text for these coordinates. It contains the summaries instead of the two intermediate axe files.
 
+Use the same index in `cells`, `colors` and `ratios`. For plain cell text, the first three integers are the red, green and blue components of the computed text color. The last three describe the first solid background. The packager calculates the contrast ratio from these sRGB values and stops if it is below 4.5 before rounding. For mixed content, visual effects or uncertain colors, the pair and ratio are both `null`. These measurements describe the CSS in the captured state. They leave the original accessibility findings open. Scroll each target into view and check clipping, the actual pixels and the focused state separately.
+
 ## AT-31 manual acceptance record
 
 The following checks are pending. Keep separate results for English and Russian. Use the [management interface checklist](management-ui.md#at-31-manual-checklist) on the same revision as the browser run.

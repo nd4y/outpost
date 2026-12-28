@@ -59,7 +59,7 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
-// Persist only ordinals. Keep selectors in the current page and never guess a cell
+// Persist only ordinals and optional RGB pairs. Never guess a cell
 // for a frame, a shadow tree, a repeated target or an ambiguous selector.
 async function locateContrastCells(page, nodes) {
   assert(nodes.length <= 4096);
@@ -72,6 +72,58 @@ async function locateContrastCells(page, nodes) {
     const tables = Array.from(document.querySelectorAll("table"));
     const seen = new Set();
     const cells = [];
+    const colors = [];
+    const rgb = (value) => {
+      const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(value);
+      if (!match) return null;
+      const channels = match.slice(1).map(Number);
+      return channels.every((n) => n <= 255) ? channels : null;
+    };
+    // Computed CSS for plain cell text only. No inference about clipped or covered pixels.
+    const plainColors = (element, cell, table) => {
+      if (
+        element !== cell ||
+        cell.childElementCount ||
+        !cell.textContent.trim() ||
+        table.querySelector("col, colgroup")
+      )
+        return null;
+      const text = getComputedStyle(cell);
+      const foreground = rgb(text.color);
+      if (
+        !foreground ||
+        text.textShadow !== "none" ||
+        ![text.color, "currentcolor"].includes(text.webkitTextFillColor) ||
+        text.webkitTextStrokeWidth !== "0px"
+      )
+        return null;
+      let background = null;
+      // Check ancestor compositing even above the first opaque background.
+      for (let layer = cell; layer; layer = layer.parentElement) {
+        const style = getComputedStyle(layer);
+        if (
+          style.display === "none" ||
+          style.visibility !== "visible" ||
+          style.opacity !== "1" ||
+          style.filter !== "none" ||
+          style.backdropFilter !== "none" ||
+          style.mixBlendMode !== "normal" ||
+          style.maskImage !== "none" ||
+          style.clipPath !== "none" ||
+          style.boxShadow !== "none" ||
+          style.backgroundImage !== "none" ||
+          style.backgroundClip !== "border-box" ||
+          getComputedStyle(layer, "::before").content !== "none" ||
+          getComputedStyle(layer, "::after").content !== "none"
+        )
+          return null;
+        if (!background && !/^rgba\(\d+, \d+, \d+, 0\)$/.test(style.backgroundColor)) {
+          background = rgb(style.backgroundColor);
+          if (!background) return null;
+        }
+      }
+      return background ? [...foreground, ...background] : null;
+    };
     for (const selector of targets) {
       if (!selector) continue;
       let elements;
@@ -99,8 +151,9 @@ async function locateContrastCells(page, nodes) {
         continue;
       seen.add(element);
       cells.push(key);
+      colors.push(plainColors(element, cell, table));
     }
-    return { cells, unlocated: targets.length - cells.length };
+    return { cells, colors, unlocated: targets.length - cells.length };
   }, selectors);
 }
 async function checkAccessibility(page, locale) {
@@ -121,16 +174,31 @@ async function checkAccessibility(page, locale) {
   const targets = results.incomplete.find((rule) => rule.id === "color-contrast")?.nodes ?? [];
   const tableTargets = await locateContrastCells(page, targets);
   assert.equal(tableTargets.cells.length + tableTargets.unlocated, incomplete.colorContrastNodes);
-  // A known single cell, a repeated match, an ambiguous match, a non-table element,
-  // an invalid selector and a nested frame must not become six table entries.
+  assert.equal(tableTargets.colors.length, tableTargets.cells.length);
+  // Keep the text, mixed-content and header results aligned across skipped targets.
   const sample = "#generations tbody tr:first-child td:first-child";
   const probe = await locateContrastCells(
     page,
-    [[sample], [sample], ["td"], ["main"], ["["], ["iframe", sample]].map((target) => ({ target })),
+    [
+      [sample],
+      [sample],
+      ["td"],
+      ["main"],
+      ["#generations tbody tr:first-child td:last-child"],
+      ["["],
+      ["iframe", sample],
+      ["#generations thead th:first-child"],
+    ].map((target) => ({ target })),
   );
   assert.equal(probe.unlocated, 5);
-  assert.equal(probe.cells.length, 1);
-  assert.deepEqual(probe.cells[0].slice(1), [2, 1, 0]);
+  const table = probe.cells[0][0];
+  assert.deepEqual(probe.cells, [
+    [table, 2, 1, 0],
+    [table, 2, 12, 0],
+    [table, 1, 1, 0],
+  ]);
+  assert.deepEqual(probe.colors, [[24, 43, 58, 255, 255, 255], null, [24, 43, 58, 237, 243, 247]]);
+  const measured = tableTargets.colors.filter((pair) => pair !== null).length;
   console.log(
     "AXE_REVIEW",
     locale,
@@ -140,6 +208,10 @@ async function checkAccessibility(page, locale) {
     tableTargets.cells.length,
     "unlocated",
     tableTargets.unlocated,
+    "measured",
+    measured,
+    "unresolved",
+    incomplete.colorContrastNodes - measured,
   );
   await fs.writeFile(
     path.join(root, `axe-${locale}.json`),

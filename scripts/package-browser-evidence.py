@@ -19,6 +19,28 @@ SCREENSHOTS = {"desktop-en.png", "desktop-viewport.png", "narrow-ru.png", "narro
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def relative_luminance(rgb):
+    def linear(channel):
+        c = channel / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = map(linear, rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def table_text_contrast(pair):
+    if pair is None:
+        return None  # The target still requires manual review.
+    if (not isinstance(pair, list) or len(pair) != 6
+            or any(type(channel) is not int or not 0 <= channel <= 255 for channel in pair)):
+        raise ValueError("invalid table text colors")
+    foreground, background = relative_luminance(pair[:3]), relative_luminance(pair[3:])
+    ratio = (max(foreground, background) + 0.05) / (min(foreground, background) + 0.05)
+    if ratio < 4.5:
+        raise ValueError("insufficient contrast for normal table text")
+    return ratio
+
+
 def axe_summary(path):
     _, axe = verifier.document(path, 16 << 20)
     if not isinstance(axe, dict) or set(axe) != {"violations", "incomplete", "tableTargets"} or axe["violations"] != []:
@@ -37,11 +59,12 @@ def axe_summary(path):
     if other_rules > remaining or (other_rules == 0) != (remaining == 0):
         raise ValueError("inconsistent incomplete rule totals")
     targets = axe["tableTargets"]
-    if not isinstance(targets, dict) or set(targets) != {"unlocated", "cells"}:
+    if not isinstance(targets, dict) or set(targets) != {"unlocated", "cells", "colors"}:
         raise ValueError("invalid table target fields")
-    unlocated, cells = targets["unlocated"], targets["cells"]
+    unlocated, cells, colors = targets["unlocated"], targets["cells"], targets["colors"]
     if (type(unlocated) is not int or not 0 <= unlocated <= contrast <= 4096
-            or not isinstance(cells, list) or len(cells) + unlocated != contrast):
+            or not isinstance(cells, list) or len(cells) + unlocated != contrast
+            or not isinstance(colors, list) or len(colors) != len(cells)):
         raise ValueError("inconsistent table target counts")
     seen = set()
     for cell in cells:
@@ -54,7 +77,10 @@ def axe_summary(path):
         if key in seen:
             raise ValueError("repeated table target")
         seen.add(key)
-    return {name: counts[name] for name in fields}, {"unlocated": unlocated, "cells": cells}
+    ratios = [table_text_contrast(pair) for pair in colors]
+    return {name: counts[name] for name in fields}, {
+        "unlocated": unlocated, "cells": cells, "colors": colors, "ratios": ratios,
+    }
 
 
 def browser_measurements(result):

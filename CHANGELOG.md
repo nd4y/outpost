@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record computed foreground and background colors for ordinary table text and check its unrounded contrast. Leave ambiguous, mixed and clipped content available for manual review.
+
 - Match Go subtests to the closest running parent when a sibling name contains a slash. A skipped sibling still marks the enclosing check as partial.
 
 - Keep the first keyboard focus outline inside the viewport in both languages and identify table cells that still require a human contrast check by their positions in the synthetic page.
