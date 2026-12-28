@@ -152,6 +152,23 @@ const requiredFlows = [
     "scripts/check-candidate-release.py",
     "test_browser_publication_refuses_failed_stale_and_linked_inputs",
   ],
+  [
+    ["REQ-48", "REQ-50"],
+    "internal/management/unseen_linux_test.go",
+    "TestManagementUnseenPreviousReaderRefusesWithoutChangingState",
+  ],
+  [
+    ["REQ-48", "REQ-50"],
+    "internal/management/unseen_linux_test.go",
+    "TestManagementUnseenPredecessorRequiresExecutionProof",
+  ],
+  [
+    ["REQ-50"],
+    "internal/management/http_linux_test.go",
+    "TestManagementHTTPSConsumerEnrollmentPreviewReportsAndRoles",
+  ],
+  [["REQ-50", "REQ-51"], "scripts/check-container.py", "test_explicit_installation"],
+  [["REQ-50"], "scripts/check-container.py", "test_cached_start_upgrade_stop_and_rollback"],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

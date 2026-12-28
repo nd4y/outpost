@@ -40,6 +40,29 @@ jobs:
           cache: false
       - name: Check runtime identity validation
         run: python3 scripts/test_container_versions.py
+      - name: Verify the registry format boundary with a pinned reader
+        if: matrix.architecture == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          old=fe64d6a0394a06e3c869e9a1d9e326544b29054d
+          git merge-base --is-ancestor "$old" "$SOURCE_COMMIT"
+          work="$RUNNER_TEMP/registry-compatibility"
+          mkdir "$work" "$work/prior" "$work/data"
+          git archive "$old" | tar -xf - -C "$work/prior"
+          probe="$work/prior/internal/management/predecessor_linux_test.go"
+          test ! -e "$probe"
+          cp scripts/testdata/registry/predecessor_linux_test.go "$probe"
+          (cd "$work/prior" && go test -mod=readonly -c -trimpath -o "$work/prior.test" ./internal/management)
+          go test -mod=readonly -c -trimpath -o "$work/current.test" ./internal/management
+          export OUTPOST_PREDECESSOR_READER="$work/prior.test"
+          export OUTPOST_TEST_ROOT="$work/data"
+          export TMPDIR="$OUTPOST_TEST_ROOT"
+          for test in TestManagementUnseenPredecessorRequiresExecutionProof TestManagementUnseenPreviousReaderRefusesWithoutChangingState; do
+            "$work/current.test" -test.v -test.run="^$test$" -test.timeout=90s > "$work/$test.log"
+            grep -E "^--- PASS: $test " "$work/$test.log"
+          done
       - name: Build selected artifacts and native synthetic fixture
         run: |
           python3 scripts/build-release.py --revision "$SOURCE_COMMIT" --output "$RUNNER_TEMP/current" > "$RUNNER_TEMP/current-receipt.json"

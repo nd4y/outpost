@@ -182,6 +182,8 @@ The [loss assessment](docs/en/integrity-repair.md#assess-loss-across-local-copie
 
 Owners can now review and abandon an admitted request only while its effect remains unpublished. An independent resolution receipt and audit preserve the original request; replay cannot execute it. Published commands and durable configuration effects are refused. [The lifecycle contract](docs/en/management-service.md#resolving-unpublished-intents) describes the format fence, retained checkpoint and remaining recovery work.
 
+The [registry compatibility check](docs/en/management-snapshots.md) uses the same previous reader on two signed formats. It must open the earlier format, reject the newer format and leave both files unchanged.
+
 The [private management snapshot](docs/en/management-snapshots.md) preserves administrative history and independently verifies a selected checkpoint without activating historical commands.
 
 The [owner audit](docs/en/management-api.md) also records the original admission of staged retention steps, including steps still waiting to publish.

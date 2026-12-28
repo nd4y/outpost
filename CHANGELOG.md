@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a pinned previous reader to open registry2 and reject registry3 without modifying either file. Check the exact child test result and registry digest in the amd64 distribution job.
+
 - Exercise clipped row actions by keyboard in both languages and retain separate accessibility review counts in the browser evidence. Reject missing or inconsistent counts before packaging.
 
 - Stagger worker scans, verify cloud payloads as streams, preserve the queue revision on redelivery and check the evidence epoch before committing each initial readback group.

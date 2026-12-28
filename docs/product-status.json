@@ -8293,9 +8293,15 @@
         "internal/control",
         "internal/policy",
         "cmd/outpost/main_linux.go",
-        "internal/filekit/crypto.go"
+        "internal/filekit/crypto.go",
+        ".github/workflows/distribution.yml",
+        "scripts/testdata/registry/predecessor_linux_test.go"
       ],
       "checks": [
+        {
+          "path": "internal/management/unseen_linux_test.go",
+          "name": "TestManagementUnseenPredecessorRequiresExecutionProof"
+        },
         {
           "path": "internal/storage/http_test.go",
           "name": "TestBoundedResponsePreservesReadErrorsAndLimits"
@@ -9653,9 +9659,31 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        ".github/workflows/distribution.yml",
+        "scripts/testdata/registry/predecessor_linux_test.go"
       ],
       "checks": [
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_cached_start_upgrade_stop_and_rollback"
+        },
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_explicit_installation"
+        },
+        {
+          "path": "internal/management/http_linux_test.go",
+          "name": "TestManagementHTTPSConsumerEnrollmentPreviewReportsAndRoles"
+        },
+        {
+          "path": "internal/management/unseen_linux_test.go",
+          "name": "TestManagementUnseenPredecessorRequiresExecutionProof"
+        },
+        {
+          "path": "internal/management/unseen_linux_test.go",
+          "name": "TestManagementUnseenPreviousReaderRefusesWithoutChangingState"
+        },
         {
           "path": "internal/generation/index_migration_linux_test.go",
           "name": "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory"
@@ -9755,6 +9783,10 @@
         "scripts/package-browser-evidence.py"
       ],
       "checks": [
+        {
+          "path": "scripts/check-container.py",
+          "name": "test_explicit_installation"
+        },
         {
           "path": "scripts/check-container.py",
           "name": "test_image_and_enforced_isolation"

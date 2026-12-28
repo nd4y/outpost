@@ -47,3 +47,11 @@ This repair covers single-file loss on the original volume and interruption betw
 ## Never-admitted request refusal
 
 Registry3 adds terminal never-admitted request fences. Its independently derived snapshot closure contains the exact registry1/2 predecessor, original command requests or signed configuration candidates, both receipts and the refusal audit. An omitted or corrupt dependency is rejected. Inspection stays historical and keyless; activating a predecessor would forget later fences and is unsupported. An old reader must reject registry3 without changing its bytes.
+
+## AT-33 registry compatibility check
+
+The amd64 check in the [distribution workflow](../../.github/workflows/distribution.yml) uses synthetic registries. It builds the previous reader from a `git archive` of `fe64d6a0394a06e3c869e9a1d9e326544b29054d` with the test file `scripts/testdata/registry/predecessor_linux_test.go`. The same binary must open registry2 and reject registry3. Opening registry2 rules out a reader that fails on every input.
+
+`TestManagementUnseenPreviousReaderRefusesWithoutChangingState` requires proof that `TestPredecessorRefusesRegistry3` ran and passed. A zero exit code alone is insufficient. `TestManagementUnseenPredecessorRequiresExecutionProof` checks that missing proof prevents a pass. The parent compares the signed registry3 file byte for byte before and after the old reader runs, then reopens it with the current reader.
+
+This check covers one format boundary. Keep the workflow result for the exact revision with the migration evidence. Full AT-33 acceptance, deployment and rollback require separate decisions. Replacing the current registry with its predecessor would discard later refusals.

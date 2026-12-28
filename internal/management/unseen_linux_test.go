@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -237,9 +238,8 @@ func TestManagementUnseenRefusalCompetesWithAdmissionUnderOneLock(t *testing.T) 
 	}
 }
 
-func TestManagementUnseenPreservesRegistry2AndFencesEveryAdmissionID(t *testing.T) {
-	f := newJournalFixture(t, true)
-	original, input := unseenCommand(t, f)
+func prepareUnseenRegistry2(t *testing.T, f *fixture, original UnseenRequest) (command.Request, ResolveRequest) {
+	t.Helper()
 	ctx := context.Background()
 	pending := *original.Command
 	pending.Operation = id("known-pending")
@@ -252,6 +252,14 @@ func TestManagementUnseenPreservesRegistry2AndFencesEveryAdmissionID(t *testing.
 	known := resolutionInput(t, f, pending.Operation)
 	_, e = f.r.ResolveUnpublished(ctx, f.p, f.e.Tenant, pending.Operation, known)
 	must(t, e)
+	return pending, known
+}
+
+func TestManagementUnseenPreservesRegistry2AndFencesEveryAdmissionID(t *testing.T) {
+	f := newJournalFixture(t, true)
+	original, input := unseenCommand(t, f)
+	ctx := context.Background()
+	pending, known := prepareUnseenRegistry2(t, f, original)
 	prior, e := f.r.store.Read("registry.json")
 	must(t, e)
 	before, e := f.r.load()
@@ -423,6 +431,49 @@ func TestManagementUnseenHTTPExplicitPreviewConfirmationAndReadback(t *testing.T
 	}
 }
 
+const predecessorTest = "TestPredecessorRefusesRegistry3"
+
+// A Go test binary also exits successfully when the filter matches nothing
+// or the selected test skips. Require the exact stdout of the pinned probe.
+func predecessorExecutionProof(output []byte, format string, registry []byte) bool {
+	lines := strings.Split(string(output), "\n")
+	if len(lines) != 5 || lines[0] != "=== RUN   "+predecessorTest ||
+		lines[1] != "OUTPOST_PREDECESSOR_OK "+format+" "+storage.Hash(registry) ||
+		lines[3] != "PASS" || lines[4] != "" {
+		return false
+	}
+	elapsed, ok := strings.CutPrefix(lines[2], "--- PASS: "+predecessorTest+" (")
+	if !ok {
+		return false
+	}
+	elapsed, ok = strings.CutSuffix(elapsed, ")")
+	d, err := time.ParseDuration(elapsed)
+	return ok && err == nil && d >= 0
+}
+
+func TestManagementUnseenPredecessorRequiresExecutionProof(t *testing.T) {
+	registry := []byte("synthetic signed registry")
+	run := "=== RUN   " + predecessorTest + "\n"
+	proof := "OUTPOST_PREDECESSOR_OK " + resolutionFormat + " " + storage.Hash(registry) + "\n"
+	pass := "--- PASS: " + predecessorTest + " (0.01s)\nPASS\n"
+	valid := []byte(run + proof + pass)
+	if !predecessorExecutionProof(valid, resolutionFormat, registry) ||
+		predecessorExecutionProof(valid, unseenFormat, registry) ||
+		predecessorExecutionProof(valid, resolutionFormat, []byte("different bytes")) {
+		t.Fatal("execution proof was not bound to the registry format and bytes")
+	}
+	for _, bad := range []string{
+		"", "PASS\n", "testing: warning: no tests to run\nPASS\n",
+		run + proof + "--- SKIP: " + predecessorTest + " (0.00s)\nPASS\n",
+		run + proof + "--- PASS: TestOther (0.00s)\nPASS\n",
+		run + pass, run + proof + proof + pass, run + "log: " + proof + pass, run + proof + "PASS\n",
+	} {
+		if predecessorExecutionProof([]byte(bad), resolutionFormat, registry) {
+			t.Fatal("accepted missing, skipped or ambiguous predecessor execution")
+		}
+	}
+}
+
 func TestManagementUnseenPreviousReaderRefusesWithoutChangingState(t *testing.T) {
 	binary := os.Getenv("OUTPOST_PREDECESSOR_READER")
 	if binary == "" {
@@ -433,30 +484,49 @@ func TestManagementUnseenPreviousReaderRefusesWithoutChangingState(t *testing.T)
 	}
 	f := newJournalFixture(t, true)
 	original, input := unseenCommand(t, f)
-	_, e := f.r.RefuseUnseen(context.Background(), f.p, f.e.Tenant, original.Command.Operation, input)
+	prepareUnseenRegistry2(t, f, original)
+	dir, e := filepath.Abs(f.dir)
 	must(t, e)
-	before, e := f.r.store.Read("registry.json")
+	raw, e := json.Marshal(unseenCrash{Directory: dir, Owner: f.options.Owner, Signer: f.options.Signer})
 	must(t, e)
-	in := unseenCrash{Directory: f.dir, Owner: f.options.Owner, Signer: f.options.Signer}
-	raw, e := json.Marshal(in)
-	must(t, e)
-	file := filepath.Join(f.dir, "predecessor-input.json")
+	file := filepath.Join(filepath.Dir(dir), "predecessor-input.json")
 	must(t, os.WriteFile(file, raw, 0600))
-	must(t, f.r.Close())
-	f.r = nil
-	child := exec.Command(binary, "-test.run=^TestPredecessorRefusesRegistry3$", "-test.v", "-test.timeout=20s")
-	child.Env = append(os.Environ(), "OUTPOST_PREDECESSOR_INPUT="+file)
-	output, e := child.CombinedOutput()
-	if e != nil {
-		t.Fatalf("predecessor accepted or changed state: %v %s", e, output)
+
+	probe := func(format string) {
+		t.Helper()
+		state, err := f.r.load()
+		must(t, err)
+		if state.Format != format {
+			t.Fatal("wrong registry format before predecessor check", format)
+		}
+		before, err := f.r.store.Read("registry.json")
+		must(t, err)
+		must(t, f.r.Close())
+		f.r = nil
+		child := exec.CommandContext(t.Context(), binary, "-test.run=^"+predecessorTest+"$", "-test.v", "-test.timeout=20s")
+		child.Env = append(os.Environ(), "OUTPOST_PREDECESSOR_INPUT="+file)
+		output, childErr := child.Output()
+		after, err := os.ReadFile(filepath.Join(dir, "registry.json"))
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("predecessor changed signed registry", format)
+		}
+		if childErr != nil || !predecessorExecutionProof(output, format, before) {
+			t.Fatal("predecessor did not prove the expected registry result", format)
+		}
+		f.r, err = Open(f.options)
+		if err != nil {
+			t.Fatal("current reader failed to reopen registry after predecessor check", format)
+		}
 	}
-	after, e := os.ReadFile(filepath.Join(f.dir, "registry.json"))
+
+	probe(resolutionFormat)
+	receipt, e := f.r.RefuseUnseen(t.Context(), f.p, f.e.Tenant, original.Command.Operation, input)
 	must(t, e)
-	if !bytes.Equal(before, after) {
-		t.Fatal("predecessor changed signed registry")
+	probe(unseenFormat)
+	got, e := f.r.Operation(t.Context(), f.p, f.e.Tenant, input.Resolution.Operation)
+	if e != nil || got != receipt {
+		t.Fatal("resolution receipt changed after reopening registry3")
 	}
-	f.r, e = Open(f.options)
-	must(t, e)
 }
 
 type unseenCrash struct {
