@@ -303,6 +303,35 @@ const checked = validateAsymmetricSerialEvidence(data, options);
 assert.equal(checked.captures.length, 8);
 assert.equal(checked.checkedRestores, 24);
 assert.equal(checked.fullProductAcceptance, false);
+const comparisons = ["complete", "split"].flatMap((policy) =>
+  ["base", "patched"].map((phase) => ({
+    policy,
+    phase,
+    sourceReadSpeedup: 1,
+    initialBodySpeedup: 1,
+    releaseSpeedup: 1,
+    bothFastCompleteSpeedup: 1,
+    followerObservedSpeedup: 1,
+  })),
+);
+assert.deepEqual(checked.comparisons, comparisons);
+const reversed = { ...data, cases: data.cases.toReversed() };
+assert.deepEqual(validateAsymmetricSerialEvidence(reversed, options).comparisons, comparisons);
+for (const item of checked.captures) {
+  assert.equal(item.sourceReadBytes, data.sourceBytes);
+  assert.equal(item.initialBytes, item.initial[0] + item.initial[1]);
+  assert.equal(item.retryBytes, 0);
+  assert.equal(item.ciphertextReadbackBytes, 1234);
+  assert.equal(item.sealedSeconds, 20);
+  assert.deepEqual(item.verifiedSecondsFromSnapshot, { first: 25, a: 25, b: 27 });
+  assert.equal(item.cPullUpdateSecondsFromSnapshot, 44);
+  assert.equal(item.cCompleteObservedNS, 45e9);
+  assert.equal(item.followerSeconds, 46);
+  assert.equal(
+    item.largePutOverlapNS,
+    item.name.endsWith("-paired") && item.phase === "base" ? 7_200_000_000 : 0,
+  );
+}
 assert.throws(() => validateAsymmetricSerialEvidence(data, { ...options, commit: "a".repeat(40) }));
 
 const first = data.cases[0].name;
@@ -315,6 +344,7 @@ for (const row of data.cases) {
     expectedCase: row.name,
   });
   assert.equal(subset.checkedCase, row.name);
+  assert.equal(Object.hasOwn(subset, "comparisons"), false);
   assert.equal(subset.checkedRestores, 6);
   assert.equal(subset.fullProductAcceptance, false);
   assert.deepEqual(
@@ -370,6 +400,32 @@ function alterProducer(row, change, phase = "patched") {
   row.producerLogSHA256 = save(updated.replace(old, JSON.stringify(result.Results[phase])));
 }
 
+// Vary one release policy and one phase. The foreground transfer can speed
+// up even if the remaining full copies arrive later. Use C's observation
+// time, not the timestamp after its worker has stopped.
+{
+  const different = structuredClone(data);
+  alterProducer(different.cases[1], (log, result) => {
+    const x = result.Results.patched;
+    x.SealedSeconds = 10;
+    x.SourceReadBytesPerSecond = x.SourceBytes / x.SealedSeconds;
+    x.InitialBodyBytesPerSecond = x.InitialBytes / x.SealedSeconds;
+    x.ReleasedSeconds = 29.5;
+    x.CompleteSeconds = 35;
+    x.FollowerSeconds = 48;
+    return log;
+  });
+  const report = validateAsymmetricSerialEvidence(different, options);
+  const wanted = structuredClone(comparisons);
+  Object.assign(wanted[1], {
+    sourceReadSpeedup: 2,
+    initialBodySpeedup: 2,
+    releaseSpeedup: 29 / 29.5,
+    bothFastCompleteSpeedup: 30 / 35,
+  });
+  assert.deepEqual(report.comparisons, wanted);
+}
+
 // Give all large PUTs adjacent, non-overlapping intervals. Only the first
 // boundary can witness concurrency, even on a baseline with many objects.
 for (const index of [1, 3]) {
@@ -409,8 +465,21 @@ for (const index of [1, 3]) {
     for (const report of [one(manifest), validateAsymmetricSerialEvidence(manifest, options)]) {
       const base = report.captures.find((r) => r.name === expectedCase && r.phase === "base");
       assert.equal(base.overlap, overlap);
+      assert.equal(base.largePutOverlapNS, overlap ? 1 : 0);
     }
   }
+  // Two overlapping requests to A share the same interval on B. Their
+  // overlap with B counts once even when all three finish at the same instant.
+  const nested = timeline(true, (puts) => {
+    const start = puts[0].Start;
+    const end = puts[2].End;
+    puts[1].Start = start;
+    puts[2].Start = start;
+    puts[0].End = end;
+    puts[1].End = end;
+  });
+  const result = one(nested).captures.find((r) => r.phase === "base");
+  assert.equal(result.largePutOverlapNS, 3e9);
   for (const manifest of [
     timeline(true),
     timeline(false, overlapByOne),

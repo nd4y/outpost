@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare single and paired ingress within the same release policy and capture phase. Report simultaneous PUT time and separate replica readback from follower shutdown.
+
 - Show retained-history PUSH and PULL rule changes per domain in the configuration preview, including the recipient and the unknown transfer volume. Keep epoch and peer revision exact in both languages.
 
 - Reject impossible follower timings and unordered or empty PUT intervals in the four-case serial transfer report.

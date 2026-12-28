@@ -84,6 +84,22 @@ function count(s) {
   return Number(s);
 }
 
+// Count wall-clock time with at least one large initial PUT on each path.
+// Concurrent requests to the same receiver share their active interval.
+function overlapNanoseconds(events) {
+  events.sort(([t], [u]) => (t < u ? -1 : t > u ? 1 : 0));
+  const active = [0, 0];
+  let total = 0n;
+  let previous = 0n;
+  for (const [at, receiver, delta] of events) {
+    if (active[0] && active[1]) total += at - previous;
+    active[receiver] += delta;
+    previous = at;
+  }
+  assert(total <= BigInt(Number.MAX_SAFE_INTEGER));
+  return Number(total);
+}
+
 function traffic(r, log, i, name, phase) {
   const body = tags(log.bodies[i], [
     "case",
@@ -108,12 +124,11 @@ function traffic(r, log, i, name, phase) {
   const initial = [0, 0];
   const largest = [0, 0];
   const forwardedTo = [0, 0, 0];
-  const end = [0n, 0n];
+  const largeWrites = [];
   let lastStop = 0n;
   const objects = new Set();
   let handoffs = 0;
   let forwarded = 0;
-  let overlap = false;
   const t = r.Traffic;
   assert(Array.isArray(t.Puts) && t.Puts.length > 0);
   for (const put of t.Puts) {
@@ -131,9 +146,7 @@ function traffic(r, log, i, name, phase) {
     assert(stop >= lastStop, "PUT completion times out of order");
     lastStop = stop;
     if (put.Bytes > MiB) {
-      // The other PUT ends no later than this one. Touching endpoints do not overlap.
-      if (start < end[1 - n]) overlap = true;
-      end[n] = stop;
+      largeWrites.push([start, n, 1], [stop, n, -1]);
     }
     // Same deterministic partition as ingress.CoverageHolder.
     const assignedToA = "02468ace".includes(put.Object[0]) === a < b;
@@ -143,6 +156,8 @@ function traffic(r, log, i, name, phase) {
       forwardedTo[1 - n] += put.Bytes;
     }
   }
+  const largePutOverlapNS = overlapNanoseconds(largeWrites);
+  const overlap = largePutOverlapNS > 0;
   assert.equal(overlap, r.LargeWriteOverlap);
   assert.equal(initial[0] + initial[1], r.InitialBytes);
   assert.deepEqual(initial, [count(body.aInitialBytes), count(body.bInitialBytes)]);
@@ -198,7 +213,7 @@ function traffic(r, log, i, name, phase) {
   } else {
     assert(r.InitialBytes <= Math.floor((r.SourceBytes * 108) / 100));
   }
-  return { ids, initial, targets, sourceBytes, overlap, forwarded };
+  return { ids, initial, targets, sourceBytes, overlap, largePutOverlapNS, forwarded };
 }
 
 function capture(data, name, phase, r, log) {
@@ -386,11 +401,42 @@ function readers(data, row, results, readBytes) {
   }
 }
 
+// Use a single direction for all ratios. Values above one favor the pair.
+// Only the four-case validator can establish the common inputs and policy.
+function comparisons(captures) {
+  const ratio = (a, b) => {
+    const value = a / b;
+    assert(duration(value), "Non-finite comparison");
+    return value;
+  };
+  return ["complete", "split"].flatMap((policy) =>
+    phases.map((phase) => {
+      const row = (mode) =>
+        captures.find((c) => c.name === policy + "-" + mode && c.phase === phase);
+      const single = row("single");
+      const paired = row("paired");
+      return {
+        policy,
+        phase,
+        sourceReadSpeedup: ratio(paired.sourceReadBytesPerSecond, single.sourceReadBytesPerSecond),
+        initialBodySpeedup: ratio(
+          paired.initialBodyBytesPerSecond,
+          single.initialBodyBytesPerSecond,
+        ),
+        releaseSpeedup: ratio(single.releasedSeconds, paired.releasedSeconds),
+        bothFastCompleteSpeedup: ratio(single.completeSeconds, paired.completeSeconds),
+        followerObservedSpeedup: ratio(single.cCompleteObservedNS, paired.cCompleteObservedNS),
+      };
+    }),
+  );
+}
+
 // Verify a locally assembled manifest against an independently selected commit.
 // The controller must attest to the actual build, holder-to-receipt mapping,
 // isolated mount sets and source-free execution. A rehearsal is never a full run.
 export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
-  return validateCases(data, commit, readBytes, names);
+  const checked = validateCases(data, commit, readBytes, names);
+  return { ...checked, comparisons: comparisons(checked.captures) };
 }
 
 // The controller selects the case independently of the submitted manifest.
@@ -467,6 +513,20 @@ function validateCases(data, commit, readBytes, expectedNames) {
         phase,
         generation: r.Generation,
         ...totals,
+        sourceReadBytes: r.SourceBytes,
+        initialBytes: r.InitialBytes,
+        retryBytes: r.RetryBytes,
+        ciphertextReadbackBytes: r.CiphertextReadbackBytes,
+        sealedSeconds: r.SealedSeconds,
+        sourceReadBytesPerSecond: r.SourceReadBytesPerSecond,
+        initialBodyBytesPerSecond: r.InitialBodyBytesPerSecond,
+        verifiedSecondsFromSnapshot: {
+          first: r.Milestones.firstReplicaVerifiedUnix - r.Milestones.snapshotUnix,
+          a: count(timing.aReadbackUnix) - r.Milestones.snapshotUnix,
+          b: count(timing.bReadbackUnix) - r.Milestones.snapshotUnix,
+        },
+        cPullUpdateSecondsFromSnapshot: count(timing.cPullUpdatedUnix) - r.Milestones.snapshotUnix,
+        cCompleteObservedNS: count(timing.cCompleteObservedNS),
         releasedSeconds: r.ReleasedSeconds,
         completeSeconds: r.CompleteSeconds,
         followerSeconds: r.FollowerSeconds,
