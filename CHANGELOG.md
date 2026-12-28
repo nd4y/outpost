@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep keyboard focus and the outline of a newly selected table page in view. Wait for continuous arrow scrolling to finish before sending the last keystrokes.
+
 - Confirm that a third target can upload and read back a part while S3-compatible and WebDAV targets in a shared group are waiting to write. Require the byte counts in the Go report.
 
 - Provide an offline keyboard and screen reader exercise with synthetic responses and a signed preview file. Verify it in Chromium separately from the authenticated browser journeys.

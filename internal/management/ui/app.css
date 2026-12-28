@@ -198,6 +198,11 @@ pre {
   overflow: auto;
   max-width: 100%;
   max-height: 28rem;
+  scroll-margin: 8px;
+}
+.table-wrap:focus-visible {
+  /* Keep arrow scrolling local while the region owns keyboard focus. */
+  overscroll-behavior-y: contain;
 }
 .table-wrap :is(button, summary) {
   /* Leave room for the 3px focus outline, its 3px offset and scroll rounding. */

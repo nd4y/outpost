@@ -90,7 +90,7 @@ async function prepare({ locale, state, row }) {
     if (moved) return moved;
     const data = ctx.getImageData(0, 0, width, height).data;
     const pixel = (x, y) => {
-      check(x >= 0 && x < width && y >= 0 && y < height, "sample clipped by viewport");
+      check(x >= 0 && x < width && y >= 0 && y < height, "pixel clipped by viewport");
       const i = 4 * (Math.floor(y) * width + Math.floor(x));
       check(data[i + 3] === 255, "non-opaque pixel");
       return [data[i], data[i + 1], data[i + 2]];
@@ -223,6 +223,9 @@ export async function checkPaintedContrast(page, locale, state, row) {
     // known diagnostic, never the original message or the screenshot.
     const reason = [
       "sample clipped by viewport",
+      "pixel clipped by viewport",
+      "expected plain text",
+      "missing stroke or gap",
       "text clipped or obscured",
       "stroke clipped or obscured",
       "insufficient solid text or background pixels",

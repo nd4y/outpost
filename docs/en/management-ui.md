@@ -92,6 +92,8 @@ The [scoped keyboard receipt](../manual-keyboard-evidence.json) supplements the 
 
 This uses synthetic data through a fixed loopback test-client adapter with verified upstream mTLS; it does not certify product authentication or worker execution. The first controller reached its unchanged time budget and retained exit1; cleanup still closed the owned processes/listeners. A separate short control verified normal owner-requested stop, process join and tunnel closure without changing the helper or deadline. Native screenshots stay in the review chat; the receipt records measured DOM observations and five frontend hashes. Screen-reader use, signed-policy upload and wider device coverage remain separate.
 
+A keyboard page turn within a table moves focus directly to the new region. A table that fits is centered. A taller table starts with its header in view. The region reserves space for the outline and contains vertical scrolling while keyboard focus is visible. Use Tab or Shift+Tab to leave it. Programmatic page changes made while another control has focus leave that control selected.
+
 ## AT-31 manual checklist
 
 ### Offline keyboard exercise

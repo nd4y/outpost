@@ -949,16 +949,14 @@ function table(container, headers, rows, start = 0) {
       const moveFocus = document.activeElement === control;
       const region = table(container, headers, rows, start + offset);
       if (moveFocus && region) {
-        region.focus();
-        // Page turns replace the old table above the pager. Browsers can
-        // leave its sticky heading outside the page even with focus inside.
-        const { top, bottom, height } = region.getBoundingClientRect();
-        if (top < 8 || bottom > innerHeight - 8)
-          region.scrollIntoView({
-            block: height + 16 <= innerHeight ? "center" : "start",
-            inline: "nearest",
-            behavior: "instant",
-          });
+        // A replaced table can be only partly in view. Position the new page
+        // once, including the outline and space for its sticky heading.
+        region.focus({ preventScroll: true });
+        region.scrollIntoView({
+          block: region.getBoundingClientRect().height + 16 <= innerHeight ? "center" : "start",
+          inline: "nearest",
+          behavior: "instant",
+        });
       }
     };
     const back = button("previous", () => turn(back, -50));

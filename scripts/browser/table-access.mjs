@@ -129,6 +129,7 @@ function observeTable(wrap) {
       edges: bounds.map((r) => [r.left - left, r.right - right]),
       counts: seen.map((set) => set.size),
       clip: [top - box.top, box.bottom - bottom],
+      margins: [box.left, box.top, innerWidth - box.right, innerHeight - box.bottom],
       heading: bounds.map((r) => r.bottom - r.top),
       firstMissing: seen.map((s) => rows.findIndex((r) => !s.has(r))),
       rowHeight: Math.ceil(rows[0].getBoundingClientRect().height),
@@ -151,6 +152,7 @@ async function sweep(page, region, rows, counts, deadline, locale) {
           counts: point.counts,
           firstMissing: point.firstMissing,
           clip: point.clip.map(Math.ceil),
+          margins: point.margins,
           heading: point.heading.map(Math.ceil),
           rowHeight: point.rowHeight,
           x: Math.round(point.x),
@@ -199,6 +201,7 @@ async function sweep(page, region, rows, counts, deadline, locale) {
       }
       assert(point.edges[start][0] >= -1, "column inaccessible on left");
       const pass = async (forward, fine) => {
+        let nearingEdge = false;
         for (;;) {
           const distance = forward ? point.maxY - point.y : point.y;
           // The scroll extent is rounded to a whole pixel. Text must still fit exactly.
@@ -206,12 +209,36 @@ async function sweep(page, region, rows, counts, deadline, locale) {
           // Observe every burst. Slow down before an edge to keep the outer
           // viewport from receiving an extra keystroke.
           const near = distance <= 240;
+          if (near && !nearingEdge) {
+            // A burst can still have pending motion. Recompute the distance
+            // after it settles, before sending the first single key.
+            point = await probe.evaluate(async (read) => {
+              let last = read(),
+                stable = 0;
+              for (let frame = 0; frame < 60; frame++) {
+                await new Promise(requestAnimationFrame);
+                const next = read();
+                stable = next.y === last.y && next.margins[1] === last.margins[1] ? stable + 1 : 0;
+                if (stable === 3) return next;
+                last = next;
+              }
+              throw new Error("job table did not settle at keyboard boundary");
+            });
+            nearingEdge = true;
+            continue;
+          }
           await move(forward ? "ArrowDown" : "ArrowUp", near || fine ? 1 : 2, near);
         }
       };
       await pass(down, false);
       if (start === 0) {
-        await checkPaintedContrast(page, locale, "jobs", counts.rows);
+        try {
+          await checkPaintedContrast(page, locale, "jobs", counts.rows);
+        } catch (error) {
+          point = await probe.evaluate((read) => read());
+          geometry();
+          throw error;
+        }
         // The last keyboard step may have settled during the capture. Resume
         // from the actual position and count only fully visible cells.
         point = await probe.evaluate((read) => read());
