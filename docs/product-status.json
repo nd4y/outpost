@@ -1288,9 +1288,18 @@
         "internal/worker",
         "internal/peer",
         "internal/observation",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/management"
       ],
       "checks": [
+        {
+          "path": "internal/management/config_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewScopesRetainedReplication"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "open preview keeps focus and page in English and Russian"
+        },
         {
           "path": "internal/management/config_peer_volume_linux_test.go",
           "name": "TestManagementConfigurationPreviewUsesSignedPeerCatalog"
@@ -1497,7 +1506,7 @@
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
-      "remaining": "Installation, long-outage and complete process-level acceptance."
+      "remaining": "Installation, long-outage and complete process-level acceptance. A retained-history rule states its scope and recipients. Its total transfer volume is unknown without inventory for all retained generations."
     },
     {
       "id": "REQ-17",
@@ -5542,6 +5551,14 @@
       ],
       "checks": [
         {
+          "path": "internal/management/config_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewScopesRetainedReplication"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "open preview keeps focus and page in English and Russian"
+        },
+        {
           "path": "internal/management/registry_linux_test.go",
           "name": "TestManagementReportsBecomeStaleWhenAnotherNodeAdvancesDomainEpoch"
         },
@@ -7863,6 +7880,10 @@
       ],
       "checks": [
         {
+          "path": "internal/management/config_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewScopesRetainedReplication"
+        },
+        {
           "path": "internal/peer/ack_capacity_linux_test.go",
           "name": "TestPeerCapacityResponsesKeepProtocolAndDenialDistinct"
         },
@@ -8345,6 +8366,14 @@
         "scripts/verify-release.py"
       ],
       "checks": [
+        {
+          "path": "internal/management/config_replication_linux_test.go",
+          "name": "TestManagementConfigurationPreviewScopesRetainedReplication"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "open preview keeps focus and page in English and Russian"
+        },
         {
           "path": "internal/worker/command_pressure_linux_test.go",
           "name": "TestWorkerPauseCompletesThroughBusyManagementAPI"

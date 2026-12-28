@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show retained-history PUSH and PULL rule changes per domain in the configuration preview, including the recipient and the unknown transfer volume. Keep epoch and peer revision exact in both languages.
+
 - Reject impossible follower timings and unordered or empty PUT intervals in the four-case serial transfer report.
 
 - Exercise observation renewal across signed domain expiry and reactivation. Verify that only a successful reread can replace the prior proof.

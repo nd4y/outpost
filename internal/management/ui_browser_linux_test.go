@@ -67,6 +67,11 @@ func TestManagementBrowserFixture(t *testing.T) {
 	must(t, e)
 	cfg.Revision++
 	cfg.Limits.Parallel++
+	edge := cfg.Domains[0].Placement.Edges[0]
+	cfg.Replication = []control.Replication{{
+		Domain: cfg.Domains[0].Trust.Domain, From: edge.From, To: edge.To, Mode: edge.Mode,
+		Epoch: 9007199254740993, PeerRevision: cfg.Revision, Repair: true,
+	}}
 	raw, e = control.Sign(cfg, f.owner)
 	must(t, e)
 	config := filepath.Join(dir, "policy-next.json")

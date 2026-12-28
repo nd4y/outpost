@@ -4544,32 +4544,78 @@
           "changes": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": ["HOLDER", "TRANSIT", "ROUTE", "EXTERNAL_TARGET", "DOMAIN", "AUTHORITY"]
-                },
-                "domain": {
-                  "$ref": "#/components/schemas/ID"
-                },
-                "before": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ID"
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "HOLDER",
+                        "TRANSIT",
+                        "ROUTE",
+                        "EXTERNAL_TARGET",
+                        "DOMAIN",
+                        "AUTHORITY"
+                      ]
+                    },
+                    "domain": {
+                      "$ref": "#/components/schemas/ID"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ID"
+                      },
+                      "maxItems": 256
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ID"
+                      },
+                      "maxItems": 256
+                    }
                   },
-                  "maxItems": 256
+                  "required": ["kind", "domain", "before", "after"]
                 },
-                "after": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ID"
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "REPLICATION"
+                    },
+                    "domain": {
+                      "$ref": "#/components/schemas/ID"
+                    },
+                    "before": {
+                      "$ref": "#/components/schemas/ReplicationPreviewFields"
+                    },
+                    "after": {
+                      "$ref": "#/components/schemas/ReplicationPreviewFields"
+                    }
                   },
-                  "maxItems": 256
+                  "required": ["kind", "domain", "before", "after"],
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "before": {
+                          "minItems": 8
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "after": {
+                          "minItems": 8
+                        }
+                      }
+                    }
+                  ]
                 }
-              },
-              "required": ["kind", "domain", "before", "after"]
+              ]
             },
             "maxItems": 1024
           },
@@ -6430,6 +6476,54 @@
                 "required": ["errorCode"]
               }
             }
+          }
+        ]
+      },
+      "ReplicationPreviewFields": {
+        "type": "array",
+        "description": "Empty if this side has no rule. Otherwise supply all eight fields in order. Epoch and peer revision are positive uint64 values in decimal. Sender and recipient must differ.",
+        "oneOf": [
+          {
+            "maxItems": 0
+          },
+          {
+            "minItems": 8,
+            "maxItems": 8,
+            "prefixItems": [
+              {
+                "type": "string",
+                "enum": ["mode=push", "mode=pull"]
+              },
+              {
+                "type": "string",
+                "pattern": "^from=[0-9a-f]{64}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^to=[0-9a-f]{64}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^epoch=[1-9][0-9]{0,19}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^peerRevision=[1-9][0-9]{0,19}$"
+              },
+              {
+                "type": "string",
+                "enum": ["repair=true", "repair=false"]
+              },
+              {
+                "type": "string",
+                "const": "scope=RETAINED_COMPLETE"
+              },
+              {
+                "type": "string",
+                "const": "estimatedBytes=UNKNOWN"
+              }
+            ],
+            "items": false
           }
         ]
       }

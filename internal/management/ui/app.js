@@ -79,6 +79,14 @@ const words = {
     peerFrom: "Sending node",
     peerTo: "Receiving node",
     peerMode: "Transfer direction",
+    replicationRule: "Replication rule",
+    noRule: "No rule",
+    replicationEpoch: "Epoch",
+    peerRevision: "Peer revision",
+    repair: "Repair",
+    replicationScope: "Scope",
+    retainedComplete: "All retained complete generations",
+    estimatedTransferSize: "Estimated transfer size",
     uniqueObjects: "Unique ciphertext objects",
     uniqueObjectBytes: "Unique ciphertext object bytes",
     apply: "Apply this preview",
@@ -327,6 +335,14 @@ const words = {
     peerFrom: "Отправляющий узел",
     peerTo: "Принимающий узел",
     peerMode: "Направление передачи",
+    replicationRule: "Правило репликации",
+    noRule: "Нет правила",
+    replicationEpoch: "Эпоха",
+    peerRevision: "Ревизия смежного узла",
+    repair: "Ремонт",
+    replicationScope: "Охват",
+    retainedComplete: "Все сохранённые полные поколения",
+    estimatedTransferSize: "Ожидаемый объём передачи",
     uniqueObjects: "Уникальные объекты шифротекста",
     uniqueObjectBytes: "Байты уникальных объектов шифротекста",
     apply: "Применить этот вариант",
@@ -1807,6 +1823,71 @@ async function previewConfig() {
     if (state.configAbort === request) state.configAbort = null;
   }
 }
+function replicationRule(fields, node) {
+  if (!Array.isArray(fields)) throw new Error("INVALID");
+  if (!fields.length) return null;
+  const keys = ["mode", "from", "to", "epoch", "peerRevision", "repair", "scope", "estimatedBytes"];
+  if (fields.length !== keys.length) throw new Error("INVALID");
+  const rule = {};
+  for (const [i, key] of keys.entries()) {
+    const field = fields[i];
+    if (typeof field !== "string" || !field.startsWith(key + "=")) throw new Error("INVALID");
+    rule[key] = field.slice(key.length + 1);
+  }
+  // Keep the original decimal strings for display, including values above 2^53.
+  if (
+    !["push", "pull"].includes(rule.mode) ||
+    !ID.test(rule.from) ||
+    !ID.test(rule.to) ||
+    rule.from === rule.to ||
+    (rule.from !== node && rule.to !== node) ||
+    ![rule.epoch, rule.peerRevision].every(
+      (value) => /^[1-9]\d{0,19}$/.test(value) && BigInt(value) < 1n << 64n,
+    ) ||
+    !["true", "false"].includes(rule.repair) ||
+    rule.scope !== "RETAINED_COMPLETE" ||
+    rule.estimatedBytes !== "UNKNOWN"
+  )
+    throw new Error("INVALID");
+  return rule;
+}
+function replicationSummary(rule) {
+  if (!rule) return localized("span", "noRule");
+  const dl = el("dl");
+  for (const [name, value] of [
+    ["peerFrom", rule.from],
+    ["peerTo", rule.to],
+    ["mode", rule.mode],
+    ["replicationEpoch", rule.epoch],
+    ["peerRevision", rule.peerRevision],
+  ])
+    dl.append(localized("dt", name), el("dd", value));
+  for (const [name, key] of [
+    ["repair", rule.repair === "true" ? "yes" : "no"],
+    ["replicationScope", "retainedComplete"],
+    ["estimatedTransferSize", "unknown"],
+  ])
+    dl.append(localized("dt", name), localized("dd", key));
+  return dl;
+}
+function configurationChange(c, node) {
+  if (c.kind !== "REPLICATION") return [c.kind, c.domain, c.before.join(", "), c.after.join(", ")];
+  const before = replicationRule(c.before, node);
+  const after = replicationRule(c.after, node);
+  if (
+    typeof c.domain !== "string" ||
+    !ID.test(c.domain) ||
+    (!before && !after) ||
+    (before && after && ["from", "to", "mode"].some((key) => before[key] !== after[key]))
+  )
+    throw new Error("INVALID");
+  return [
+    () => localized("span", "replicationRule"),
+    c.domain,
+    () => replicationSummary(before),
+    () => replicationSummary(after),
+  ];
+}
 async function prepareConfigPreview(s, signal, current) {
   if (!state.session?.roles.includes("owner")) throw new Error("DENIED");
   const peerOperation = $("peer-operation").value.trim();
@@ -1929,6 +2010,8 @@ async function prepareConfigPreview(s, signal, current) {
     !Array.isArray(preview.changes)
   )
     throw new Error("CONFLICT");
+  // Validate every page before making any part of the preview actionable.
+  const changes = preview.changes.map((c) => configurationChange(c, s.node));
   body.previewDigest = digest;
   record.preview = preview;
   state.config = { record, body };
@@ -1943,11 +2026,7 @@ async function prepareConfigPreview(s, signal, current) {
     ["bytes", preview.estimatedBytes],
   ]);
   const list = el("div");
-  table(
-    list,
-    ["change", "domain", "before", "after"],
-    preview.changes.map((c) => [c.kind, c.domain, c.before.join(", "), c.after.join(", ")]),
-  );
+  table(list, ["change", "domain", "before", "after"], changes);
   box.append(list);
   if (uploadVolumes.length) {
     const volumes = el("div");

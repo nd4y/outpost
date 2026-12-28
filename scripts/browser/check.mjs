@@ -1518,14 +1518,25 @@ try {
   });
   await test("open preview keeps focus and page in English and Russian", async () => {
     const query = /\/configuration\/preview\?include=declared-upload-volume$/;
+    const signed = await fs.readFile(meta.config);
+    const { domains, revision } = JSON.parse(signed.toString("utf8"));
+    const source = domains.find((d) => d.placement.domain === meta.domain).placement.transit[0];
+    // The signed epoch exceeds Number.MAX_SAFE_INTEGER. Never reserialize the document.
+    const epoch = "9007199254740993";
+    let sentSignedFile, preview;
     let requests = 0;
     const trackPreview = (request) => {
       if (new URL(request.url()).pathname.endsWith("/configuration/preview")) requests++;
     };
     page.on("request", trackPreview);
     await page.route(query, async (route) => {
+      sentSignedFile = Buffer.from(route.request().postDataJSON().document, "base64").equals(
+        signed,
+      );
       const response = await route.fetch();
       const body = await response.json();
+      preview = body.preview;
+      // Only the upload rows for pagination are synthetic. Preserve the service's changes.
       body.uploadVolumes = Array.from({ length: 51 }, (_, index) => ({
         operationId: randomBytes(32).toString("hex"),
         domain: meta.domain,
@@ -1545,10 +1556,40 @@ try {
         .click();
       const box = page.locator("#config-changes");
       await box.getByRole("button", { name: "Next page", exact: true }).press("Enter");
+      assert.equal(sentSignedFile, true);
+      assert.equal(preview.candidateDigest, createHash("sha256").update(signed).digest("hex"));
+      assert.equal(preview.estimatedBytes, null);
+      assert.deepEqual(
+        preview.changes.filter((change) => change.kind === "REPLICATION"),
+        [
+          {
+            kind: "REPLICATION",
+            domain: meta.domain,
+            before: [],
+            after: [
+              "mode=push",
+              "from=" + source,
+              "to=" + meta.node,
+              "epoch=" + epoch,
+              "peerRevision=" + revision,
+              "repair=true",
+              "scope=RETAINED_COMPLETE",
+              "estimatedBytes=UNKNOWN",
+            ],
+          },
+        ],
+      );
       const regions = box.getByRole("region");
-      const values = await box.locator("dd").allTextContents();
-      const data = await box.locator("td").allTextContents();
+      const summary = page.locator("#config-changes > dl");
+      const values = await summary.locator("dd").allTextContents();
+      const unchanged = box.locator("tbody tr:not(:has(dl)) > td");
+      const data = await unchanged.allTextContents();
+      const rule = regions.first().locator("tbody tr:has(dl)");
+      const cells = rule.getByRole("cell");
+      const after = cells.nth(3);
       assert.equal(await regions.count(), 2);
+      assert.equal(await rule.count(), 1);
+      assert.equal(await cells.count(), 4);
       assert.equal(data.at(-2), String(65536 + 50));
       for (const locale of ["en", "ru", "en"]) {
         const ru = locale === "ru";
@@ -1585,7 +1626,46 @@ try {
         assert(
           (await box.locator("p").innerText()).startsWith(ru ? "Размеры частей" : "Part bytes"),
         );
-        assert.deepEqual(await box.locator("dt").allTextContents(), fields);
+        assert.deepEqual(await summary.locator("dt").allTextContents(), fields);
+        assert.deepEqual((await cells.allTextContents()).slice(0, 3), [
+          ru ? "Правило репликации" : "Replication rule",
+          meta.domain,
+          ru ? "Нет правила" : "No rule",
+        ]);
+        assert.deepEqual(
+          await after.locator("dt").allTextContents(),
+          ru
+            ? [
+                "Отправляющий узел",
+                "Принимающий узел",
+                "Режим",
+                "Эпоха",
+                "Ревизия смежного узла",
+                "Ремонт",
+                "Охват",
+                "Ожидаемый объём передачи",
+              ]
+            : [
+                "Sending node",
+                "Receiving node",
+                "Mode",
+                "Epoch",
+                "Peer revision",
+                "Repair",
+                "Scope",
+                "Estimated transfer size",
+              ],
+        );
+        assert.deepEqual(await after.locator("dd").allTextContents(), [
+          source,
+          meta.node,
+          "push",
+          epoch,
+          String(revision),
+          ru ? "Да" : "Yes",
+          ru ? "Все сохранённые полные поколения" : "All retained complete generations",
+          ru ? "Неизвестно" : "Unknown",
+        ]);
         assert.deepEqual(await box.locator("th").allTextContents(), [...changes, ...volumes]);
         assert.equal(await regions.first().getAttribute("aria-label"), changes.join(", "));
         assert.equal(
@@ -1598,11 +1678,11 @@ try {
           ru ? ["Предыдущая страница", "Следующая страница"] : ["Previous page", "Next page"],
         );
         assert(await regions.last().evaluate((el) => el.matches(":focus-visible")));
-        assert.deepEqual(await box.locator("dd").allTextContents(), [
+        assert.deepEqual(await summary.locator("dd").allTextContents(), [
           ...values.slice(0, -1),
           ru ? "Неизвестно" : "Unknown",
         ]);
-        assert.deepEqual(await box.locator("td").allTextContents(), data);
+        assert.deepEqual(await unchanged.allTextContents(), data);
         assert.equal(requests, 1);
       }
     } finally {

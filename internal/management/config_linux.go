@@ -244,6 +244,7 @@ func previewChanges(before, after control.Config) Preview {
 			nextRoutes = append(nextRoutes, configDigest(edge))
 		}
 		add("ROUTE", oldRoutes, nextRoutes)
+		oldRules, nextRules := p.addReplication(id, before.Replication, after.Replication)
 		// Include full domain authority and global endpoint/limit/assignment
 		// changes. The exact signed before/after documents remain retrievable.
 		a := configDigest(struct {
@@ -257,7 +258,7 @@ func previewChanges(before, after control.Config) Preview {
 			Observations any
 			Uploads      any
 			Commands     any
-		}{old, before.Nodes, before.Targets, before.Limits, before.Ingress, before.Jobs, before.Replication, before.Observations, before.Uploads, before.Commands})
+		}{old, before.Nodes, before.Targets, before.Limits, before.Ingress, before.Jobs, oldRules, before.Observations, before.Uploads, before.Commands})
 		b := configDigest(struct {
 			Domain       control.Domain
 			Nodes        any
@@ -269,7 +270,7 @@ func previewChanges(before, after control.Config) Preview {
 			Observations any
 			Uploads      any
 			Commands     any
-		}{next, after.Nodes, after.Targets, after.Limits, after.Ingress, after.Jobs, after.Replication, after.Observations, after.Uploads, after.Commands})
+		}{next, after.Nodes, after.Targets, after.Limits, after.Ingress, after.Jobs, nextRules, after.Observations, after.Uploads, after.Commands})
 		add("AUTHORITY", []string{a}, []string{b})
 		if len(p.Changes) > start {
 			p.ChangedDomains = append(p.ChangedDomains, id)
