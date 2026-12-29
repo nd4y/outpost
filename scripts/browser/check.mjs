@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
+import { observeSessionReply } from "./session-observation.mjs";
 import { checkMaintenanceForm } from "./maintenance-form.mjs";
 import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
 import { checkPaintedContrast } from "./painted-contrast.mjs";
@@ -81,31 +82,86 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
-async function changeDuringAuthorityCheck(view, trigger, change) {
-  const session = "**/api/v1/session";
-  const gate = Promise.withResolvers();
-  const hold = async (route) => {
-    await gate.promise;
-    await route.continue();
-  };
-  await view.route(session, hold, { times: 1 });
+async function sessionDeadline(pending) {
+  let timer;
   try {
-    const [request] = await Promise.all([
-      view.waitForRequest(session, { timeout: 5000 }),
-      trigger(),
+    return await Promise.race([
+      pending,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Delayed session timed out")), 5000);
+      }),
     ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Keep the actual browser fetch paused while the view changes. Bind
+// completion and actor to that one request, including the body the page saw.
+async function holdAuthorityCheck(view, trigger, change) {
+  const url = new URL("/api/v1/session", view.url()).href;
+  const probe = await view.evaluateHandle(observeSessionReply, url);
+  const gate = Promise.withResolvers();
+  const intercepted = Promise.withResolvers();
+  const forwarded = Promise.withResolvers();
+  const hold = async (route) => {
+    intercepted.resolve(route.request());
+    await gate.promise;
+    try {
+      await route.continue();
+      forwarded.resolve();
+    } catch (error) {
+      forwarded.resolve(error);
+    }
+  };
+  try {
+    await view.route(url, hold, { times: 1 });
+    const [request] = await Promise.all([sessionDeadline(intercepted.promise), trigger()]);
     assert.equal(request.method(), "GET");
-    await change();
-    gate.resolve();
-    const response = await request.response();
-    assert.equal(response?.status(), 200);
-    const { actor } = await response.json();
-    assert.equal(request.failure(), null);
-    return actor;
+    assert.equal(request.url(), url);
+    let released = false;
+    const release = async () => {
+      assert(!released);
+      released = true;
+      const finished = view.waitForEvent("requestfinished", {
+        predicate: (item) => item === request,
+        timeout: 5000,
+      });
+      gate.resolve();
+      const [done, error] = await Promise.all([finished, forwarded.promise]);
+      if (error) throw error;
+      assert.equal(done, request);
+      const response = await request.response();
+      assert.equal(response?.status(), 200);
+      assert.equal(response.request(), request);
+      assert.equal(await response.finished(), null);
+      assert.equal(request.failure(), null);
+      const actor = await probe.evaluate((item) => item.read());
+      console.log("SESSION_REPLY_PASS requests=1 status=200 actor=verified");
+      return actor;
+    };
+    const result = await change(() => sessionDeadline(release()));
+    assert(released);
+    return result;
   } finally {
     gate.resolve();
-    await view.unroute(session, hold);
+    try {
+      await view.unroute(url, hold);
+    } finally {
+      try {
+        await probe.evaluate((item) => item.restore());
+      } finally {
+        await probe.dispose();
+      }
+    }
   }
+}
+
+async function changeDuringAuthorityCheck(view, trigger, change) {
+  return holdAuthorityCheck(view, trigger, async (release) => {
+    await change();
+    return release();
+  });
 }
 // Persist only ordinals and optional RGB pairs. Never guess a cell
 // for a frame, a shadow tree, a repeated target or an ambiguous selector.
@@ -1453,19 +1509,6 @@ try {
         action(ru ? "Проверить возможность отказа, строка 1" : "Review abandonment, row 1");
       const idle = () =>
         view.locator("#send-command:enabled").waitFor({ state: "attached", timeout: 5000 });
-      const sessionDeadline = async (pending) => {
-        let timer;
-        try {
-          return await Promise.race([
-            pending,
-            new Promise((_, reject) => {
-              timer = setTimeout(() => reject(new Error("Delayed session timed out")), 5000);
-            }),
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
-      };
       const job = view.locator("#jobs tbody tr").nth(1);
       const id = await job.locator("td").first().innerText();
       assert.match(id, /^[0-9a-f]{64}$/);
@@ -1487,110 +1530,82 @@ try {
       for (const ru of [false, true]) {
         const age = await view.locator("#report-age").innerText();
         const policy = await view.locator("#policy-state").innerText();
-        const gate = Promise.withResolvers();
-        const intercepted = Promise.withResolvers();
-        const forwarded = Promise.withResolvers();
-        const session = "**/api/v1/session";
-        await view.route(
-          session,
-          async (route) => {
-            intercepted.resolve(route.request());
-            await gate.promise;
-            try {
-              await route.continue();
-              forwarded.resolve();
-            } catch (error) {
-              // Cleanup can also release the route after an earlier test failure.
-              forwarded.resolve(error);
+        await holdAuthorityCheck(
+          view,
+          () => retry(ru).press("Enter", { timeout: 5000 }),
+          async (release) => {
+            const releaseSession = async () => {
+              const observed = await release();
+              assert(observed === actor);
+            };
+            await view.route(report, (route) => route.abort("failed"), { times: 1 });
+            await refresh.press("Enter");
+            await contains(view, "#notice", ru ? "Связь недоступна" : "Connection unavailable");
+            assert.equal(await view.locator("#policy-state").innerText(), policy);
+            assert.equal(await view.locator("#report-age").innerText(), age);
+            assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
+            for (const russian of [ru, !ru]) {
+              if (russian !== ru)
+                await view.locator("#language").selectOption(russian ? "ru" : "en");
+              await contains(
+                view,
+                "#report-state",
+                russian ? "Показано последнее известное состояние" : "Last known view",
+              );
+              assert(await review.isDisabled());
+              assert(await retry(russian).isDisabled());
+              assert(await view.locator("#generations tbody button").first().isDisabled());
+              assert(await receipt(russian).isEnabled());
+              assert(await abandon(russian).isEnabled());
             }
-          },
-          { times: 1 },
-        );
-        try {
-          const [request] = await Promise.all([
-            sessionDeadline(intercepted.promise),
-            retry(ru).press("Enter", { timeout: 5000 }),
-          ]);
-          assert.equal(request.method(), "GET");
-          const releaseSession = async () => {
-            gate.resolve();
-            const error = await forwarded.promise;
-            if (error) throw error;
-            // A canceled lookup also re-enables the button. Require the exact
-            // intercepted request to finish successfully before checking the UI.
-            const response = await request.response();
-            assert.equal(response?.status(), 200);
-            assert((await response.json()).actor === actor);
-            assert.equal(request.failure(), null);
-          };
-          await view.route(report, (route) => route.abort("failed"), { times: 1 });
-          await refresh.press("Enter");
-          await contains(view, "#notice", ru ? "Связь недоступна" : "Connection unavailable");
-          assert.equal(await view.locator("#policy-state").innerText(), policy);
-          assert.equal(await view.locator("#report-age").innerText(), age);
-          assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
-          for (const russian of [ru, !ru]) {
-            if (russian !== ru) await view.locator("#language").selectOption(russian ? "ru" : "en");
+            if (!ru) {
+              // Complete one session lookup offline and the other only after recovery.
+              await releaseSession();
+              await idle();
+              await receipt(true).press("Enter");
+              await contains(view, "#receipt-result", "ADMITTED");
+              await abandon(true).press("Enter");
+              await contains(view, "#resolution-summary", pending.operation);
+              await view.locator("#cancel-resolution").press("Enter");
+              assert(await retry(true).isDisabled());
+            }
+
+            // Project a later observation on the same policy and job. The fixture
+            // exercises rendering and command admission, not a worker transfer.
+            const step = ru ? 2 : 1;
+            await view.route(
+              report,
+              async (route) => {
+                const response = await route.fetch();
+                const body = await response.json();
+                body.state = "CURRENT";
+                body.sequence += step;
+                body.observedUnix += step;
+                Object.assign(body.jobs[1], {
+                  phase: "RUNNING",
+                  completedBytes: step * 8,
+                  totalBytes: 32,
+                  updatedUnix: body.observedUnix,
+                });
+                await route.fulfill({ response, json: body });
+              },
+              { times: 1 },
+            );
+            await refresh.press("Enter");
+            await contains(view, "#notice", ru ? "View loaded" : "Представление загружено");
             await contains(
               view,
               "#report-state",
-              russian ? "Показано последнее известное состояние" : "Last known view",
+              ru ? "Current when retrieved" : "Актуален на момент получения",
             );
-            assert(await review.isDisabled());
-            assert(await retry(russian).isDisabled());
-            assert(await view.locator("#generations tbody button").first().isDisabled());
-            assert(await receipt(russian).isEnabled());
-            assert(await abandon(russian).isEnabled());
-          }
-          if (!ru) {
-            // Complete one session lookup offline and the other only after recovery.
-            await sessionDeadline(releaseSession());
-            await idle();
-            await receipt(true).press("Enter");
-            await contains(view, "#receipt-result", "ADMITTED");
-            await abandon(true).press("Enter");
-            await contains(view, "#resolution-summary", pending.operation);
-            await view.locator("#cancel-resolution").press("Enter");
-            assert(await retry(true).isDisabled());
-          }
-
-          // Project a later observation on the same policy and job. The fixture
-          // exercises rendering and command admission, not a worker transfer.
-          const step = ru ? 2 : 1;
-          await view.route(
-            report,
-            async (route) => {
-              const response = await route.fetch();
-              const body = await response.json();
-              body.state = "CURRENT";
-              body.sequence += step;
-              body.observedUnix += step;
-              Object.assign(body.jobs[1], {
-                phase: "RUNNING",
-                completedBytes: step * 8,
-                totalBytes: 32,
-                updatedUnix: body.observedUnix,
-              });
-              await route.fulfill({ response, json: body });
-            },
-            { times: 1 },
-          );
-          await refresh.press("Enter");
-          await contains(view, "#notice", ru ? "View loaded" : "Представление загружено");
-          await contains(
-            view,
-            "#report-state",
-            ru ? "Current when retrieved" : "Актуален на момент получения",
-          );
-          const lastKnown = ru ? "Last known view" : "Показано последнее известное состояние";
-          assert(!(await view.locator("#report-state").innerText()).includes(lastKnown));
-          assert.equal(await job.locator("td").first().innerText(), id);
-          assert((await job.innerText()).includes(`${step * 8} / 32`));
-          assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
-          if (ru) await sessionDeadline(releaseSession());
-        } finally {
-          gate.resolve();
-        }
+            const lastKnown = ru ? "Last known view" : "Показано последнее известное состояние";
+            assert(!(await view.locator("#report-state").innerText()).includes(lastKnown));
+            assert.equal(await job.locator("td").first().innerText(), id);
+            assert((await job.innerText()).includes(`${step * 8} / 32`));
+            assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
+            if (ru) await releaseSession();
+          },
+        );
         await idle();
         assert(await retry(!ru).isEnabled());
         assert(await review.isEnabled());
@@ -3443,7 +3458,7 @@ try {
   // locations are retained, never selectors, response text or arguments.
   const source =
     String(error?.stack).match(
-      /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast)\.mjs:\d{1,5}:\d{1,5}\b/g,
+      /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast|session-observation)\.mjs:\d{1,5}:\d{1,5}\b/g,
     ) ?? [];
   const location = source.slice(0, 3).join(", ") || "check.mjs";
   const failure = `BROWSER_FAIL ${activeCase} (${location})`;

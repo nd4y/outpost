@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check the session reply received by the page while an operator changes scope or refreshes a report. A cancelled request cannot pass the authority check.
+
 - Verify each external storage phase against its own worker, transfer and free space records. Keep offline reader acceptance separate from producer completion.
 
 - Check the signed source history and reserve only the remaining copies before each stage of the external storage rehearsal. Keep all seven recovery checks in sequential mode.
