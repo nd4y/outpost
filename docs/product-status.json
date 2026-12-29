@@ -392,6 +392,14 @@
         {
           "path": "internal/sourceagent/all_capacity_linux_test.go",
           "name": "TestSourceScheduleAllIngressCapacityBlocked"
+        },
+        {
+          "path": "scripts/test_guest_storage.py",
+          "name": "test_btrfs_lifecycle_requires_the_exact_guest_tools"
+        },
+        {
+          "path": "scripts/test_guest_evidence.py",
+          "name": "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -6929,6 +6937,14 @@
         {
           "path": "internal/worker/install_linux_test.go",
           "name": "TestBootstrapActivationPreservesEnrolledState"
+        },
+        {
+          "path": "scripts/test_guest_storage.py",
+          "name": "test_btrfs_lifecycle_requires_the_exact_guest_tools"
+        },
+        {
+          "path": "scripts/test_guest_evidence.py",
+          "name": "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],

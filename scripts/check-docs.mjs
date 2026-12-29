@@ -479,6 +479,16 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-04", "REQ-39"],
+    "scripts/test_guest_storage.py",
+    "test_btrfs_lifecycle_requires_the_exact_guest_tools",
+  ],
+  [
+    ["REQ-04", "REQ-39"],
+    "scripts/test_guest_evidence.py",
+    "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot",
+  ],
+  [
     ["REQ-30"],
     "internal/storage/archive_window_linux_test.go",
     "TestArchiveMinimumWindowUsesExactDeadline",
@@ -990,12 +1000,22 @@ for (const item of product.requirements) {
       );
       continue;
     }
-    if (check.path === "scripts/test_vm_evidence.py") {
+    if (
+      [
+        "scripts/test_vm_evidence.py",
+        "scripts/test_guest_storage.py",
+        "scripts/test_guest_evidence.py",
+      ].includes(check.path)
+    ) {
+      const suite = {
+        "scripts/test_vm_evidence.py":
+          /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u,
+        "scripts/test_guest_storage.py": /^class GuestStorageTests\(unittest\.TestCase\):/u,
+        "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
+      }[check.path];
       assert(/^test_[a-z0-9_]{5,160}$/.test(check.name));
       const source = read(check.path);
-      const classes = source
-        .split(/(?=^class )/m)
-        .filter((part) => /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u.test(part));
+      const classes = source.split(/(?=^class )/m).filter((part) => suite.test(part));
       const methods = classes.flatMap((part) =>
         Array.from(part.matchAll(/^    def (test_[a-z0-9_]+)\(self\):\r?$/gm), (m) => m[1]),
       );
@@ -1008,7 +1028,8 @@ for (const item of product.requirements) {
       const lines = read(".github/workflows/distribution.yml")
         .split(/\r?\n/)
         .map((s) => s.trim());
-      for (const flags of ["-B", "-B -O"]) assert(lines.includes(`python3 ${flags} ${check.path}`));
+      const requiredFlags = check.path === "scripts/test_vm_evidence.py" ? ["-B", "-B -O"] : ["-B"];
+      for (const flags of requiredFlags) assert(lines.includes(`python3 ${flags} ${check.path}`));
       continue;
     }
     if (check.path === "scripts/browser/check.mjs") {

@@ -25,6 +25,11 @@ def _unlock(volume, decision, step):
 
 _PHASES = {
     "btrfs": ((b"OUTPOST_GUEST_BTRFS_READY", b"TestNativeBtrfsMeasuredBudgetAndReplay"),),
+    "btrfs-lifecycle": (
+        (b"OUTPOST_GUEST_BTRFS_PRODUCER", b"TestNativeBtrfsProducerReusesExactKernelSnapshot"),
+        (b"OUTPOST_GUEST_BTRFS_PREPARED", b"TestPreparedBtrfsSnapshotRestoresIndependentVersions"),
+        (b"OUTPOST_GUEST_BTRFS_RELEASE", b"TestNativeReleaseTicketFollowsDurableCheckpointWithoutExecutionLease"),
+    ),
     "unlock-enroll": (
         _unlock(b"mounted", b"OUTPOST_VM_VOLUME_ACCEPTED phase=volume-initialize identity-stable=true",
                 b"unlock-enroll"),

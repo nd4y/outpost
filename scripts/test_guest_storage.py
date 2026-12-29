@@ -96,6 +96,7 @@ class GuestStorageTests(unittest.TestCase):
             ("other", both), ("btrfs", both), ("btrfs", {}), ("unlock-cold", {"data": data}),
             ("unlock-enroll", {"identity": identity, "data": data}),
             ("unlock-cold", {"data": identity, "identity": data}),
+            ("btrfs-lifecycle", both), ("btrfs-lifecycle", {"data": identity}),
             ("btrfs", {"data": (fd, size + 1, serial)}),
             ("btrfs", {"data": (fd, size, "outpost-identity-1")}),
         ):
@@ -112,9 +113,9 @@ class GuestStorageTests(unittest.TestCase):
         self.assertEqual(self.sizes, {"data": (2 << 30, "outpost-data-1"),
                                       "identity": (64 << 20, "outpost-identity-1")})
         data, identity = self.disk("data"), self.disk("identity")
-        for phase in ("btrfs", "unlock-enroll", "unlock-cold"):
-            mode = "btrfs" if phase == "btrfs" else "unlock"
-            disks = {"data": data} if mode == "btrfs" else {"data": data, "identity": identity}
+        for phase in ("btrfs", "btrfs-lifecycle", "unlock-enroll", "unlock-cold"):
+            mode = "unlock" if phase.startswith("unlock-") else phase
+            disks = {"data": data, "identity": identity} if mode == "unlock" else {"data": data}
             args = self.command(phase, disks)
 
             def values(flag):
@@ -163,6 +164,43 @@ class GuestStorageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             guest["load_inputs"](cfg)
 
+    def test_btrfs_lifecycle_requires_the_exact_guest_tools(self):
+        cfg = self.profile()
+        cfg["mode"] = "btrfs-lifecycle"
+        with self.assertRaises(ValueError):
+            guest["load_inputs"](cfg)
+        for name in ("sourceagent.test", "outpost", "guest-user"):
+            path = self.root / name
+            data = name.encode("ascii")
+            path.write_bytes(data)
+            cfg["tools"][name] = {"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
+        for name in cfg["tools"]:
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                guest["load_inputs"]({**cfg, "tools": {k: v for k, v in cfg["tools"].items() if k != name}})
+        with self.assertRaises(ValueError):
+            guest["load_inputs"]({**cfg, "mode": "btrfs"})
+
+        inputs = guest["load_inputs"](cfg)
+        image = self.root / "fixture.initrd"
+        with mock.patch.dict(guest["vm"], write_newc=mock.Mock()) as harness:
+            for phase in ("btrfs", "unlock-cold", "other"):
+                with self.subTest(phase=phase), self.assertRaises(ValueError):
+                    guest["write_image"](image, phase, inputs)
+            harness["write_newc"].assert_not_called()
+            guest["write_image"](image, "btrfs-lifecycle", inputs)
+            harness["write_newc"].assert_called_once()
+            target, members = harness["write_newc"].call_args.args
+            self.assertEqual(target, image)
+            script = members["init"][1].decode("ascii")
+            self.assertNotIn("@MODULES@", script)
+            self.assertEqual(script.count("insmod /modules/virtio_blk.ko"), 1)
+            self.assertEqual(members["tools"][0], stat.S_IFDIR | 0o755)
+            for name in ("guest-user", "sourceagent.test", "outpost", "capture.test"):
+                self.assertEqual(members["tools/" + name], (stat.S_IFREG | 0o755, inputs["tools"][name]))
+            self.assertLess(script.index("/tools/guest-user prepared"), script.index("/tools/guest-user release"))
+        with self.assertRaises(ValueError):
+            guest["btrfs_init"]("unlock-cold")
+
     def test_size_bounds_apply_before_packaging(self):
         cfg = self.profile()
         inputs = guest["load_inputs"](cfg)
@@ -196,8 +234,9 @@ class GuestStorageTests(unittest.TestCase):
             guest["main"]()
         self.assertEqual(exc.exception.code, 2)
         admission.assert_not_called()
-        for phase in ("btrfs", "unlock-enroll", "unlock-cold"):
-            script = guest["btrfs_init"]() if phase == "btrfs" else guest["unlock_init"](phase)
+        for phase in ("btrfs", "btrfs-lifecycle", "unlock-enroll", "unlock-cold"):
+            unlock = phase.startswith("unlock-")
+            script = guest["unlock_init"](phase) if unlock else guest["btrfs_init"](phase)
             guard = script[:script.index("/bin/busybox mount -t proc")]
             self.assertRegex(guard, r'"\$\$" [!]?= 1 ')
             self.assertRegex(guard, r'"\$0" [!]?= /init ')
@@ -206,11 +245,14 @@ class GuestStorageTests(unittest.TestCase):
             self.assertEqual(script.count("@MODULES@"), 1)
             before_modules = script.split("@MODULES@")[0]
             self.assertIn("outpost_vm_fixture=1", before_modules)
-            self.assertIn("outpost_vm_mode=" + phase.split("-")[0], before_modules)
+            self.assertIn("outpost_vm_mode=" + ("unlock" if unlock else phase), before_modules)
             self.assertIn("outpost-data-1", script)
             self.assertIn("4194304", script)
             if phase != "btrfs":
                 self.assertIn("outpost_vm_stage=" + phase, before_modules)
+            if not unlock:
+                self.assertNotIn("/dev/vdb", script)
+            else:
                 self.assertIn("outpost-identity-1", script)
                 self.assertIn("131072", script)
 

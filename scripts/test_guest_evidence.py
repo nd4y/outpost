@@ -17,6 +17,18 @@ BTRFS = """OUTPOST_GUEST_BTRFS_READY
 === RUN   TestNativeBtrfsMeasuredBudgetAndReplay
 --- PASS: TestNativeBtrfsMeasuredBudgetAndReplay (10.02s)
 PASS"""
+LIFECYCLE = """OUTPOST_GUEST_BTRFS_PRODUCER
+=== RUN   TestNativeBtrfsProducerReusesExactKernelSnapshot
+--- PASS: TestNativeBtrfsProducerReusesExactKernelSnapshot (0.32s)
+PASS
+OUTPOST_GUEST_BTRFS_PREPARED
+=== RUN   TestPreparedBtrfsSnapshotRestoresIndependentVersions
+--- PASS: TestPreparedBtrfsSnapshotRestoresIndependentVersions (1.14s)
+PASS
+OUTPOST_GUEST_BTRFS_RELEASE
+=== RUN   TestNativeReleaseTicketFollowsDurableCheckpointWithoutExecutionLease
+--- PASS: TestNativeReleaseTicketFollowsDurableCheckpointWithoutExecutionLease (0.01s)
+PASS"""
 ENROLL = """OUTPOST_GUEST_VOLUME mounted
 === RUN   TestVMUnlockFixture
 OUTPOST_VM_VOLUME_ACCEPTED phase=volume-initialize identity-stable=true
@@ -43,6 +55,11 @@ OUTPOST_GUEST_WORKER phase=unlock-status
 PASS"""
 CASES = {
     "btrfs": (BTRFS, ["TestNativeBtrfsMeasuredBudgetAndReplay"]),
+    "btrfs-lifecycle": (LIFECYCLE, [
+        "TestNativeBtrfsProducerReusesExactKernelSnapshot",
+        "TestPreparedBtrfsSnapshotRestoresIndependentVersions",
+        "TestNativeReleaseTicketFollowsDurableCheckpointWithoutExecutionLease",
+    ]),
     "unlock-enroll": (ENROLL, ["TestVMUnlockFixture"]),
     "unlock-cold": (COLD, ["TestVMUnlockFixture"] * 3),
 }
@@ -80,6 +97,26 @@ class GuestEvidenceTests(unittest.TestCase):
                     swapped[i - 1], swapped[i] = swapped[i], swapped[i - 1]
                     with self.subTest(phase=phase, swapped=i), self.assertRaises(ValueError):
                         verify_guest_log(phase, b"".join(swapped))
+
+    def test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot(self):
+        phase = "btrfs-lifecycle"
+        lines = LIFECYCLE.splitlines()
+        producer, prepared, release = lines[:4], lines[4:8], lines[8:]
+        for case, changed in (
+            ("wrong order", prepared + producer + release),
+            ("reused run and pass", producer + [prepared[0]] + producer[1:] + release),
+            ("other pass", producer + prepared[:2] + release[2:] + release),
+            ("old budget test", producer + prepared + BTRFS.splitlines()),
+            ("extra worker", producer + prepared + ["OUTPOST_GUEST_WORKER phase=unlock-status"] + release),
+            ("second boot", producer + prepared + [
+                "OUTPOST_GUEST_DONE btrfs-lifecycle",
+                "OUTPOST_GUEST_BOOT btrfs-lifecycle 1bf8267b-ee89-4702-baa5-4c7d93270c24",
+            ] + release),
+        ):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                verify_guest_log(phase, transcript(phase, "\n".join(changed)))
+        with self.assertRaises(ValueError):
+            verify_guest_log("btrfs", transcript("btrfs", LIFECYCLE))
 
     def test_cold_boot_checks_refusals_individually_before_status(self):
         steps = COLD.splitlines()

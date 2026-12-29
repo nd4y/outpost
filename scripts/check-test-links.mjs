@@ -252,6 +252,10 @@ try {
       ["REQ-35", "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"],
       ["REQ-35", "TestReadObjectIgnoresUnconfirmedDamage"],
       ["REQ-35", "TestMaintenanceRevokesSharedPublications"],
+      ["REQ-04", "test_btrfs_lifecycle_requires_the_exact_guest_tools"],
+      ["REQ-39", "test_btrfs_lifecycle_requires_the_exact_guest_tools"],
+      ["REQ-04", "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot"],
+      ["REQ-39", "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot"],
       ["REQ-30", "TestArchiveMinimumWindowUsesExactDeadline"],
       ["REQ-04", "TestSourceScheduleAllIngressCapacityBlocked"],
       ["REQ-05", "TestSourceScheduleAllIngressCapacityBlocked"],
@@ -472,6 +476,18 @@ try {
         );
       },
     ]),
+    [
+      "misattributed-lifecycle-result",
+      false,
+      (v) => {
+        v.requirements
+          .find((r) => r.id === "REQ-04")
+          .checks.push({
+            path: "scripts/test_guest_storage.py",
+            name: "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot",
+          });
+      },
+    ],
     [
       "missing-guest-check",
       false,

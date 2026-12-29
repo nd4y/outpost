@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check real quota accounting or cold volume unlock in a disposable, offline QEMU guest."""
+"""Check Btrfs quotas, snapshot recovery or cold unlock in a disposable, offline QEMU guest."""
 import argparse
 import hashlib
 import json
@@ -24,9 +24,12 @@ _OWNED = {}
 DISKS = {"data": (2 * GIB, "outpost-data-1"), "identity": (64 << 20, "outpost-identity-1")}
 TOOLS = {
     "btrfs": {"busybox", "capture.test", "btrfs", "mkfs.btrfs"},
+    "btrfs-lifecycle": {"busybox", "capture.test", "btrfs", "mkfs.btrfs",
+                        "sourceagent.test", "outpost", "guest-user"},
     "unlock": {"busybox", "worker.test", "outpost", "mke2fs", "cryptsetup"},
 }
-PHASES = {"btrfs": ["btrfs"], "unlock": ["unlock-enroll", "unlock-cold"]}
+PHASES = {"btrfs": ["btrfs"], "btrfs-lifecycle": ["btrfs-lifecycle"], "unlock": ["unlock-enroll", "unlock-cold"]}
+PHASE_MODE = {phase: mode for mode, phases in PHASES.items() for phase in phases}
 
 
 def fail_unless(ok, message):
@@ -91,7 +94,9 @@ def load_inputs(cfg):
 
 
 def write_image(path, phase, inputs):
-    init = btrfs_init() if phase == "btrfs" else unlock_init(phase)
+    mode = PHASE_MODE.get(phase)
+    fail_unless(mode is not None and set(inputs["tools"]) == TOOLS[mode], "unexpected image profile")
+    init = unlock_init(phase) if mode == "unlock" else btrfs_init(phase)
     fail_unless(init.count("@MODULES@") == 1, "invalid guest module list")
     modules = inputs["modules"]
     init = init.replace("@MODULES@", "\n".join("/bin/busybox insmod /modules/" + p.name for p in modules))
@@ -135,9 +140,9 @@ def new_disk(root, name):
 
 
 def command(inputs, phase, initrd, disks):
-    mode = "btrfs" if phase == "btrfs" else "unlock"
-    fail_unless(phase in PHASES[mode], "unexpected boot phase")
-    order = ["data"] if mode == "btrfs" else ["data", "identity"]
+    mode = PHASE_MODE.get(phase)
+    fail_unless(mode is not None, "unexpected boot phase")
+    order = ["data", "identity"] if mode == "unlock" else ["data"]
     fail_unless(list(disks) == order, "unexpected disk set")
     boot = f"console=ttyS0 quiet panic=-1 rdinit=/init outpost_vm_fixture=1 outpost_vm_mode={mode} outpost_vm_stage={phase}"
     args = [

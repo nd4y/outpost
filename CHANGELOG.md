@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an isolated Btrfs guest profile for snapshot reuse, disposal, two offline restores and durable release tickets. Check all three results against one guest boot.
+
 - Require the full configured archive window after all metadata checks. Test recovery after access lapses during a read, retry after both receivers run out of space and catch-up after an offline holder upgrade.
 
 - Measure the age of both signed SQLite snapshots on A, B and C. Record how old C's last available snapshot was before it caught up.
