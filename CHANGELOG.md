@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise an incompatible catalog on an actual leased PULL as well as PUSH. Confirm that readmission preserves the block and an explicit retry can complete once the reader is compatible.
+
 - Measure the cost of exporting a single-version SQLite kit. Restore the first version independently after retention on the exporting holder, then verify its bytes and all 512 application rows.
 
 - When maintenance confirms a missing or corrupt object, withdraw all dependent copies from the complete inventory before planning or resuming deletion. Preserve pins, unaffected history and the original deletion plan.
