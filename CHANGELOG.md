@@ -4,6 +4,12 @@
 
 - Check configuration access on the fieldset and each input and button for restricted roles and the owner.
 
+- Recheck complete replica contents and catalog bytes after each receiver journal recovery. Cover receipt replay after a catalog conflict and missing storage during publication in the requirement checks.
+
+- Compare Linux file attributes with both original inputs when restoring archived files, a directory and the complete generation, including a renewed retrieval window.
+
+- Verify that two operator tabs confirming the same pause keep one command and one admission receipt when a reply is lost.
+
 - Check permissions, ownership, nanosecond modification times, ACLs and extended attributes against both original exports in the mixed recovery drill and the detached SQLite kit.
 
 - Check that withdrawing a route preserves the offline holder's last receipt and recoverable copy. Replay an interrupted maintenance command after publishing a newer generation and verify both the original receipt and the new data.

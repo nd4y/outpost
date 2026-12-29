@@ -221,7 +221,7 @@ def package(root, output, archive, selected):
                     "scripts/browser/cell-paint.mjs",
                     "scripts/browser/maintenance-form.mjs", "scripts/browser/maintenance-journal.mjs",
                     "internal/management/commands_linux_test.go", "internal/management/domain_policy_linux_test.go",
-                    "internal/management/http_linux_test.go",
+                    "internal/management/http_linux_test.go", "internal/management/command_retry_linux_test.go",
                     "scripts/browser/package.json", "scripts/browser/package-lock.json",
                     "internal/management/ui_browser_linux_test.go", "scripts/package-browser-evidence.py"]
     source_files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "internal/management/ui").iterdir() if p.is_file())

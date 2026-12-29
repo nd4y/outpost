@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -149,15 +150,49 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	replica, err := generation.Open(replicaPath, trust, true)
 	must(err)
 	defer replica.Close()
+	// Keep the source stat and user attribute independent of the encrypted descriptors.
+	const tag = "user.outpost-archive"
+	writeSource := func(name string, data []byte, mode os.FileMode, nanos int64) (string, os.FileInfo) {
+		t.Helper()
+		path := write(name, data)
+		stamp := time.Unix(1700000000, nanos)
+		must(os.Chmod(path, mode))
+		must(syscall.Setxattr(path, tag, []byte(name), 0))
+		must(os.Chtimes(path, stamp, stamp))
+		info, err := os.Lstat(path)
+		must(err)
+		if !info.Mode().IsRegular() || info.Mode() != mode || !info.ModTime().Equal(stamp) {
+			t.Fatal("archive source did not preserve the requested attributes")
+		}
+		return path, info
+	}
+	checkAttrs := func(path string, want os.FileInfo) {
+		t.Helper()
+		info, err := os.Lstat(path)
+		must(err)
+		got, original := info.Sys().(*syscall.Stat_t), want.Sys().(*syscall.Stat_t)
+		if !info.Mode().IsRegular() || info.Mode() != want.Mode() || !info.ModTime().Equal(want.ModTime()) ||
+			got.Uid != original.Uid || got.Gid != original.Gid || got.Nlink != original.Nlink {
+			t.Fatal("restored archive file attributes differ from the source")
+		}
+		value := make([]byte, len(want.Name()))
+		n, err := syscall.Getxattr(path, tag, value)
+		must(err)
+		if string(value[:n]) != want.Name() {
+			t.Fatal("restored archive user attribute differs from the source")
+		}
+	}
 	content := make([]byte, 116<<10)
 	_, err = rand.Read(content)
 	must(err)
-	primary, err := source.Backup(ctx, write("original", content), filekit.BackupOptions{Names: []string{"private/selected"}})
+	primaryFile, primaryInfo := writeSource("original", content, 0640, 123456789)
+	primary, err := source.Backup(ctx, primaryFile, filekit.BackupOptions{Names: []string{"private/selected"}})
 	must(err)
 	otherContent := make([]byte, len(content))
 	_, err = rand.Read(otherContent)
 	must(err)
-	other, err := source.Backup(ctx, write("other", otherContent), filekit.BackupOptions{Names: []string{"unrelated"}})
+	otherFile, otherInfo := writeSource("other", otherContent, 0600, 987654321)
+	other, err := source.Backup(ctx, otherFile, filekit.BackupOptions{Names: []string{"unrelated"}})
 	must(err)
 	checkpoint, err := generation.Seal(ctx, source, []string{primary.Version, other.Version}, replica,
 		generation.Catalog{Format: generation.Format, Domain: trust.Domain, Repository: trust.Repository, Epoch: 1, Sequence: 1, SnapshotUnix: 1, Policy: 1}, writerKey)
@@ -432,6 +467,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 		dest := filepath.Join(root, name)
 		_, err := call("restore-external", append([]string{"--output", dest}, restorePlan...)...)
 		must(err)
+		checkAttrs(filepath.Join(dest, "private/selected"), primaryInfo)
 		got, err := os.ReadFile(filepath.Join(dest, "private/selected"))
 		must(err)
 		if !bytes.Equal(got, content) {
@@ -464,6 +500,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	args = append(args, "--output", dest, "--input", dirSelection)
 	_, err = run(ctx, append(args, restorePlan...))
 	must(err)
+	checkAttrs(filepath.Join(dest, "private/selected"), primaryInfo)
 	got, err := os.ReadFile(filepath.Join(dest, "private/selected"))
 	must(err)
 	if !bytes.Equal(got, content) {
@@ -576,6 +613,8 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 		receipt.Restored.Files != 2 || receipt.Restored.Bytes != int64(len(content)+len(otherContent)) {
 		t.Fatal("wrong whole-generation receipt after renewed retrieval")
 	}
+	checkAttrs(filepath.Join(dest, "private/selected"), primaryInfo)
+	checkAttrs(filepath.Join(dest, "unrelated"), otherInfo)
 	for name, want := range map[string][]byte{"private/selected": content, "unrelated": otherContent} {
 		data, err := os.ReadFile(filepath.Join(dest, name))
 		must(err)

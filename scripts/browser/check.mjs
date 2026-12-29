@@ -3592,6 +3592,125 @@ try {
       retained: true,
     });
   });
+  await test("operator tabs preserve one pause receipt after a lost response", async () => {
+    const shared = await context("operator");
+    const base = meta.url + "/api/v1/tenants/" + meta.tenant;
+    const commands = base + "/nodes/" + meta.node + "/commands";
+    const release = Promise.withResolvers();
+    const sent = [];
+    let actor, first, second;
+    const open = async () => {
+      const view = await shared.newPage();
+      observePage(view);
+      const response = view.waitForResponse(meta.url + "/api/v1/session");
+      await view.goto(meta.url);
+      const principal = await (await response).json();
+      assert.deepEqual(principal.roles, ["operator"]);
+      assert.deepEqual(principal.scopes, [{ tenant: meta.tenant, domain: meta.domain }]);
+      actor ??= principal.actor;
+      assert.equal(principal.actor, actor);
+      await view.locator("#node").selectOption(meta.node);
+      await contains(view, "#policy-state", "ACTIVE");
+      await contains(view, "#report-state", "STALE");
+      assert.equal(await view.locator("#domain").inputValue(), meta.domain);
+      return view;
+    };
+    try {
+      const a = await open();
+      const b = await open();
+      for (const view of [a, b]) {
+        await view.locator("#kind").selectOption("pause");
+        await view.locator("#command-form button[type=submit]").click();
+        await view.locator("#send-command").waitFor({ state: "visible" });
+      }
+      const id = JSON.parse(await a.locator("#command-summary").innerText()).operationId;
+      shared.on("request", (request) => {
+        if (request.method() === "POST" && request.url() === commands)
+          sent.push(request.postData());
+      });
+      await a.route(commands, async (route) => {
+        const response = await route.fetch();
+        first = { status: response.status(), receipt: await response.json() };
+        await release.promise;
+        await route.abort("failed");
+      });
+      b.on("response", (response) => {
+        if (response.url() === commands) second = response;
+      });
+      // The first tab holds the dispatch lock until its response is lost.
+      // Confirm in the second tab while it must still wait for that lock.
+      await Promise.all([a.waitForRequest(commands), a.locator("#send-command").click()]);
+      await b.locator("#send-command").click();
+      assert(await b.locator("#send-command").isDisabled());
+      release.resolve();
+      await contains(a, "#notice", "Reply unavailable");
+      await contains(b, "#notice", "Receipt received");
+      assert.equal(sent.length, 2);
+      assert.equal(sent[0], sent[1]);
+      const body = JSON.parse(sent[0]);
+      assert.equal(body.operationId, id);
+      assert.equal(body.kind, "pause");
+      assert.equal(body.tenant, meta.tenant);
+      assert.equal(body.domain, meta.domain);
+      assert.equal(first.status, 202);
+      assert.equal(first.receipt.operationId, id);
+      assert.equal(first.receipt.state, "ADMITTED");
+      assert.match(first.receipt.requestDigest, /^[0-9a-f]{64}$/);
+      assert.equal(second.status(), 202);
+      assert.deepEqual(await second.json(), first.receipt);
+      await a.close();
+      await b.close();
+      const reopened = await open();
+      await contains(reopened, "#operations", id);
+      assert.equal(await reopened.locator("#operations tbody tr").count(), 1);
+      const records = await reopened.evaluate(
+        (actor) => JSON.parse(localStorage.getItem("outpost-operations-2-" + actor)).records,
+        actor,
+      );
+      assert.equal(records.length, 1);
+      assert.deepEqual(records[0].body, body);
+      assert.deepEqual(records[0].receipt, first.receipt);
+      const [receipt] = await Promise.all([
+        reopened.waitForResponse(base + "/operations/" + id),
+        reopened
+          .locator("#operations")
+          .getByRole("button", { name: "Refresh receipt, row 1", exact: true })
+          .click(),
+      ]);
+      assert.equal(receipt.status(), 200);
+      assert.deepEqual(await receipt.json(), first.receipt);
+      await contains(reopened, "#receipt-result", id);
+      const entries = [];
+      const seen = new Set();
+      let cursor = "";
+      do {
+        assert(!seen.has(cursor));
+        seen.add(cursor);
+        const query = cursor ? "&cursor=" + encodeURIComponent(cursor) : "";
+        const [audit] = await Promise.all([
+          reopened.waitForResponse(base + "/audit?limit=50" + query),
+          reopened.locator(cursor ? "#audit-more" : "#audit-refresh").click(),
+        ]);
+        assert.equal(audit.status(), 200);
+        const history = await audit.json();
+        if (history.items.length)
+          await contains(reopened, "#audit", history.items.at(-1).operationId);
+        entries.push(...history.items.filter((item) => item.operationId === id));
+        cursor = history.nextCursor;
+      } while (cursor);
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].actor, actor);
+      assert.equal(entries[0].tenant, meta.tenant);
+      assert.equal(entries[0].domain, meta.domain);
+      assert.equal(entries[0].action, "COMMAND_PAUSE");
+      assert.equal(entries[0].state, first.receipt.state);
+      assert.equal(entries[0].requestDigest, first.receipt.requestDigest);
+      assert.equal(sent.length, 2);
+    } finally {
+      release.resolve();
+      await shared.close();
+    }
+  });
   assert.equal(pageErrors, 0);
   assert.equal(remote, 0);
   await owner.close();

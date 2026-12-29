@@ -2870,6 +2870,22 @@
         {
           "path": "internal/sourceagent/operational_profile_linux_test.go",
           "name": "TestOperationalRetryScope"
+        },
+        {
+          "path": "internal/management/command_retry_linux_test.go",
+          "name": "TestOperatorRetryKeepsSinglePauseReceipt"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "operator tabs preserve one pause receipt after a lost response"
+        },
+        {
+          "path": "internal/ingress/registry_journal_linux_test.go",
+          "name": "TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss"
+        },
+        {
+          "path": "internal/ingress/catalog_conflict_linux_test.go",
+          "name": "TestRegistryCatalogConflictFencesAdmissionAndKeepsReceiptReplay"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -3439,6 +3455,10 @@
         {
           "path": "internal/generation/maintenance_receiving_replay_linux_test.go",
           "name": "TestMaintenanceReplayPreservesReceivingDependencies"
+        },
+        {
+          "path": "internal/worker/receipt_recovery_linux_test.go",
+          "name": "TestWorkerIngressVolumeLossBeforeReceipt"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -8322,6 +8342,10 @@
         {
           "path": "packaging/monitoring/rules.test.yml",
           "name": "Local RPO excludes duplicate series and cannot join different collectors"
+        },
+        {
+          "path": "internal/management/command_retry_linux_test.go",
+          "name": "TestOperatorRetryKeepsSinglePauseReceipt"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -10957,6 +10981,14 @@
         {
           "path": "cmd/outpost/btrfs_capacity_linux_test.go",
           "name": "TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests"
+        },
+        {
+          "path": "internal/management/command_retry_linux_test.go",
+          "name": "TestOperatorRetryKeepsSinglePauseReceipt"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "operator tabs preserve one pause receipt after a lost response"
         }
       ],
       "acceptance": ["AT-31"],

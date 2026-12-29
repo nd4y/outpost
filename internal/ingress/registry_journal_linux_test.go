@@ -6,7 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+
+	"github.com/nd4y/outpost/internal/storage"
 )
 
 func TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss(t *testing.T) {
@@ -20,6 +23,8 @@ func TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss(t *testing.T) {
 	must(t, x.registry.Close())
 	x.registry = nil
 	x.options.Initialize = false
+	var received atomic.Int64
+	x.options.ObserveObjectBody = func(n int, _ bool) { received.Add(int64(n)) }
 	must(t, EnableRegistryJournalCopy(ctx, x.options))
 	x.registry, e = OpenRegistry(ctx, x.options)
 	must(t, e)
@@ -52,6 +57,22 @@ func TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss(t *testing.T) {
 	first, _, _ := x.complete(t)
 	raw, e := x.options.Replica.Catalog(ctx, first.Generation)
 	must(t, e)
+	uploaded := received.Load()
+	if uploaded <= 0 || first.NewBytes <= 0 || storage.Hash(raw) != first.Generation {
+		t.Fatal("expected a published catalog with uploaded objects")
+	}
+	checkPublication := func() {
+		t.Helper()
+		must(t, x.options.Replica.VerifyComplete(ctx, first.Generation))
+		got, err := x.options.Replica.Catalog(ctx, first.Generation)
+		must(t, err)
+		if !bytes.Equal(got, raw) {
+			t.Fatal("registry recovery changed the published catalog")
+		}
+		if received.Load() != uploaded {
+			t.Fatal("replaying a publication accepted more object bodies")
+		}
+	}
 	must(t, x.registry.Close())
 	x.registry = nil
 	current, e := os.ReadFile(copyPath)
@@ -83,18 +104,29 @@ func TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss(t *testing.T) {
 	}
 	x.registry, e = OpenRegistry(ctx, x.options)
 	must(t, e)
-	_, repeated, e := x.client.FinishStep(ctx, raw)
+	checkPublication()
+	progress, repeated, e := x.client.FinishStep(ctx, raw)
 	must(t, e)
+	if !progress.Complete || progress.Generation != first.Generation || progress.TotalObjects == 0 ||
+		progress.VerifiedObjects != progress.TotalObjects || progress.WrittenBytes != 0 {
+		t.Fatal("receipt replay did not reuse the complete generation")
+	}
 	if repeated == nil || *repeated != first {
 		t.Fatal("registry recovery changed the original publication receipt", repeated)
 	}
-	_, e = x.client.AcknowledgeStep(ctx, first)
+	ack, e := x.client.AcknowledgeStep(ctx, first)
 	must(t, e)
+	if !ack.Clean || ack.Receipt != first {
+		t.Fatal("recovered publication was not acknowledged and cleaned")
+	}
 	must(t, x.registry.Close())
 	x.registry = nil
 	fresh := registryAuthority(t, x, 2)
-	_, e = RenewRegistry(ctx, x.options, fresh, nil, nil)
+	renewed, e := RenewRegistry(ctx, x.options, fresh, nil, nil)
 	must(t, e)
+	if renewed.Revision != 2 || renewed.Authority != storage.Hash(fresh) || renewed.PreviousAuthority != storage.Hash(x.options.Authority) {
+		t.Fatal("renewal changed the registry authority chain")
+	}
 	x.options.Authority = fresh
 	committed, e := os.ReadFile(primary)
 	must(t, e)
@@ -109,4 +141,5 @@ func TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss(t *testing.T) {
 	if !bytes.Equal(again, committed) {
 		t.Fatal("reconstruction rewrote authority history")
 	}
+	checkPublication()
 }

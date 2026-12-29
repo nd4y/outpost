@@ -220,6 +220,11 @@ const requiredFlows = [
     "operator and recovery certificates limit keyboard previews to the permitted domain and actions",
   ],
   [
+    ["REQ-19", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "operator tabs preserve one pause receipt after a lost response",
+  ],
+  [
     ["REQ-49"],
     "scripts/browser/check.mjs",
     "audit cursors and keyboard focus in English and Russian",
@@ -550,6 +555,16 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-19", "REQ-22"],
+    "internal/ingress/registry_journal_linux_test.go",
+    "TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss",
+  ],
+  [
+    ["REQ-19", "REQ-43", "REQ-49"],
+    "internal/management/command_retry_linux_test.go",
+    "TestOperatorRetryKeepsSinglePauseReceipt",
+  ],
+  [
     ["REQ-03", "REQ-53"],
     "internal/sourceagent/operational_metadata_linux_test.go",
     "TestOperationalMetadataRejectsDrift",
@@ -820,7 +835,7 @@ const requiredFlows = [
     "test_independent_recovery_after_source_removal",
   ],
   [
-    ["REQ-19", "REQ-39"],
+    ["REQ-19", "REQ-22", "REQ-39"],
     "internal/worker/receipt_recovery_linux_test.go",
     "TestWorkerIngressVolumeLossBeforeReceipt",
   ],
@@ -1023,7 +1038,7 @@ const requiredFlows = [
     "TestIngressCoverageRejectsForkBeforeReceipt",
   ],
   [
-    ["REQ-21", "REQ-22"],
+    ["REQ-19", "REQ-21", "REQ-22"],
     "internal/ingress/catalog_conflict_linux_test.go",
     "TestRegistryCatalogConflictFencesAdmissionAndKeepsReceiptReplay",
   ],

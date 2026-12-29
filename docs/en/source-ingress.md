@@ -56,6 +56,8 @@ On a stopped receiver, `outpost worker-ingress-journal-enable --bootstrap FILE -
 
 `outpost worker-ingress-journal-recover --bootstrap FILE --domain ID --input SIGNED_AUTHORITY` verifies the copy, original authority and the retained session before restoring the missing registry. An interrupted write can continue from its exact live predecessor and an observed eligible slot. A stale signed copy or unavailable session keeps recovery blocked. The command preserves original intents, authority history and receipt times. It opens no listener and creates no session or publication. The copy and anchor share the receiver volume. Complete runtime loss requires independent recovery evidence.
 
+The AT-22 receiver test checks the complete generation and compares the catalog bytes after journal recovery. Repeating the final request must return the original receipt. The test repeats the integrity check after recovering the renewed authority. Separate tests check receipt replay after a catalog conflict and recovery when the volume disappears before the receipt is saved.
+
 ## Continuing verification without resending the catalog
 
 After the receiver has durably saved a valid catalog and returns 202, it may return `Outpost-Catalog-Resume` containing that catalog's exact SHA-256. The source accepts one hint only when it equals its own signed catalog digest and the returned progress passes the existing checks. A later `PUT catalog` may then have an empty body and the same header. The receiver reads only that operation's saved candidate and still runs the original signature, intent, dependency, bounded verification, publication and receipt checks. The header grants no new authority and does not renew an expiry or verification time.
