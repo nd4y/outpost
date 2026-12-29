@@ -4778,6 +4778,14 @@
         {
           "path": "internal/worker/vm_powerloss_linux_test.go",
           "name": "TestVMKernelFixture"
+        },
+        {
+          "path": "internal/peer/publication_capacity_linux_test.go",
+          "name": "TestPeerPublicationCapacityBeforeObjects"
+        },
+        {
+          "path": "internal/worker/peer_capacity_linux_test.go",
+          "name": "TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-18"],
@@ -8641,6 +8649,26 @@
         {
           "path": "internal/sourceagent/operational_kit_linux_test.go",
           "name": "TestOperationalKitRejectsAliasedOrInvalidAllocation"
+        },
+        {
+          "path": "internal/peer/publication_capacity_linux_test.go",
+          "name": "TestPeerPublicationCapacityBeforeObjects"
+        },
+        {
+          "path": "internal/peer/publication_capacity_linux_test.go",
+          "name": "TestPeerCatalogCapacityOnBeginFailure"
+        },
+        {
+          "path": "internal/peer/publication_capacity_linux_test.go",
+          "name": "TestPeerCatalogCapacityWire"
+        },
+        {
+          "path": "internal/worker/peer_capacity_linux_test.go",
+          "name": "TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry"
+        },
+        {
+          "path": "internal/worker/peer_capacity_record_linux_test.go",
+          "name": "TestPeerCapacityDiagnosticRequiresCurrentSignedAttempt"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

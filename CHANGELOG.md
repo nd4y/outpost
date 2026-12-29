@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check remaining space before transferring ordinary PUSH and PULL object bodies. Keep the last complete generation available and show a verified shortfall in local worker status when the estimate is available.
+
 - Check that the downloaded native CLI can restore a complete replica created by the previous source and worker after removing their private data.
 
 - Exercise an incompatible catalog on an actual leased PULL as well as PUSH. Confirm that readmission preserves the block and an explicit retry can complete once the reader is compatible.

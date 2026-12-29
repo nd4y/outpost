@@ -155,6 +155,13 @@ jobs:
             export OUTPOST_METADATA_CHECKPOINT_CLI="$OUTPOST_MAINTENANCE_PLAN_CLI"
             export OUTPOST_METADATA_CHECKPOINT_CLI_SHA256="$OUTPOST_MAINTENANCE_PLAN_CLI_SHA256"
             go test -count=1 -timeout=120s -run '^TestWorker(MaintenancePlan|ReplicaMetadata)CheckpointActualCLI$' -v ./internal/worker
+          set -euo pipefail
+          export OUTPOST_PEER_CAPACITY_CLI="$OUTPOST_MAINTENANCE_PLAN_CLI"
+          export OUTPOST_PEER_CAPACITY_CLI_SHA256="$OUTPOST_MAINTENANCE_PLAN_CLI_SHA256"
+          log="$TMPDIR/peer-capacity.log"
+          go test -count=1 -timeout=240s -run '^TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry$' -v ./internal/worker | tee "$log"
+          grep -q '^--- PASS: TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry ' "$log"
+          grep -q ' PEER_CAPACITY_CLI_PASS push=1 pull=1 blocked=2 cleared=2$' "$log"
       - name: Restore owner packages with the selected native CLI
         run: |
           current_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/current-receipt.json"))["manifestSHA256"])')

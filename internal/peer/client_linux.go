@@ -200,6 +200,12 @@ func (c *Client) request(ctx context.Context, op, id, mode, method, resource str
 				}
 				retry = true
 			} else {
+				if res.StatusCode == http.StatusInsufficientStorage && mode == "push" && method == http.MethodPut && resource == "catalog" && c.repair == "" {
+					err := readCatalogCapacity(res)
+					res.Body.Close()
+					cancel()
+					return result, err
+				}
 				res.Body.Close()
 				cancel()
 				switch res.StatusCode {
@@ -368,6 +374,7 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 		return result, err
 	}
 	var raw []byte
+	var refs []generation.Object
 	localPin := generation.Hash([]byte(Format + "/send/" + jobKey(binding)))
 	if push {
 		if err = local.Pin(ctx, localPin, id, "generation"); err != nil {
@@ -392,7 +399,7 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 		if generation.Hash(raw) != id {
 			return result, ErrProtocol
 		}
-		if _, err = generation.VerifyCatalog(raw, c.trust); err != nil {
+		if refs, err = generation.Dependencies(raw, c.trust); err != nil {
 			return result, err
 		}
 		if c.repair != "" {
@@ -424,16 +431,17 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 					return result, errors.Join(ErrConflict, err)
 				}
 			}
+			err = c.limits.admitPublication(ctx, local, id, raw, refs, err)
 		}
 		if err != nil {
 			return result, err
 		}
 	}
-	refs, e := generation.Dependencies(raw, c.trust)
-	if e != nil {
-		return result, e
-	}
 	if push {
+		refs, e = generation.Dependencies(raw, c.trust)
+		if e != nil {
+			return result, e
+		}
 		r, e := c.request(ctx, operation, id, kind, http.MethodPost, "missing", nil, generation.MaxCatalog, nil)
 		if e != nil {
 			return result, e

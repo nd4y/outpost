@@ -369,7 +369,7 @@ func peerPolicy(c control.Config, d control.Domain, self string, inbound bool, j
 	return p
 }
 func (w *Worker) transferLimits(limits control.Limits) peer.Limits {
-	return peer.Limits{Concurrency: limits.Parallel, Timeout: time.Duration(limits.AttemptMillis) * time.Millisecond, Attempts: 2, Bodies: w.peerBodies}
+	return peer.Limits{Concurrency: limits.Parallel, Timeout: time.Duration(limits.AttemptMillis) * time.Millisecond, Attempts: 2, Bodies: w.peerBodies, CheckPublication: w.checkPublication}
 }
 
 func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {

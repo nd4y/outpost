@@ -111,7 +111,7 @@ func (w *Worker) jobs(v *view) error {
 			return w.finishAction(ctx, v, r.action)
 		}
 		delete(running, r.job.Operation)
-		return w.update(ctx, func(s *Status) error {
+		return w.updateObserved(ctx, func(s *Status) error {
 			j, ok := s.Jobs[r.job.Operation]
 			if !ok || j.Binding != binding(r.job) {
 				return ErrDenied
@@ -139,7 +139,7 @@ func (w *Worker) jobs(v *view) error {
 			}
 			s.Jobs[r.job.Operation] = j
 			return nil
-		})
+		}, func(s Status) { w.recordPeerCapacity(s, r.job.Operation, r.err) })
 	}
 	drain := func() error {
 		var first error

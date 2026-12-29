@@ -1184,10 +1184,11 @@ func run(ctx context.Context, args []string) (any, error) {
 		case "worker-init":
 			return map[string]any{"node": b.Node, "initialized": true}, nil
 		case "worker-status":
-			if b.ObserveIngressObjectBodies {
-				return w.LocalStatus(ctx)
+			status, err := w.LocalStatus(ctx)
+			if b.ObserveIngressObjectBodies || len(status.PeerCapacity) > 0 {
+				return status, err
 			}
-			return w.Status(ctx)
+			return status.Status, err
 		case "worker-peer-object-transfer-status":
 			if *peerDirection == "pull" {
 				return w.PeerPullObjectTransferStatus(ctx, *domain, *peerID)

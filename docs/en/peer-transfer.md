@@ -129,6 +129,24 @@ An asynchronous bridge holds complete generations durably. A source may push to 
 
 ## Retry, durability and resource limits
 
+For ordinary PUSH and PULL, the receiving worker checks the signed catalog and
+the branch before asking for any object bodies. It estimates the remaining
+object writes, metadata and staging overhead against the configured limits,
+other writes in progress and the filesystem reserve. A shortfall blocks the
+attempt with `CAPACITY_BLOCKED`. The previous complete generation remains
+readable. Each write still requires admission because concurrent use can
+change the available space. This estimate does not reserve the whole peak.
+
+On the executor, `worker-status` may include `peerCapacity[operation]`. Compare
+`required` with `available` for `dataBytes` and `spoolBytes`, then compare the
+combined requirement with `sharedBytes`. PUSH uses the authenticated peer's
+observation. PULL measures locally. The executor signs the local record and
+binds it to the blocked attempt and configuration. Missing or invalid details,
+including a generic HTTP 507 from an older peer, leave the byte count unknown.
+The diagnostic neither proves publication nor permits a retry. Free space
+without deleting pinned history, then retry the same operation. The diagnostic
+disappears when the job leaves that blocked attempt.
+
 The journal binds a stable operation ID to kind, domain/repository/epoch, generation, peer, executor and expected catalog digest. Attempts, phase, last receipt and counters survive reopening. A changed binding under the same peer/operation conflicts. Per-operation local locks prevent concurrent execution of the same job; immutable writes tolerate duplicate remote deliveries. Repeating the same API call resumes from verified present objects. The integrating worker provides [owner-authorized discovery](autonomous-replication.md); the library does not create routes or grant distributed executor leases.
 
 Journal updates use file flush, atomic rename and directory flush under a process lock. Incomplete scratch files are never authoritative. A crash between replica commit and journal/response can leave a complete target with a retryable sender; replay verifies it again. Interrupted source pins remain, conservatively preventing collection. Successful transfer with failed pin release returns `CleanupPending`; it does not roll back verified publication. Expired/abandoned lease recovery and bounded journal/pin retention need a separately authorized maintenance design before unattended operation.

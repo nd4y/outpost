@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nd4y/outpost/internal/diskbudget"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/ingress"
 	"github.com/nd4y/outpost/internal/statefile"
@@ -142,13 +143,18 @@ func readIngressObjectBody(store *statefile.Store, route string, key ed25519.Pub
 // journal format, management report, or copy/recovery receipt.
 type LocalStatus struct {
 	Status
-	IngressObjectBodyObservations []IngressObjectBodyObservation `json:"ingressObjectBodyObservations,omitempty"`
+	PeerCapacity                  map[string]diskbudget.PeakError `json:"peerCapacity,omitempty"`
+	IngressObjectBodyObservations []IngressObjectBodyObservation  `json:"ingressObjectBodyObservations,omitempty"`
 }
 
 func (w *Worker) LocalStatus(ctx context.Context) (LocalStatus, error) {
 	status, err := w.Status(ctx)
 	out := LocalStatus{Status: status}
-	if err != nil || !w.observeIngressObjectBodies || w.check(ctx) != nil {
+	if err != nil {
+		return out, err
+	}
+	out.PeerCapacity = w.peerCapacity(ctx, status)
+	if !w.observeIngressObjectBodies || w.check(ctx) != nil {
 		return out, err
 	}
 	raw, err := w.cache.Raw(ctx)

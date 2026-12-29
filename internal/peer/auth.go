@@ -2,6 +2,7 @@
 package peer
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/nd4y/outpost/internal/diskbudget"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/readback"
 	"github.com/nd4y/outpost/internal/statefile"
@@ -57,6 +59,9 @@ type Limits struct {
 	Timeout     time.Duration
 	Attempts    int
 	Bodies      BodyBudgets
+	// CheckPublication observes additional local space before receiving
+	// objects. It never replaces admission of each individual write.
+	CheckPublication func(context.Context, diskbudget.Peak) error `json:"-"`
 }
 
 // BodyBudgets bounds local bulk traffic per direction, independently of the

@@ -111,6 +111,12 @@ func (w *Worker) save(s Status) error {
 	return w.state.Write("worker.json", b)
 }
 func (w *Worker) update(ctx context.Context, fn func(*Status) error) error {
+	return w.updateObserved(ctx, fn, nil)
+}
+
+// observe may record optional diagnostics under the same lock only after the
+// authoritative worker state has been written successfully.
+func (w *Worker) updateObserved(ctx context.Context, fn func(*Status) error, observe func(Status)) error {
 	return w.state.WithLock(ctx, func() error {
 		s, e := w.load()
 		if e != nil {
@@ -120,7 +126,13 @@ func (w *Worker) update(ctx context.Context, fn func(*Status) error) error {
 			return e
 		}
 		s.UpdatedUnix = time.Now().Unix()
-		return w.save(s)
+		if e = w.save(s); e != nil {
+			return e
+		}
+		if observe != nil {
+			observe(s)
+		}
+		return nil
 	})
 }
 func (w *Worker) Status(ctx context.Context) (Status, error) {

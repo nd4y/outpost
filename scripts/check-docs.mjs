@@ -479,6 +479,27 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-31", "REQ-44"],
+    "internal/peer/publication_capacity_linux_test.go",
+    "TestPeerPublicationCapacityBeforeObjects",
+  ],
+  [
+    ["REQ-44"],
+    "internal/peer/publication_capacity_linux_test.go",
+    "TestPeerCatalogCapacityOnBeginFailure",
+  ],
+  [["REQ-44"], "internal/peer/publication_capacity_linux_test.go", "TestPeerCatalogCapacityWire"],
+  [
+    ["REQ-31", "REQ-44"],
+    "internal/worker/peer_capacity_linux_test.go",
+    "TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry",
+  ],
+  [
+    ["REQ-44"],
+    "internal/worker/peer_capacity_record_linux_test.go",
+    "TestPeerCapacityDiagnosticRequiresCurrentSignedAttempt",
+  ],
+  [
     ["REQ-50", "REQ-51"],
     "cmd/outpost/prior_writer_linux_test.go",
     "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI",

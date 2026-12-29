@@ -205,7 +205,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, ErrProtocol)
 			return
 		}
-		if _, e = generation.VerifyCatalog(raw, h.replica.Trust()); e != nil {
+		var refs []generation.Object
+		if repair == "" && h.limits.CheckPublication != nil {
+			refs, e = generation.Dependencies(raw, h.replica.Trust())
+		} else {
+			_, e = generation.VerifyCatalog(raw, h.replica.Trust())
+		}
+		if e != nil {
 			failCatalog(w, e)
 			return
 		}
@@ -218,21 +224,27 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// journal binding. An authenticated fork still fences the replica.
 			if observed := h.replica.ObserveCatalog(ctx, raw); observed != nil {
 				e = observed
+			} else if repair == "" && h.limits.CheckPublication != nil {
+				failCatalogCapacity(w, h.limits.admitPublication(ctx, h.replica, id, raw, refs, e))
+				return
 			}
 			fail(w, e)
 			return
 		}
 		if repair != "" {
-			e = h.replica.RepairCatalogFor(ctx, id, repair, raw)
+			if e = h.replica.RepairCatalogFor(ctx, id, repair, raw); e != nil {
+				fail(w, e)
+				return
+			}
 		} else {
 			_, e = h.replica.Begin(ctx, raw)
 			if errors.Is(e, generation.ErrRollback) && history == "1" {
 				_, e = h.replica.BeginHistorical(ctx, raw)
 			}
-		}
-		if e != nil {
-			fail(w, e)
-			return
+			if e = h.limits.admitPublication(ctx, h.replica, id, raw, refs, e); e != nil {
+				failCatalogCapacity(w, e)
+				return
+			}
 		}
 		if e = h.journal.Update(ctx, binding, "TRANSFERRING", nil, Counters{}); e != nil {
 			fail(w, e)
@@ -264,6 +276,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	job, e := h.journal.Read(ctx, binding)
 	if e != nil {
 		fail(w, e)
+		return
+	}
+	// A refused first catalog leaves a durable binding, not permission to
+	// upload objects. Retry the same catalog to obtain a fresh observation.
+	if push && repair == "" && h.limits.CheckPublication != nil && job.Phase == "PENDING" {
+		fail(w, ErrDenied)
 		return
 	}
 	if !push && job.Phase == "RELEASED" && r.Method == http.MethodDelete && resource == "lease" {

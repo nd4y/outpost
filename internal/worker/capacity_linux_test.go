@@ -63,23 +63,7 @@ func TestCapacityBlockedNewGenerationPreservesCompleteHistory(t *testing.T) {
 	stopA := start(t, f.nodes[0])
 	waitPhase("baseline transfer", push.Operation, "COMPLETE", "")
 	stopA()
-	source, e := filekit.OpenStore(filepath.Join(f.base, "source-kit"), f.dataOwner, false)
-	must(t, e)
-	defer source.Close()
-	_, prior, e := source.LoadVersion(f.version)
-	must(t, e)
-	updated := make([]byte, 1<<20)
-	_, e = rand.Read(updated)
-	must(t, e)
-	input := filepath.Join(f.base, "input")
-	must(t, os.WriteFile(input, updated, 0640))
-	stats, e := source.Backup(context.Background(), input, filekit.BackupOptions{File: prior.File, Previous: f.version, Names: prior.Names})
-	must(t, e)
-	replica, e := generation.Open(filepath.Join(DomainDirectory(f.nodes[0].dir, f.domain.Trust), "replica"), f.domain.Trust, false)
-	must(t, e)
-	defer replica.Close()
-	next, e := generation.Seal(context.Background(), source, []string{stats.Version}, replica, generation.Catalog{Format: generation.Format, Domain: f.domain.Trust.Domain, Repository: f.domain.Trust.Repository, Epoch: 1, Sequence: 2, Parent: f.generation, SnapshotUnix: time.Now().Unix(), Policy: 2, KitFormat: generation.KitFormat}, f.writer)
-	must(t, e)
+	next, priorName := sealCapacityGeneration(t, f)
 	push.Operation = storage.Hash([]byte("larger-generation"))
 	push.PeerRevision = 2
 	push.Generation = next
@@ -96,26 +80,62 @@ func TestCapacityBlockedNewGenerationPreservesCompleteHistory(t *testing.T) {
 	waitPhase("new generation admission", push.Operation, "BLOCKED", "CAPACITY_BLOCKED")
 	stopA()
 	stopB()
-	target, e := generation.Open(filepath.Join(DomainDirectory(f.nodes[1].dir, f.domain.Trust), "replica"), f.domain.Trust, false)
+	checkCapacityHistory(t, f, 1, priorName, f.generation)
+}
+
+func sealCapacityGeneration(t *testing.T, f *fixture) (string, string) {
+	t.Helper()
+	source, e := filekit.OpenStore(filepath.Join(f.base, "source-kit"), f.dataOwner, false)
+	must(t, e)
+	defer source.Close()
+	_, prior, e := source.LoadVersion(f.version)
+	must(t, e)
+	updated := make([]byte, 1<<20)
+	_, e = rand.Read(updated)
+	must(t, e)
+	input := filepath.Join(f.base, "input")
+	must(t, os.WriteFile(input, updated, 0640))
+	stats, e := source.Backup(t.Context(), input, filekit.BackupOptions{File: prior.File, Previous: f.version, Names: prior.Names})
+	must(t, e)
+	replica, e := generation.Open(filepath.Join(DomainDirectory(f.nodes[0].dir, f.domain.Trust), "replica"), f.domain.Trust, false)
+	must(t, e)
+	defer replica.Close()
+	next, e := generation.Seal(t.Context(), source, []string{stats.Version}, replica, generation.Catalog{Format: generation.Format, Domain: f.domain.Trust.Domain, Repository: f.domain.Trust.Repository, Epoch: 1, Sequence: 2, Parent: f.generation, SnapshotUnix: time.Now().Unix(), Policy: 2, KitFormat: generation.KitFormat}, f.writer)
+	must(t, e)
+	return next, prior.Names[0]
+}
+
+func checkCapacityHistory(t *testing.T, f *fixture, holder int, priorName, latest string) {
+	t.Helper()
+	target, e := generation.Open(filepath.Join(DomainDirectory(f.nodes[holder].dir, f.domain.Trust), "replica"), f.domain.Trust, false)
 	must(t, e)
 	defer target.Close()
 	state, e := target.Status(context.Background())
 	must(t, e)
-	if state.LatestComplete != f.generation {
+	wantCount := 1
+	if latest != f.generation {
+		wantCount++
+	}
+	if state.LatestComplete != latest || len(state.Complete) != wantCount {
 		t.Fatal("partial new generation displaced complete history")
 	}
 	must(t, target.VerifyComplete(context.Background(), f.generation))
-	kit := filepath.Join(f.base, "protected-kit")
+	if latest != f.generation {
+		must(t, target.VerifyComplete(t.Context(), latest))
+	}
+	dir, e := os.MkdirTemp(f.base, "history-")
+	must(t, e)
+	kit := filepath.Join(dir, "protected-kit")
 	must(t, target.ExportKit(context.Background(), f.generation, f.version, kit))
 	owner := f.dataOwner
 	owner.SigningKey = nil
 	reader, e := filekit.OpenStore(kit, owner, false)
 	must(t, e)
 	defer reader.Close()
-	out := filepath.Join(f.base, "protected-restore")
+	out := filepath.Join(dir, "protected-restore")
 	_, e = reader.Restore(context.Background(), f.version, out)
 	must(t, e)
-	got, e := os.ReadFile(filepath.Join(out, prior.Names[0]))
+	got, e := os.ReadFile(filepath.Join(out, priorName))
 	must(t, e)
 	if !bytes.Equal(got, f.content) {
 		t.Fatal("protected version no longer restores")
