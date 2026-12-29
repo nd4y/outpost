@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Count each transmitted catalog part after a temporary miss and verify that ordinary repeats add no PUT traffic. Check throttling on both the initial read and conditional write.
+
+- Compare both pause replies in the browser as the tabs receive them and verify one saved receipt and one audit entry after reopening.
+
 - Read the destination before retrying uncertain S3-compatible and WebDAV writes, even after restart. Count only the payload bytes actually resent and reconcile a lost WebDAV MOVE response before a new move.
 
 - Match each CycloneDX module list and package URL to its Linux binary. Correct host architecture labels on cross-builds. The Python verifier accepts previous inventories and checks the linked module count and digest for new candidates.

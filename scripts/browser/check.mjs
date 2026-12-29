@@ -3598,7 +3598,62 @@ try {
     const commands = base + "/nodes/" + meta.node + "/commands";
     const release = Promise.withResolvers();
     const sent = [];
-    let actor, first, second;
+    let actor, first;
+    // The application consumes a no-store response stream. Keep a copy of that
+    // same response before the reader starts, even if DevTools evicts the body.
+    const readReply = async (view, url, method, status, action) => {
+      const probe = await view.evaluateHandle(
+        ({ url, method, status }) => {
+          const original = window.fetch;
+          const copies = [];
+          window.fetch = function (input, init) {
+            const result = original.call(this, input, init);
+            const target =
+              input instanceof Request ? input.url : new URL(input, location.href).href;
+            const verb = init?.method ?? (input instanceof Request ? input.method : "GET");
+            if (target === url && verb === method) {
+              copies.push(result.then((reply) => reply.clone()).catch(() => null));
+            }
+            return result;
+          };
+          return {
+            restore() {
+              window.fetch = original;
+            },
+            async read() {
+              if (copies.length !== 1) throw new Error("expected one operator reply");
+              const reply = await copies[0];
+              if (
+                !reply ||
+                reply.url !== url ||
+                reply.redirected ||
+                reply.status !== status ||
+                reply.headers.get("content-type") !== "application/json"
+              )
+                throw new Error("unexpected operator reply");
+              const bytes = await reply.arrayBuffer();
+              if (!bytes.byteLength || bytes.byteLength > 12 * 1024 * 1024)
+                throw new Error("unexpected operator reply size");
+              return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+            },
+          };
+        },
+        { url, method, status },
+      );
+      try {
+        const [response] = await Promise.all([
+          view.waitForResponse((item) => item.url() === url && item.request().method() === method),
+          action(),
+        ]);
+        assert.equal(response.status(), status);
+        assert.equal(await response.finished(), null);
+        if (method === "POST") assert.equal(response.request().postData(), sent[0]);
+        return await probe.evaluate((item) => item.read());
+      } finally {
+        await probe.evaluate((item) => item.restore());
+        await probe.dispose();
+      }
+    };
     const open = async () => {
       const view = await shared.newPage();
       observePage(view);
@@ -3634,15 +3689,14 @@ try {
         await release.promise;
         await route.abort("failed");
       });
-      b.on("response", (response) => {
-        if (response.url() === commands) second = response;
-      });
       // The first tab holds the dispatch lock until its response is lost.
       // Confirm in the second tab while it must still wait for that lock.
       await Promise.all([a.waitForRequest(commands), a.locator("#send-command").click()]);
-      await b.locator("#send-command").click();
-      assert(await b.locator("#send-command").isDisabled());
-      release.resolve();
+      const second = await readReply(b, commands, "POST", 202, async () => {
+        await b.locator("#send-command").click();
+        assert(await b.locator("#send-command").isDisabled());
+        release.resolve();
+      });
       await contains(a, "#notice", "Reply unavailable");
       await contains(b, "#notice", "Receipt received");
       assert.equal(sent.length, 2);
@@ -3656,8 +3710,8 @@ try {
       assert.equal(first.receipt.operationId, id);
       assert.equal(first.receipt.state, "ADMITTED");
       assert.match(first.receipt.requestDigest, /^[0-9a-f]{64}$/);
-      assert.equal(second.status(), 202);
-      assert.deepEqual(await second.json(), first.receipt);
+      assert.equal(first.receipt.format, "outpost-management-receipt-1");
+      assert.deepEqual(second, first.receipt);
       await a.close();
       await b.close();
       const reopened = await open();
@@ -3670,15 +3724,13 @@ try {
       assert.equal(records.length, 1);
       assert.deepEqual(records[0].body, body);
       assert.deepEqual(records[0].receipt, first.receipt);
-      const [receipt] = await Promise.all([
-        reopened.waitForResponse(base + "/operations/" + id),
+      const receipt = await readReply(reopened, base + "/operations/" + id, "GET", 200, () =>
         reopened
           .locator("#operations")
           .getByRole("button", { name: "Refresh receipt, row 1", exact: true })
           .click(),
-      ]);
-      assert.equal(receipt.status(), 200);
-      assert.deepEqual(await receipt.json(), first.receipt);
+      );
+      assert.deepEqual(receipt, first.receipt);
       await contains(reopened, "#receipt-result", id);
       const entries = [];
       const seen = new Set();
@@ -3687,14 +3739,31 @@ try {
         assert(!seen.has(cursor));
         seen.add(cursor);
         const query = cursor ? "&cursor=" + encodeURIComponent(cursor) : "";
-        const [audit] = await Promise.all([
-          reopened.waitForResponse(base + "/audit?limit=50" + query),
-          reopened.locator(cursor ? "#audit-more" : "#audit-refresh").click(),
-        ]);
-        assert.equal(audit.status(), 200);
-        const history = await audit.json();
-        if (history.items.length)
+        const history = await readReply(
+          reopened,
+          base + "/audit?limit=50" + query,
+          "GET",
+          200,
+          () => reopened.locator(cursor ? "#audit-more" : "#audit-refresh").click(),
+        );
+        assert.equal(history.format, "outpost-management-audit-1");
+        assert(Array.isArray(history.items) && history.items.length <= 50);
+        if (history.items.length) {
           await contains(reopened, "#audit", history.items.at(-1).operationId);
+        } else {
+          assert(!history.nextCursor);
+          await reopened.locator("#audit > p.muted").waitFor({ state: "visible" });
+          assert.equal(await reopened.locator("#audit tbody tr").count(), 0);
+          if (cursor)
+            assert(
+              await reopened
+                .locator("#audit-refresh")
+                .evaluate((button) => document.activeElement === button),
+            );
+        }
+        await reopened
+          .locator("#audit-more")
+          .waitFor({ state: history.nextCursor ? "visible" : "hidden" });
         entries.push(...history.items.filter((item) => item.operationId === id));
         cursor = history.nextCursor;
       } while (cursor);

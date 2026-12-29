@@ -510,6 +510,11 @@ func TestScaleRetainedTrafficUsesActualMultipartIDs(t *testing.T) {
 			must(t, backend.PutPart(t.Context(), part, payload[offset:offset+part.Bytes]))
 			offset += part.Bytes
 		}
+		part := blob.Parts[0]
+		_, _, attempts := traffic.snapshot()
+		if attempts[part.ID] != (externalScalePartWrites{requests: 1, bytes: int64(part.Bytes)}) || retained[part.ID] != part.Bytes || server.Snapshot().Writes["part-"+part.ID] != 1 {
+			t.Fatal("initial multipart PUT was missed or immutable data was rewritten")
+		}
 		must(t, backend.SealBlob(t.Context(), blob))
 		traffic.reset()
 		got, err := backend.ReadBlob(t.Context(), blob.Object)
@@ -521,11 +526,10 @@ func TestScaleRetainedTrafficUsesActualMultipartIDs(t *testing.T) {
 			t.Fatal("fixture did not distinguish logical object IDs from physical parts")
 		}
 		traffic.reset()
-		part := blob.Parts[0]
 		must(t, backend.PutPart(t.Context(), part, payload[:part.Bytes]))
-		_, _, attempts := traffic.snapshot()
-		if attempts[part.ID] != (externalScalePartWrites{requests: 1, bytes: int64(part.Bytes)}) || retained[part.ID] != part.Bytes || server.Snapshot().Writes["part-"+part.ID] != 1 {
-			t.Fatal("retained multipart PUT was missed or immutable data was rewritten")
+		putBytes, partBytes, attempts := traffic.snapshot()
+		if putBytes != 0 || partBytes != 0 || len(attempts) != 0 || traffic.retainedReads(map[string]int{part.ID: part.Bytes}) != 1 || server.Snapshot().Writes["part-"+part.ID] != 1 {
+			t.Fatal("retained multipart retry did not confirm the stored part with a single GET")
 		}
 		return
 	}
@@ -536,7 +540,17 @@ func TestScaleUnchangedPartsSeparateSignedCatalog(t *testing.T) {
 	f := fixtureBytes(t, 128<<10)
 	traffic := &externalScaleTraffic{}
 	traffic.reset()
-	server := f.server(t, "webdav", 0, traffic.observe)
+	var missOnce sync.Map
+	server := f.server(t, "webdav", 0, func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
+		traffic.observe(w, r, actor, key, body)
+		if r.Method == http.MethodGet {
+			if _, miss := missOnce.LoadAndDelete(key); miss {
+				w.WriteHeader(http.StatusNotFound)
+				return true
+			}
+		}
+		return false
+	})
 	backend := f.backend(t, server, 0)
 	trust := f.authority.Generation
 	metadata := []byte("new synthetic dependency metadata")
@@ -565,8 +579,35 @@ func TestScaleUnchangedPartsSeparateSignedCatalog(t *testing.T) {
 	if len(blob.Parts) < 2 {
 		t.Fatal("fixture did not create a split catalog")
 	}
-	for range 3 {
+	// Two ordinary replays only read the stored catalog. On each of the
+	// next two calls hide each part once, so the real conditional PUT gets
+	// 412 and requires readback. Only the first create may persist data.
+	var descriptorBytes int64
+	for round, puts := range []int{1, 1, 1, 2, 3} {
+		if puts > 1 {
+			for _, part := range blob.Parts {
+				missOnce.Store("part-"+part.ID, true)
+			}
+		}
 		must(t, backend.PutBlob(ctx, catalog, raw))
+		all, payload, attempts := traffic.snapshot()
+		if round == 0 {
+			descriptorBytes = all - payload
+		}
+		stored := server.Snapshot().Writes
+		if descriptorBytes <= 0 || all-payload != descriptorBytes || stored["blob-"+catalog.ID] != 1 ||
+			payload != int64(puts)*int64(len(raw)) || len(attempts) != len(blob.Parts) {
+			t.Fatalf("unexpected catalog traffic on call %d", round+1)
+		}
+		// Every call reads each part before admission and at seal. Each
+		// transmitted body requires one additional confirmation GET.
+		for _, part := range blob.Parts {
+			want := externalScalePartWrites{requests: puts, bytes: int64(puts) * int64(part.Bytes)}
+			reads := traffic.retainedReads(map[string]int{part.ID: part.Bytes})
+			if attempts[part.ID] != want || stored["part-"+part.ID] != 1 || reads != 2*(round+1)+puts {
+				t.Fatalf("unexpected physical catalog part traffic on call %d", round+1)
+			}
+		}
 	}
 	must(t, backend.PutPart(ctx, ref, metadata))
 	_, total, writes := traffic.snapshot()

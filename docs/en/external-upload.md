@@ -8,6 +8,8 @@ The G3 candidate adds S3-compatible and WebDAV adapters in `internal/storage` an
 
 The [durable upload queue](upload-queue.md) can admit and drain multiple signed plans with automatic retries, independent target progress and source protection across process restarts. Direct `Journal.Run` remains available for one operation.
 
+Tests count network traffic per physical part of a signed catalog. Repeating an upload twice against readable parts adds no PUT body. Two more calls each simulate a missing part on the first read. Each conditional create then receives 412 and the client verifies the stored bytes. The counter includes all three transmitted bodies per part, while the storage fixture records one physical write. A long `Retry-After` on either the initial GET or the conditional PUT blocks further attempts until the deadline.
+
 ## Placement and execution
 
 A planner selects one already policy-separated generation, an external target and eligible workers. `AllowExternal`, allowed node classes and the target namespace are checked before reading payloads or creating tasks. Every selected worker must already hold the complete encrypted generation and have an explicitly admitted route to that target. A denied target receives no plan. The per-file classification and policy compiler that produce these separated generations remain upstream work; the upload library does not decide where plaintext belongs.

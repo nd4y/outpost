@@ -563,26 +563,53 @@ func TestUncertainCreateRefusesUnverifiedReadback(t *testing.T) {
 func TestProtocolLongThrottlePersistsAcrossCalls(t *testing.T) {
 	for _, kind := range []string{"s3", "webdav"} {
 		for _, hint := range []string{"60", "184467440737095516160"} {
-			t.Run(kind+"/"+hint, func(t *testing.T) {
-				s := teststore.New(t, teststore.Options{Kind: kind, Namespace: Hash([]byte(kind)), Before: func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
-					w.Header().Set("Retry-After", hint)
-					w.WriteHeader(429)
-					return true
-				}})
-				b := backend(t, s)
-				if e := b.Put(context.Background(), "throttled", []byte("opaque")); !errors.Is(e, ErrUnavailable) {
-					t.Fatal("long throttle not returned", e)
-				}
-				requests := s.Snapshot().Requests
-				// Profile timeout must also bound local admission, without waiting 60 seconds.
-				b.profile.TimeoutMillis = 20
-				if _, e := b.Get(context.Background(), "throttled"); !errors.Is(e, context.DeadlineExceeded) {
-					t.Fatal("queued request ignored timeout", e)
-				}
-				if requests != 1 || s.Snapshot().Requests != requests {
-					t.Fatal("subsequent call bypassed server cooldown")
-				}
-			})
+			for _, method := range []string{http.MethodGet, http.MethodPut} {
+				t.Run(kind+"/"+hint+"/"+method, func(t *testing.T) {
+					var gets, puts atomic.Int32
+					s := teststore.New(t, teststore.Options{Kind: kind, Namespace: Hash([]byte(kind)), Before: func(w http.ResponseWriter, r *http.Request, _, _ string, _ []byte) bool {
+						switch r.Method {
+						case http.MethodGet:
+							gets.Add(1)
+						case http.MethodPut:
+							puts.Add(1)
+						}
+						if r.Method != method {
+							return false // Let the preflight GET miss before throttling the PUT.
+						}
+						w.Header().Set("Retry-After", hint)
+						w.WriteHeader(http.StatusTooManyRequests)
+						return true
+					}})
+					b := backend(t, s)
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					defer cancel()
+					data := []byte("opaque")
+					if e := b.Put(ctx, "throttled", data); !errors.Is(e, ErrUnavailable) {
+						t.Fatal("long throttle not returned", e)
+					}
+					var wantPuts int32
+					if method == http.MethodPut {
+						wantPuts = 1
+					}
+					next := b.NextRequest()
+					if gets.Load() != 1 || puts.Load() != wantPuts || time.Until(next) <= 30*time.Second {
+						t.Fatal("unexpected attempts or missing long cooldown", gets.Load(), puts.Load())
+					}
+					// Bound both local admissions without waiting for the server cooldown.
+					b.profile.TimeoutMillis = 20
+					if _, e := b.Get(ctx, "throttled"); !errors.Is(e, context.DeadlineExceeded) {
+						t.Fatal("queued GET ignored timeout", e)
+					}
+					if e := b.Put(ctx, "throttled", data); !errors.Is(e, context.DeadlineExceeded) {
+						t.Fatal("queued PUT ignored timeout", e)
+					}
+					snapshot := s.Snapshot()
+					if ctx.Err() != nil || !b.NextRequest().Equal(next) || snapshot.Requests != 1+int(wantPuts) ||
+						gets.Load() != 1 || puts.Load() != wantPuts || len(snapshot.Writes) != 0 {
+						t.Fatal("subsequent call bypassed or changed server cooldown")
+					}
+				})
+			}
 		}
 	}
 }
