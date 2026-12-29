@@ -113,6 +113,31 @@ jobs:
             --image-record "$RUNNER_TEMP/container-checks/current-image.json" \
             --work "$RUNNER_TEMP/capacity-fixtures" \
             --architecture "$NATIVE_ARCHITECTURE" --source-commit "$SOURCE_COMMIT"
+      - name: Verify interrupted migration, API and CLI configuration on the native architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(go env GOARCH)" = "$NATIVE_ARCHITECTURE"
+          mkdir "$RUNNER_TEMP/upgrade-tests"
+          export OUTPOST_TEST_ROOT="$RUNNER_TEMP/upgrade-tests"
+          export TMPDIR="$OUTPOST_TEST_ROOT"
+          log="$RUNNER_TEMP/upgrade-tests.log"
+          cases=(
+            TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState
+            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory
+            TestManagementHTTPSConsumerEnrollmentPreviewReportsAndRoles
+            TestCLIConfigSigningAndNoOverwriteWithUnicodePaths
+          )
+          pattern=$(IFS='|'; printf '%s' "${cases[*]}")
+          go test -count=1 -mod=readonly -timeout=90s -run "^($pattern)$" -v \
+            ./internal/generation ./internal/management ./cmd/outpost | tee "$log"
+          if grep -Fq -- '--- SKIP:' "$log"; then exit 1; fi
+          for name in "${cases[@]}" \
+            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/intact \
+            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/missing-old-object; do
+            test "$(grep -Ec "^[[:space:]]*--- PASS: $name " "$log")" -eq 1
+          done
       - name: Check dataset rebuild and damaged kits with the selected native CLI
         run: |
           mkdir -m 700 "$RUNNER_TEMP/dataset-rebuild-tests"

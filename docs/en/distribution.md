@@ -110,6 +110,14 @@ Native CI also runs the selected distribution's `restore-external` against isola
 
 ## Downloadable CI candidates
 
+For AT-33 the native jobs on amd64 and arm64 interrupt index migration
+before and after the switch. Before publication the old state must survive.
+After publication the retry checks both versions and rejects missing
+historical data. The same jobs exercise an HTTPS API consumer with different
+roles and CLI configuration signing with a Unicode path. The signing test
+also checks that a second request preserves the existing file. Each job
+requires all four tests and both post-switch cases to pass without skips.
+
 For AT-33 and AT-34 the native job also checks a complete replica from the
 previous development baseline `7747e0b`. Its source and worker processes use
 mutual TLS over loopback. They publish one generation and a signed checkpoint.

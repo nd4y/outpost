@@ -478,6 +478,16 @@ const requiredFlows = [
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRevokesSharedPublications",
   ],
+  [
+    ["REQ-50"],
+    "cmd/outpost/main_linux_test.go",
+    "TestCLIConfigSigningAndNoOverwriteWithUnicodePaths",
+  ],
+  [
+    ["REQ-50"],
+    "internal/generation/index_migration_linux_test.go",
+    "TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState",
+  ],
   [["REQ-53"], "internal/upload/worker_usage_linux_test.go", "TestUploadWorkerUsage"],
   [
     ["REQ-09", "REQ-53"],

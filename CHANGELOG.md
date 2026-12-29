@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check index migration across interrupted writes, HTTPS API roles and CLI configuration signing on native amd64 and arm64 runners.
+
 - Check the reported upload volume against each worker's rate limit and lifetime. Bound simultaneous writes by the time charged for the transferred parts.
 
 - Record elapsed time, CPU time and peak resident memory for each upload worker in the account comparison and the external storage scale test.

@@ -11046,6 +11046,14 @@
         {
           "path": "cmd/outpost/prior_holder_linux_test.go",
           "name": "TestPriorOfflineHolderCatchesUpWithSelectedCLI"
+        },
+        {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIConfigSigningAndNoOverwriteWithUnicodePaths"
+        },
+        {
+          "path": "internal/generation/index_migration_linux_test.go",
+          "name": "TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
