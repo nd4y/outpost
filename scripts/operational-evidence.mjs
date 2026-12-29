@@ -45,6 +45,21 @@ const capturePattern = line(
   "OUTPOST_MIXED_CAPTURE",
   "sequence=([12])" + identity + " sqliteVersion=(3(?:\\.\\d{1,5}){2,3}) retries=([0-2])",
 );
+const recoveryTimes = [
+  "snapshotUnix",
+  "aVerifiedUnix",
+  "bVerifiedUnix",
+  "releaseUnix",
+  "beforePullUnix",
+  "cVerifiedUnix",
+  "cCompleteUnix",
+];
+const recoveryPattern = line(
+  "OUTPOST_MIXED_RECOVERY_POINT",
+  "sequence=([12]) generation=" +
+    digest +
+    recoveryTimes.map((key) => " " + key + "=" + number).join(""),
+);
 const restorePattern = line(
   "OUTPOST_MIXED_RESTORE",
   "sequence=([12]) holder=([0-2])" + identity + " elapsedNS=" + number,
@@ -78,6 +93,7 @@ function admissionRecord(output) {
 
 export function createMixedLineage() {
   const captures = [],
+    readings = [],
     restores = [];
   let admission;
   let retries = 0;
@@ -156,14 +172,63 @@ export function createMixedLineage() {
   }
   function beforePull(done) {
     assert(
-      captures.length === done + 1 && restores.length === done && retries === 0,
+      captures.length === done + 1 &&
+        readings.length === done &&
+        restores.length === done &&
+        retries === 0,
       "mixed pull out of order",
     );
+  }
+  // The next output from this test after a completed PULL must describe
+  // that same capture. Events from other tests can still interleave.
+  function afterPull(output, pulls) {
+    if (pulls === readings.length) return false;
+    const m = recoveryPattern.exec(output);
+    const capture = captures[pulls - 1];
+    assert(
+      m &&
+        pulls === readings.length + 1 &&
+        capture?.sequence === +m[1] &&
+        capture.generation === m[2],
+      "missing or mismatched mixed recovery point",
+    );
+    const times = Object.fromEntries(recoveryTimes.map((key, i) => [key, +m[i + 3]]));
+    const {
+      snapshotUnix,
+      aVerifiedUnix,
+      bVerifiedUnix,
+      releaseUnix,
+      beforePullUnix,
+      cVerifiedUnix,
+      cCompleteUnix,
+    } = times;
+    // This profile releases on both complete copies. C is observed later,
+    // when its PULL reaches COMPLETE, even if its readback finished sooner.
+    assert(
+      Object.values(times).every(Number.isSafeInteger) &&
+        (!readings.length || snapshotUnix >= readings[0].cCompleteUnix) &&
+        snapshotUnix <= Math.min(aVerifiedUnix, bVerifiedUnix) &&
+        Math.max(aVerifiedUnix, bVerifiedUnix) <= releaseUnix &&
+        releaseUnix <= beforePullUnix &&
+        beforePullUnix <= cVerifiedUnix &&
+        cVerifiedUnix <= cCompleteUnix,
+      "invalid mixed recovery times",
+    );
+    readings.push({
+      sequence: capture.sequence,
+      generation: capture.generation,
+      ...times,
+      aAgeSeconds: aVerifiedUnix - snapshotUnix,
+      bAgeSeconds: bVerifiedUnix - snapshotUnix,
+      cAgeSeconds: cCompleteUnix - snapshotUnix,
+    });
+    return true;
   }
   function collect(run) {
     const { application: a, file } = run;
     assert(
       captures.length === 2 &&
+        readings.length === 2 &&
         restores.length === reads.length &&
         restores[0].elapsedNS === a.isolatedRestoreNS &&
         restores.slice(1).reduce((sum, r) => sum + r.elapsedNS, 0) === a.finalRestoresNS &&
@@ -172,9 +237,15 @@ export function createMixedLineage() {
         file.nextSHA256 === captures[1].fileSHA256,
       "incomplete or inconsistent mixed lineage",
     );
-    const result = { lineage: { captures, restores } };
+    const result = {
+      lineage: { captures, restores },
+      recoveryPoints: {
+        readings,
+        cBeforeSecondPullAgeSeconds: readings[1].beforePullUnix - readings[0].snapshotUnix,
+      },
+    };
     if (admission) result.admission = admission;
     return result;
   }
-  return { observe, beforePull, collect };
+  return { observe, beforePull, afterPull, collect };
 }

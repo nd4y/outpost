@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure the age of both signed SQLite snapshots on A, B and C. Record how old C's last available snapshot was before it caught up.
+
 - Match seven offline restores to the external storage run, the selected generation and the original file digests. Reject reused evidence or missing resource measurements.
 
 - Check the session reply received by the page while an operator changes scope or refreshes a report. A cancelled request cannot pass the authority check.

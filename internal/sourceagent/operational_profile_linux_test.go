@@ -160,13 +160,34 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 		}
 		v.generation = status.Generation
 		if v.payloadBytes != 0 {
+			if v.snapshotUnix != status.Prepared.SnapshotUnix || v.snapshotUnix != status.Milestones.SnapshotUnix {
+				t.Fatal("mixed capture changed the signed export snapshot")
+			}
+			v.verifiedUnix, err = asymmetricReadbackTimes(x.ids, saved)
+			must(t, err)
+			v.releaseUnix = status.Milestones.ProviderReleaseUnix
+			// This paired profile requires both complete copies before release.
+			if min(v.verifiedUnix[0], v.verifiedUnix[1]) < v.snapshotUnix || max(v.verifiedUnix[0], v.verifiedUnix[1]) > v.releaseUnix {
+				t.Fatal("mixed holder readback outside snapshot and release interval")
+			}
 			t.Logf("OUTPOST_MIXED_CAPTURE sequence=%d generation=%s sqliteSHA256=%s fileSHA256=%s bytes=%d sqliteVersion=%s retries=%d",
 				sequence, v.generation, v.checksum, v.payloadSHA, v.payloadBytes, v.libraryVersion, retries)
 		}
 		return v, checkpoint, time.Since(began)
 	}
+	pull := func(v operationalSQLite) time.Duration {
+		c := catchUpOperationalFollower(t, ctx, x, v.generation, v.version)
+		if v.payloadBytes != 0 {
+			if c.beforePullUnix < v.releaseUnix || c.verifiedUnix < c.beforePullUnix || c.verifiedUnix > c.completeUnix {
+				t.Fatal("mixed follower readback outside the current PULL")
+			}
+			t.Logf("OUTPOST_MIXED_RECOVERY_POINT sequence=%d generation=%s snapshotUnix=%d aVerifiedUnix=%d bVerifiedUnix=%d releaseUnix=%d beforePullUnix=%d cVerifiedUnix=%d cCompleteUnix=%d",
+				v.version, v.generation, v.snapshotUnix, v.verifiedUnix[0], v.verifiedUnix[1], v.releaseUnix, c.beforePullUnix, c.verifiedUnix, c.completeUnix)
+		}
+		return c.elapsed
+	}
 	first, checkpoint, baseTime := captureVersion(1, nil)
-	initialPull := catchUpOperationalFollower(t, ctx, x, first.generation, 1)
+	initialPull := pull(first)
 	baseTraffic := x.traffic.snapshot()
 	second, _, patchTime := captureVersion(2, checkpoint)
 	if run.bytes != 0 && (first.payloadSHA == second.payloadSHA || first.prepareTime <= 0 || second.prepareTime <= 0) {
@@ -186,7 +207,7 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 	if x.traffic.snapshot().transfers[x.ids[2]] != 0 {
 		t.Fatal("holder C received data while stopped")
 	}
-	catchup := catchUpOperationalFollower(t, ctx, x, second.generation, 2)
+	catchup := pull(second)
 	patchTraffic := x.traffic.snapshot()
 	transfer := patchTraffic.transfers[x.ids[2]]
 	if transfer <= 0 {

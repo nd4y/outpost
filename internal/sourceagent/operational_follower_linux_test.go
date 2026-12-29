@@ -14,7 +14,14 @@ import (
 	"github.com/nd4y/outpost/internal/worker"
 )
 
-func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetricFixture, generationID string, expected int) time.Duration {
+type operationalPull struct {
+	elapsed        time.Duration
+	beforePullUnix int64
+	verifiedUnix   int64
+	completeUnix   int64
+}
+
+func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetricFixture, generationID string, expected int) operationalPull {
 	t.Helper()
 	if expected != 1 && expected != 2 || expected == 2 && x.f.a != nil {
 		t.Fatal("unexpected follower stage or source still online")
@@ -39,11 +46,13 @@ func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetric
 	defer stop()
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
-	var attempt, complete time.Duration
+	pull := operationalPull{beforePullUnix: start.Unix()}
+	var attempt time.Duration
 	for {
 		state, err := follower.Status(ctx)
 		must(t, err)
-		elapsed := time.Since(start)
+		observed := time.Now()
+		elapsed := observed.Sub(start)
 		item, found := state.Jobs[job.Operation]
 		if found && (!reflect.DeepEqual(item.Job, job) || item.Phase == "BLOCKED" || item.Phase == "WITHDRAWN") {
 			t.Fatal("unexpected follower PULL", item.Phase, item.ErrorCode)
@@ -60,8 +69,9 @@ func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetric
 			if attempt == 0 {
 				t.Fatal("follower completed without an attempt")
 			}
-			if complete == 0 {
-				complete = elapsed
+			if pull.elapsed == 0 {
+				pull.elapsed = elapsed
+				pull.completeUnix = observed.Unix()
 			}
 			// The discovery journal is written separately after admission.
 			discovery, err := follower.DiscoveryStatus(ctx)
@@ -125,7 +135,11 @@ func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetric
 			t.Fatal("missing local readback or lease release for automatic PULL")
 		}
 		must(t, replica.VerifyComplete(ctx, entry.Generation))
+		if entry.Sequence == uint64(expected) && entry.Generation == generationID {
+			// Keep the receipt's supporting read time, not the later local audit.
+			pull.verifiedUnix = proof.ObservedUnix
+		}
 	}
-	t.Logf("OPERATIONAL_FOLLOWER_PASS expected=%d firstAttemptObservedNS=%d completeObservedNS=%d", expected, attempt.Nanoseconds(), complete.Nanoseconds())
-	return complete
+	t.Logf("OPERATIONAL_FOLLOWER_PASS expected=%d firstAttemptObservedNS=%d completeObservedNS=%d", expected, attempt.Nanoseconds(), pull.elapsed.Nanoseconds())
+	return pull
 }

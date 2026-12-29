@@ -366,6 +366,8 @@ function operationalRuns() {
       run.active = event.Action === "run" || event.Action === "cont";
     if (event.Action !== "output") return;
     const line = event.Output;
+    if (mixed && run?.active && lineage.afterPull(line, run.followers.length)) return;
+    assert(!line.includes("OUTPOST_MIXED_RECOVERY_POINT"), "unexpected mixed recovery point");
     if (/AT30_ADMISSION|OPERATIONAL_CAPTURE_RETRY|OUTPOST_MIXED_(?:CAPTURE|RESTORE)/.test(line)) {
       assert(mixed && run?.active && !run.application, "unexpected operational mixed evidence");
       lineage.observe(line, run.followers.length);

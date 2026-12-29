@@ -937,10 +937,37 @@ function mixedLineage(file, sqliteVersion = "3.40.1", retries = [0, 0]) {
   });
   return { captures, restores };
 }
-function mixedTranscript(rows, { captures, restores }) {
+// Either initial holder can verify first. C's verification alone does not
+// establish when the PULL was observed complete.
+const recoveryTimes = [
+  {
+    snapshotUnix: 1800000000,
+    aVerifiedUnix: 1800000002,
+    bVerifiedUnix: 1800000005,
+    releaseUnix: 1800000006,
+    beforePullUnix: 1800000007,
+    cVerifiedUnix: 1800000009,
+    cCompleteUnix: 1800000011,
+  },
+  {
+    snapshotUnix: 1800000013,
+    aVerifiedUnix: 1800000017,
+    bVerifiedUnix: 1800000014,
+    releaseUnix: 1800000018,
+    beforePullUnix: 1800000020,
+    cVerifiedUnix: 1800000023,
+    cCompleteUnix: 1800000028,
+  },
+];
+const mixedPoints = (captures) =>
+  captures.map(({ sequence, generation }, i) => ({ sequence, generation, ...recoveryTimes[i] }));
+function mixedTranscript(rows, { captures, restores }, points = mixedPoints(captures)) {
   const prefix = "    operational_profile_linux_test.go:124: ";
   const [base, next] = captures.map((row) => "OUTPOST_MIXED_CAPTURE " + mixedFields(row));
   const [offline, ...later] = restores.map((row) => "OUTPOST_MIXED_RESTORE " + mixedFields(row));
+  const [firstPoint, nextPoint] = points.map(
+    (row) => "OUTPOST_MIXED_RECOVERY_POINT " + mixedFields(row),
+  );
   const attempts = ({ sequence, retries }) =>
     Array.from(
       { length: retries },
@@ -953,10 +980,12 @@ function mixedTranscript(rows, { captures, restores }) {
     ...attempts(captures[0]),
     prefix + base,
     rows[0],
+    prefix + firstPoint,
     ...attempts(captures[1]),
     next,
     prefix + offline,
     rows[1],
+    nextPoint,
     ...later,
     ...rows.slice(2),
   ];
@@ -982,6 +1011,14 @@ const mixedRows = [
   mixedFileRow,
 ];
 const shortLineage = mixedLineage(mixedFile);
+const shortPoints = mixedPoints(shortLineage.captures);
+const recoveryPoints = {
+  readings: [
+    { ...shortPoints[0], aAgeSeconds: 2, bAgeSeconds: 5, cAgeSeconds: 11 },
+    { ...shortPoints[1], aAgeSeconds: 4, bAgeSeconds: 1, cAgeSeconds: 15 },
+  ],
+  cBeforeSecondPullAgeSeconds: 20,
+};
 const mixedLines = mixedTranscript(mixedRows, shortLineage);
 const mixedStream = mixedEvents(mixedLines);
 const mixedProof = await mixedReport(mixedStream);
@@ -1014,6 +1051,7 @@ assert.deepEqual(mixedProof.operationalMixed, {
   volumes: joined.operationalVolumes,
   file: mixedFile,
   lineage: shortLineage,
+  recoveryPoints,
 });
 assert.equal(mixedProof.fullAcceptance, false);
 const mixedAction = (Action, Test = mixed.Test) => JSON.stringify({ ...mixed, Test, Action });
@@ -1021,6 +1059,7 @@ for (const stream of [
   [...emitted.slice(0, -1), ...mixedStream.slice(1)],
   [...mixedStream.slice(0, -1), ...emitted.slice(1)],
   [
+    // Another test can run between PULL and the next output from this one.
     ...mixedStream.slice(0, 4),
     mixedAction("pause"),
     ...emitted.slice(1, -1),
@@ -1035,6 +1074,62 @@ for (const stream of [
 }
 const invalidMixed = (lines) =>
   assert.rejects(mixedReport(mixedEvents(lines)), /operational|mixed/i);
+
+// Unix-second observations can coincide, including the two snapshots.
+const simultaneous = shortPoints.map(({ sequence, generation }) => ({
+  sequence,
+  generation,
+  ...Object.fromEntries(Object.keys(recoveryTimes[0]).map((key) => [key, 1800000000])),
+}));
+const instantProof = await mixedReport(
+  mixedEvents(mixedTranscript(mixedRows, shortLineage, simultaneous)),
+);
+assert.deepEqual(instantProof.operationalMixed.lineage, shortLineage);
+assert.deepEqual(instantProof.operationalMixed.recoveryPoints, {
+  readings: simultaneous.map((row) => ({ ...row, aAgeSeconds: 0, bAgeSeconds: 0, cAgeSeconds: 0 })),
+  cBeforeSecondPullAgeSeconds: 0,
+});
+for (const [i, point] of shortPoints.entries()) {
+  for (const patch of [
+    { sequence: 2 - i },
+    { generation: shortPoints[1 - i].generation },
+    { generation: point.generation.toUpperCase() },
+    { snapshotUnix: 0 },
+    { snapshotUnix: "0" + point.snapshotUnix },
+    { aVerifiedUnix: point.snapshotUnix - 1 },
+    { bVerifiedUnix: point.snapshotUnix - 1 },
+    { aVerifiedUnix: point.releaseUnix + 1 },
+    { bVerifiedUnix: point.releaseUnix + 1 },
+    { releaseUnix: Math.max(point.aVerifiedUnix, point.bVerifiedUnix) - 1 },
+    { releaseUnix: point.beforePullUnix + 1 },
+    { beforePullUnix: point.cVerifiedUnix + 1 },
+    { cVerifiedUnix: point.beforePullUnix - 1 },
+    { cCompleteUnix: point.cVerifiedUnix - 1 },
+    { cCompleteUnix: Number.MAX_SAFE_INTEGER + 1 },
+    { cCompleteUnix: point.cCompleteUnix + 0.5 },
+  ]) {
+    const points = shortPoints.with(i, { ...point, ...patch });
+    await invalidMixed(mixedTranscript(mixedRows, shortLineage, points));
+  }
+}
+// The second snapshot follows C's first verification but precedes COMPLETE.
+const premature = { ...shortPoints[1], snapshotUnix: shortPoints[0].cCompleteUnix - 1 };
+await invalidMixed(mixedTranscript(mixedRows, shortLineage, [shortPoints[0], premature]));
+for (const [i, row] of mixedLines.entries()) {
+  if (!row.includes("OUTPOST_MIXED_RECOVERY_POINT")) continue;
+  await invalidMixed(mixedLines.toSpliced(i, 0, "delayed observation\n"));
+  await invalidMixed(mixedLines.with(i, row.replace(/ cCompleteUnix=\d+/, "")));
+  await invalidMixed(mixedLines.with(i, row.replace(/ cVerifiedUnix=\d+/, "")));
+  await invalidMixed(mixedLines.with(i, row.replace(" sequence=", " sequence=1 sequence=")));
+  // An otherwise valid SQLite-only run must never accept a mixed reading.
+  await assert.rejects(
+    operatingReport(operatingEvents(operationalLines.toSpliced(i === 2 ? 1 : 2, 0, row))),
+    /operational|mixed/i,
+  );
+}
+// A late first reading is invalid even with both generation IDs intact.
+await invalidMixed(mixedLines.toSpliced(2, 1).toSpliced(4, 0, mixedLines[2]));
+
 // Only the counters change here. A parser fixture is not a physical scale run.
 const scaledVolumes = volumeRow
   .replace(
@@ -1077,6 +1172,7 @@ for (const bytes of [128 * 1024 ** 2, 100 * gib]) {
   const { operationalMixed } = await mixedReport(mixedEvents(lines));
   assert.deepEqual(operationalMixed.file, file);
   assert.deepEqual(operationalMixed.lineage, lineage);
+  assert.deepEqual(operationalMixed.recoveryPoints, recoveryPoints);
   assert.deepEqual(operationalMixed.admission, admission);
   assert.equal(operationalMixed.volumes.holderReserve, 100 * 1024 ** 3);
   await invalidMixed(lines.with(-2, volumeRow));
@@ -1086,6 +1182,10 @@ for (const bytes of [128 * 1024 ** 2, 100 * gib]) {
   await invalidMixed([lines[0], ...lines]);
   await invalidMixed([lines[1], lines[0], ...lines.slice(2)]);
   await invalidMixed([lines[0], ...mixedLines]);
+  // The next capture's first retry cannot precede the previous recovery point.
+  const pointIndex = lines.findIndex((line) => line.includes("OUTPOST_MIXED_RECOVERY_POINT"));
+  assert.match(lines[pointIndex + 1], /OPERATIONAL_CAPTURE_RETRY sequence=2 attempt=1/);
+  await invalidMixed(lines.toSpliced(pointIndex, 2, lines[pointIndex + 1], lines[pointIndex]));
   await invalidMixed(
     lines.with(0, admissionLine(mixedAdmission(pilot ? 100 * gib : 128 * 1024 ** 2))),
   );
@@ -1143,7 +1243,7 @@ for (const [i, line] of mixedLines.entries()) {
   await invalidMixed(mixedLines.toSpliced(i, 1));
   await invalidMixed(mixedLines.toSpliced(i, 0, line));
   if (i > 0) await invalidMixed(mixedLines.toSpliced(i - 1, 2, line, mixedLines[i - 1]));
-  if (!line.includes("OUTPOST_MIXED_CAPTURE") && !line.includes("OUTPOST_MIXED_RESTORE")) continue;
+  if (!/OUTPOST_MIXED_(?:CAPTURE|RESTORE|RECOVERY_POINT)/.test(line)) continue;
   await invalidMixed(mixedLines.with(i, line.replace(" generation=", "  generation=")));
   await invalidMixed(mixedLines.with(i, line.trimEnd() + " extra=1\n"));
   const event = i + 2;
@@ -1164,7 +1264,8 @@ for (const [i, line] of mixedLines.entries()) {
     /operational|mixed/i,
   );
 }
-for (const index of [0, 3]) {
+// The first capture, first recovery point and offline restore carry Go prefixes.
+for (const index of [0, 2, 4]) {
   await invalidMixed(
     mixedLines.with(index, mixedLines[index].replace("operational_profile", "operational_scale")),
   );

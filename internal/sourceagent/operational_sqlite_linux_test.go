@@ -26,6 +26,9 @@ type operationalSQLite struct {
 	payloadBytes         int64
 	payloadSHA           string
 	prepareTime          time.Duration
+	snapshotUnix         int64
+	verifiedUnix         [2]int64
+	releaseUnix          int64
 }
 
 // Keep the paired ingress grants, observation policy and both full-copy targets.
@@ -126,7 +129,11 @@ func exportOperationalSQLite(t *testing.T, ctx context.Context, x *asymmetricFix
 		f.a, err = Open(ctx, f.b, true)
 		must(t, err)
 	}
-	return operationalSQLite{version: version, libraryVersion: proof.LibraryVersion, checksum: m.Files[0].SHA256, size: m.Files[0].Bytes, exportTime: elapsed, payloadSHA: payloadSHA, payloadBytes: payloadBytes, prepareTime: prepareTime}
+	return operationalSQLite{
+		version: version, libraryVersion: proof.LibraryVersion, snapshotUnix: m.SnapshotUnix,
+		checksum: m.Files[0].SHA256, size: m.Files[0].Bytes, exportTime: elapsed,
+		payloadSHA: payloadSHA, payloadBytes: payloadBytes, prepareTime: prepareTime,
+	}
 }
 
 func hideOperationalProducer(t *testing.T, x *asymmetricFixture) {
