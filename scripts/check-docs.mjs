@@ -480,6 +480,11 @@ const requiredFlows = [
   ],
   [
     ["REQ-50"],
+    "internal/generation/preindex_writer_linux_test.go",
+    "TestPreIndexWriterMigrationAndRollback",
+  ],
+  [
+    ["REQ-50"],
     "internal/generation/index_migration_restore_linux_test.go",
     "TestIndexMigrationSIGKILLRestoresBothFileKits",
   ],

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Migrate replicas created by the first and last v1 implementations on both architectures. Check both file versions with the current reader and the original reader after rollback.
+
 - Restore both retained file versions after interrupted index migration and verify that rollback reproduces the original index on amd64 and arm64.
 
 - Restore keyboard focus after a command reply or a lost response unless the operator has moved on. Verify the complete screenshot data before packaging browser evidence.

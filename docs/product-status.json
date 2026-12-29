@@ -11094,6 +11094,10 @@
         {
           "path": "internal/generation/index_migration_restore_linux_test.go",
           "name": "TestIndexMigrationSIGKILLRestoresBothFileKits"
+        },
+        {
+          "path": "internal/generation/preindex_writer_linux_test.go",
+          "name": "TestPreIndexWriterMigrationAndRollback"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],

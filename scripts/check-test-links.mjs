@@ -252,6 +252,7 @@ try {
       ["REQ-35", "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"],
       ["REQ-35", "TestReadObjectIgnoresUnconfirmedDamage"],
       ["REQ-35", "TestMaintenanceRevokesSharedPublications"],
+      ["REQ-50", "TestPreIndexWriterMigrationAndRollback"],
       ["REQ-50", "TestIndexMigrationSIGKILLRestoresBothFileKits"],
       ["REQ-02", "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"],
       ["REQ-04", "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"],

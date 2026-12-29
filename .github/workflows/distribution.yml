@@ -122,11 +122,33 @@ jobs:
           mkdir "$RUNNER_TEMP/upgrade-tests"
           export OUTPOST_TEST_ROOT="$RUNNER_TEMP/upgrade-tests"
           export TMPDIR="$OUTPOST_TEST_ROOT"
+          export OUTPOST_PREINDEX_ROOT="$RUNNER_TEMP/upgrade-writers"
+          mkdir "$OUTPOST_PREINDEX_ROOT"
+          adapter=scripts/testdata/preindex/main.go
+          for slot in first last; do
+            case "$slot" in
+              first) revision=bf627108c692553000d6f59bb88829ab13eba54e ;;
+              last) revision=9087064c492eed97db9bafae6187ac50e7b346c6 ;;
+            esac
+            git merge-base --is-ancestor "$revision" "$SOURCE_COMMIT"
+            src="$RUNNER_TEMP/upgrade-$slot"
+            mkdir "$src"
+            git archive "$revision" | tar -xf - -C "$src"
+            mkdir "$src/preindex"
+            cp "$adapter" "$src/preindex/main.go"
+            tool="$OUTPOST_PREINDEX_ROOT/$slot"
+            GOWORK=off GOPROXY=off go -C "$src" build -trimpath -mod=readonly -o "$tool" ./preindex
+            digest=$(sha256sum "$tool" | cut -d' ' -f1)
+            export "OUTPOST_PREINDEX_${slot^^}_SHA256=$digest"
+            printf 'PREINDEX_WRITER slot=%s revision=%s adapter=%s binary=%s\n' \
+              "$slot" "$revision" "$(sha256sum "$adapter" | cut -d' ' -f1)" "$digest"
+          done
           log="$RUNNER_TEMP/upgrade-tests.log"
           cases=(
             TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState
             TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory
             TestIndexMigrationSIGKILLRestoresBothFileKits
+            TestPreIndexWriterMigrationAndRollback
             TestManagementHTTPSConsumerEnrollmentPreviewReportsAndRoles
             TestCLIConfigSigningAndNoOverwriteWithUnicodePaths
           )
@@ -138,7 +160,13 @@ jobs:
             TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/intact \
             TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/missing-old-object \
             TestIndexMigrationSIGKILLRestoresBothFileKits/migration-before-switch \
-            TestIndexMigrationSIGKILLRestoresBothFileKits/state-durable; do
+            TestIndexMigrationSIGKILLRestoresBothFileKits/state-durable \
+            TestPreIndexWriterMigrationAndRollback/first \
+            TestPreIndexWriterMigrationAndRollback/first/migration-before-switch \
+            TestPreIndexWriterMigrationAndRollback/first/state-durable \
+            TestPreIndexWriterMigrationAndRollback/last \
+            TestPreIndexWriterMigrationAndRollback/last/migration-before-switch \
+            TestPreIndexWriterMigrationAndRollback/last/state-durable; do
             test "$(grep -Ec "^[[:space:]]*--- PASS: $name " "$log")" -eq 1
           done
       - name: Check dataset rebuild and damaged kits with the selected native CLI
