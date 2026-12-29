@@ -4301,6 +4301,10 @@
         {
           "path": "internal/worker/domain_jobs_linux_test.go",
           "name": "TestDomainExpiryBoundsExternalAuditEvidence"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestThreeIndependentAccountsAndRestrictedHolder"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -4589,6 +4593,10 @@
         {
           "path": "internal/worker/external_pins_linux_test.go",
           "name": "TestExternalPinsRetainIndependentTargetsAfterRestart"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestThreeIndependentAccountsAndRestrictedHolder"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -11422,6 +11430,10 @@
         {
           "path": "internal/sourceagent/operational_kit_linux_test.go",
           "name": "TestOperationalKitRejectsAliasedOrInvalidAllocation"
+        },
+        {
+          "path": "internal/upload/upload_linux_test.go",
+          "name": "TestThreeIndependentAccountsAndRestrictedHolder"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

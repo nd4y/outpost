@@ -14,10 +14,7 @@ const workerPackage = modulePath + "internal/worker";
 const linkTest = "TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic";
 const uploadPackage = modulePath + "internal/upload";
 const handoffTest = "TestQueueSIGKILLHandoffAndReplay";
-const handoffCases = new Map([
-  [handoffTest + "/s3", "s3"],
-  [handoffTest + "/webdav", "webdav"],
-]);
+const accountTest = "TestThreeIndependentAccountsAndRestrictedHolder";
 const historyPackage = modulePath + "internal/peer";
 const historyTest = "TestOfflineHistoryAcrossMaintenanceAndPolicyChange";
 const sqlitePackage = modulePath + "internal/sourceagent";
@@ -346,6 +343,94 @@ function handoffTiming(output) {
   return { firstPutNS, durablePartNS };
 }
 
+const accountFields = [
+  "rate",
+  "parts",
+  "bytes",
+  "singleNS",
+  "threeNS",
+  "threeActiveNS",
+  "denied",
+  "restores",
+];
+const accountLine = new RegExp(
+  "^[ \\t]*(?:upload_linux_test\\.go:[1-9]\\d*: )?AT-14 accounts " +
+    accountFields.map((field) => field + "=([1-9]\\d{0,15})").join(" ") +
+    "(?:\\r?\\n)?$",
+);
+function accountUploadTiming(output) {
+  const fields = accountLine.exec(output);
+  assert(fields, "malformed account upload timing");
+  const values = fields.slice(1).map(BigInt);
+  const [rate, parts, bytes, singleNS, threeNS, threeActiveNS, denied, restores] = values;
+  const scaledBytes = bytes * 1_000_000_000n;
+  // Compare exact byte counts and elapsed nanoseconds without rounding rates.
+  assert(
+    values.every((v) => v <= BigInt(Number.MAX_SAFE_INTEGER)) &&
+      rate === 196608n &&
+      parts >= 48n &&
+      parts <= 128n &&
+      bytes >= 3n * 1024n * 1024n &&
+      bytes <= 4n * 1024n * 1024n &&
+      threeActiveNS <= threeNS &&
+      scaledBytes <= rate * singleNS &&
+      scaledBytes <= 3n * rate * threeNS &&
+      2n * scaledBytes >= 3n * rate * threeNS &&
+      2n * singleNS >= 3n * threeNS &&
+      denied === 3n &&
+      restores === 2n,
+    "invalid account upload timing",
+  );
+  return Object.fromEntries(accountFields.map((field, i) => [field, Number(values[i])]));
+}
+
+// Each measurement belongs to a running, sequential protocol subtest. The Go
+// observer reports a partial parent if even one child skips.
+function uploadPair(test, marker, label, parse) {
+  const cases = new Map([
+    [test + "/s3", "s3"],
+    [test + "/webdav", "webdav"],
+  ]);
+  const samples = {};
+  let active;
+  return {
+    accept(event) {
+      const protocol = event.Package === uploadPackage && cases.get(event.Test);
+      if (
+        event.Action === "run" &&
+        event.Package === uploadPackage &&
+        event.Test.startsWith(test + "/")
+      )
+        assert(protocol, "unexpected " + label + " timing source");
+      if (protocol) {
+        if (event.Action === "run" || event.Action === "cont") {
+          assert(!active, "overlapping " + label + " cases");
+          active = protocol;
+        } else if (["pause", "pass", "skip"].includes(event.Action)) {
+          assert(active === protocol, "unexpected " + label + " case");
+          active = undefined;
+        }
+      }
+      if (event.Action === "output" && event.Output.includes(marker)) {
+        assert(
+          protocol && protocol === active && !samples[protocol],
+          "unexpected " + label + " timing",
+        );
+        samples[protocol] = parse(event.Output);
+      }
+    },
+    collect(results, report, key) {
+      const id = uploadPackage + "#" + test;
+      if (!results.has(id)) return;
+      assert(
+        results.get(id) === "pass" && samples.s3 && samples.webdav,
+        "missing successful " + label + " timing",
+      );
+      report[key] = samples;
+    },
+  };
+}
+
 function references(matrix) {
   const tests = new Map();
   const linked = new Map();
@@ -413,7 +498,18 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   const suite = createGoTestObserver();
   const bridge =
     workerPackage + "#TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode";
-  const queueHandoff = {};
+  const queueHandoff = uploadPair(
+    handoffTest,
+    "AT-15 queue handoff",
+    "queue handoff",
+    handoffTiming,
+  );
+  const accountUpload = uploadPair(
+    accountTest,
+    "AT-14 accounts",
+    "account upload",
+    accountUploadTiming,
+  );
   let linkActive = false;
   let independentLink;
   let historyActive = false;
@@ -427,7 +523,6 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   let operationalKit;
   let operationalVolumes;
   const followers = [];
-  let activeProtocol;
   let active = false;
   let timing;
   for await (const line of lines) {
@@ -503,31 +598,8 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
       );
       offlineHistory = historyMeasurement(event.Output, expectedUpdates);
     }
-    // The two sequential subtests own separate samples. Output events alone
-    // cannot establish a test run or a successful replay and recovery.
-    const protocol = event.Package === uploadPackage && handoffCases.get(event.Test);
-    if (
-      event.Action === "run" &&
-      event.Package === uploadPackage &&
-      event.Test.startsWith(handoffTest + "/")
-    )
-      assert(protocol, "unexpected queue handoff timing source");
-    if (protocol) {
-      if (event.Action === "run" || event.Action === "cont") {
-        assert(!activeProtocol, "overlapping queue handoff cases");
-        activeProtocol = protocol;
-      } else if (["pause", "pass", "skip"].includes(event.Action)) {
-        assert(activeProtocol === protocol, "unexpected queue handoff case");
-        activeProtocol = undefined;
-      }
-    }
-    if (event.Action === "output" && event.Output.includes("AT-15 queue handoff")) {
-      assert(
-        protocol && protocol === activeProtocol && !queueHandoff[protocol],
-        "unexpected queue handoff timing",
-      );
-      queueHandoff[protocol] = handoffTiming(event.Output);
-    }
+    queueHandoff.accept(event);
+    accountUpload.accept(event);
     if (event.Package + "#" + event.Test !== bridge) continue;
     if (event.Action === "output" && event.Output.includes("OUTPOST_BRIDGE_RESUME")) {
       assert(active && !timing, "unexpected bridge timing");
@@ -589,14 +661,8 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
     assert(results.get(bridge) === "pass" && timing, "missing successful bridge timing");
     report.bridgeResume = timing;
   }
-  const handoff = uploadPackage + "#" + handoffTest;
-  if (results.has(handoff)) {
-    assert(
-      results.get(handoff) === "pass" && queueHandoff.s3 && queueHandoff.webdav,
-      "missing successful queue handoff timing",
-    );
-    report.queueHandoff = queueHandoff;
-  }
+  queueHandoff.collect(results, report, "queueHandoff");
+  accountUpload.collect(results, report, "accountUpload");
   return report;
 }
 
@@ -615,5 +681,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   assert(result.operationalSQLite, "missing operational SQLite test in full suite");
   assert(result.bridgeResume, "missing bridge test in full suite");
   assert(result.queueHandoff, "missing queue handoff test in full suite");
+  assert(result.accountUpload, "missing account upload test in full suite");
   console.log("GO_CHECK_REPORT", JSON.stringify(result));
 }

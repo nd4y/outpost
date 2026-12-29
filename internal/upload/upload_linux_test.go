@@ -322,16 +322,46 @@ func logUploadProfile(t *testing.T, phase string, s *teststore.Server, children 
 }
 
 func TestThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
-	compareCloudRecovery(t, "")
+	compareCloudRecovery(t, "", false)
 }
 
 func TestBalancedThreeProcessesAndIndependentCloudRecovery(t *testing.T) {
-	compareCloudRecovery(t, BalancedAssignment)
+	compareCloudRecovery(t, BalancedAssignment, false)
 }
 
-func compareCloudRecovery(t *testing.T, assignment string) {
+func TestThreeIndependentAccountsAndRestrictedHolder(t *testing.T) {
+	compareCloudRecovery(t, BalancedAssignment, true)
+}
+
+const accountRate = int64(192 << 10)
+
+func accountEndpoint(t *testing.T, f *fixture, kind string, delay time.Duration, count int, limited bool) (*teststore.Server, *accountLimit) {
+	t.Helper()
+	if !limited {
+		return f.server(t, kind, delay, nil), nil
+	}
+	gate := newAccountLimit(f.workers[:count], accountRate)
+	return f.externalServer(t, teststore.Options{Kind: kind, BeforePartWrite: gate.beforePart}), gate
+}
+
+// Do not bill time spent waiting for the signed slot to begin to either
+// measurement. Both still include process startup, verification and exit.
+func waitForAccountSlot(t *testing.T, f *fixture, raw []byte) {
+	t.Helper()
+	plan, err := Verify(raw, f.authority)
+	must(t, err)
+	delay := time.Until(time.UnixMilli(plan.StartMillis))
+	if delay > time.Second {
+		t.Fatal("unexpected account slot start")
+	}
+	if delay > 0 {
+		must(t, sleep(t.Context(), delay))
+	}
+}
+
+func compareCloudRecovery(t *testing.T, assignment string, accounts bool) {
 	latency := 40 * time.Millisecond
-	profiled := os.Getenv("OUTPOST_UPLOAD_LATENCY_PROFILE") == "1"
+	profiled := !accounts && os.Getenv("OUTPOST_UPLOAD_LATENCY_PROFILE") == "1"
 	if profiled {
 		if os.Getenv("OUTPOST_TEST_ROOT") == "" {
 			t.Fatal("OUTPOST_UPLOAD_LATENCY_PROFILE=1 requires nonempty OUTPOST_TEST_ROOT")
@@ -344,9 +374,16 @@ func compareCloudRecovery(t *testing.T, assignment string) {
 			// Bound child execution and assignment independently of per-part delay.
 			f.childTimeout = 120 * time.Second
 			const slotMillis = 180000
-			baseline := f.server(t, kind, latency, nil)
+			var restricted restrictedCloudHolder
+			denied := 0
+			baseline, singleGate := accountEndpoint(t, f, kind, latency, 1, accounts)
 			singleRaw := f.assignmentPlan(t, baseline, 1, slotMillis, assignment)
 			single := f.prepare(t, baseline, singleRaw, 0)
+			if accounts {
+				restricted.check(t, f, baseline, singleRaw)
+				denied++
+				waitForAccountSlot(t, f, singleRaw)
+			}
 			if profiled {
 				logUploadProfile(t, kind+"-before-single", baseline, nil)
 			}
@@ -358,7 +395,7 @@ func compareCloudRecovery(t *testing.T, assignment string) {
 			if profiled {
 				logUploadProfile(t, kind+"-after-single", baseline, []*child{single})
 			}
-			target := f.server(t, kind, latency, nil)
+			target, parallelGate := accountEndpoint(t, f, kind, latency, 3, accounts)
 			raw := f.assignmentPlan(t, target, 3, slotMillis, assignment)
 			children := []*child{}
 			for i := 0; i < 3; i++ {
@@ -366,6 +403,11 @@ func compareCloudRecovery(t *testing.T, assignment string) {
 			}
 			if profiled {
 				logUploadProfile(t, kind+"-before-three", target, nil)
+			}
+			if accounts {
+				restricted.check(t, f, target, raw)
+				denied++
+				waitForAccountSlot(t, f, raw)
 			}
 			parallelStart := time.Now()
 			for _, c := range children {
@@ -392,6 +434,22 @@ func compareCloudRecovery(t *testing.T, assignment string) {
 			singleWindow.log(t, kind+"-single")
 			parallelWindow.log(t, kind+"-three")
 			comparePartWrites(t, singleWindow, parallelWindow)
+			var accountBytes int64
+			var overlap time.Duration
+			if accounts {
+				baseBytes, baseOverlap := singleGate.check(t, singleEvents)
+				accountBytes, overlap = parallelGate.check(t, snapshot.Events)
+				// Every byte is charged within the measured process interval.
+				// Check both relative speed and the absolute one-account ceiling.
+				charged := accountBytes * int64(time.Second)
+				if baseOverlap != 0 || overlap <= 0 || overlap > parallelTime || accountBytes != baseBytes ||
+					accountBytes < int64(len(f.data)) || accountBytes > 4<<20 ||
+					charged > accountRate*singleTime.Nanoseconds() ||
+					charged > 3*accountRate*parallelTime.Nanoseconds() ||
+					2*charged < 3*accountRate*parallelTime.Nanoseconds() || 2*singleTime < 3*parallelTime {
+					t.Fatalf("independent account throughput outside bounds: bytes=%d single=%v three=%v active-three=%v", accountBytes, singleTime, parallelTime, overlap)
+				}
+			}
 			actors := map[string]int{}
 			for _, event := range snapshot.Events {
 				actors[event.Actor]++
@@ -449,6 +507,15 @@ func compareCloudRecovery(t *testing.T, assignment string) {
 			f.id = next
 			f.version = nextVersion
 			nextRaw := f.assignmentPlan(t, target, 3, slotMillis, assignment)
+			if accounts {
+				restricted.check(t, f, target, nextRaw)
+				denied++
+				if len(restricted.versions) != 2 {
+					t.Fatal("missing local-only history")
+				}
+				// Remove only C's private t.TempDir, before cloud recovery.
+				must(t, os.RemoveAll(restricted.dir))
+			}
 			secondWorkers := []*child{}
 			for i := 0; i < 3; i++ {
 				secondWorkers = append(secondWorkers, f.prepare(t, target, nextRaw, i))
@@ -504,6 +571,12 @@ func compareCloudRecovery(t *testing.T, assignment string) {
 			}
 			if claims == 0 {
 				t.Fatal("no signed assignment claims observed")
+			}
+			if accounts {
+				if denied != 3 {
+					t.Fatal("missing refusal for C")
+				}
+				t.Logf("AT-14 accounts rate=%d parts=%d bytes=%d singleNS=%d threeNS=%d threeActiveNS=%d denied=%d restores=2", accountRate, len(snapshot.Events), accountBytes, singleTime.Nanoseconds(), parallelTime.Nanoseconds(), overlap.Nanoseconds(), denied)
 			}
 			if profiled {
 				t.Log("latency profile correctness: false marker rejected; old and new versions restored independently after source replicas removed; signed claims and ciphertext confidentiality checked")

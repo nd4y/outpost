@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare one upload account with three independently limited accounts. Check that the local-only holder cannot start an external upload and that both versions restore from each target.
+
 - Verify the live notice text and refresh button focus in the Chromium accessibility tree during loading, failure and recovery in both languages.
 
 - Exercise four registered runtime roots with a 20% reserve in the SQLite drill and check each persisted budget after reopening and at completion.

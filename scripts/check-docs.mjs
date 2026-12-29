@@ -479,6 +479,11 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-27", "REQ-29", "REQ-53"],
+    "internal/upload/upload_linux_test.go",
+    "TestThreeIndependentAccountsAndRestrictedHolder",
+  ],
+  [
     ["REQ-31", "REQ-44"],
     "internal/peer/publication_capacity_linux_test.go",
     "TestPeerPublicationCapacityBeforeObjects",

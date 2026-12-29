@@ -233,6 +233,32 @@ The owner admits the signed plan as a fresh `upload` job in the current configur
 
 ## Evidence and remaining costs
 
+### Independent accounts in AT-14
+
+`TestThreeIndependentAccountsAndRestrictedHolder` runs the same 3 MiB
+upload through one and then three processes on each controlled S3-compatible
+and WebDAV target. Each authenticated account has its own 192 KiB/s limit
+for accepting physical parts. The target charges the body after receiving
+it and before writing it. The limit has no initial burst. Each measurement
+includes process startup, publication, readback and exit. It excludes
+waiting for the signed start time and preparing the local replicas.
+
+For each protocol `GO_CHECK_REPORT.accountUpload` records the same completed
+part set in both runs, measured by part count and bytes. The test checks each
+part against its signed assignment. `threeActiveNS` counts overlapping
+charged time for three successful distinct writes. It excludes extra disk
+and scheduling delays. The three processes must deliver at least 1.5 times
+the single process throughput **and** at least 1.5 times the configured
+one-account ceiling. This tests independent account limits on a shared
+runner. It does not measure three physical network paths.
+
+A, B and D may upload. C obtains both complete generations locally from A,
+has no account and must be denied before journal creation or any HTTP
+request on each of the three plans. The test reopens C and verifies its
+history, then removes all source replicas before independently restoring
+both versions from the external target. The A-to-C copy in this experiment
+is local. Peer routing has its own tests.
+
 Run `go test -count=1 ./...` and `go vet ./...` in the admitted Linux test environment. Point `TMPDIR` and `OUTPOST_TEST_ROOT` to its data volume; executable Go scratch may use a separate bounded tmpfs. The tests use ephemeral credentials, real loopback TLS and disk-backed independent S3-signature/WebDAV authentication handlers. No real storage account is contacted.
 
 The 3 MiB fixture creates 52 physical parts, launches three actual worker processes, checks simultaneous uploads from distinct identities and verifies immutable duplicate handling. A separate case sends real SIGKILL during a part PUT, waits for survivors to complete, and restarts the killed process from its journal. Two generations restore independently with matching bytes, modes and hardlinks after source replicas are removed. Tests also inject missing parts, a forged complete marker, false success responses, lost replies after durable writes, corruption, truncation, quota errors, throttling including an overflowing retry hint, expired credentials/plans, wrong identities, policy exclusions, invalid TLS and redirects.

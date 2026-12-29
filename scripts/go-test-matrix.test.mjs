@@ -147,24 +147,25 @@ const handoff = { ...upload, Test: handoffTest };
 const s3 = { ...upload, Test: handoffTest + "/s3" };
 const webdav = { ...upload, Test: handoffTest + "/webdav" };
 const output = (test, Output) => ({ ...test, Action: "output", Output });
-function handoffCase(test, lines, end = "pass") {
+function uploadCase(test, lines, end = "pass") {
   return [
     { ...test, Action: "run" },
     ...lines.map((line) => output(test, line)),
     { ...test, Action: end },
   ];
 }
-function handoffEvents(children, end = "pass") {
+function uploadEvents(parent, children, end = "pass") {
   return [
     { ...upload, Action: "start" },
-    { ...handoff, Action: "run" },
+    { ...parent, Action: "run" },
     ...children,
-    { ...handoff, Action: end },
+    { ...parent, Action: end },
     { ...upload, Action: "pass" },
   ].map((e) => JSON.stringify(e));
 }
-const bucketCase = handoffCase(s3, ["private queue diagnostic", bucket]);
-const davCase = handoffCase(webdav, [dav]);
+const handoffEvents = (children, end) => uploadEvents(handoff, children, end);
+const bucketCase = uploadCase(s3, ["private queue diagnostic", bucket]);
+const davCase = uploadCase(webdav, [dav]);
 const complete = [...bucketCase, ...davCase];
 const both = await goTestReport(
   [...handoffEvents(complete), ...timingEvents([bridgeRow])],
@@ -196,7 +197,7 @@ for (const lines of [
 ])
   await assert.rejects(
     goTestReport(
-      handoffEvents([...handoffCase(s3, lines), ...davCase]),
+      handoffEvents([...uploadCase(s3, lines), ...davCase]),
       handoffMatrix,
       commit,
       tree,
@@ -206,12 +207,12 @@ for (const lines of [
 for (const children of [
   bucketCase,
   davCase,
-  [...bucketCase, ...handoffCase(webdav, [dav], "skip")],
-  [...bucketCase, ...handoffCase(webdav, [dav, dav])],
+  [...bucketCase, ...uploadCase(webdav, [dav], "skip")],
+  [...bucketCase, ...uploadCase(webdav, [dav, dav])],
   [output(handoff, bucket), ...complete],
   [output(s3, bucket), ...complete],
   [...complete, output(webdav, dav)],
-  [...bucketCase, ...handoffCase({ ...upload, Test: handoffTest + "/other" }, [dav])],
+  [...bucketCase, ...uploadCase({ ...upload, Test: handoffTest + "/other" }, [dav])],
   [bucketCase[0], output(webdav, dav), ...bucketCase.slice(1), ...davCase],
   [
     bucketCase[0],
@@ -247,6 +248,121 @@ const substituted = handoffEvents(complete).map((line) => line.replace(p + "uplo
 await assert.rejects(
   goTestReport([...substituted, ...handoffEvents(complete)], handoffMatrix, commit, tree),
   /queue handoff timing/,
+);
+
+const accounts = { ...upload, Test: "TestThreeIndependentAccountsAndRestrictedHolder" };
+const accountS3 = { ...upload, Test: accounts.Test + "/s3" };
+const accountDAV = { ...upload, Test: accounts.Test + "/webdav" };
+const accountMatrix = encode([
+  {
+    id: "REQ-27",
+    checks: [{ path: "internal/upload/upload_linux_test.go", name: accounts.Test }],
+  },
+]);
+const accountReport = (stream) => goTestReport(stream, accountMatrix, commit, tree);
+// Eighteen seconds at one account's limit gives exact 1.5x and 3x boundaries.
+const slower = {
+  rate: 196608,
+  parts: 48,
+  bytes: 18 * 196608,
+  singleNS: 18_000_000_000,
+  threeNS: 12_000_000_000,
+  threeActiveNS: 1,
+  denied: 3,
+  restores: 2,
+};
+const faster = { ...slower, parts: 128, threeNS: 6_000_000_000, threeActiveNS: 6_000_000_000 };
+const accountLine = (fields) =>
+  "    upload_linux_test.go:373: AT-14 accounts " +
+  Object.entries(fields)
+    .map(([k, v]) => k + "=" + v)
+    .join(" ") +
+  "\n";
+const firstAccount = accountLine(slower);
+const secondAccount = accountLine(faster);
+const s3Case = uploadCase(accountS3, ["private account diagnostic", firstAccount]);
+const webdavCase = uploadCase(accountDAV, [secondAccount]);
+const allAccounts = [...s3Case, ...webdavCase];
+const accountResult = await accountReport([
+  ...handoffEvents(complete).slice(0, -1),
+  ...uploadEvents(accounts, allAccounts).slice(1),
+]);
+assert.deepEqual(accountResult.accountUpload, { s3: slower, webdav: faster });
+assert.deepEqual(accountResult.queueHandoff, both.queueHandoff);
+assert.equal(accountResult.fullAcceptance, false);
+assert(!JSON.stringify(accountResult).includes("private account diagnostic"));
+assert(!Object.hasOwn(both, "accountUpload"));
+const accountLines = (lines) =>
+  accountReport(uploadEvents(accounts, [...uploadCase(accountS3, lines), ...webdavCase]));
+for (const sample of [
+  { ...slower, bytes: 3 * 1024 * 1024, singleNS: 16_000_000_000, threeNS: 10_666_666_666 },
+  { ...slower, bytes: 4 * 1024 * 1024, singleNS: 21_333_333_334, threeNS: 14_222_222_222 },
+]) {
+  assert.deepEqual((await accountLines([accountLine(sample)])).accountUpload.s3, sample);
+}
+for (const change of [
+  { rate: 196609 },
+  { parts: 47 },
+  { parts: 129 },
+  { bytes: 3 * 1024 * 1024 - 1, threeNS: 9_000_000_000 },
+  { bytes: 4 * 1024 * 1024 + 1, singleNS: 22_000_000_000 },
+  { singleNS: slower.singleNS - 1, threeNS: 10_000_000_000 },
+  { threeNS: faster.threeNS - 1 },
+  { threeNS: slower.threeNS + 1, singleNS: 19_000_000_000 },
+  { threeActiveNS: 0 },
+  { threeActiveNS: slower.threeNS + 1 },
+  { denied: 2 },
+  { restores: 1 },
+  { singleNS: Number.MAX_SAFE_INTEGER + 1 },
+  { parts: "048" },
+  { threeActiveNS: "1.5" },
+  { restores: "2 extra" },
+])
+  await assert.rejects(
+    accountLines([accountLine({ ...slower, ...change })]),
+    /account upload timing/,
+  );
+for (const lines of [
+  [],
+  [firstAccount, firstAccount],
+  [firstAccount + secondAccount],
+  [firstAccount.replace("upload_linux_test.go", "other_linux_test.go")],
+  [firstAccount.replace(" threeActiveNS=1", "")],
+])
+  await assert.rejects(accountLines(lines), /account upload timing/);
+for (const children of [
+  s3Case,
+  webdavCase,
+  [...s3Case, ...uploadCase(accountDAV, [secondAccount], "skip")],
+  [output(accounts, firstAccount), ...allAccounts],
+  [output(accountS3, firstAccount), ...allAccounts],
+  [...allAccounts, output(accountDAV, secondAccount)],
+  [s3Case[0], output(accountDAV, secondAccount), ...s3Case.slice(1), ...webdavCase],
+  [
+    s3Case[0],
+    { ...accountS3, Action: "pause" },
+    output(accountS3, firstAccount),
+    { ...accountS3, Action: "cont" },
+    ...s3Case.slice(1),
+    ...webdavCase,
+  ],
+  [...allAccounts, ...uploadCase({ ...upload, Test: accounts.Test + "/other" }, [])],
+])
+  await assert.rejects(accountReport(uploadEvents(accounts, children)), /account upload timing/);
+await assert.rejects(
+  accountReport(uploadEvents(accounts, allAccounts, "skip")),
+  /account upload timing/,
+);
+await assert.rejects(
+  accountReport(uploadEvents(accounts, [s3Case[0], ...webdavCase, ...s3Case.slice(1)])),
+  /overlapping account upload cases/,
+);
+const foreignAccounts = uploadEvents(accounts, allAccounts).map((line) =>
+  line.replace(p + "upload", p + "worker"),
+);
+await assert.rejects(
+  accountReport([...foreignAccounts, ...uploadEvents(accounts, allAccounts)]),
+  /account upload timing/,
 );
 
 const history = { Package: p + "peer", Test: "TestOfflineHistoryAcrossMaintenanceAndPolicyChange" };
