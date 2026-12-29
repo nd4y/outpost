@@ -10862,6 +10862,10 @@
         {
           "path": "internal/control/offline_window_linux_test.go",
           "name": "TestDomainOfflineWindowPreservesLegacyEncoding"
+        },
+        {
+          "path": "cmd/outpost/prior_writer_linux_test.go",
+          "name": "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -10997,6 +11001,10 @@
         {
           "path": "internal/worker/install_linux_test.go",
           "name": "TestBootstrapEnrollmentRequiresUnchangedApprovedPlan"
+        },
+        {
+          "path": "cmd/outpost/prior_writer_linux_test.go",
+          "name": "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"
         }
       ],
       "acceptance": ["AT-34"],

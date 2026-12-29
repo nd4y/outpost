@@ -252,6 +252,8 @@ try {
       ["REQ-35", "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"],
       ["REQ-35", "TestReadObjectIgnoresUnconfirmedDamage"],
       ["REQ-35", "TestMaintenanceRevokesSharedPublications"],
+      ["REQ-50", "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"],
+      ["REQ-51", "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"],
       ["REQ-35", "TestMaintenanceRejectsUnreadableObjectDirectoryWithoutDamage"],
       ["REQ-42", "TestWorkerTelemetryLatestCompleteSnapshotAge"],
       ["REQ-43", "TestWorkerTelemetryLatestCompleteSnapshotAge"],

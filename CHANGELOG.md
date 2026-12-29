@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check that the downloaded native CLI can restore a complete replica created by the previous source and worker after removing their private data.
+
 - Exercise an incompatible catalog on an actual leased PULL as well as PUSH. Confirm that readmission preserves the block and an explicit retry can complete once the reader is compatible.
 
 - Measure the cost of exporting a single-version SQLite kit. Restore the first version independently after retention on the exporting holder, then verify its bytes and all 512 application rows.

@@ -110,6 +110,16 @@ Native CI also runs the selected distribution's `restore-external` against isola
 
 ## Downloadable CI candidates
 
+For AT-33 and AT-34 the native job also checks a complete replica from the
+previous development baseline `7747e0b`. Its source and worker processes use
+mutual TLS over loopback. They publish one generation and a signed checkpoint.
+After stopping the writer and removing its private directory, the test gives the
+downloaded CLI only the replica, public trust settings and a recovery key.
+It checks the generation, sequence, file count and all 19,456 bytes. Both
+executables must match their build manifests. This checks one predecessor on
+each architecture. A release must separately identify its oldest supported
+version and exercise the full migration path.
+
 Format `outpost-ci-candidate-2` includes `install/bootstrap-worker.py` and `notes/{en,ru}/worker-install.md` in the selected inventory. See [first worker installation](worker-install.md). The native check reads the script once from the verified download, compares its SHA-256 with the selected manifest and runs those same bytes for preview, application and refusal checks. An ordinary local build can use the checkout script. Its receipt identifies the checkout and cannot satisfy downloaded installation. Format 1 remains readable for historical verification only.
 
 A successful native distribution job preserves one allowlisted candidate for seven days. Its artifact name binds the source commit, native architecture, Actions run and attempt. Both architectures have separate native execution evidence. The candidate contains the exact distribution, checksums/licenses, binary-bound CycloneDX files, both language versions of the candidate release notes and `candidate.json`. It includes no fixture data, recovery keys or owner journals. A candidate is not a GitHub Release or an accepted production deployment.

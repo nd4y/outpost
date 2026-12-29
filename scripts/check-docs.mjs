@@ -479,6 +479,11 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-50", "REQ-51"],
+    "cmd/outpost/prior_writer_linux_test.go",
+    "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI",
+  ],
+  [
     ["REQ-35"],
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRejectsUnreadableObjectDirectoryWithoutDamage",

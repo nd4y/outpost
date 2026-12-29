@@ -372,3 +372,37 @@ jobs:
             --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/downloaded-install" \
             --previous-root "$RUNNER_TEMP/previous" --previous-manifest-sha256 "$previous_hash" \
             --fixture-binary "$RUNNER_TEMP/container-fixture.test"
+      - name: Recover a complete replica written by the previous CLI using the downloaded CLI
+        run: |
+          set -euo pipefail
+          umask 077
+          export TMPDIR="$RUNNER_TEMP/previous-writer-recovery"
+          mkdir -m 700 "$TMPDIR"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_PRIOR_WRITER_CLI="$RUNNER_TEMP/previous/linux_$NATIVE_ARCHITECTURE/outpost"
+          export OUTPOST_SELECTED_REPLICA_CLI="$RUNNER_TEMP/downloaded-install/selected/distribution/linux_$NATIVE_ARCHITECTURE/outpost"
+          export OUTPOST_SELECTED_REPLICA_REVISION="$SOURCE_COMMIT"
+          prior=$(python3 -I -B - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          key = "linux_" + os.environ["NATIVE_ARCHITECTURE"] + "/outpost"
+          for label, variable in (("current", "OUTPOST_SELECTED_REPLICA_CLI"), ("previous", "OUTPOST_PRIOR_WRITER_CLI")):
+              receipt = json.loads((tmp / (label + "-receipt.json")).read_bytes())
+              cli = Path(os.environ[variable])
+              raw = (cli.parent.parent / "manifest.json").read_bytes()
+              manifest = json.loads(raw)
+              if (hashlib.sha256(raw).hexdigest() != receipt["manifestSHA256"]
+                      or manifest["revision"] != receipt["revision"]
+                      or hashlib.sha256(cli.read_bytes()).hexdigest() != manifest["files"][key]["sha256"]
+                      or label == "current" and manifest["revision"] != os.environ["SOURCE_COMMIT"]):
+                  raise SystemExit("native recovery binary or manifest does not match the selected build")
+              if label == "previous":
+                  print(manifest["revision"])
+          PY
+          )
+          export OUTPOST_PRIOR_WRITER_REVISION="$prior"
+          log="$TMPDIR/previous-writer.log"
+          go test -count=1 -timeout=180s -run '^TestPriorWriterCompleteReplicaRestoresWithSelectedCLI$' -v ./cmd/outpost | tee "$log"
+          grep -q '^--- PASS: TestPriorWriterCompleteReplicaRestoresWithSelectedCLI ' "$log"
+          grep -Fxq "OUTPOST_PRIOR_WRITER_REPLICA_PASS previous=$prior current=$SOURCE_COMMIT sequence=1 kits=1 bytes=19456 checkpoint=true sourceAbsent=true sha256Matched=true" "$log"
