@@ -40,6 +40,11 @@ func (c priorWriterCLI) run(t *testing.T, result any, args ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
+	c.runWithin(t, ctx, result, args...)
+}
+
+func (c priorWriterCLI) runWithin(t *testing.T, ctx context.Context, result any, args ...string) {
+	t.Helper()
 	cmd := exec.CommandContext(ctx, c.path, args...)
 	cmd.Dir = t.TempDir()
 	path := filepath.Join(cmd.Dir, "response")
@@ -66,9 +71,8 @@ func (c priorWriterCLI) run(t *testing.T, result any, args ...string) {
 	}
 }
 
-// CI independently selects the previous source archive and the downloaded
-// reader. Only the two previous CLI processes create and commit the replica.
-func TestPriorWriterCompleteReplicaRestoresWithSelectedCLI(t *testing.T) {
+func priorAndSelectedCLIs(t *testing.T) (priorWriterCLI, priorWriterCLI) {
+	t.Helper()
 	old := priorWriterCLI{os.Getenv("OUTPOST_PRIOR_WRITER_CLI"), os.Getenv("OUTPOST_PRIOR_WRITER_REVISION")}
 	reader := priorWriterCLI{os.Getenv("OUTPOST_SELECTED_REPLICA_CLI"), os.Getenv("OUTPOST_SELECTED_REPLICA_REVISION")}
 	if old == (priorWriterCLI{}) && reader == (priorWriterCLI{}) {
@@ -90,6 +94,13 @@ func TestPriorWriterCompleteReplicaRestoresWithSelectedCLI(t *testing.T) {
 			t.Fatal("unexpected selected binary version or generation format")
 		}
 	}
+	return old, reader
+}
+
+// CI independently selects the previous source archive and the downloaded
+// reader. Only the two previous CLI processes create and commit the replica.
+func TestPriorWriterCompleteReplicaRestoresWithSelectedCLI(t *testing.T) {
+	old, reader := priorAndSelectedCLIs(t)
 	root := t.TempDir()
 	private := filepath.Join(root, "writer")
 	containerMust(t, os.Mkdir(private, 0700))

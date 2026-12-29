@@ -6,6 +6,10 @@ The [component receipt](../final-component-evidence.json) records three separate
 
 For REQ-51 and AT-34 the native job verifies the candidate archive, then runs the bootstrap bytes from the verified extraction on a fresh synthetic volume. The receipt binds the script and the English and Russian guides to that download. Missing, changed or linked installation files fail verification. Historical candidate archives can still be checked for integrity. Their reports cannot establish this newer installation check. See [first installation](worker-install.md).
 
+## AT-29 when both receivers run out of space
+
+`TestSourceScheduleAllIngressCapacityBlocked` gives two mutually authenticated receivers the same complete generation. Both registries refuse the next metadata write at their budget checks. After reopening, the operator must see `RETRY_WAIT` and `CAPACITY`. The test compares the last completion time, signed checkpoint, cache and both histories, then restores the previous bytes. Once only the primary has space, the scheduled retry must publish exactly one new generation. A second restart keeps both versions readable and clears the error. The test injects capacity failures on one filesystem. It does not measure physical disk exhaustion or snapshot churn.
+
 ## AT-30 with an application and a regular file
 
 `TestOperationalMixedPreparedHistory` signs two exports. Each contains a SQLite online backup and a fully allocated random file. The second export inverts the middle 8 MiB of a copy of the file. The producer computes each digest while writing and checks both files against the signed manifest. The ordinary file is frozen before the database snapshot.

@@ -478,6 +478,21 @@ const requiredFlows = [
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRevokesSharedPublications",
   ],
+  [
+    ["REQ-30"],
+    "internal/storage/archive_window_linux_test.go",
+    "TestArchiveMinimumWindowUsesExactDeadline",
+  ],
+  [
+    ["REQ-04", "REQ-05", "REQ-44"],
+    "internal/sourceagent/all_capacity_linux_test.go",
+    "TestSourceScheduleAllIngressCapacityBlocked",
+  ],
+  [
+    ["REQ-41", "REQ-50", "REQ-51"],
+    "cmd/outpost/prior_holder_linux_test.go",
+    "TestPriorOfflineHolderCatchesUpWithSelectedCLI",
+  ],
   [["REQ-53"], "internal/upload/scale_capacity_cases_linux_test.go", "TestExternalScaleCapacity"],
   [
     ["REQ-36", "REQ-53"],

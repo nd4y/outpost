@@ -56,6 +56,12 @@ func (p ArchivePolicy) Validate() error {
 	return nil
 }
 
+// The wire expiry has whole seconds, but the observation may be fractional.
+// A window exactly as long as the configured minimum is sufficient.
+func (p ArchivePolicy) coversWindow(expiry, now time.Time) bool {
+	return !expiry.Before(now.Add(time.Duration(p.MinimumWindowSeconds) * time.Second))
+}
+
 type ArchivePart struct {
 	Object      generation.Object `json:"object"`
 	State       string            `json:"state"`
@@ -146,7 +152,7 @@ func (r archiveReply) observation(part generation.Object, policy ArchivePolicy, 
 		switch {
 		case !expiry.After(now):
 			result.State = "EXPIRED"
-		case expiry.Unix()-now.Unix() < policy.MinimumWindowSeconds:
+		case !policy.coversWindow(expiry, now):
 			result.State = "EXPIRING"
 		default:
 			result.State = "AVAILABLE"
@@ -223,7 +229,7 @@ func (b *Backend) RetrieveArchive(ctx context.Context, policy ArchivePolicy, par
 		}
 		result.Parts = append(result.Parts, entry)
 	}
-	result.Ready = ready && (result.EarliestExpiryUnix == 0 || result.EarliestExpiryUnix-time.Now().Unix() >= policy.MinimumWindowSeconds)
+	result.Ready = ready && (result.EarliestExpiryUnix == 0 || policy.coversWindow(time.Unix(result.EarliestExpiryUnix, 0), time.Now()))
 	if result.BatchEstimateMicros > policy.Quote.MaxBatchMicros {
 		return result, ErrCapacity
 	}

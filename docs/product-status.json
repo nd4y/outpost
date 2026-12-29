@@ -388,6 +388,10 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/sourceagent/all_capacity_linux_test.go",
+          "name": "TestSourceScheduleAllIngressCapacityBlocked"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -615,6 +619,10 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalMixedPreparedHistory"
+        },
+        {
+          "path": "internal/sourceagent/all_capacity_linux_test.go",
+          "name": "TestSourceScheduleAllIngressCapacityBlocked"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -4680,10 +4688,14 @@
         {
           "path": "internal/generation/maintenance_replay_linux_test.go",
           "name": "TestMaintenanceFrozenReplayPreservesLaterOrphansAndCurrentReferences"
+        },
+        {
+          "path": "internal/storage/archive_window_linux_test.go",
+          "name": "TestArchiveMinimumWindowUsesExactDeadline"
         }
       ],
       "acceptance": ["AT-28"],
-      "remaining": "A separate delayed-access path checks online metadata, estimates request costs, reconciles current availability and restores a selected version in a synthetic S3-compatible fixture. Admit a real class and its lifecycle, confirm retention and GC constraints, and measure recovery latency and costs before accepting M5."
+      "remaining": "A separate delayed-access path checks online metadata, estimates request costs, checks the exact remaining window and restores a selected version and a full generation after loss of access in a synthetic S3-compatible fixture. Admit a real class and its lifecycle, confirm retention and GC constraints, and measure recovery latency and costs before accepting M5."
     },
     {
       "id": "REQ-31",
@@ -7540,10 +7552,14 @@
         {
           "path": "cmd/outpost/main_linux_test.go",
           "name": "TestCLIStableErrorsDoNotExposeSensitivePaths"
+        },
+        {
+          "path": "cmd/outpost/prior_holder_linux_test.go",
+          "name": "TestPriorOfflineHolderCatchesUpWithSelectedCLI"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
-      "remaining": "Verify the supported upgrade and rollback window with previously offline nodes, including oldest-supported-reader access and a process-level recovery drill. The newer-envelope checks only recognize an authenticated, incompatible version. They do not implement a migration."
+      "remaining": "The previous development baseline and a selected candidate exercise an offline holder upgrade and recovery with both readers in a compatible format. Define and verify the full release upgrade and rollback window, including the oldest supported reader, interrupted migrations and recovery. The newer-envelope checks only recognize an authenticated, incompatible version. They do not implement a migration."
     },
     {
       "id": "REQ-42",
@@ -8765,6 +8781,10 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalHolderAdmission"
+        },
+        {
+          "path": "internal/sourceagent/all_capacity_linux_test.go",
+          "name": "TestSourceScheduleAllIngressCapacityBlocked"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -10990,6 +11010,10 @@
         {
           "path": "cmd/outpost/prior_writer_linux_test.go",
           "name": "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"
+        },
+        {
+          "path": "cmd/outpost/prior_holder_linux_test.go",
+          "name": "TestPriorOfflineHolderCatchesUpWithSelectedCLI"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -11129,6 +11153,10 @@
         {
           "path": "cmd/outpost/prior_writer_linux_test.go",
           "name": "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"
+        },
+        {
+          "path": "cmd/outpost/prior_holder_linux_test.go",
+          "name": "TestPriorOfflineHolderCatchesUpWithSelectedCLI"
         }
       ],
       "acceptance": ["AT-34"],

@@ -60,8 +60,12 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	secret := "fixture-" + storage.Hash([]byte(t.Name()))
 	const class = "ARCHIVE_TEST"
 	const pending = `ongoing-request="true"`
+	expiry := func(at time.Time) string {
+		return `ongoing-request="false", expiry-date="` + at.UTC().Format(http.TimeFormat) + `"`
+	}
 	var server *teststore.Server
 	var lock sync.Mutex
+	var expireAfterHead, deniedPart string
 	states := map[string]string{}
 	posts := map[string]int{}
 	coldGets, gets, heads := 0, 0, 0
@@ -89,6 +93,11 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 					w.Header().Set("X-Amz-Restore", state)
 				}
 				w.WriteHeader(http.StatusOK)
+				if key == expireAfterHead {
+					// The HEAD response still advertises a usable window.
+					states[key] = expiry(time.Now().Add(-time.Minute))
+					expireAfterHead = ""
+				}
 				return true
 			case http.MethodPost:
 				if !cold || r.URL.RawQuery != "restore=" || !bytes.Contains(body, []byte("<Days>2</Days>")) ||
@@ -118,6 +127,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 				rawExpiry := strings.TrimSuffix(strings.TrimPrefix(state, `ongoing-request="false", expiry-date="`), `"`)
 				expires, err := http.ParseTime(rawExpiry)
 				if cold && (err != nil || !expires.After(time.Now())) {
+					deniedPart = key
 					w.WriteHeader(http.StatusForbidden)
 					return true
 				}
@@ -358,9 +368,6 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	countPosts(0)
 	readerProfile.Archive.Policy.Quote.MaxBatchMicros = 5000
 	writeJSON("archive-reader.json", readerProfile)
-	expiry := func(at time.Time) string {
-		return `ongoing-request="false", expiry-date="` + at.UTC().Format(http.TimeFormat) + `"`
-	}
 	setState([]string{selectedRoot}, expiry(time.Now().Add(time.Hour)))
 	archive(request, 1, storage.ErrUnsupported)
 	countPosts(0)
@@ -466,4 +473,115 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 		t.Fatal("directory selection restored unrelated contents", err)
 	}
 	countPosts(len(payloadParts) * 2)
+
+	// Omit the version to retrieve the whole generation. Only the other
+	// file still needs a temporary copy.
+	wholeArchive := func(command string, limit int) storage.ArchiveProgress {
+		t.Helper()
+		args := append([]string{command}, profileArgs...)
+		args = append(args, "--input", planFile, "--sha256", storage.Hash(planBytes))
+		if limit > 0 {
+			args = append(args, "--max-requests", strconv.Itoa(limit))
+		}
+		value, err := run(ctx, args)
+		must(err)
+		result := value.(archiveResult)
+		if result.Generation != checkpoint || result.Version != "" || result.PlanSHA256 != storage.Hash(planBytes) {
+			t.Fatal("whole-generation retrieval changed the selection or plan")
+		}
+		return checkArchiveResult(result)
+	}
+	if p := wholeArchive(status, 0); p.Ready || p.NeedsRequest != len(unrelatedParts) {
+		t.Fatal("whole-generation status omitted cold parts")
+	}
+	if p := wholeArchive(request, len(unrelatedParts)); p.Ready || p.RequestsAcknowledged != len(unrelatedParts) {
+		t.Fatal("whole-generation retrieval did not request the missing parts")
+	}
+	setState(unrelatedParts, expiry(time.Now().Add(time.Hour)))
+	if !wholeArchive(status, 0).Ready {
+		t.Fatal("whole-generation window was not available")
+	}
+
+	// Lose a later part of a split payload between the restore's own HEAD
+	// and GET. Refuse publication even though an earlier part was readable.
+	lost := unrelatedParts[len(unrelatedParts)-1]
+	checkRequests := func(lostCount int) {
+		t.Helper()
+		lock.Lock()
+		defer lock.Unlock()
+		if len(posts) != len(payloadParts)+len(unrelatedParts) {
+			t.Fatal("unexpected archive retrieval scope")
+		}
+		for _, part := range payloadParts {
+			if posts[part] != 2 {
+				t.Fatal("repeated retrieval of an available selected part")
+			}
+		}
+		for _, part := range unrelatedParts {
+			want := 1
+			if part == lost {
+				want = lostCount
+			}
+			if posts[part] != want {
+				t.Fatal("unexpected retrieval count for a whole-generation part")
+			}
+		}
+	}
+	checkRequests(1)
+	dest = filepath.Join(root, "restore-whole")
+	args = append([]string{"restore-external"}, profileArgs...)
+	args = append(args, "--output", dest)
+	args = append(args, restorePlan...)
+	lock.Lock()
+	expireAfterHead, deniedPart = lost, ""
+	beforeReads := coldGets
+	lock.Unlock()
+	value, err := run(ctx, args)
+	lock.Lock()
+	deniedAfterHead := expireAfterHead == "" && deniedPart == lost && coldGets-beforeReads >= 2
+	lock.Unlock()
+	if !deniedAfterHead || !errors.Is(err, storage.ErrDenied) || value != (generation.RecoveryReceipt{}) {
+		t.Fatal("restore did not reject a part lost after a successful HEAD")
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed whole-generation read published output")
+	}
+	afterLoss := wholeArchive(status, 0)
+	expired := false
+	for _, part := range afterLoss.Parts {
+		if "part-"+part.Object.ID == lost && !part.Metadata && part.State == "EXPIRED" {
+			expired = true
+		}
+	}
+	if afterLoss.Ready || afterLoss.NeedsRequest != 1 || !expired {
+		t.Fatal("status lost the expired part after a failed read")
+	}
+	checkRequests(1)
+	if p := wholeArchive(request, 1); p.Ready || p.RequestsAcknowledged != 1 {
+		t.Fatal("lost part was not explicitly requested again")
+	}
+	beforeReads = coldReads()
+	if _, err := run(ctx, args); !errors.Is(err, storage.ErrUnavailable) || coldReads() != beforeReads {
+		t.Fatal("pending renewal allowed a whole-generation payload read")
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("pending renewal published output")
+	}
+	checkRequests(2)
+	setState([]string{lost}, expiry(time.Now().Add(time.Hour)))
+	value, err = run(ctx, args)
+	must(err)
+	receipt := value.(generation.RecoveryReceipt)
+	if !receipt.CheckpointMatch || receipt.Generation != checkpoint || receipt.Epoch != trust.Epoch || receipt.Sequence != 1 ||
+		receipt.Restored.Files != 2 || receipt.Restored.Bytes != int64(len(content)+len(otherContent)) {
+		t.Fatal("wrong whole-generation receipt after renewed retrieval")
+	}
+	for name, want := range map[string][]byte{"private/selected": content, "unrelated": otherContent} {
+		data, err := os.ReadFile(filepath.Join(dest, name))
+		must(err)
+		if !bytes.Equal(data, want) {
+			t.Fatal("whole-generation bytes differ after renewed retrieval")
+		}
+	}
+	checkRequests(2)
 }

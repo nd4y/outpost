@@ -14,7 +14,7 @@ Add an `archive` object to the [external recovery profile](external-upload.md#in
 
 - `class` identifies the delayed storage class reported by HEAD. The admitted online response is a missing class header or `STANDARD`.
 - `tier` is `Bulk`, `Standard` or `Expedited`, subject to target capability. `days` is the requested temporary availability period, from 1 to 30.
-- `minimumWindowSeconds` is the minimum remaining time for starting recovery. Choose it from measured transfer and restore times.
+- `minimumWindowSeconds` is the minimum remaining time for starting recovery. Choose it from measured transfer and restore times. The reader checks the exact time at each HEAD and checks the earliest expiry again after scanning all parts. Exactly the configured duration is sufficient. Even a fraction of a second less blocks the start. If access lapses during a read, repeat the status check before requesting a new window.
 - `maxParts` and `maxBytes` bound the entire selected physical closure, including metadata. One operation admits up to 32768 physical parts.
 - `quote` contains `currency`, `requestMicros`, `gibMicros` and `maxBatchMicros`. Prices use millionths of one currency unit. The estimate rounds the data charge up per part and covers the retrieval request and retrieved bytes. Actual charges for metadata reads, temporary storage and egress are measured separately.
 
@@ -37,3 +37,5 @@ Without that executable, the ordinary package test calls the status handler in t
 The [native receipt](../archive-cli-evidence.json) records that case on `056661c`: 0.39 seconds on amd64 and 0.40 seconds on arm64, with both selected-CLI revision fields identifying the exact commit and all six required checks successful. The independent process reconciles status; the other request and two 116 KiB restore phases call the handler inside the test process. Real archive-class and complete-generation admission remain separate.
 
 The short HTTPS fixture covers authenticated metadata, a selected multipart file, a lost accepted request, a fresh status read, the cost cap, temporary expiry and a byte-for-byte second restore. A current HEAD response is an availability observation. Use a successful ciphertext audit and restore for integrity evidence. The current client creates no lifecycle rules, lists or deletes no remote objects, and does not extend a temporary window automatically.
+
+The same fixture also requests the full two-file generation. A payload part becomes inaccessible after its successful HEAD. The failed GET must leave no output and no completion receipt. Check status again, explicitly request the one expired part and wait until it is available. The final restore uses the original destination and compares both files byte for byte.

@@ -413,3 +413,7 @@ jobs:
           go test -count=1 -timeout=180s -run '^TestPriorWriterCompleteReplicaRestoresWithSelectedCLI$' -v ./cmd/outpost | tee "$log"
           grep -q '^--- PASS: TestPriorWriterCompleteReplicaRestoresWithSelectedCLI ' "$log"
           grep -Fxq "OUTPOST_PRIOR_WRITER_REPLICA_PASS previous=$prior current=$SOURCE_COMMIT sequence=1 kits=1 bytes=19456 checkpoint=true sourceAbsent=true sha256Matched=true" "$log"
+          log="$TMPDIR/previous-holder.log"
+          go test -count=1 -timeout=240s -run '^TestPriorOfflineHolderCatchesUpWithSelectedCLI$' -v ./cmd/outpost | tee "$log"
+          grep -q '^--- PASS: TestPriorOfflineHolderCatchesUpWithSelectedCLI ' "$log"
+          grep -Fxq "OUTPOST_PRIOR_HOLDER_PASS previous=$prior current=$SOURCE_COMMIT sequences=2 receipts=2 readers=2 restores=4 offline=true reinitialized=false sha256Matched=true" "$log"
