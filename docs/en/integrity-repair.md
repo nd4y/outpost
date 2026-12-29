@@ -4,6 +4,8 @@
 
 Fresh ciphertext verification records a missing or corrupt dependency in replica state 4 or later. A replica already using state 5 or 6 keeps that format. Every admitted generation referencing that object loses its complete publication status. Catalog export, independent kit export and healthy-source discovery reject affected generations. Existing generation, kit and restore pins remain retention roots. Detection does not erase damaged bytes or create a new file version.
 
+Maintenance verifies every published generation before creating or resuming a deletion plan. If an object is missing or fails the size or digest check, the replica marks every dependent generation as damaged under the same lock. The newest healthy generation remains available. Pins, other objects and any pending plan stay intact. A failed metadata write reports both errors and stops deletion. A transient read failure also stops deletion and leaves the integrity verdict unchanged.
+
 ## Periodic ciphertext checks
 
 The signed domain field `scrubIntervalSeconds` enables periodic local verification. Zero disables it; positive values are bounded from 1 second to 30 days. Operators should choose an interval appropriate to their admitted data volume and storage budget. The worker launches at most one batch per second, with up to eight objects and 8 MiB of payload. Scrubs use free slots in the same bounded queue as backup transfers and commands. A configured interval is a desired revisit time, not a promise that an arbitrarily large corpus finishes within it.

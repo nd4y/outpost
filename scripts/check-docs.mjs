@@ -474,6 +474,16 @@ const requiredFlows = [
     "TestReadObjectIgnoresUnconfirmedDamage",
   ],
   [
+    ["REQ-35"],
+    "internal/generation/maintenance_damage_linux_test.go",
+    "TestMaintenanceRevokesSharedPublications",
+  ],
+  [
+    ["REQ-35"],
+    "internal/generation/maintenance_damage_linux_test.go",
+    "TestMaintenanceRejectsUnreadableObjectDirectoryWithoutDamage",
+  ],
+  [
     ["REQ-42", "REQ-43"],
     "internal/worker/telemetry_snapshot_linux_test.go",
     "TestWorkerTelemetryLatestCompleteSnapshotAge",

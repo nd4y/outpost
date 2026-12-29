@@ -5368,6 +5368,14 @@
           "name": "TestReadObjectIgnoresUnconfirmedDamage"
         },
         {
+          "path": "internal/generation/maintenance_damage_linux_test.go",
+          "name": "TestMaintenanceRevokesSharedPublications"
+        },
+        {
+          "path": "internal/generation/maintenance_damage_linux_test.go",
+          "name": "TestMaintenanceRejectsUnreadableObjectDirectoryWithoutDamage"
+        },
+        {
           "path": "internal/upload/planning_cache_linux_test.go",
           "name": "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"
         }

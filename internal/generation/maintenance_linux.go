@@ -133,7 +133,19 @@ func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit f
 				}
 				if item.Complete {
 					if _, e = r.object(ref); e != nil {
-						return ErrIncomplete
+						if !integrityFailure(e) {
+							return e
+						}
+						// Fence every dependent publication under this lock before
+						// creating or resuming a deletion plan. Preserve both the
+						// failed read and any failure to persist the diagnosis.
+						if !errors.Is(e, ErrIncomplete) {
+							e = errors.Join(ErrIncomplete, e)
+						}
+						if mark := r.recordDamage(s, ref); mark != nil {
+							return errors.Join(e, mark)
+						}
+						return e
 					}
 				}
 				if !retiring[id] {

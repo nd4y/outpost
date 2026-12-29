@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- When maintenance confirms a missing or corrupt object, withdraw all dependent copies from the complete inventory before planning or resuming deletion. Preserve pins, unaffected history and the original deletion plan.
+
 - Ship the worker bootstrap script and both installation guides inside each native candidate. The downloaded installation check runs the script bytes selected by the candidate manifest and records the guide hashes.
 
 - Measure CPU time, resident memory, HTTP request counts and body bytes across the SQLite outage and restore drill. Compare the signed objects shared by both versions and the extra space for history on A, B and C.
