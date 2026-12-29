@@ -109,6 +109,16 @@ Participating producers serialize checks and creation even across journals. The 
 
 Run `TestNativeBtrfsMeasuredBudgetAndReplay` only on a disposable Btrfs filesystem. Set `OUTPOST_BTRFS_MEASURED=1`, `OUTPOST_BTRFS_MEASURED_ROOT` to an absolute fixture path and `OUTPOST_BTRFS_MEASURED_LIMIT_BYTES` to the source qgroup’s existing decimal limit in bytes. Use a dedicated `source` subvolume containing just a regular file `sample` with the ASCII text `outpost-btrfs-measured-v1` and one LF. Provide an empty sibling directory `staging` and a separate temporary directory on admitted storage outside both trees. Exclude concurrent writers. The test checks refusal of a second snapshot while a count slot remains, then replays the first export. It leaves one read-only snapshot on the disposable filesystem.
 
+For AT-29 use the [isolated pressure guest](virtual-powerloss.md) to compare
+`boots[0].measurements` before capture, during the outage, after overwriting
+the live file and after release. The four keys are `before`, `held`, `changed`
+and `released`. Each records R, E, G and free space in bytes, plus the
+filesystem's logical metadata usage from [Btrfs filesystem df](https://btrfs.readthedocs.io/en/latest/btrfs-filesystem.html).
+The final sample follows [subvolume sync](https://btrfs.readthedocs.io/en/latest/btrfs-subvolume.html)
+and a fresh capacity check. Free space includes journals, restores and
+other filesystem activity. Its change alone cannot identify bytes reclaimed
+from a particular snapshot.
+
 #### Release a native snapshot
 
 For a new filesystem runtime, set `prepared.nativeReleaseTickets` to `true` in the private source bootstrap. After the configured complete-copy or staged-coverage checkpoint is durable and the view is released, the source signs a ticket for the exact generation, operation and snapshot. `source-status` reports the digest and issue time alongside the separate provider release observation. Read the exact ticket with `source-native-release-ticket --bootstrap FILE --operation ID --output TICKET`. The operation is the SHA-256 of the signed manifest. This lookup can run while the capture process holds its execution lease.

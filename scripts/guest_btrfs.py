@@ -7,9 +7,11 @@ def btrfs_init(phase="btrfs") -> str:
         stage, network, checks = "", "", _MEASURED
     elif phase == "btrfs-lifecycle":
         stage, network, checks = _STAGE, _LOOPBACK, _LIFECYCLE
+    elif phase == "btrfs-pressure":
+        stage, network, checks = _STAGE, _LOOPBACK, _PRESSURE
     else:
         raise ValueError("unexpected Btrfs guest phase")
-    return (_PREFIX.replace("@PHASE@", phase).replace("@STAGE@", stage)
+    return (_PREFIX.replace("@STAGE@", stage).replace("@PHASE@", phase)
             .replace("@NETWORK@", network) + checks)
 
 
@@ -143,7 +145,7 @@ for option in $boot; do
         outpost_vm_*) markers="$markers $option" ;;
     esac
 done
-[ "$markers" = ' outpost_vm_fixture=1 outpost_vm_mode=btrfs-lifecycle outpost_vm_stage=btrfs-lifecycle' ]
+[ "$markers" = ' outpost_vm_fixture=1 outpost_vm_mode=@PHASE@ outpost_vm_stage=@PHASE@' ]
 """
 
 _LOOPBACK = r"""# The source fixture opens local mTLS listeners in a guest with -nic none.
@@ -249,3 +251,52 @@ echo 'OUTPOST_GUEST_DONE btrfs-lifecycle'
 /bin/busybox poweroff -f
 trap - 0
 """
+
+_COUNT = "(0|[1-9][0-9]{0,19})"
+_QUINTET = _COUNT + "(," + _COUNT + "){4}"
+
+_PRESSURE = r"""# Leave the source subvolume empty for the test's first measurement.
+bt() {
+    /tools/btrfs "$@" > /dev/null 2>&1
+}
+
+/bin/busybox mkdir -m 700 /mnt/data/tmp /mnt/data/staging
+bt subvolume create /mnt/data/source
+for dir in /mnt/data /mnt/data/source /mnt/data/staging /mnt/data/tmp; do
+    /bin/busybox chmod 700 "$dir"
+    [ "$(/bin/busybox stat -c '%u:%g:%a' "$dir")" = 0:0:700 ]
+done
+bt filesystem sync /mnt/data
+bt quota enable /mnt/data
+bt quota rescan -W /mnt/data
+bt qgroup limit 67108864 /mnt/data/source
+bt filesystem sync /mnt/data
+/bin/busybox sync
+
+export GOMAXPROCS=1 GOMEMLIMIT=112MiB TMPDIR=/mnt/data/tmp OUTPOST_TEST_ROOT=/mnt/data
+export OUTPOST_BTRFS_PRESSURE=1
+echo OUTPOST_GUEST_BTRFS_PRESSURE
+/tools/sourceagent.test -test.v -test.timeout=200s -test.run='^TestBtrfsReceiverOutageRetainsMeasuredSnapshot$' > /private/check.out 2>&1
+
+# Reject extra lines, missing final LF and bytes discarded by shell read.
+size=$(/bin/busybox stat -c %s /private/check.out)
+[ "$size" -le 2048 ]
+{
+    IFS= read -r run
+    IFS= read -r message
+    IFS= read -r passed
+    IFS= read -r result
+} < /private/check.out
+[ "$size" -eq "$((4 + ${#run} + ${#message} + ${#passed} + ${#result}))" ]
+[ "$run" = '=== RUN   TestBtrfsReceiverOutageRetainsMeasuredSnapshot' ]
+[ "$result" = PASS ]
+printf '%s\n' "$message" | /bin/busybox grep -Eq '^    btrfs_pressure_linux_test[.]go:[1-9][0-9]*: OUTPOST_GUEST_BTRFS_USAGE before=@FIVE@ held=@FIVE@ changed=@FIVE@ released=@FIVE@$'
+printf '%s\n' "$passed" | /bin/busybox grep -Eq '^--- PASS: TestBtrfsReceiverOutageRetainsMeasuredSnapshot [(](0|[1-9][0-9]*)[.][0-9][0-9]s[)]$'
+printf '%s\n' "$run" "${message#*: }" "$passed" "$result"
+/bin/busybox sync
+/bin/busybox umount /mnt/data
+mounted=0
+echo 'OUTPOST_GUEST_DONE btrfs-pressure'
+/bin/busybox poweroff -f
+trap - 0
+""".replace("@FIVE@", _QUINTET)

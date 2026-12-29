@@ -26,9 +26,15 @@ TOOLS = {
     "btrfs": {"busybox", "capture.test", "btrfs", "mkfs.btrfs"},
     "btrfs-lifecycle": {"busybox", "capture.test", "btrfs", "mkfs.btrfs",
                         "sourceagent.test", "outpost", "guest-user"},
+    "btrfs-pressure": {"busybox", "btrfs", "mkfs.btrfs", "sourceagent.test"},
     "unlock": {"busybox", "worker.test", "outpost", "mke2fs", "cryptsetup"},
 }
-PHASES = {"btrfs": ["btrfs"], "btrfs-lifecycle": ["btrfs-lifecycle"], "unlock": ["unlock-enroll", "unlock-cold"]}
+PHASES = {
+    "btrfs": ["btrfs"],
+    "btrfs-lifecycle": ["btrfs-lifecycle"],
+    "btrfs-pressure": ["btrfs-pressure"],
+    "unlock": ["unlock-enroll", "unlock-cold"],
+}
 PHASE_MODE = {phase: mode for mode, phases in PHASES.items() for phase in phases}
 
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise a receiver outage in a disposable Btrfs guest. Track the cost of rewriting the live file, block a second snapshot at the byte limit, restore the original data and check authorized release.
+
 - Check index migration across interrupted writes, HTTPS API roles and CLI configuration signing on native amd64 and arm64 runners.
 
 - Check the reported upload volume against each worker's rate limit and lifetime. Bound simultaneous writes by the time charged for the transferred parts.

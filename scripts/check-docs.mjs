@@ -479,6 +479,26 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-02", "REQ-04", "REQ-05", "REQ-44", "REQ-53"],
+    "internal/sourceagent/btrfs_pressure_linux_test.go",
+    "TestBtrfsReceiverOutageRetainsMeasuredSnapshot",
+  ],
+  [
+    ["REQ-04", "REQ-39"],
+    "internal/sourceagent/btrfs_pressure_linux_test.go",
+    "TestPressureBootAndMetadataRequireOneGuestProfile",
+  ],
+  [
+    ["REQ-04", "REQ-53"],
+    "scripts/test_guest_evidence.py",
+    "test_btrfs_pressure_binds_growth_to_held_snapshot_and_release",
+  ],
+  [
+    ["REQ-04", "REQ-39"],
+    "scripts/test_guest_storage.py",
+    "test_btrfs_pressure_isolated_profile_and_numeric_transcript",
+  ],
+  [
     ["REQ-50"],
     "cmd/outpost/main_linux_test.go",
     "TestCLIConfigSigningAndNoOverwriteWithUnicodePaths",

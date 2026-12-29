@@ -97,6 +97,7 @@ class GuestStorageTests(unittest.TestCase):
             ("unlock-enroll", {"identity": identity, "data": data}),
             ("unlock-cold", {"data": identity, "identity": data}),
             ("btrfs-lifecycle", both), ("btrfs-lifecycle", {"data": identity}),
+            ("btrfs-pressure", both), ("btrfs-pressure", {"data": identity}),
             ("btrfs", {"data": (fd, size + 1, serial)}),
             ("btrfs", {"data": (fd, size, "outpost-identity-1")}),
         ):
@@ -113,7 +114,7 @@ class GuestStorageTests(unittest.TestCase):
         self.assertEqual(self.sizes, {"data": (2 << 30, "outpost-data-1"),
                                       "identity": (64 << 20, "outpost-identity-1")})
         data, identity = self.disk("data"), self.disk("identity")
-        for phase in ("btrfs", "btrfs-lifecycle", "unlock-enroll", "unlock-cold"):
+        for phase in ("btrfs", "btrfs-lifecycle", "btrfs-pressure", "unlock-enroll", "unlock-cold"):
             mode = "unlock" if phase.startswith("unlock-") else phase
             disks = {"data": data, "identity": identity} if mode == "unlock" else {"data": data}
             args = self.command(phase, disks)
@@ -201,6 +202,66 @@ class GuestStorageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             guest["btrfs_init"]("unlock-cold")
 
+    def test_btrfs_pressure_isolated_profile_and_numeric_transcript(self):
+        phase = "btrfs-pressure"
+        self.assertEqual(guest["PHASES"][phase], [phase])
+        cfg = self.profile()
+        cfg["mode"] = phase
+        tools = cfg["tools"]
+        with self.assertRaises(ValueError):
+            guest["load_inputs"](cfg)
+        binary = self.root / "sourceagent.test"
+        binary.write_bytes(b"fixture")
+        tools["sourceagent.test"] = {"path": str(binary), "sha256": hashlib.sha256(b"fixture").hexdigest()}
+        with self.assertRaises(ValueError):
+            guest["load_inputs"](cfg)
+        del tools["capture.test"]
+        for name in tools:
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                guest["load_inputs"]({**cfg, "tools": {k: v for k, v in tools.items() if k != name}})
+        inputs = guest["load_inputs"](cfg)
+        image = self.root / "fixture.initrd"
+        with mock.patch.dict(guest["vm"], write_newc=mock.Mock()) as harness:
+            for other in ("btrfs", "btrfs-lifecycle", "unlock-enroll"):
+                with self.subTest(phase=other), self.assertRaises(ValueError):
+                    guest["write_image"](image, other, inputs)
+            harness["write_newc"].assert_not_called()
+            guest["write_image"](image, phase, inputs)
+            harness["write_newc"].assert_called_once()
+            members = harness["write_newc"].call_args.args[1]
+        self.assertEqual({name for name in members if name.startswith("tools/")},
+                         {"tools/sourceagent.test", "tools/btrfs", "tools/mkfs.btrfs"})
+        script = members["init"][1].decode("ascii")
+        self.assertNotIn("tail ", script)
+        self.assertNotIn("@FIVE@", script)
+        steps = [
+            "outpost_vm_stage=btrfs-pressure", "insmod /modules/virtio_blk.ko", "/sys/class/net/lo",
+            "ifconfig lo 127.0.0.1", "mkfs.btrfs -q -K /dev/vda", "bt subvolume create /mnt/data/source",
+            "bt quota enable /mnt/data", "bt quota rescan -W /mnt/data", "bt qgroup limit 67108864 /mnt/data/source",
+            "GOMAXPROCS=1 GOMEMLIMIT=112MiB TMPDIR=/mnt/data/tmp OUTPOST_TEST_ROOT=/mnt/data",
+            "OUTPOST_BTRFS_PRESSURE=1", "echo OUTPOST_GUEST_BTRFS_PRESSURE",
+            "/tools/sourceagent.test -test.v -test.timeout=200s -test.run='^TestBtrfsReceiverOutageRetainsMeasuredSnapshot$'",
+            ' > /private/check.out 2>&1', 'IFS= read -r message', '[ "$size" -eq "$((4 + ${#run} + ${#message} + ${#passed} + ${#result}))" ]',
+            '"${message#*: }" "$passed" "$result"', "/bin/busybox umount /mnt/data", "OUTPOST_GUEST_DONE btrfs-pressure",
+        ]
+        offset = 0
+        for step in steps:
+            offset = script.index(step, offset) + len(step)
+
+        # Exercise the actual ERE embedded in /init without starting a shell.
+        pattern = next(line.split("grep -Eq '")[1][:-1] for line in script.splitlines()
+                       if "grep -Eq '" in line and "OUTPOST_GUEST_BTRFS_USAGE" in line)
+        message = ("    btrfs_pressure_linux_test.go:42: OUTPOST_GUEST_BTRFS_USAGE "
+                   "before=0,0,67108864,1456543210,1234567 held=2200000,0,69308864,1400000000,2000000 "
+                   "changed=2200000,2100000,67208864,1390000000,2000000 released=0,0,67108864,1400000000,2000000")
+        self.assertRegex(message, pattern)
+        for bad in (message[1:], message + " extra", message.replace("go:42:", "go:0:"),
+                    message.replace("before=0,0,", "before=0,"), message.replace("held=", "held=1,"),
+                    message.replace("changed=", "held="), message.replace("released=0", "released=-1"),
+                    message.replace("released=0", "released=00")):
+            with self.subTest(message=bad):
+                self.assertNotRegex(bad, pattern)
+
     def test_size_bounds_apply_before_packaging(self):
         cfg = self.profile()
         inputs = guest["load_inputs"](cfg)
@@ -234,7 +295,7 @@ class GuestStorageTests(unittest.TestCase):
             guest["main"]()
         self.assertEqual(exc.exception.code, 2)
         admission.assert_not_called()
-        for phase in ("btrfs", "btrfs-lifecycle", "unlock-enroll", "unlock-cold"):
+        for phase in ("btrfs", "btrfs-lifecycle", "btrfs-pressure", "unlock-enroll", "unlock-cold"):
             unlock = phase.startswith("unlock-")
             script = guest["unlock_init"](phase) if unlock else guest["btrfs_init"](phase)
             guard = script[:script.index("/bin/busybox mount -t proc")]

@@ -25,6 +25,9 @@ def _unlock(volume, decision, step):
 
 _PHASES = {
     "btrfs": ((b"OUTPOST_GUEST_BTRFS_READY", b"TestNativeBtrfsMeasuredBudgetAndReplay"),),
+    "btrfs-pressure": (
+        (b"OUTPOST_GUEST_BTRFS_PRESSURE", b"TestBtrfsReceiverOutageRetainsMeasuredSnapshot"),
+    ),
     "btrfs-lifecycle": (
         (b"OUTPOST_GUEST_BTRFS_PRODUCER", b"TestNativeBtrfsProducerReusesExactKernelSnapshot"),
         (b"OUTPOST_GUEST_BTRFS_PREPARED", b"TestPreparedBtrfsSnapshotRestoresIndependentVersions"),
@@ -41,6 +44,39 @@ _PHASES = {
                 b"unlock-status"),
     ),
 }
+
+
+_STAGES = ("before", "held", "changed", "released")
+_FIELDS = ("referencedBytes", "exclusiveBytes", "growthReserveBytes", "freeBytes", "metadataBytes")
+_SAMPLE = b",".join([rb"(?:0|[1-9][0-9]{0,9})"] * len(_FIELDS))
+_USAGE = re.compile(b"OUTPOST_GUEST_BTRFS_USAGE " + b" ".join(
+    stage.encode("ascii") + b"=(" + _SAMPLE + b")" for stage in _STAGES
+))
+
+
+def _pressure_measurements(line):
+    usage = _USAGE.fullmatch(line)
+    if not usage:
+        raise ValueError("missing or malformed guest Btrfs measurements")
+    limit, minimum = 1 << 31, 2 << 20
+    measurements = {}
+    for stage, group in zip(_STAGES, usage.groups()):
+        values = tuple(map(int, group.split(b",")))
+        referenced, exclusive, growth, free, metadata = values
+        if not (0 <= exclusive <= referenced <= limit
+                and growth == referenced - exclusive + (64 << 20)
+                and growth <= free <= limit and 0 < metadata <= limit):
+            raise ValueError("inconsistent guest Btrfs accounting")
+        if stage in ("before", "released"):
+            if referenced != 0:
+                raise ValueError("guest Btrfs snapshot still referenced")
+        elif referenced < minimum:
+            raise ValueError("missing guest Btrfs held references")
+        measurements[stage] = dict(zip(_FIELDS, values))
+    # Compare exclusive bytes alone. Referenced and free space may both change.
+    if measurements["changed"]["exclusiveBytes"] - measurements["held"]["exclusiveBytes"] < minimum:
+        raise ValueError("insufficient guest Btrfs exclusive growth")
+    return measurements
 
 
 def _events(raw):
@@ -79,9 +115,12 @@ def verify_guest_log(phase: str, raw: bytes) -> dict:
             raise ValueError("missing, unexpected or out-of-order guest event")
 
     tests = []
+    measurements = None
     for ready, test, *facts in _PHASES[phase]:
         require(ready)
         require(b"=== RUN   " + test)
+        if phase == "btrfs-pressure":
+            measurements = _pressure_measurements(next(events, b""))
         for fact in facts:
             require(fact)
         passed = _GO_PASS.fullmatch(next(events, b""))
@@ -92,5 +131,8 @@ def verify_guest_log(phase: str, raw: bytes) -> dict:
     require(b"OUTPOST_GUEST_DONE " + name)
     if next(events, None) is not None:
         raise ValueError("unexpected guest event after completion")
-    return {"bootID": boot_id.decode("ascii"), "phase": phase, "tests": tests,
-            "logSHA256": hashlib.sha256(raw).hexdigest()}
+    report = {"bootID": boot_id.decode("ascii"), "phase": phase, "tests": tests,
+              "logSHA256": hashlib.sha256(raw).hexdigest()}
+    if measurements is not None:
+        report["measurements"] = measurements
+    return report

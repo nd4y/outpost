@@ -174,6 +174,10 @@
         {
           "path": "internal/sourceagent/operational_payload_linux_test.go",
           "name": "TestOperationalPayloadPatchAndCancellation"
+        },
+        {
+          "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
+          "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
         }
       ],
       "acceptance": ["AT-02", "AT-23", "AT-30"],
@@ -400,6 +404,22 @@
         {
           "path": "scripts/test_guest_evidence.py",
           "name": "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot"
+        },
+        {
+          "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
+          "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
+        },
+        {
+          "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
+          "name": "TestPressureBootAndMetadataRequireOneGuestProfile"
+        },
+        {
+          "path": "scripts/test_guest_evidence.py",
+          "name": "test_btrfs_pressure_binds_growth_to_held_snapshot_and_release"
+        },
+        {
+          "path": "scripts/test_guest_storage.py",
+          "name": "test_btrfs_pressure_isolated_profile_and_numeric_transcript"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -631,6 +651,10 @@
         {
           "path": "internal/sourceagent/all_capacity_linux_test.go",
           "name": "TestSourceScheduleAllIngressCapacityBlocked"
+        },
+        {
+          "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
+          "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -6961,6 +6985,14 @@
         {
           "path": "scripts/test_guest_evidence.py",
           "name": "test_btrfs_lifecycle_binds_each_result_to_its_step_and_boot"
+        },
+        {
+          "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
+          "name": "TestPressureBootAndMetadataRequireOneGuestProfile"
+        },
+        {
+          "path": "scripts/test_guest_storage.py",
+          "name": "test_btrfs_pressure_isolated_profile_and_numeric_transcript"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -8817,6 +8849,10 @@
         {
           "path": "internal/sourceagent/all_capacity_linux_test.go",
           "name": "TestSourceScheduleAllIngressCapacityBlocked"
+        },
+        {
+          "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
+          "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -11634,6 +11670,14 @@
         {
           "path": "internal/upload/worker_usage_linux_test.go",
           "name": "TestUploadWorkerUsage"
+        },
+        {
+          "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
+          "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
+        },
+        {
+          "path": "scripts/test_guest_evidence.py",
+          "name": "test_btrfs_pressure_binds_growth_to_held_snapshot_and_release"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

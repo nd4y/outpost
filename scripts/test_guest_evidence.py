@@ -53,7 +53,25 @@ OUTPOST_VM_VOLUME_ACCEPTED phase=volume-status identity-stable=true
 OUTPOST_GUEST_WORKER phase=unlock-status
 --- PASS: TestVMUnlockFixture (0.20s)
 PASS"""
+PRESSURE = (
+    "OUTPOST_GUEST_BTRFS_PRESSURE\n"
+    "=== RUN   TestBtrfsReceiverOutageRetainsMeasuredSnapshot\n"
+    "OUTPOST_GUEST_BTRFS_USAGE before=0,0,67108864,1456543210,1234567 "
+    "held=2200000,0,69308864,1400000000,2000000 changed=2200000,2100000,67208864,1390000000,2000000 "
+    "released=0,0,67108864,1400000000,2000000\n"
+    "--- PASS: TestBtrfsReceiverOutageRetainsMeasuredSnapshot (1.00s)\nPASS"
+)
+MEASUREMENTS = {
+    stage: dict(zip(("referencedBytes", "exclusiveBytes", "growthReserveBytes", "freeBytes", "metadataBytes"), values))
+    for stage, values in (
+        ("before", (0, 0, 67108864, 1456543210, 1234567)),
+        ("held", (2200000, 0, 69308864, 1400000000, 2000000)),
+        ("changed", (2200000, 2100000, 67208864, 1390000000, 2000000)),
+        ("released", (0, 0, 67108864, 1400000000, 2000000)),
+    )
+}
 CASES = {
+    "btrfs-pressure": (PRESSURE, ["TestBtrfsReceiverOutageRetainsMeasuredSnapshot"]),
     "btrfs": (BTRFS, ["TestNativeBtrfsMeasuredBudgetAndReplay"]),
     "btrfs-lifecycle": (LIFECYCLE, [
         "TestNativeBtrfsProducerReusesExactKernelSnapshot",
@@ -82,6 +100,7 @@ class GuestEvidenceTests(unittest.TestCase):
                     self.assertEqual(verify_guest_log(phase, raw), {
                         "phase": phase, "bootID": BOOT, "tests": tests,
                         "logSHA256": hashlib.sha256(raw).hexdigest(),
+                        **({"measurements": MEASUREMENTS} if phase == "btrfs-pressure" else {}),
                     })
 
     def test_each_event_is_required_once_in_order_and_on_its_own_line(self):
@@ -117,6 +136,39 @@ class GuestEvidenceTests(unittest.TestCase):
                 verify_guest_log(phase, transcript(phase, "\n".join(changed)))
         with self.assertRaises(ValueError):
             verify_guest_log("btrfs", transcript("btrfs", LIFECYCLE))
+
+    def test_btrfs_pressure_binds_growth_to_held_snapshot_and_release(self):
+        phase = "btrfs-pressure"
+        # Exactly 2 MiB growth from a nonzero baseline, a changed reference
+        # count, and less free space on release are all valid.
+        exact = PRESSURE.replace("2200000,0,69308864", "2097152,2848,69203168")
+        exact = exact.replace("1390000000,2000000", "2147483648,2147483648")
+        actual = verify_guest_log(phase, transcript(phase, exact))["measurements"]
+        self.assertEqual(actual["changed"]["exclusiveBytes"] - actual["held"]["exclusiveBytes"], 2 << 20)
+        limit = PRESSURE.replace("2200000,2100000,67208864,1390000000", "2147483648,2147483648,67108864,67108864")
+        result = verify_guest_log(phase, transcript(phase, limit))["measurements"]
+        self.assertEqual(result["changed"]["referencedBytes"], 1 << 31)
+        for old, new in (
+            ("before=0,0", "before=1,1"), ("released=0,0", "released=1,1"),
+            ("held=", "before="), (" changed=", "  changed="),
+            ("held=2200000", "held=02200000"), ("held=2200000", "held=+2200000"),
+            ("before=0,0", "before=0,-0"), ("before=0,0", "before=0,0,0"),
+            ("2200000,0,69308864", "2097151,0,69206015"),
+            ("2200000,0,69308864", "2200000,2849,69306015"),
+            ("2200000,2100000,67208864", "2200000,2200001,67108863"),
+            ("2200000,2100000,67208864", "2147483649,2147483648,67108865"),
+            ("69308864", "69308865"), ("1390000000", "67208863"),
+            ("1390000000", "2147483649"), ("1234567", "0"), ("1234567", "2147483649"),
+        ):
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                verify_guest_log(phase, transcript(phase, PRESSURE.replace(old, new, 1)))
+        for other, (body, _) in CASES.items():
+            if other == phase:
+                continue
+            with self.subTest(other=other, direction="in"), self.assertRaises(ValueError):
+                verify_guest_log(phase, transcript(phase, body))
+            with self.subTest(other=other, direction="out"), self.assertRaises(ValueError):
+                verify_guest_log(other, transcript(other, PRESSURE))
 
     def test_cold_boot_checks_refusals_individually_before_status(self):
         steps = COLD.splitlines()
