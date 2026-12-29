@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify each external storage phase against its own worker, transfer and free space records. Keep offline reader acceptance separate from producer completion.
+
 - Check the signed source history and reserve only the remaining copies before each stage of the external storage rehearsal. Keep all seven recovery checks in sequential mode.
 
 - Check holder data budgets before the mixed rehearsal, keep maintenance authority valid through readback and match six restore records to both signed exports.

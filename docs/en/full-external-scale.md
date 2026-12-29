@@ -52,7 +52,15 @@ For AT-14, `EXTERNAL_SCALE_CAPTURE` reports `actors` and `peak` separately for `
 
 `successful part writes phase=<protocol>-<phase>` reports `per-worker-parts` and `per-worker-bytes` in signed plan order. `active-0-ns` through `active-3-ns` divide the worker run by the number of simultaneous writers. Each successful interval runs from receipt of the body through directory sync, including the barrier wait and artificial delay. These intervals measure request overlap. Disk throughput needs separate measurement. The `seconds` field covers the entire phase, including setup and final checks.
 
+## Current producer evidence
+
+Keep the unmodified Linux test output from the first `=== RUN` through the final `PASS` and its newline. Use the compiled test binary with `-test.v` and `-test.run=^TestFullGenerationExternalScale$`. Collect container status and resource counters separately. The owner calls [validateExternalScaleRun](../../scripts/external-scale-run.mjs) with the log string and an independent profile. Supply `sourceBytes`, `closureBytes`, `entries`, `slots`, `volumeBytes`, `readbackAge` in seconds, `generations` with the three IDs keyed by phase, and the actual Unix start and end seconds `startedUnix` and `finishedUnix`. Establish these values from the verified input, mount, selected policy and execution receipts before comparing the log.
+
+The checker requires eight space checks in order, two complete protocols, three upload phases per protocol and three distinct worker receipts for each phase. It reconciles the successful part intervals with each phase's own counters. The one unchanged catalog can have only one successful writer. A previous peak cannot fill in for a missing measurement. Every producer report retains `standaloneConsumersPending: true`. The [historical checker](../../scripts/full-external-evidence.mjs) continues to cover its original revision and cumulative counters only.
+
 ## Independent consumers and completion
+
+Run seven independent restores. In each of the three holders, select generation 3 and compare it with the patched file. For each of the two downloaded replicas, select generations 1 and 2 and compare each with its own source digest. Verify hardlinks and attributes on every output.
 
 The harness ends with `standalone-consumers-pending=true`. This is an explicit incomplete acceptance stage. After it stops, fresh consumer processes must mount only the recovered immutable catalogs/objects, owner recovery material, a separately acquired and checksum-pinned standalone reader, and an empty output directory. Source input, all upload journals, holder indexes, planner/worker keys, running endpoints and network must be absent from those mount namespaces.
 

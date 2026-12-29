@@ -1049,6 +1049,10 @@ validateG1Evidence(
 execFileSync(process.execPath, [path.join(root, "scripts/g1-evidence.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/g3-assignment-evidence.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/full-external-evidence.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/external-scale-admission.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/external-scale-writers.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/external-scale-http.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/external-scale-run.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/asymmetric-serial-evidence.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/go-test-events.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/go-test-matrix.test.mjs")]);
