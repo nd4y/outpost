@@ -3937,6 +3937,10 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalMixedPreparedHistory"
+        },
+        {
+          "path": "internal/upload/scale_history_linux_test.go",
+          "name": "TestExternalScaleHistory"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-24"],
@@ -4645,6 +4649,10 @@
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestThreeIndependentAccountsAndRestrictedHolder"
+        },
+        {
+          "path": "internal/upload/scale_history_linux_test.go",
+          "name": "TestExternalScaleHistory"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -5728,6 +5736,10 @@
         {
           "path": "internal/sourceagent/operational_kit_linux_test.go",
           "name": "TestOperationalKitRejectsAmbiguousMixedSelection"
+        },
+        {
+          "path": "internal/upload/scale_capacity_linux_test.go",
+          "name": "TestExternalScaleRecoverySlots"
         }
       ],
       "acceptance": ["AT-24"],
@@ -11526,6 +11538,18 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalHolderAdmission"
+        },
+        {
+          "path": "internal/upload/scale_capacity_cases_linux_test.go",
+          "name": "TestExternalScaleCapacity"
+        },
+        {
+          "path": "internal/upload/scale_capacity_linux_test.go",
+          "name": "TestExternalScaleRecoverySlots"
+        },
+        {
+          "path": "internal/upload/scale_history_linux_test.go",
+          "name": "TestExternalScaleHistory"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

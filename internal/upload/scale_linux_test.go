@@ -692,22 +692,9 @@ func TestFullGenerationExternalScale(t *testing.T) {
 		}
 	}
 	t.Logf("EXTERNAL_SCALE_READBACK maximum-age-seconds=%d fresh-recovery-required=true", readbackAge)
-	var fs unix.Statfs_t
-	must(t, unix.Statfs(root, &fs))
-	fsid := fmt.Sprintf("%x", uint64(uint32(fs.Fsid.Val[0]))|uint64(uint32(fs.Fsid.Val[1]))<<32)
-	if fsid != os.Getenv("OUTPOST_FULL_EXTERNAL_FSID") {
-		t.Fatal("output filesystem differs from the admitted HDD")
-	}
-	checkReserve := func(t *testing.T) {
-		t.Helper()
-		must(t, unix.Statfs(root, &fs))
-		if uint64(fs.Bavail)*uint64(fs.Bsize) < uint64(fs.Blocks)*uint64(fs.Bsize)/5+uint64(14*source.SourceBytes)+(1<<30) {
-			t.Fatal("insufficient20percent reserve plus conservative full fixture/recovery overlap")
-		}
-	}
-	checkReserve(t)
+	slots, err := externalScaleSlots(os.Getenv("OUTPOST_FULL_EXTERNAL_RECOVERY_SLOTS"))
+	must(t, err)
 	base := filepath.Join(root, "full-external-scale")
-	must(t, os.Mkdir(base, 0700)) // Existing or unknown data is never adopted or removed.
 	f := &fixture{base: base, childTimeout: 24 * time.Hour}
 	plannerPublic, planner, err := ed25519.GenerateKey(rand.Reader)
 	must(t, err)
@@ -730,13 +717,31 @@ func TestFullGenerationExternalScale(t *testing.T) {
 		if storage.Hash(catalogs[n]) != id {
 			t.Fatal("input catalog digest differs")
 		}
-		_, err = generation.Dependencies(catalogs[n], source.Trust)
+	}
+	closureBytes, entries, err := externalScaleHistory(catalogs, source)
+	must(t, err)
+	admittedFSID := os.Getenv("OUTPOST_FULL_EXTERNAL_FSID")
+	checkReserve := func(t *testing.T, stage string, remaining uint64) {
+		t.Helper()
+		var fs unix.Statfs_t
+		must(t, unix.Statfs(root, &fs))
+		fsid := fmt.Sprintf("%x", uint64(uint32(fs.Fsid.Val[0]))|uint64(uint32(fs.Fsid.Val[1]))<<32)
+		if fsid != admittedFSID {
+			t.Fatal("output filesystem differs from the admitted HDD")
+		}
+		space, err := externalScaleBudget(uint64(source.SourceBytes), closureBytes, entries, remaining, slots, fs)
+		t.Logf("EXTERNAL_SCALE_ADMISSION stage=%s histories=%d recovery-slots=%d closure-bytes=%d entries=%d available-bytes=%d reserve-bytes=%d needed-bytes=%d available-inodes=%d needed-inodes=%d", stage, remaining, slots, closureBytes, entries, space.Available, space.Reserve, space.Needed, fs.Ffree, space.Inodes)
 		must(t, err)
 	}
+	checkReserve(t, "holder-0", 7)
+	must(t, os.Mkdir(base, 0700)) // Existing or unknown data is never adopted or removed.
 	// Every worker receives its own physically copied full retained history.
 	// These are distinct files, not hardlinked input views or shards. The lab
 	// still shares a host/controller and does not prove physical failure domains.
 	for n := range 3 {
+		if n != 0 {
+			checkReserve(t, fmt.Sprintf("holder-%d", n), uint64(7-n))
+		}
 		dir := filepath.Join(base, fmt.Sprintf("holder-%d", n))
 		must(t, os.Mkdir(dir, 0700))
 		replica, err := generation.Open(dir, source.Trust, true)
@@ -761,9 +766,10 @@ func TestFullGenerationExternalScale(t *testing.T) {
 		}
 		t.Logf("EXTERNAL_SCALE_HOLDER_READY holder=%d retained-generations=%d", n, len(ids))
 	}
-	for _, kind := range []string{"s3", "webdav"} {
+	for index, kind := range []string{"s3", "webdav"} {
 		if !t.Run(kind, func(t *testing.T) {
-			checkReserve(t)
+			remaining := uint64(4 - 2*index)
+			checkReserve(t, kind+"-upload", remaining)
 			dir := filepath.Join(base, kind)
 			must(t, os.Mkdir(dir, 0700))
 			logins := map[string]teststore.Login{}
@@ -905,6 +911,7 @@ func TestFullGenerationExternalScale(t *testing.T) {
 			// A fresh materialized store is downloaded through the actual adapter.
 			// The separate consumer stage will mount only its immutable files,
 			// public trust/recovery material and the pinned standalone reader.
+			checkReserve(t, kind+"-recover", remaining-1)
 			recovered := filepath.Join(base, "recovered-"+kind)
 			must(t, os.Mkdir(recovered, 0700))
 			replica, err := generation.Open(recovered, source.Trust, true)
@@ -922,5 +929,6 @@ func TestFullGenerationExternalScale(t *testing.T) {
 			t.FailNow()
 		}
 	}
+	checkReserve(t, "consumers", 0)
 	t.Logf("EXTERNAL_SCALE_PASS source-bytes=%d holders=3 upload-processes=3 protocols=2 retained-generations=%d standalone-consumers-pending=true", source.SourceBytes, len(ids))
 }

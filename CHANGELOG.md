@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check the signed source history and reserve only the remaining copies before each stage of the external storage rehearsal. Keep all seven recovery checks in sequential mode.
+
 - Check holder data budgets before the mixed rehearsal, keep maintenance authority valid through readback and match six restore records to both signed exports.
 
 - Exercise SQLite and a changing regular file together across a receiver outage, maintenance and offline recovery. Report the two-file case separately and require explicit volume admission for larger runs.

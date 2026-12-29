@@ -478,6 +478,17 @@ const requiredFlows = [
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRevokesSharedPublications",
   ],
+  [["REQ-53"], "internal/upload/scale_capacity_cases_linux_test.go", "TestExternalScaleCapacity"],
+  [
+    ["REQ-36", "REQ-53"],
+    "internal/upload/scale_capacity_linux_test.go",
+    "TestExternalScaleRecoverySlots",
+  ],
+  [
+    ["REQ-24", "REQ-29", "REQ-53"],
+    "internal/upload/scale_history_linux_test.go",
+    "TestExternalScaleHistory",
+  ],
   [
     ["REQ-44", "REQ-53"],
     "internal/sourceagent/operational_scale_linux_test.go",
