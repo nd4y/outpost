@@ -496,6 +496,56 @@ for (const index of [1, 3]) {
   }
 }
 
+// In split-paired, A receives 64.25 MiB directly and 64 MiB from B.
+// Reassign three equal-sized objects in each direction without changing
+// total relayed bytes or handoffs. B now receives 64 + 56.25 MiB.
+for (const [receiver, bytes] of [
+  ["A", 128.25 * MiB],
+  ["B", 120.25 * MiB],
+]) {
+  const expectedCase = "split-paired";
+  function sealWindow(earlyNS) {
+    const changed = structuredClone(data);
+    alterProducer(
+      changed.cases.find((row) => row.name === expectedCase),
+      (log, result) => {
+        const base = result.Results.base;
+        const puts = base.Traffic.Puts;
+        const start = Date.parse(puts[0].Start);
+        for (const [i, put] of puts.entries()) {
+          if (receiver === "B" && [1, 2, 5, 6, 9, 10].includes(i)) {
+            put.Object = "1" + put.Object.slice(1);
+          }
+          // Keep the synthetic PUT intervals inside the shorter capture.
+          const at = start + Math.floor(i / 2) * 200;
+          put.Start = new Date(at).toISOString();
+          put.End = new Date(at + 180).toISOString();
+        }
+        const ns = 16 * bytes - earlyNS;
+        base.SealedSeconds = ns / 1e9;
+        assert.equal(Math.round(base.SealedSeconds * 1e9), ns);
+        base.SourceReadBytesPerSecond = base.SourceBytes / base.SealedSeconds;
+        base.InitialBodyBytesPerSecond = base.InitialBytes / base.SealedSeconds;
+        return log;
+      },
+      "base",
+    );
+    return changed;
+  }
+  const one = (manifest) =>
+    validateAsymmetricSerialCaseEvidence(
+      { ...manifest, cases: manifest.cases.filter((row) => row.name === expectedCase) },
+      { ...options, expectedCase },
+    );
+  const exact = sealWindow(0);
+  assert.equal(one(exact).checkedRestores, 6);
+  assert.equal(validateAsymmetricSerialEvidence(exact, options).checkedRestores, 24);
+  const early = sealWindow(1);
+  const reason = { message: receiver + " delivery exceeds 500 Mbit/s before seal" };
+  assert.throws(() => one(early), reason);
+  assert.throws(() => validateAsymmetricSerialEvidence(early, options), reason);
+}
+
 // C starts only after A/B complete. Hold C's wall and monotonic observations
 // fixed at 45 s and move the start of its available interval by one ns.
 for (const phase of ["base", "patched"]) {

@@ -167,6 +167,15 @@ function traffic(r, log, i, name, phase) {
       "No sampled initial PUT on one path",
     );
   }
+  // A holder's initial PUTs and required staged reads use the same
+  // 500 Mbit/s input gate. Both have completed by the durable seal.
+  // A and B have independent gates, so their times may overlap.
+  const sealedNS = Math.round(r.SealedSeconds * 1e9);
+  assert(positive(sealedNS));
+  for (const [k, holder] of ["A", "B"].entries()) {
+    const bytes = BigInt(initial[k]) + BigInt(forwardedTo[k]);
+    assert(BigInt(sealedNS) >= 16n * bytes, `${holder} delivery exceeds 500 Mbit/s before seal`);
+  }
   assert.equal(t.PreSeal, forwarded);
   assert(Number.isSafeInteger(t.PeerBytes) && t.PeerBytes >= forwarded);
   assert(log.handoffs[i] === `split=${split} verified-handoffs=${handoffs}`);

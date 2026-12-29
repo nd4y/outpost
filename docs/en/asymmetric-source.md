@@ -72,6 +72,8 @@ With deferred recovery each generation gets a separate `ASYMMETRIC_DEFERRED_TIMI
 
 The producer records initial PUTs in completion order. The validator checks this order and requires a positive duration for each request. Two writes larger than 1 MiB to different nodes count as concurrent only when the intervals overlap for at least one nanosecond. Touching endpoints do not count.
 
+A and B each accept up to 500 Mbit/s. Before the catalog is sealed, a holder receives initial PUT bodies and any required staged reads from its peer. Both share its input limit. For each holder, `SealedSeconds` must allow at least 16 ns per byte of their combined size. The two holders can receive data concurrently, so the longer of those two times sets the lower bound. Later catch-up traffic is excluded.
+
 C starts pulling after both fast nodes have completed. At the configured 100 Mbit/s, each delivered byte takes at least 80 ns. The interval from `CompleteSeconds` to `cCompleteObservedNS` must accommodate all `cBytes` in that phase. This lower bound does not include inventories or protocol overhead.
 
 Each capture writes `ASYMMETRIC_TARGET_BODIES`. For A, B and C the test adds incoming request bodies and successful peer reads of staged objects, PULL catalogs and PULL objects. Raw HTTP counters keep verification traffic and responses to inventory requests separately. After an 8 MiB replacement the test limits both the source's outgoing requests and delivery to each current holder to 128 MiB. On a healthy paired 100 GiB baseline, both A and B must acknowledge an initial object of at least 256 KiB. No fixed split or minimum overlap is assumed.
