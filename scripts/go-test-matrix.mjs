@@ -7,6 +7,7 @@ import { dirname } from "node:path/posix";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { createGoTestObserver } from "./go-test-events.mjs";
+import { createMixedLineage } from "./operational-evidence.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const modulePath = "github.com/nd4y/outpost/";
@@ -354,6 +355,7 @@ function mixedFileMeasurement(output, run) {
 // Only the emitting top-level test may advance its own sequence. Both lineages
 // use the same markers, even when Go interleaves their package events.
 function operationalRuns() {
+  const lineage = createMixedLineage();
   const runs = new Map(
     [operationalTest, mixedTest].map((name) => [name, { active: false, followers: [] }]),
   );
@@ -364,11 +366,15 @@ function operationalRuns() {
       run.active = event.Action === "run" || event.Action === "cont";
     if (event.Action !== "output") return;
     const line = event.Output;
-    if (line.includes("OPERATIONAL_FOLLOWER_PASS")) {
+    if (/AT30_ADMISSION|OPERATIONAL_CAPTURE_RETRY|OUTPOST_MIXED_(?:CAPTURE|RESTORE)/.test(line)) {
+      assert(mixed && run?.active && !run.application, "unexpected operational mixed evidence");
+      lineage.observe(line, run.followers.length);
+    } else if (line.includes("OPERATIONAL_FOLLOWER_PASS")) {
       assert(
         run?.active && !run.application && run.followers.length < 2,
         "unexpected operational follower",
       );
+      if (mixed) lineage.beforePull(run.followers.length);
       run.followers.push(operationalFollower(line, run.followers.length + 1));
     } else if (line.includes("OUTPOST_OPERATIONAL_SQLITE")) {
       assert(run?.active && !run.application, "unexpected operational SQLite measurement");
@@ -402,7 +408,14 @@ function operationalRuns() {
       assert(volumes, "missing operational volumes measurement");
       if (name === mixedTest) {
         assert(file, "missing operational mixed file");
-        report.operationalMixed = { application, cost, kit, volumes, file };
+        report.operationalMixed = {
+          application,
+          cost,
+          kit,
+          volumes,
+          file,
+          ...lineage.collect(run),
+        };
       } else {
         report.operationalSQLite = application;
         report.operationalCost = cost;

@@ -14,12 +14,12 @@ import (
 	"github.com/nd4y/outpost/internal/worker"
 )
 
-// Choose one fixed validity period before signing. Large profiles must allow
-// for a full read of both generations after the rejected writer permit.
+// The full profile needs time to verify both generations during maintenance.
+// Each signed window is fixed and is never extended during execution.
 func operationalRetirementWindow(node string, now time.Time, maxSourceBytes int64) *generation.PermitWindow {
 	lifetime := 5 * time.Minute
-	if maxSourceBytes >= 100<<30 {
-		lifetime = 12 * time.Hour
+	if maxSourceBytes >= operationalFull {
+		lifetime = 24 * time.Hour
 	}
 	return &generation.PermitWindow{Node: node, StartUnix: now.Unix(), ExpiresUnix: now.Add(lifetime).Unix()}
 }
@@ -32,19 +32,26 @@ func TestOperationalRetirementWindow(t *testing.T) {
 	}{
 		{8 << 20, 300},
 		{(100 << 30) - 1, 300},
-		{100 << 30, 43_200},
-		{(100 << 30) + 1, 43_200},
-		{(100 << 30) + (8 << 20), 43_200},
+		{100 << 30, 86_400},
+		{(100 << 30) + 1, 86_400},
+		{(100 << 30) + (8 << 20), 86_400},
 	} {
 		window := operationalRetirementWindow(node, now, tc.maxSourceBytes)
 		if window.Node != node || window.StartUnix != now.Unix() || window.ExpiresUnix != now.Unix()+tc.seconds {
 			t.Fatalf("unexpected retirement window for %d bytes", tc.maxSourceBytes)
 		}
-		must(t, generation.ValidatePermitDraft(generation.Permit{
+		draft := generation.Permit{
 			Format: generation.PermitWindowFormat, Domain: generation.Hash([]byte("domain")),
 			Repository: generation.Hash([]byte("repository")), Epoch: 1, Revision: 2,
 			Operation: generation.Hash([]byte("retire")), Retire: []string{generation.Hash([]byte("base"))}, Window: window,
-		}))
+		}
+		must(t, generation.ValidatePermitDraft(draft))
+		if tc.seconds == 86_400 {
+			draft.Window.ExpiresUnix++
+			if !errors.Is(generation.ValidatePermitDraft(draft), generation.ErrInvalid) {
+				t.Fatal("retirement window longer than 24 hours accepted")
+			}
+		}
 	}
 }
 
@@ -110,6 +117,11 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		}
 		if !reflect.DeepEqual(before, inspect(r, history)) {
 			t.Fatal("rejected writer changed B state")
+		}
+		if x.f.b.Profile.MaxSourceBytes >= operationalFull {
+			// Start the authorized window after the independent full readback.
+			// Keep the verified revision, operation and retirement set unchanged.
+			p.Window = operationalRetirementWindow(x.ids[1], time.Now(), x.f.b.Profile.MaxSourceBytes)
 		}
 		raw, err := generation.SignPermit(p, maintenance)
 		must(t, err)

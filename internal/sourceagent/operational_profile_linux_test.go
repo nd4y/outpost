@@ -27,6 +27,32 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	exerciseOperationalHistory(t, shortOperationalRun(0))
 }
 
+// Scale rehearsals can encounter a transient RPC timeout. Resume the
+// existing, durable Run without creating a new intent. The injected 503
+// must still be observed and the old checkpoint checked before any retry.
+func (r operationalRun) retryTransport(ctx context.Context, err error, previous int) bool {
+	return r.directory != "" && previous < 2 && ctx.Err() == nil && retryablePublication(err)
+}
+
+func TestOperationalRetryScope(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run := operationalRun{directory: "admitted", bytes: operationalFull}
+	for _, err := range []error{ingress.ErrUnavailable, context.DeadlineExceeded, errors.Join(context.DeadlineExceeded, ingress.ErrUnavailable)} {
+		if !run.retryTransport(ctx, err, 0) || !run.retryTransport(ctx, err, 1) || run.retryTransport(ctx, err, 2) || shortOperationalRun(operationalShort).retryTransport(ctx, err, 0) {
+			t.Fatal("wrong recovery limit")
+		}
+	}
+	fatal := errors.New("invalid data")
+	if run.retryTransport(ctx, fatal, 0) || run.retryTransport(ctx, errors.Join(ingress.ErrUnavailable, fatal), 0) || run.retryTransport(ctx, context.Canceled, 0) {
+		t.Fatal("non-transport error treated as temporary")
+	}
+	cancel()
+	if run.retryTransport(ctx, context.DeadlineExceeded, 0) {
+		t.Fatal("cancelled run retried")
+	}
+}
+
 func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 	process := startOperationalProcess(t)
 	t.Setenv("PYTHONOPTIMIZE", "1")
@@ -96,16 +122,23 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 			}
 			unavailable.Store(false)
 		}
+		retries := 0
 		for {
 			err = f.a.Run(ctx)
 			if err == nil {
 				break
 			}
+			delay := 100 * time.Millisecond
 			if !errors.Is(err, capture.ErrCopies) && !errors.Is(err, observation.ErrPending) {
-				t.Fatal("application capture failed", sequence, err)
+				if !run.retryTransport(ctx, err, retries) {
+					t.Fatal("application capture failed", sequence, err)
+				}
+				retries++
+				t.Logf("OPERATIONAL_CAPTURE_RETRY sequence=%d attempt=%d", sequence, retries)
+				delay = time.Second
 			}
 			select {
-			case <-time.After(100 * time.Millisecond):
+			case <-time.After(delay):
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
@@ -126,6 +159,10 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 			t.Fatal("export release must finish without the optional holder")
 		}
 		v.generation = status.Generation
+		if v.payloadBytes != 0 {
+			t.Logf("OUTPOST_MIXED_CAPTURE sequence=%d generation=%s sqliteSHA256=%s fileSHA256=%s bytes=%d sqliteVersion=%s retries=%d",
+				sequence, v.generation, v.checksum, v.payloadSHA, v.payloadBytes, v.libraryVersion, retries)
+		}
 		return v, checkpoint, time.Since(began)
 	}
 	first, checkpoint, baseTime := captureVersion(1, nil)
@@ -135,7 +172,7 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 	if run.bytes != 0 && (first.payloadSHA == second.payloadSHA || first.prepareTime <= 0 || second.prepareTime <= 0) {
 		t.Fatal("mixed source did not advance")
 	}
-	if first.generation == second.generation || first.checksum == second.checksum {
+	if first.generation == second.generation || first.checksum == second.checksum || first.libraryVersion != second.libraryVersion {
 		t.Fatal("second export did not advance the application")
 	}
 	must(t, f.a.Close())

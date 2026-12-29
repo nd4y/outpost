@@ -19,6 +19,7 @@ import (
 
 type operationalSQLite struct {
 	version              int
+	libraryVersion       string
 	generation, checksum string
 	size                 int64
 	exportTime           time.Duration
@@ -125,7 +126,7 @@ func exportOperationalSQLite(t *testing.T, ctx context.Context, x *asymmetricFix
 		f.a, err = Open(ctx, f.b, true)
 		must(t, err)
 	}
-	return operationalSQLite{version: version, checksum: m.Files[0].SHA256, size: m.Files[0].Bytes, exportTime: elapsed, payloadSHA: payloadSHA, payloadBytes: payloadBytes, prepareTime: prepareTime}
+	return operationalSQLite{version: version, libraryVersion: proof.LibraryVersion, checksum: m.Files[0].SHA256, size: m.Files[0].Bytes, exportTime: elapsed, payloadSHA: payloadSHA, payloadBytes: payloadBytes, prepareTime: prepareTime}
 }
 
 func hideOperationalProducer(t *testing.T, x *asymmetricFixture) {
@@ -191,6 +192,13 @@ func restoreOperationalSQLite(t *testing.T, ctx context.Context, x *asymmetricFi
 	elapsed := time.Since(started)
 	if elapsed <= 0 {
 		t.Fatal("invalid SQLite recovery duration")
+	}
+	if v.payloadBytes != 0 {
+		if !storage.ID(v.generation) || !storage.ID(v.checksum) || !storage.ID(v.payloadSHA) {
+			t.Fatal("invalid mixed recovery digest")
+		}
+		t.Logf("OUTPOST_MIXED_RESTORE sequence=%d holder=%d generation=%s sqliteSHA256=%s fileSHA256=%s bytes=%d elapsedNS=%d",
+			v.version, holder, v.generation, v.checksum, v.payloadSHA, v.payloadBytes, elapsed.Nanoseconds())
 	}
 	return elapsed
 }

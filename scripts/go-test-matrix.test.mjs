@@ -906,13 +906,61 @@ const mixedFile = {
   baseSHA256: "ab19".repeat(16),
   nextSHA256: "ab19".repeat(15) + "ab18",
 };
-const fileLine = (fields) =>
-  "    operational_profile_linux_test.go:210: OUTPOST_MIXED_FILE " +
+const mixedFields = (fields) =>
   Object.entries(fields)
     .map(([field, value]) => field + "=" + value)
-    .join(" ") +
-  "\n";
+    .join(" ") + "\n";
+const fileLine = (fields) =>
+  "    operational_profile_linux_test.go:210: OUTPOST_MIXED_FILE " + mixedFields(fields);
 const mixedFileRow = fileLine(mixedFile);
+function mixedLineage(file, sqliteVersion = "3.40.1", retries = [0, 0]) {
+  const captures = [file.baseSHA256, file.nextSHA256].map((fileSHA256, i) => ({
+    sequence: i + 1,
+    generation: (i ? "bd" : "ac").repeat(32),
+    sqliteSHA256: (i ? "f2" : "e1").repeat(32),
+    fileSHA256,
+    bytes: file.bytes,
+    sqliteVersion,
+    retries: retries[i],
+  }));
+  // C reads the original before reconnecting. The five later reads total 787 ns.
+  const restores = [
+    [1, 2, 60],
+    [1, 0, 101],
+    [2, 0, 112],
+    [2, 1, 125],
+    [1, 2, 201],
+    [2, 2, 248],
+  ].map(([sequence, holder, elapsedNS]) => {
+    const { generation, sqliteSHA256, fileSHA256, bytes } = captures[sequence - 1];
+    return { sequence, holder, generation, sqliteSHA256, fileSHA256, bytes, elapsedNS };
+  });
+  return { captures, restores };
+}
+function mixedTranscript(rows, { captures, restores }) {
+  const prefix = "    operational_profile_linux_test.go:124: ";
+  const [base, next] = captures.map((row) => "OUTPOST_MIXED_CAPTURE " + mixedFields(row));
+  const [offline, ...later] = restores.map((row) => "OUTPOST_MIXED_RESTORE " + mixedFields(row));
+  const attempts = ({ sequence, retries }) =>
+    Array.from(
+      { length: retries },
+      (_, i) =>
+        (i === 0 ? prefix : "") +
+        "OPERATIONAL_CAPTURE_RETRY " +
+        mixedFields({ sequence, attempt: i + 1 }),
+    );
+  return [
+    ...attempts(captures[0]),
+    prefix + base,
+    rows[0],
+    ...attempts(captures[1]),
+    next,
+    prefix + offline,
+    rows[1],
+    ...later,
+    ...rows.slice(2),
+  ];
+}
 // Both generations exactly cover the large file. The SQLite kit covers only
 // three of four objects. Sequential phases plus the kit and preparation use
 // 3522 + 5 (longer first PULL) + 211 + 113 + 17 = 3868 ns.
@@ -924,7 +972,7 @@ const mixedCostRow = costRow
     "sharedBytes=8388608 addedBytes=8388608 oldOnlyBytes=8388608",
   );
 const mixedKitRow = kitRow.replace("logicalBytes=194", "logicalBytes=4096");
-const mixedLines = [
+const mixedRows = [
   firstPull.replace("completeObservedNS=210", "completeObservedNS=215"),
   nextPull,
   operationalRow.replace("firstPullNS=210", "firstPullNS=215"),
@@ -933,6 +981,8 @@ const mixedLines = [
   volumeRow,
   mixedFileRow,
 ];
+const shortLineage = mixedLineage(mixedFile);
+const mixedLines = mixedTranscript(mixedRows, shortLineage);
 const mixedStream = mixedEvents(mixedLines);
 const mixedProof = await mixedReport(mixedStream);
 const sqliteFields = [
@@ -963,6 +1013,7 @@ assert.deepEqual(mixedProof.operationalMixed, {
   kit: { ...joined.operationalKit, logicalBytes: 4096 },
   volumes: joined.operationalVolumes,
   file: mixedFile,
+  lineage: shortLineage,
 });
 assert.equal(mixedProof.fullAcceptance, false);
 const mixedAction = (Action, Test = mixed.Test) => JSON.stringify({ ...mixed, Test, Action });
@@ -994,25 +1045,187 @@ const scaledVolumes = volumeRow
     "holderCapacity=314572800 holderReserve=62914560",
     "holderCapacity=536870912000 holderReserve=107374182400",
   );
-for (const bytes of [128 * 1024 ** 2, 100 * 1024 ** 3]) {
+const gib = 1024 ** 3;
+function mixedAdmission(bytes, total = 5 * 1024 ** 4) {
+  const reserve = Math.max(Math.floor(total / 5), 100 * gib);
+  const required = 9 * bytes + 12 * gib;
+  return {
+    bytes,
+    free: reserve + required,
+    reserve,
+    required,
+    total,
+    freeInodes: 327680,
+    holderSpool: 8 * gib,
+  };
+}
+const admissionLine = (fields, prefix = true) =>
+  (prefix ? "    operational_scale_linux_test.go:121: " : "") +
+  "AT30_ADMISSION " +
+  mixedFields(fields);
+for (const bytes of [128 * 1024 ** 2, 100 * gib]) {
   const file = { ...mixedFile, bytes };
   const cost = mixedCostRow.replace(
     "sharedBytes=8388608",
     "sharedBytes=" + (bytes - mixedFile.patchBytes),
   );
-  const lines = mixedLines.with(3, cost).with(5, scaledVolumes).with(6, fileLine(file));
+  const admission = mixedAdmission(bytes);
+  const pilot = bytes === 128 * 1024 ** 2;
+  const lineage = mixedLineage(file, pilot ? "3.40.1.1" : "3.40.1", pilot ? [0, 2] : [2, 1]);
+  const rows = mixedRows.with(3, cost).with(5, scaledVolumes).with(6, fileLine(file));
+  const lines = [admissionLine(admission, pilot), ...mixedTranscript(rows, lineage)];
   const { operationalMixed } = await mixedReport(mixedEvents(lines));
   assert.deepEqual(operationalMixed.file, file);
+  assert.deepEqual(operationalMixed.lineage, lineage);
+  assert.deepEqual(operationalMixed.admission, admission);
   assert.equal(operationalMixed.volumes.holderReserve, 100 * 1024 ** 3);
-  await invalidMixed(lines.with(5, volumeRow));
-  await invalidMixed(lines.with(5, scaledVolumes.replace("419430400", "419430401")));
-  await invalidMixed(lines.with(6, fileLine({ ...file, bytes: bytes - 1 })));
+  await invalidMixed(lines.with(-2, volumeRow));
+  await invalidMixed(lines.with(-2, scaledVolumes.replace("419430400", "419430401")));
+  await invalidMixed(lines.with(-1, fileLine({ ...file, bytes: bytes - 1 })));
+  await invalidMixed(lines.slice(1));
+  await invalidMixed([lines[0], ...lines]);
+  await invalidMixed([lines[1], lines[0], ...lines.slice(2)]);
+  await invalidMixed([lines[0], ...mixedLines]);
+  await invalidMixed(
+    lines.with(0, admissionLine(mixedAdmission(pilot ? 100 * gib : 128 * 1024 ** 2))),
+  );
+  for (const [index, line] of lines.entries()) {
+    if (line.includes("OUTPOST_MIXED_CAPTURE")) {
+      await invalidMixed(lines.with(index, line.replace(/retries=\d/, "retries=3")));
+      await invalidMixed(
+        lines.with(
+          index,
+          line.replace(/retries=(\d)/, (_, n) => "retries=" + (n === "0" ? 1 : 0)),
+        ),
+      );
+    }
+    if (line.includes("OPERATIONAL_CAPTURE_RETRY")) {
+      await invalidMixed(lines.toSpliced(index, 1));
+      await invalidMixed(lines.toSpliced(index, 0, line));
+      await invalidMixed(lines.toSpliced(index, 2, lines[index + 1], line));
+      await invalidMixed(
+        lines.with(
+          index,
+          line.replace(/sequence=(\d)/, (_, n) => "sequence=" + (n === "1" ? 2 : 1)),
+        ),
+      );
+      await invalidMixed(lines.with(index, line.replace(/attempt=\d/, "attempt=0")));
+    }
+  }
+  await invalidMixed([lines[0], ...mixedTranscript(rows, mixedLineage(file, "3.40.1", [0, 3]))]);
+  for (const patch of [
+    { free: admission.free - 1 },
+    { free: admission.total + 1 },
+    { required: admission.required - 1 },
+    { required: admission.required + 1, free: admission.free + 1 },
+    { reserve: admission.reserve - 1 },
+    { reserve: admission.reserve + 1, free: admission.free + 1 },
+    { freeInodes: admission.freeInodes - 1 },
+    { holderSpool: 8 * gib - 1 },
+    { total: Number.MAX_SAFE_INTEGER + 1 },
+    { freeInodes: "0327680" },
+    { extra: 1 },
+  ])
+    await invalidMixed(lines.with(0, admissionLine({ ...admission, ...patch })));
+  await invalidMixed(
+    lines.with(0, admissionLine(admission).replace("operational_scale", "operational_profile")),
+  );
+  await invalidMixed(lines.with(0, admissionLine(admission).replace(" freeInodes=327680", "")));
+  if (pilot) {
+    const floor = mixedAdmission(bytes, 200 * gib);
+    const accepted = await mixedReport(mixedEvents(lines.with(0, admissionLine(floor))));
+    assert.deepEqual(accepted.operationalMixed.admission, floor);
+    await invalidMixed(lines.with(0, admissionLine({ ...floor, reserve: floor.reserve - 1 })));
+  }
 }
-await invalidMixed(mixedLines.with(5, scaledVolumes));
+await invalidMixed(mixedLines.with(-2, scaledVolumes));
 for (const [i, line] of mixedLines.entries()) {
   await invalidMixed(mixedLines.toSpliced(i, 1));
   await invalidMixed(mixedLines.toSpliced(i, 0, line));
   if (i > 0) await invalidMixed(mixedLines.toSpliced(i - 1, 2, line, mixedLines[i - 1]));
+  if (!line.includes("OUTPOST_MIXED_CAPTURE") && !line.includes("OUTPOST_MIXED_RESTORE")) continue;
+  await invalidMixed(mixedLines.with(i, line.replace(" generation=", "  generation=")));
+  await invalidMixed(mixedLines.with(i, line.trimEnd() + " extra=1\n"));
+  const event = i + 2;
+  await assert.rejects(
+    mixedReport(mixedStream.with(event, mixedStream[event].replace(mixed.Test, operating.Test))),
+    /operational|mixed/i,
+  );
+  await assert.rejects(
+    mixedReport(
+      mixedStream.toSpliced(
+        event,
+        1,
+        mixedAction("pause"),
+        mixedStream[event],
+        mixedAction("cont"),
+      ),
+    ),
+    /operational|mixed/i,
+  );
+}
+for (const index of [0, 3]) {
+  await invalidMixed(
+    mixedLines.with(index, mixedLines[index].replace("operational_profile", "operational_scale")),
+  );
+  await assert.rejects(
+    operatingReport(operatingEvents([...operationalLines, mixedLines[index]])),
+    /operational|mixed/i,
+  );
+}
+const invalidLineage = (mutate) => {
+  const copy = structuredClone(shortLineage);
+  mutate(copy);
+  return invalidMixed(mixedTranscript(mixedRows, copy));
+};
+for (const capture of shortLineage.captures) {
+  const i = capture.sequence - 1;
+  for (const patch of [
+    { sequence: 2 - i },
+    { bytes: capture.bytes - 1 },
+    { generation: "df".repeat(32) },
+    { sqliteSHA256: "de".repeat(32) },
+    { fileSHA256: "dc".repeat(32) },
+    { sqliteVersion: "3.41.0" },
+    { retries: 1 },
+    { retries: "00" },
+    { retries: -1 },
+  ])
+    await invalidLineage(({ captures }) => Object.assign(captures[i], patch));
+}
+for (const [i, restore] of shortLineage.restores.entries()) {
+  const other = shortLineage.captures[2 - restore.sequence];
+  for (const patch of [
+    { holder: (restore.holder + 1) % 3 },
+    { sequence: other.sequence },
+    { generation: other.generation },
+    { sqliteSHA256: other.sqliteSHA256 },
+    { fileSHA256: other.fileSHA256 },
+    { bytes: restore.bytes + 1 },
+    { elapsedNS: restore.elapsedNS + 1 },
+    { elapsedNS: 0 },
+  ])
+    await invalidLineage(({ restores }) => Object.assign(restores[i], patch));
+}
+// Preserve the overall total but move a nanosecond from offline to final recovery.
+await invalidLineage(({ restores }) => {
+  restores[0].elapsedNS--;
+  restores[1].elapsedNS++;
+});
+// Even if every consumer reports the substituted value, versions must be
+// distinct, hashes canonical and the file summary bound to the captures.
+const [oldCapture, newCapture] = shortLineage.captures;
+for (const [from, to] of [
+  [newCapture.generation, oldCapture.generation],
+  [newCapture.sqliteSHA256, oldCapture.sqliteSHA256],
+  [oldCapture.generation, oldCapture.generation.toUpperCase()],
+  [oldCapture.sqliteSHA256, oldCapture.sqliteSHA256.slice(1)],
+  ["sqliteVersion=3.40.1", "sqliteVersion=3.40"],
+  ["sqliteVersion=3.40.1", "sqliteVersion=3.40.1.1.1"],
+])
+  await invalidMixed(mixedLines.map((line) => line.replaceAll(from, to)));
+for (const field of ["baseSHA256", "nextSHA256"]) {
+  await invalidMixed(mixedLines.with(-1, fileLine({ ...mixedFile, [field]: "ad".repeat(32) })));
 }
 for (const patch of [
   { bytes: mixedFile.bytes - 1 },
@@ -1039,30 +1252,32 @@ for (const wrong of [
 ])
   await invalidMixed(mixedLines.with(-1, wrong));
 for (const [index, from, to] of [
-  [2, "exportNS=250", "exportNS=251"],
-  [3, "elapsedNS=3868", "elapsedNS=3867"],
-  [3, "oldOnlyBytes=8388608", "oldOnlyBytes=8388607"],
-  [3, "addedBytes=8388608", "addedBytes=8388607"],
-  [4, "objects=3", "objects=0"],
-  [4, "objects=3", "objects=4"],
-  [4, "objects=3", "objects=5"],
-  [4, "logicalBytes=4096", "logicalBytes=0"],
-  [4, "logicalBytes=4096", "logicalBytes=16777216"],
-  [4, "exportNS=211", "exportNS=212"],
-  [4, "restoreNS=113", "restoreNS=114"],
+  [-5, "exportNS=250", "exportNS=251"],
+  [-4, "elapsedNS=3868", "elapsedNS=3867"],
+  [-4, "oldOnlyBytes=8388608", "oldOnlyBytes=8388607"],
+  [-4, "addedBytes=8388608", "addedBytes=8388607"],
+  [-3, "objects=3", "objects=0"],
+  [-3, "objects=3", "objects=4"],
+  [-3, "objects=3", "objects=5"],
+  [-3, "logicalBytes=4096", "logicalBytes=0"],
+  [-3, "logicalBytes=4096", "logicalBytes=16777216"],
+  [-3, "exportNS=211", "exportNS=212"],
+  [-3, "restoreNS=113", "restoreNS=114"],
 ]) {
-  const wrong = mixedLines[index].replace(from, to);
-  assert.notEqual(wrong, mixedLines[index]);
+  const original = mixedLines.at(index);
+  const wrong = original.replace(from, to);
+  assert.notEqual(wrong, original);
   await invalidMixed(mixedLines.with(index, wrong));
 }
 // Even when the first generation is larger, the kit cannot include the file.
 await invalidMixed(
   mixedLines
-    .with(3, mixedCostRow.replace("oldOnlyBytes=8388608", "oldOnlyBytes=8388609"))
-    .with(4, mixedKitRow.replace("logicalBytes=4096", "logicalBytes=16777216")),
+    .with(-4, mixedCostRow.replace("oldOnlyBytes=8388608", "oldOnlyBytes=8388609"))
+    .with(-3, mixedKitRow.replace("logicalBytes=4096", "logicalBytes=16777216")),
 );
 await invalidMixed([...operationalLines, mixedFileRow]);
-await assert.rejects(operatingReport(operatingEvents(mixedLines.slice(0, -1))), /operational kit/);
+await invalidMixed(mixedRows);
+await assert.rejects(operatingReport(operatingEvents(mixedRows.slice(0, -1))), /operational kit/);
 await assert.rejects(
   operatingReport(operatingEvents([...operationalLines, mixedFileRow])),
   /operational|mixed/i,

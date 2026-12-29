@@ -479,6 +479,16 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-44", "REQ-53"],
+    "internal/sourceagent/operational_scale_linux_test.go",
+    "TestOperationalHolderAdmission",
+  ],
+  [
+    ["REQ-19"],
+    "internal/sourceagent/operational_profile_linux_test.go",
+    "TestOperationalRetryScope",
+  ],
+  [
     [
       "REQ-02",
       "REQ-05",

@@ -2798,6 +2798,10 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalMixedPreparedHistory"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalRetryScope"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -8745,6 +8749,10 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalScaleReserve"
+        },
+        {
+          "path": "internal/sourceagent/operational_scale_linux_test.go",
+          "name": "TestOperationalHolderAdmission"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -11514,6 +11522,10 @@
         {
           "path": "internal/sourceagent/operational_payload_linux_test.go",
           "name": "TestOperationalPayloadPatchAndCancellation"
+        },
+        {
+          "path": "internal/sourceagent/operational_scale_linux_test.go",
+          "name": "TestOperationalHolderAdmission"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],
