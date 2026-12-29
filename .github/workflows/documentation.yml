@@ -45,6 +45,7 @@ jobs:
         run: node scripts/check-standard-adoption.mjs
       - name: Verify monitoring and independent watchdog rules
         run: |
+          python3 -B scripts/test_monitoring_delivery.py
           image=prom/prometheus@sha256:4a61322ac1103a0e3aea2a61ef1718422a48fa046441f299d71e660a3bc71ae9
           timeout 60 docker pull "$image"
           timeout 40 docker run --rm --pull never --network none --cpus 1 --memory 256m \

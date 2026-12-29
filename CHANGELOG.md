@@ -4,6 +4,10 @@
 
 - Check configuration access on the fieldset and each input and button for restricted roles and the owner.
 
+- Exercise missing inventory, unknown free space and overdue replica verification in the isolated notification drill. Require the independent watchdog to observe the outage without duplicate alerts and confirm recovery with a new heartbeat.
+
+- Require the guest snapshot report to preserve the same 16 MiB of free space above the growth reserve as the live Btrfs check at every measurement.
+
 - Show the node, domain and optional job before confirming pause or resume. Exercise the keyboard flow with distinct operator and recovery certificates on the isolated management service.
 
 - Migrate replicas created by the first and last v1 implementations on both architectures. Check both file versions with the current reader and the original reader after rollback.

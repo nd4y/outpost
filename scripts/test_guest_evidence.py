@@ -139,13 +139,28 @@ class GuestEvidenceTests(unittest.TestCase):
 
     def test_btrfs_pressure_binds_growth_to_held_snapshot_and_release(self):
         phase = "btrfs-pressure"
+        # Match the guest's MinFreeBytes in every phase. Growth alone is insufficient.
+        for stage, sample in MEASUREMENTS.items():
+            current = f"{stage}=" + ",".join(str(n) for n in sample.values())
+            self.assertEqual(PRESSURE.count(current), 1)
+            minimum = sample["growthReserveBytes"] + (16 << 20)
+            for margin in (0, -1):
+                with self.subTest(stage=stage, margin=margin):
+                    updated = dict(sample, freeBytes=minimum + margin)
+                    replacement = f"{stage}=" + ",".join(str(n) for n in updated.values())
+                    raw = transcript(phase, PRESSURE.replace(current, replacement))
+                    if margin == 0:
+                        self.assertEqual(verify_guest_log(phase, raw)["measurements"][stage], updated)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify_guest_log(phase, raw)
         # Exactly 2 MiB growth from a nonzero baseline, a changed reference
         # count, and less free space on release are all valid.
         exact = PRESSURE.replace("2200000,0,69308864", "2097152,2848,69203168")
         exact = exact.replace("1390000000,2000000", "2147483648,2147483648")
         actual = verify_guest_log(phase, transcript(phase, exact))["measurements"]
         self.assertEqual(actual["changed"]["exclusiveBytes"] - actual["held"]["exclusiveBytes"], 2 << 20)
-        limit = PRESSURE.replace("2200000,2100000,67208864,1390000000", "2147483648,2147483648,67108864,67108864")
+        limit = PRESSURE.replace("2200000,2100000,67208864,1390000000", "2147483648,2147483648,67108864,83886080")
         result = verify_guest_log(phase, transcript(phase, limit))["measurements"]
         self.assertEqual(result["changed"]["referencedBytes"], 1 << 31)
         for old, new in (

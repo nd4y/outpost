@@ -11312,6 +11312,26 @@
           "name": "test_delivery"
         },
         {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_primary_unknown_inputs_and_replica_delivery"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_primary_delivery_rejects_wrong_scope_and_target"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_primary_delivery_requires_fresh_observations"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_watchdog_delivery_requires_observed_heartbeat_age"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_watchdog_stays_quiet_until_fresh_recovery"
+        },
+        {
           "path": "internal/telemetry/scope_linux_test.go",
           "name": "TestTelemetryQuietEventsHeartbeatAndRejectedSample"
         },

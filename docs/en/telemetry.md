@@ -160,6 +160,10 @@ The delivery test checks `OutpostSpaceLow` and `OutpostExternalAuditFailed` sepa
 
 In the delivery drill, the count of complete copies changes from 2 to 1 to 0 and back to 2. At zero the worker reports an unknown snapshot time and omits the timestamp. A previous sample may still be visible in the time series. Check that the local age record disappears, the copy alert remains active and no separate RPO alert fires. Age reporting resumes with a fresh complete copy.
 
+Three more transitions use fresh reports. An unavailable inventory and unknown free space set their respective known flags to zero and omit the affected readings. In the replica check, verification age moves from 10 to 240 to 360 seconds against a 120-second limit for that target. The test restores each input separately. For each alert it requires one notification, at least four seconds without another notification while the fault continues, a newer report during the fault, and one resolution on fresh recovery.
+
+When the primary test notifier stops, the independent evaluator must still scrape the receiver. Its alert must remain active for at least four seconds and two more scrapes with the same expired heartbeat. A new heartbeat must arrive after restart and the evaluator must see it before the test accepts recovery. The [offline checks](../../scripts/test_monitoring_delivery.py) exercise the time boundaries and callback validation. The separate delivery drill runs both notification paths.
+
 ## AT-35 operator drills
 
 The six lowercase headings match the `runbook` annotations in the rules. Assign each role to an authorized recipient in the [private profile](infrastructure-profile.md). Use disposable data, isolated routes and a test receiver. Record the selected build, scope, thresholds, original times, baseline and rollback before each drill. Retain the trigger, delivery, quiet interval, recovery and rollback observations separately. An alert disappearing cannot establish recovery on its own.

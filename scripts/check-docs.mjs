@@ -105,6 +105,72 @@ const requiredFlows = [
     "TestRestoreRejectsOutputInsideStore",
   ],
   [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Local replica corruption follows current known inventory with stable alert labels",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Expected local complete copies require fresh observed inventory",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Original observation times distinguish current failures and missing telemetry",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Free space requires a known marker from the same report",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "The independent watchdog ages the receiver heartbeat even without primary metrics",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Local RPO tracks the latest complete snapshot across scrubs and fresh reports",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Local RPO requires one complete observation and a positive owner threshold",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Local RPO excludes duplicate series and cannot join different collectors",
+  ],
+  [["REQ-52"], "scripts/check-monitoring-delivery.py", "test_delivery"],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_primary_unknown_inputs_and_replica_delivery",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_primary_delivery_rejects_wrong_scope_and_target",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_primary_delivery_requires_fresh_observations",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_watchdog_delivery_requires_observed_heartbeat_age",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_watchdog_stays_quiet_until_fresh_recovery",
+  ],
+  [
     ["REQ-43", "REQ-52"],
     "packaging/monitoring/rules.test.yml",
     "Replica verification requires a known marker from the same report and target",
@@ -1071,6 +1137,7 @@ for (const item of product.requirements) {
         "scripts/test_vm_evidence.py",
         "scripts/test_guest_storage.py",
         "scripts/test_guest_evidence.py",
+        "scripts/test_monitoring_delivery.py",
       ].includes(check.path)
     ) {
       const suite = {
@@ -1078,6 +1145,8 @@ for (const item of product.requirements) {
           /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u,
         "scripts/test_guest_storage.py": /^class GuestStorageTests\(unittest\.TestCase\):/u,
         "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
+        "scripts/test_monitoring_delivery.py":
+          /^class MonitoringDeliveryTests\(unittest\.TestCase\):/u,
       }[check.path];
       assert(/^test_[a-z0-9_]{5,160}$/.test(check.name));
       const source = read(check.path);
@@ -1088,10 +1157,14 @@ for (const item of product.requirements) {
       assert.equal(
         methods.filter((name) => name === check.name).length,
         1,
-        `Stale guest check ${item.id} ${check.name}`,
+        `Stale Python check ${item.id} ${check.name}`,
       );
       assert(/^if __name__ == "__main__":\r?\n    unittest\.main\(\)\s*$/m.test(source));
-      const lines = read(".github/workflows/distribution.yml")
+      const workflow =
+        check.path === "scripts/test_monitoring_delivery.py"
+          ? ".github/workflows/documentation.yml"
+          : ".github/workflows/distribution.yml";
+      const lines = read(workflow)
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = check.path === "scripts/test_vm_evidence.py" ? ["-B", "-B -O"] : ["-B"];

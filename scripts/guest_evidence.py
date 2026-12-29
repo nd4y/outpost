@@ -65,7 +65,7 @@ def _pressure_measurements(line):
         referenced, exclusive, growth, free, metadata = values
         if not (0 <= exclusive <= referenced <= limit
                 and growth == referenced - exclusive + (64 << 20)
-                and growth <= free <= limit and 0 < metadata <= limit):
+                and growth + (16 << 20) <= free <= limit and 0 < metadata <= limit):
             raise ValueError("inconsistent guest Btrfs accounting")
         if stage in ("before", "released"):
             if referenced != 0:

@@ -19,13 +19,27 @@ from urllib.parse import urlencode
 
 MONITOR = "synthetic-primary"
 TELEMETRY_MAX_AGE = 6
+WATCHDOG_MAX_AGE = 5
 SPACE_MINIMUM = 10
 COMPLETE_MINIMUM = 2
 COMPLETE_ALERT = "OutpostLocalCompleteCopyMissing"
 RPO_ALERT = "OutpostLocalRPOExceeded"
 RPO_SECONDS = 120
 SNAPSHOT = "outpost_latest_complete_snapshot_timestamp_seconds"
+INVENTORY_ALERT = "OutpostInventoryUnknown"
+SPACE_UNKNOWN_ALERT = "OutpostSpaceUnknown"
+VERIFICATION_ALERT = "OutpostReplicaVerificationOverdue"
+VERIFICATION_SECONDS = 120
+REPLICA_TARGET = "replica"
+PRIMARY_TRANSITIONS = {
+    INVENTORY_ALERT: ("inventory_available", 0, 0, None),
+    SPACE_UNKNOWN_ALERT: ("space_free_bytes_known", 0, 0, None),
+    VERIFICATION_ALERT: ("copy_lag_seconds", VERIFICATION_SECONDS * 2, VERIFICATION_SECONDS * 3, REPLICA_TARGET),
+}
 HEALTHY_SAMPLES = {
+    "inventory_available": 1,
+    "space_free_bytes_known": 1,
+    "copy_lag_seconds": 10,
     "space_free_bytes": SPACE_MINIMUM,
     "external_audit_result": 1,
     "complete_generations": COMPLETE_MINIMUM,
@@ -56,6 +70,7 @@ class Fixture:
         self.replay_report = False
         self.replayed_scrapes = 0
         self.last_heartbeat = None
+        self.watchdog_scrapes = 0
         self.events = []
         self.rejected_callbacks = 0
 
@@ -70,32 +85,42 @@ class Fixture:
                 observed, blocked, damaged, samples = self.report
                 scope = 'outpost_node="node",outpost_domain="domain"'
                 target = f'{scope},outpost_target="{AUDIT_TARGET}"'
-                snapshot = ""
-                if samples["complete_generations"] > 0:
-                    snapshot = f"{SNAPSHOT}{{{scope}}} {observed - samples['snapshot_lag_seconds']} {observed * 1000}\n"
+                replica = f'{scope},outpost_target="{REPLICA_TARGET}"'
+                inventory = samples["inventory_available"]
+
+                def optional(metric, value, known):
+                    measurement = f"{metric}{{{scope}}} {value} {observed * 1000}\n" if known else ""
+                    return measurement + f"{metric}_known{{{scope}}} {int(known)} {observed * 1000}\n"
+
+                snapshot = optional(SNAPSHOT, observed - samples["snapshot_lag_seconds"],
+                                    inventory and samples["complete_generations"] > 0)
+                copies = optional("outpost_complete_generations", samples["complete_generations"], inventory)
+                damage = optional("outpost_damaged_local_generations", damaged, inventory)
+                space = optional("outpost_space_free_bytes", samples["space_free_bytes"], samples["space_free_bytes_known"])
+                verified = observed - samples["copy_lag_seconds"]
                 return (
                     f"outpost_expected_telemetry_max_age_seconds{{{scope}}} {TELEMETRY_MAX_AGE}\n"
                     f"outpost_report_observed_timestamp_seconds{{{scope}}} {observed} {observed * 1000}\n"
-                    f"outpost_inventory_available{{{scope}}} 1 {observed * 1000}\n"
+                    f"outpost_inventory_available{{{scope}}} {inventory} {observed * 1000}\n"
                     f"outpost_expected_local_complete_generations_minimum{{{scope}}} {COMPLETE_MINIMUM}\n"
-                    f"outpost_complete_generations{{{scope}}} {samples['complete_generations']} {observed * 1000}\n"
-                    f"outpost_complete_generations_known{{{scope}}} 1 {observed * 1000}\n"
+                    f"{copies}"
                     f"outpost_expected_rpo_seconds{{{scope}}} {RPO_SECONDS}\n"
                     f"{snapshot}"
-                    f"{SNAPSHOT}_known{{{scope}}} {int(bool(snapshot))} {observed * 1000}\n"
                     f"outpost_expected_free_bytes{{{scope}}} {SPACE_MINIMUM}\n"
-                    f"outpost_space_free_bytes{{{scope}}} {samples['space_free_bytes']} {observed * 1000}\n"
-                    f"outpost_space_free_bytes_known{{{scope}}} 1 {observed * 1000}\n"
+                    f"{space}"
+                    f"outpost_expected_copy_max_age_seconds{{{replica}}} {VERIFICATION_SECONDS}\n"
+                    f"outpost_copy_verified_timestamp_seconds{{{replica}}} {verified} {observed * 1000}\n"
+                    f"outpost_copy_verified_timestamp_seconds_known{{{replica}}} 1 {observed * 1000}\n"
                     f"outpost_external_audit_result{{{target}}} {samples['external_audit_result']} {observed * 1000}\n"
                     f"outpost_external_audit_result_known{{{target}}} 1 {observed * 1000}\n"
                     f"outpost_external_audit_expires_timestamp_seconds{{{target}}} {observed + 60} {observed * 1000}\n"
                     f"outpost_external_audit_expires_timestamp_seconds_known{{{target}}} 1 {observed * 1000}\n"
                     f"outpost_jobs_blocked{{{scope}}} {blocked} {observed * 1000}\n"
-                    f"outpost_damaged_local_generations{{{scope}}} {damaged} {observed * 1000}\n"
-                    f"outpost_damaged_local_generations_known{{{scope}}} 1 {observed * 1000}\n"
+                    f"{damage}"
                 )
             scope = f'outpost_monitor="{MONITOR}"'
-            metrics = f"outpost_expected_monitor_max_age_seconds{{{scope}}} 5\n"
+            self.watchdog_scrapes += 1
+            metrics = f"outpost_expected_monitor_max_age_seconds{{{scope}}} {WATCHDOG_MAX_AGE}\n"
             if self.last_heartbeat is not None:
                 metrics += f"outpost_monitor_heartbeat_received_timestamp_seconds{{{scope}}} {self.last_heartbeat}\n"
             return metrics
@@ -109,6 +134,7 @@ class Fixture:
             "/primary": (
                 "OutpostJobsBlocked", "OutpostTelemetryMissing", "OutpostLocalReplicaCorrupt",
                 "OutpostSpaceLow", "OutpostExternalAuditFailed", COMPLETE_ALERT, RPO_ALERT,
+                *PRIMARY_TRANSITIONS,
             ),
             "/watchdog": ("OutpostMonitoringDeliveryMissing",),
         }
@@ -119,9 +145,22 @@ class Fixture:
         if path == "/primary" and (labels.get("outpost_node"), labels.get("outpost_domain")) != ("node", "domain"):
             return False
         expected_target = AUDIT_TARGET if alert == "OutpostExternalAuditFailed" else None
+        if alert in PRIMARY_TRANSITIONS:
+            expected_target = PRIMARY_TRANSITIONS[alert][3]
         if labels.get("outpost_target") != expected_target:
             return False
         with self.lock:
+            if alert in PRIMARY_TRANSITIONS:
+                if self.report is None:
+                    return False
+                observed, _, _, samples = self.report
+                sample, fault, _, _ = PRIMARY_TRANSITIONS[alert]
+                expected_value = fault if phase == "firing" else HEALTHY_SAMPLES[sample]
+                previous = [status for name, status in self.events if name == alert]
+                if (previous != ([] if phase == "firing" else ["firing"])
+                        or samples[sample] != expected_value
+                        or not 0 <= time.time() - observed <= TELEMETRY_MAX_AGE):
+                    return False
             if alert == RPO_ALERT:
                 if self.report is None:
                     return False
@@ -139,6 +178,13 @@ class Fixture:
                 expected_count = 1 if phase == "firing" else COMPLETE_MINIMUM
                 if (samples["complete_generations"] != expected_count
                         or not 0 <= time.time() - observed <= TELEMETRY_MAX_AGE):
+                    return False
+            if path == "/watchdog":
+                previous = [status for name, status in self.events if name == alert]
+                if previous != ([] if phase == "firing" else ["firing"]) or self.last_heartbeat is None:
+                    return False
+                age = time.time() - self.last_heartbeat
+                if age < 0 or (age > WATCHDOG_MAX_AGE) != (phase == "firing"):
                     return False
             if path == "/heartbeat" and phase == "firing":
                 self.last_heartbeat = int(time.time())
@@ -332,6 +378,46 @@ def primary_complete_observation(port, count):
     return matches_sample(primary_query(port, current_age), 1, None)
 
 
+def primary_fresh_observation(port, sample, value, after=0):
+    scope = 'outpost_node="node",outpost_domain="domain"'
+    report = f"outpost_report_observed_timestamp_seconds{{{scope}}}"
+    fresh = (
+        f"({report} > {after}) and (timestamp({report}) == {report}) "
+        f"and ((time() - {report} >= 0) <= {TELEMETRY_MAX_AGE}) "
+        'and on (job, instance) (up{job="fixture"} == 1)'
+    )
+    if sample == "copy_lag_seconds":
+        replica = f'{{{scope},outpost_target="{REPLICA_TARGET}"}}'
+        verified = f"outpost_copy_verified_timestamp_seconds{replica}"
+        known = f"outpost_copy_verified_timestamp_seconds_known{replica}"
+        query = (
+            f"({report} - ignoring (outpost_target) group_right {verified}) "
+            f"and (outpost_expected_copy_max_age_seconds{replica} == {VERIFICATION_SECONDS}) "
+            f"and ({known} == 1) "
+            f"and (timestamp({verified}) == ignoring (outpost_target) group_left {report}) "
+            f"and (timestamp({known}) == ignoring (outpost_target) group_left {report}) "
+            f"and ignoring (outpost_target) ({fresh})"
+        )
+        return matches_sample(primary_query(port, query), value, REPLICA_TARGET)
+
+    flag = f"outpost_{sample}{{{scope}}}"
+    query = f"{flag} and (timestamp({flag}) == {report}) and ({fresh})"
+    if sample == "inventory_available":
+        metrics = ("outpost_complete_generations", "outpost_damaged_local_generations", SNAPSHOT)
+    else:
+        metrics = ("outpost_space_free_bytes",)
+    for metric in metrics:
+        known = f"{metric}_known{{{scope}}}"
+        measurement = f"{metric}{{{scope}}}"
+        query += f" and ({known} == {value}) and (timestamp({known}) == {report})"
+        if value:
+            query += f" and (timestamp({measurement}) == {report})"
+        else:
+            # Prometheus may still return explicitly timestamped older data.
+            query += f" unless (timestamp({measurement}) >= {report})"
+    return matches_sample(primary_query(port, query), value, None)
+
+
 def check_primary_alert(fixture, port, alert, sample, fault, changed, target=None):
     # The space rule need not preserve scrape labels. Check ALERTS independently
     # from the raw sample, whose scrape must still be healthy.
@@ -341,6 +427,8 @@ def check_primary_alert(fixture, port, alert, sample, fault, changed, target=Non
     )
 
     def observed(value):
+        if alert in PRIMARY_TRANSITIONS:
+            return primary_fresh_observation(port, sample, value)
         if sample == "complete_generations":
             return primary_complete_observation(port, value)
         if sample == "snapshot_lag_seconds":
@@ -373,17 +461,93 @@ def check_primary_alert(fixture, port, alert, sample, fault, changed, target=Non
     wait_for(lambda: observed(changed), f"evaluator did not observe {sample}={changed}")
     heartbeat = "OutpostMonitorHeartbeat"
     before = fixture.count(heartbeat, "firing")
+    if alert in PRIMARY_TRANSITIONS:
+        with fixture.lock:
+            first_report = fixture.report[0]
+            event_offset = len(fixture.events)
     quiet_until = time.monotonic() + 4
-    wait_for(
-        lambda: time.monotonic() >= quiet_until and fixture.count(heartbeat, "firing") > before
-        and observed(changed) and matches_sample(primary_query(port, active), 1, target),
-        f"{alert} did not remain active during the quiet interval",
-    )
+
+    def quiet():
+        if alert in PRIMARY_TRANSITIONS:
+            with fixture.lock:
+                if fixture.rejected_callbacks or any(name != heartbeat for name, _ in fixture.events[event_offset:]):
+                    raise AssertionError(f"unexpected notification while {alert} was active")
+            if not observed(changed) or not matches_sample(primary_query(port, active), 1, target):
+                raise AssertionError(f"{alert} lost its fresh observation during the quiet interval")
+            return (time.monotonic() >= quiet_until and fixture.count(heartbeat, "firing") > before
+                    and primary_fresh_observation(port, sample, changed, after=first_report))
+        return (time.monotonic() >= quiet_until and fixture.count(heartbeat, "firing") > before
+                and observed(changed) and matches_sample(primary_query(port, active), 1, target))
+
+    wait_for(quiet, f"{alert} did not remain active during the quiet interval")
     transition(healthy, 1, 0)
     wait_for(
         lambda: observed(healthy) and primary_query(port, active) == [] and fixture.count(alert, "resolved") == 1,
         f"{alert} did not resolve after recovery",
     )
+
+
+def check_watchdog(fixture, port, halt, restart):
+    """Prove that the evaluator remains live while the primary notifier is stopped."""
+    alert = "OutpostMonitoringDeliveryMissing"
+    beat = "OutpostMonitorHeartbeat"
+    active = f'ALERTS{{alertname="{alert}",alertstate="firing",outpost_monitor="{MONITOR}"}}'
+    observed = (
+        f'outpost_monitor_heartbeat_received_timestamp_seconds{{outpost_monitor="{MONITOR}"}} '
+        'and on (job, instance) (up{job="fixture"} == 1)'
+    )
+
+    def state():
+        with fixture.lock:
+            return (fixture.events.count((alert, "firing")), fixture.events.count((alert, "resolved")),
+                    fixture.events.count((beat, "firing")), fixture.last_heartbeat, fixture.watchdog_scrapes)
+
+    def fresh_after(previous):
+        result = primary_query(port, observed)
+        try:
+            value = float(result[0]["value"][1])
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError):
+            return False
+        return (value.is_integer() and matches_sample(result, value, None) and value > previous
+                and 0 <= time.time() - value <= WATCHDOG_MAX_AGE
+                and primary_query(port, active) == [])
+
+    wait_for(lambda: fresh_after(0), "watchdog did not observe a healthy route")
+    if state()[:2] != (0, 0):
+        raise AssertionError("watchdog fired before the outage")
+    halt()
+    wait_for(lambda: state()[0] == 1, "independent route missed the notifier outage")
+    fired, resolved, beats, last, _ = state()
+    if (fired, resolved) != (1, 0) or not last or time.time() - last <= WATCHDOG_MAX_AGE:
+        raise AssertionError("watchdog notification without a stale heartbeat")
+
+    def still_active():
+        if state()[:4] != (1, 0, beats, last):
+            raise AssertionError("unexpected heartbeat or watchdog transition during the outage")
+        return (matches_sample(primary_query(port, observed), last, None)
+                and matches_sample(primary_query(port, active), 1, None))
+
+    wait_for(still_active, "watchdog alert not active at the independent evaluator")
+    scrapes = state()[4]
+    start = time.monotonic_ns()
+
+    def quiet_interval():
+        if not still_active():
+            raise AssertionError("independent evaluator lost the watchdog alert during the outage")
+        return time.monotonic_ns() - start >= 4_000_000_000 and state()[4] >= scrapes + 2
+
+    wait_for(quiet_interval, "watchdog did not remain active across new scrapes")
+    elapsed = (time.monotonic_ns() - start) // 1_000_000
+    quiet = state()
+    if quiet[:4] != (1, 0, beats, last):
+        raise AssertionError("watchdog changed before the primary notifier restarted")
+    restart()
+    wait_for(lambda: state()[1] == 1 and fresh_after(last), "independent route missed fresh recovery")
+    fired, resolved, returned, restored, _ = state()
+    if (fired, resolved) != (1, 1) or returned <= beats or restored <= last:
+        raise AssertionError("watchdog recovery without a new heartbeat")
+    return {"watchdogQuietMillis": elapsed, "watchdogQuietScrapes": quiet[4] - scrapes,
+            "watchdogHeartbeatReceiptsAfterRestart": returned - beats}
 
 
 def test_delivery(prometheus, alertmanager, rules, work):
@@ -465,6 +629,8 @@ def test_delivery(prometheus, alertmanager, rules, work):
             check_primary_alert(fixture, primary_prom, COMPLETE_ALERT, "complete_generations", 1, 0)
 
             check_primary_alert(fixture, primary_prom, RPO_ALERT, "snapshot_lag_seconds", RPO_SECONDS * 2, RPO_SECONDS * 3)
+            for alert, inputs in PRIMARY_TRANSITIONS.items():
+                check_primary_alert(fixture, primary_prom, alert, *inputs)
 
             missing = "OutpostTelemetryMissing"
             if fixture.count(missing, "firing") != 0:
@@ -507,15 +673,12 @@ def test_delivery(prometheus, alertmanager, rules, work):
                     fixture.replay_report = False
             wait_for(lambda: fixture.count(missing, "resolved") == 1, "fresh-report recovery was not delivered")
 
-            stop(primary)
-            wait_for(lambda: fixture.count(delivery, "firing") == 1, "independent route missed the notifier outage")
-            primary_notifier()
-            wait_for(lambda: fixture.count(delivery, "resolved") == 1, "independent route missed recovery")
+            watchdog = check_watchdog(fixture, watch_prom, lambda: stop(primary), primary_notifier)
             if fixture.count(missing, "firing") != 1 or fixture.count(missing, "resolved") != 1:
                 raise AssertionError("fresh reports did not stay quiet after recovery")
             if fixture.count(corrupt, "firing") != 1 or fixture.count(corrupt, "resolved") != 1:
                 raise AssertionError("local corruption did not stay quiet after recovery")
-            for alert in (low, audit, COMPLETE_ALERT, RPO_ALERT):
+            for alert in (low, audit, COMPLETE_ALERT, RPO_ALERT, *PRIMARY_TRANSITIONS):
                 if fixture.count(alert, "firing") != 1 or fixture.count(alert, "resolved") != 1:
                     raise AssertionError(f"{alert} did not stay quiet after recovery")
             with fixture.lock:
@@ -536,12 +699,19 @@ def test_delivery(prometheus, alertmanager, rules, work):
                 "localCompleteCopyMissingResolved": fixture.count(COMPLETE_ALERT, "resolved"),
                 "localRPOExceededFiring": fixture.count(RPO_ALERT, "firing"),
                 "localRPOExceededResolved": fixture.count(RPO_ALERT, "resolved"),
+                "inventoryUnknownFiring": fixture.count(INVENTORY_ALERT, "firing"),
+                "inventoryUnknownResolved": fixture.count(INVENTORY_ALERT, "resolved"),
+                "spaceUnknownFiring": fixture.count(SPACE_UNKNOWN_ALERT, "firing"),
+                "spaceUnknownResolved": fixture.count(SPACE_UNKNOWN_ALERT, "resolved"),
+                "replicaVerificationOverdueFiring": fixture.count(VERIFICATION_ALERT, "firing"),
+                "replicaVerificationOverdueResolved": fixture.count(VERIFICATION_ALERT, "resolved"),
                 "telemetryMissingFiring": fixture.count(missing, "firing"),
                 "telemetryMissingResolved": fixture.count(missing, "resolved"),
                 "telemetryReplayedScrapes": replayed_scrapes,
                 "telemetryReplayedScrapesAfterFiring": replayed_scrapes - scrapes_at_firing,
                 "telemetryReplayObservedTimestampSeconds": observed,
                 "heartbeatReceiptsAfterReplayFiring": heartbeats_after_firing,
+                **watchdog,
                 "watchdogFiring": fixture.count(delivery, "firing"),
                 "watchdogResolved": fixture.count(delivery, "resolved"),
                 "heartbeatReceipts": fixture.count(heartbeat, "firing"),
