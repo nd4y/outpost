@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check the reported upload volume against each worker's rate limit and lifetime. Bound simultaneous writes by the time charged for the transferred parts.
+
 - Record elapsed time, CPU time and peak resident memory for each upload worker in the account comparison and the external storage scale test.
 
 - Check whether each fast receiver could have accepted its initial uploads and mandatory peer transfers within the recorded time before the catalog was sealed.

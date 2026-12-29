@@ -259,6 +259,13 @@ system CPU time (`userUS` and `systemUS`) and peak resident memory
 (`peakRSSKiB`). A worker must fit within its run. CPU time can exceed wall
 time when threads run in parallel.
 
+The report checks that the parts can hold the stated bytes at 64 KiB per
+part. It calculates how many whole bytes each account could accept while
+its process ran, then adds the three capacities. All three workers must
+cover the entire reported overlap. The overlap also consumes three accounts'
+worth of charged time, allowing for the target rounding each part's delay
+up to a whole nanosecond.
+
 The scale test records the same four measurements next to each worker's
 HTTP counts. The report keeps three entries in `workerUsage` for each
 protocol and phase. Compare these with the corresponding worker's requests

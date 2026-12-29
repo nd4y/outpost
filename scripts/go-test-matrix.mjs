@@ -505,9 +505,24 @@ function accountUploadTiming(output) {
       restores === 2n,
     "invalid account upload timing",
   );
+  const usage = readAccountUsage(fields.at(-1), Number(singleNS), Number(threeNS));
+  const [single, ...parallel] = usage.map(({ elapsedNS }) => BigInt(elapsedNS));
+  // Each account can pay for only whole bytes in its own process interval.
+  // The target rounds each part's delay up to the next nanosecond. Bound
+  // that rounding separately from uncharged scheduling and disk time.
+  const capacity = (ns) => (rate * ns) / 1_000_000_000n;
+  const maxCharge = scaledBytes + parts * (rate - 1n);
+  assert(
+    bytes <= parts * 65536n &&
+      bytes <= capacity(single) &&
+      bytes <= parallel.reduce((total, ns) => total + capacity(ns), 0n) &&
+      parallel.every((ns) => threeActiveNS <= ns) &&
+      3n * rate * threeActiveNS <= maxCharge,
+    "inconsistent account upload timing",
+  );
   return {
     ...Object.fromEntries(accountFields.map((field, i) => [field, Number(values[i])])),
-    usage: readAccountUsage(fields.at(-1), Number(singleNS), Number(threeNS)),
+    usage,
   };
 }
 

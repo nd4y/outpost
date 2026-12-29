@@ -260,8 +260,8 @@ const accountMatrix = encode([
   },
 ]);
 const accountReport = (stream) => goTestReport(stream, accountMatrix, commit, tree);
-const accountUsage = (singleNS, threeNS) =>
-  [singleNS, threeNS, threeNS, threeNS].map((elapsedNS, i) => ({
+const accountUsage = (singleNS, firstNS, secondNS = firstNS, thirdNS = firstNS) =>
+  [singleNS, firstNS, secondNS, thirdNS].map((elapsedNS, i) => ({
     elapsedNS,
     userUS: 100_000 + i,
     systemUS: 25_000 + i,
@@ -270,14 +270,14 @@ const accountUsage = (singleNS, threeNS) =>
 // Eighteen seconds at one account's limit gives exact 1.5x and 3x boundaries.
 const slower = {
   rate: 196608,
-  parts: 48,
+  parts: 55,
   bytes: 18 * 196608,
   singleNS: 18_000_000_000,
   threeNS: 12_000_000_000,
   threeActiveNS: 1,
   denied: 3,
   restores: 2,
-  usage: accountUsage(16_000_000_000, 10_000_000_000),
+  usage: accountUsage(18_000_000_000, 10_000_000_000),
 };
 const faster = {
   ...slower,
@@ -311,11 +311,57 @@ assert(!Object.hasOwn(both, "accountUpload"));
 const accountLines = (lines) =>
   accountReport(uploadEvents(accounts, [...uploadCase(accountS3, lines), ...webdavCase]));
 for (const sample of [
-  { ...slower, bytes: 3 * 1024 * 1024, singleNS: 16_000_000_000, threeNS: 10_666_666_666 },
-  { ...slower, bytes: 4 * 1024 * 1024, singleNS: 21_333_333_334, threeNS: 14_222_222_222 },
+  // Each 64 KiB part costs 333333334 ns. With 16 consecutive parts per
+  // account the shared interval can exceed the unrounded byte budget.
+  {
+    ...slower,
+    parts: 48,
+    bytes: 3 * 1024 * 1024,
+    singleNS: 16_000_000_032,
+    threeNS: 10_666_666_666,
+    threeActiveNS: 5_333_333_344,
+    usage: accountUsage(16_000_000_032, 8_000_000_000),
+  },
+  {
+    ...slower,
+    parts: 64,
+    bytes: 4 * 1024 * 1024,
+    singleNS: 21_333_333_376,
+    threeNS: 14_222_222_222,
+    usage: accountUsage(21_333_333_376, 10_000_000_000),
+  },
+  {
+    ...slower,
+    parts: 57,
+    usage: accountUsage(slower.singleNS, 5_000_000_000, 6_000_000_000, 7_000_000_000),
+  },
 ]) {
   assert.deepEqual((await accountLines([accountLine(sample)])).accountUpload.s3, sample);
 }
+// These satisfy the whole-run speed and time bounds but cannot be
+// reconciled with the number of parts or the individual process windows.
+for (const change of [
+  {
+    parts: 54,
+    bytes: slower.bytes + 1,
+    singleNS: 18_000_010_000,
+    usage: accountUsage(18_000_010_000, 10_000_000_000),
+  },
+  { usage: accountUsage(slower.singleNS - 1, 10_000_000_000) },
+  { usage: accountUsage(slower.singleNS, 5_999_999_999) },
+  // Pooling fractions buys a spurious byte. Each worker pays independently.
+  { usage: accountUsage(slower.singleNS, 6_000_000_001, 6_000_000_001, 5_999_999_999) },
+  {
+    threeActiveNS: 5_000_000_001,
+    usage: accountUsage(slower.singleNS, 10_000_000_000, 10_000_000_000, 5_000_000_000),
+  },
+  // The maximum rounding allowance for 55 parts extends the overlap by 18 ns.
+  { threeActiveNS: 6_000_000_019 },
+])
+  await assert.rejects(
+    accountLines([accountLine({ ...slower, ...change })]),
+    /inconsistent account upload timing/,
+  );
 for (const change of [
   { rate: 196609 },
   { parts: 47 },
