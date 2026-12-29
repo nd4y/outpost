@@ -535,7 +535,9 @@ const operationalRow =
   "    operational_profile_linux_test.go:124: OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=1 sourceReopens=1 removedObjectsB=2 followerBytes=32768 restores=6 rowsPerRestore=512 baseBytes=712704 nextBytes=712704 exportNS=250 baseNS=338 nextNS=1530 firstPullNS=210 maintenanceNS=47 isolatedRestoreNS=60 catchUpNS=300 finalRestoresNS=787\n";
 const costRow =
   "    operational_profile_linux_test.go:160: OUTPOST_SQLITE_COST elapsedNS=5000 selfCPUUS=254 childrenCPUUS=13 processMaxRSSKiB=1214 childMaxRSSKiB=652 baseCalls=16 baseIn=56 baseOut=89 basePuts=5 nextCalls=21 nextIn=169 nextOut=34005 nextPuts=3 sharedObjects=1 addedObjects=2 oldOnlyObjects=2 sharedBytes=29 addedBytes=170 oldOnlyBytes=165 catalogBytes=1413 allocatedA=2048 allocatedB=3072 allocatedC=4096\n";
-const operationalLines = [firstPull, nextPull, operationalRow, costRow];
+const kitRow =
+  "    operational_profile_linux_test.go:166: OUTPOST_SQLITE_KIT exportNS=211 restoreNS=113 objects=3 logicalBytes=194 allocatedBytes=12288 rows=512 restores=1\n";
+const operationalLines = [firstPull, nextPull, operationalRow, costRow, kitRow];
 const emitted = operatingEvents(operationalLines);
 const joined = await operatingReport(emitted);
 assert.equal(joined.operationalSQLite.removedObjectsB, 2);
@@ -543,12 +545,60 @@ assert.equal(joined.operationalSQLite.restores, 6);
 assert.equal(joined.operationalCost.processMaxRSSKiB, 1214);
 assert.equal(joined.operationalCost.allocatedB, 3072);
 assert.equal(joined.operationalCost.nextOut, 34005);
+assert.deepEqual(joined.operationalKit, {
+  exportNS: 211,
+  restoreNS: 113,
+  objects: 3,
+  logicalBytes: 194,
+  allocatedBytes: 12288,
+  rows: 512,
+  restores: 1,
+});
+for (const wrong of [
+  kitRow.replace("exportNS=211", "exportNS=0"),
+  kitRow.replace("restoreNS=113", "restoreNS=0"),
+  kitRow.replace("restoreNS=113", "restoreNS=1268"),
+  kitRow.replace("restoreNS=113", "restoreNS=012"),
+  kitRow.replace("objects=3", "objects=2"),
+  kitRow.replace("logicalBytes=194", "logicalBytes=195"),
+  kitRow.replace("allocatedBytes=12288", "allocatedBytes=1"),
+  kitRow.replace("allocatedBytes=12288", "allocatedBytes=9007199254740992"),
+  kitRow.replace("rows=512", "rows=511"),
+  kitRow.replace("restores=1", "restores=6"),
+  kitRow.replace("operational_profile", "unknown"),
+  kitRow.trimEnd() + " extra=1\n",
+]) {
+  assert.notEqual(wrong, kitRow);
+  await assert.rejects(
+    operatingReport(operatingEvents([...operationalLines.slice(0, 4), wrong])),
+    /operational kit/,
+  );
+}
+for (const wrong of [
+  operationalLines.slice(0, 4),
+  [...operationalLines, kitRow],
+  [firstPull, nextPull, operationalRow, kitRow, costRow],
+])
+  await assert.rejects(operatingReport(operatingEvents(wrong)), /operational/);
+await assert.rejects(
+  operatingReport(
+    emitted.map((item, i) =>
+      i === 6 ? item.replace(operating.Test, operating.Test + "/child") : item,
+    ),
+  ),
+  /operational kit/,
+);
+
 const noShared = await operatingReport(
   operatingEvents([
     ...operationalLines.slice(0, 3),
     costRow
       .replace("sharedObjects=1", "sharedObjects=0")
       .replace("sharedBytes=29", "sharedBytes=0"),
+    kitRow
+      .replace("objects=3", "objects=2")
+      .replace("logicalBytes=194", "logicalBytes=165")
+      .replace("allocatedBytes=12288", "allocatedBytes=0"),
   ]),
 );
 assert.equal(noShared.operationalCost.sharedBytes, 0);
@@ -569,7 +619,7 @@ for (const wrong of [
   costRow.trimEnd() + " extra=1\n",
 ])
   await assert.rejects(
-    operatingReport(operatingEvents([...operationalLines.slice(0, 3), wrong])),
+    operatingReport(operatingEvents([...operationalLines.slice(0, 3), wrong, kitRow])),
     /operational/,
   );
 for (const wrong of [
@@ -625,7 +675,7 @@ for (const [field, bad] of [
   const badRow = operationalRow.replace(new RegExp(" " + field + "=\\d+"), " " + field + "=" + bad);
   assert.notEqual(badRow, operationalRow);
   await assert.rejects(
-    operatingReport(operatingEvents([firstPull, nextPull, badRow, costRow])),
+    operatingReport(operatingEvents([firstPull, nextPull, badRow, costRow, kitRow])),
     /operational/,
   );
 }

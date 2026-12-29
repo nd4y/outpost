@@ -132,6 +132,7 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	hideOperationalProducer(t, x)
 	x.stopB()
 	bStore := measureOperationalHistory(t, x, 1, first.generation, second.generation)
+	kit := exportOperationalKit(t, ctx, x, first, bStore)
 	removed, maintenanceTime := retireOperationalBase(t, ctx, x, maintenance, first.generation, second.generation)
 	isolated := restoreOperationalSQLite(t, ctx, x, 2, first, "offline-c-before-pull")
 	if x.traffic.snapshot().transfers[x.ids[2]] != 0 {
@@ -154,9 +155,15 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	}{{0, first, "a-first"}, {0, second, "a-second"}, {1, second, "b-second"}, {2, first, "c-first"}, {2, second, "c-second"}} {
 		recoveryTime += restoreOperationalSQLite(t, ctx, x, sample.holder, sample.version, sample.path)
 	}
+	// All holders are stopped. B has already reopened without the base.
+	recovery, err := f.owner.RecoveryMaterial()
+	must(t, err)
+	kitRestore, rows := restoreOperationalKit(t, ctx, kit, recovery, first)
 	t.Logf("OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=%d sourceReopens=1 removedObjectsB=%d followerBytes=%d restores=6 rowsPerRestore=512 baseBytes=%d nextBytes=%d exportNS=%d baseNS=%d nextNS=%d firstPullNS=%d maintenanceNS=%d isolatedRestoreNS=%d catchUpNS=%d finalRestoresNS=%d",
 		refused.Load(), removed, transfer, first.size, second.size, (first.exportTime + second.exportTime).Nanoseconds(), baseTime.Nanoseconds(), patchTime.Nanoseconds(), initialPull.Nanoseconds(), maintenanceTime.Nanoseconds(), isolated.Nanoseconds(), catchup.Nanoseconds(), recoveryTime.Nanoseconds())
 	recordOperationalCosts(t, process.finish(t), baseTraffic, patchTraffic, aStore, bStore, cStore, refused.Load(), removed)
+	t.Logf("OUTPOST_SQLITE_KIT exportNS=%d restoreNS=%d objects=%d logicalBytes=%d allocatedBytes=%d rows=%d restores=1",
+		kit.exportTime.Nanoseconds(), kitRestore.Nanoseconds(), kit.objects, kit.logicalBytes, kit.allocatedBytes, rows)
 }
 
 func recordOperationalCosts(t *testing.T, usage operationalUsage, base, patch asymmetricSnapshot, a, b, c operationalStorage, refused int32, removed int) {

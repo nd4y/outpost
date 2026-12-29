@@ -191,11 +191,8 @@ const costLine = new RegExp(
     costFields.map((name) => name + "=(0|[1-9]\\d{0,15})").join(" ") +
     "(?:\\r?\\n)?$",
 );
-function operationalCostMeasurement(output, application) {
-  const match = costLine.exec(output);
-  assert(match, "malformed operational cost measurement");
-  const values = Object.fromEntries(costFields.map((key, i) => [key, Number(match[i + 1])]));
-  const sequential = [
+function sequentialOperationNS(application) {
+  return [
     "exportNS",
     "baseNS",
     "nextNS",
@@ -205,6 +202,12 @@ function operationalCostMeasurement(output, application) {
     "catchUpNS",
     "finalRestoresNS",
   ].reduce((total, key) => total + application[key], 0);
+}
+function operationalCostMeasurement(output, application) {
+  const match = costLine.exec(output);
+  assert(match, "malformed operational cost measurement");
+  const values = Object.fromEntries(costFields.map((key, i) => [key, Number(match[i + 1])]));
+  const sequential = sequentialOperationNS(application);
   assert(
     Object.values(values).every(Number.isSafeInteger) &&
       Number.isSafeInteger(sequential) &&
@@ -236,6 +239,41 @@ function operationalCostMeasurement(output, application) {
     "inconsistent operational cost measurement",
   );
   return values;
+}
+
+const kitFields = [
+  "exportNS",
+  "restoreNS",
+  "objects",
+  "logicalBytes",
+  "allocatedBytes",
+  "rows",
+  "restores",
+];
+const kitLine = new RegExp(
+  "^[ \\t]*(?:operational_profile_linux_test\\.go:[1-9]\\d*: )?OUTPOST_SQLITE_KIT " +
+    kitFields.map((name) => name + "=(0|[1-9]\\d{0,15})").join(" ") +
+    "(?:\\r?\\n)?$",
+);
+function operationalKitMeasurement(output, application, cost) {
+  const match = kitLine.exec(output);
+  assert(match, "malformed operational kit measurement");
+  const kit = Object.fromEntries(kitFields.map((key, i) => [key, Number(match[i + 1])]));
+  const elapsed = sequentialOperationNS(application) + kit.exportNS + kit.restoreNS;
+  assert(
+    Object.values(kit).every(Number.isSafeInteger) &&
+      Number.isSafeInteger(elapsed) &&
+      elapsed <= cost.elapsedNS &&
+      kit.exportNS > 0 &&
+      kit.restoreNS > 0 &&
+      kit.objects === cost.oldOnlyObjects + cost.sharedObjects &&
+      kit.logicalBytes === cost.oldOnlyBytes + cost.sharedBytes &&
+      kit.allocatedBytes % 512 === 0 &&
+      kit.rows === application.rowsPerRestore &&
+      kit.restores === 1,
+    "inconsistent operational kit measurement",
+  );
+  return kit;
 }
 
 function independentLinkMeasurement(output) {
@@ -353,6 +391,7 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   let operationalActive = false;
   let operationalSQLite;
   let operationalCost;
+  let operationalKit;
   const followers = [];
   let activeProtocol;
   let active = false;
@@ -394,6 +433,13 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
         "unexpected operational cost measurement",
       );
       operationalCost = operationalCostMeasurement(event.Output, operationalSQLite);
+    }
+    if (event.Action === "output" && event.Output.includes("OUTPOST_SQLITE_KIT")) {
+      assert(
+        fromOperational && operationalActive && operationalCost && !operationalKit,
+        "unexpected operational kit measurement",
+      );
+      operationalKit = operationalKitMeasurement(event.Output, operationalSQLite, operationalCost);
     }
     const fromSQLite = event.Package === sqlitePackage && event.Test === sqliteTest;
     if (fromSQLite && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
@@ -481,11 +527,12 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   const operational = sqlitePackage + "#" + operationalTest;
   if (results.has(operational)) {
     assert(
-      results.get(operational) === "pass" && operationalSQLite && operationalCost,
+      results.get(operational) === "pass" && operationalSQLite && operationalCost && operationalKit,
       "missing successful operational SQLite run",
     );
     report.operationalSQLite = operationalSQLite;
     report.operationalCost = operationalCost;
+    report.operationalKit = operationalKit;
   }
   const sqlite = sqlitePackage + "#" + sqliteTest;
   if (results.has(sqlite)) {

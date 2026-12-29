@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure the cost of exporting a single-version SQLite kit. Restore the first version independently after retention on the exporting holder, then verify its bytes and all 512 application rows.
+
 - When maintenance confirms a missing or corrupt object, withdraw all dependent copies from the complete inventory before planning or resuming deletion. Preserve pins, unaffected history and the original deletion plan.
 
 - Ship the worker bootstrap script and both installation guides inside each native candidate. The downloaded installation check runs the script bytes selected by the candidate manifest and records the guide hashes.

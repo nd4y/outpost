@@ -8145,7 +8145,9 @@
         "packaging",
         "scripts/build-release.py",
         "scripts/verify-release.py",
-        "internal/peer"
+        "internal/peer",
+        "internal/filekit",
+        "internal/sourceagent"
       ],
       "checks": [
         {
@@ -8631,6 +8633,14 @@
         {
           "path": "internal/sourceagent/unavailable_active_linux_test.go",
           "name": "TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
+        },
+        {
+          "path": "internal/sourceagent/operational_kit_linux_test.go",
+          "name": "TestOperationalKitRejectsAliasedOrInvalidAllocation"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -11073,7 +11083,8 @@
         "internal/control",
         "internal/policy",
         "internal/upload",
-        "internal/peer"
+        "internal/peer",
+        "internal/filekit"
       ],
       "checks": [
         {
@@ -11371,6 +11382,10 @@
         {
           "path": "internal/sourceagent/operational_storage_linux_test.go",
           "name": "TestOperationalStorageCountsSharedReferencesAndUniqueInodes"
+        },
+        {
+          "path": "internal/sourceagent/operational_kit_linux_test.go",
+          "name": "TestOperationalKitRejectsAliasedOrInvalidAllocation"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

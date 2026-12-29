@@ -509,6 +509,7 @@ const requiredFlows = [
       "REQ-26",
       "REQ-33",
       "REQ-36",
+      "REQ-44",
       "REQ-53",
     ],
     "internal/sourceagent/operational_profile_linux_test.go",
@@ -523,6 +524,11 @@ const requiredFlows = [
     ["REQ-53"],
     "internal/sourceagent/operational_storage_linux_test.go",
     "TestOperationalStorageCountsSharedReferencesAndUniqueInodes",
+  ],
+  [
+    ["REQ-44", "REQ-53"],
+    "internal/sourceagent/operational_kit_linux_test.go",
+    "TestOperationalKitRejectsAliasedOrInvalidAllocation",
   ],
   [
     ["REQ-53"],
