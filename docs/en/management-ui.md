@@ -47,6 +47,12 @@ When you switch languages in an open configuration preview, the labels, table he
 
 An operator can still read a receipt if the policy request succeeds but the node report fails. While the report is loading or unavailable, the interface disables new commands and retries for the selected tenant, node and domain. Refresh the view after connectivity returns. A delayed permission response cannot dispatch a command from the previous view. A successful read restores the actions allowed by the policy. A missing report and a report marked `STALE` remain distinct from a failed read. Only HTTP 404 with `format: outpost-management-error-1` and `code: UNAVAILABLE` confirms absence. An unrecognized error page, an incomplete JSON response or a different status keeps the selected commands blocked.
 
+## Check the scope before pausing or resuming
+
+Leave **Job identifier** empty to pause or resume the selected domain on the selected node. Enter a job identifier to affect only that job. In the review, compare the node, domain and any job identifier with the intended target. The Submit button has an accessible description of this scope. To make a correction, press Tab and Enter to return to the operation selector.
+
+Resuming a domain leaves individual job pauses in effect. Resuming a job while its domain is paused leaves the job waiting until the domain resumes. Both actions still depend on current policy. In the offline exercise, try each scope as the owner. Final submission is disabled.
+
 ## Review a maintenance permit
 
 As an owner, choose the node and domain, select maintenance and load the signed permit (up to 64 KiB). Compare the operation ID, repository, writer epoch, replica revision, generation IDs and any time window with the intended cleanup. The configuration revision identifies the policy. The replica revision identifies the state used to select generations. Shared objects make the freed space unknown until cleanup. If the permit requires other copies, review the minimum and the number of witnesses. The service and the worker validate the original signed file.
@@ -65,7 +71,7 @@ When the keyboard moves focus from a page button into a clipped table, the page 
 
 During keyboard scope changes the browser waits for each selected node or domain to finish loading before moving on. A single-domain node can start a policy and report read on selection.
 
-The [browser suite](../../scripts/browser/check.mjs) runs a real loopback mTLS management fixture with disposable identities. The 42 browser scenarios cover original report age, unknown space, bounded tables, keyboard focus, English/Russian accessibility scans, 320-pixel reflow and 200% text size, scope changes, offline/forbidden/empty states, role isolation and storage failure before mutation. It drops responses after actual command/configuration admission, reloads the page and verifies identical request bytes and operation identifiers. A competing signed policy publication rejects a stale browser preview.
+The [browser suite](../../scripts/browser/check.mjs) runs a real loopback mTLS management fixture with disposable identities. The 43 browser scenarios cover original report age, unknown space, bounded tables, keyboard focus, English/Russian accessibility scans, 320-pixel reflow and 200% text size, scope changes, offline/forbidden/empty states, role isolation and storage failure before mutation. It drops responses after actual command/configuration admission, reloads the page and verifies identical request bytes and operation identifiers. A competing signed policy publication rejects a stale browser preview.
 
 At 200% text size, keyboard navigation must expose the full outline of the actions for rows 50 and 51 in the generation and worker result tables. The browser checks that the viewport, scroll area and sticky header do not clip it. At three points along each straight edge, it compares painted pixels on the outline with pixels immediately inside and outside. All eight English and Russian cases require at least 3:1. The log reports the lowest sampled ratio per case. Whole-screen zoom, other controls and assistive technology still require separate review.
 

@@ -149,6 +149,11 @@ const requiredFlows = [
     "TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory",
   ],
   [
+    ["REQ-37", "REQ-38", "REQ-45", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "operator and recovery certificates limit keyboard previews to the permitted domain and actions",
+  ],
+  [
     ["REQ-49"],
     "scripts/browser/check.mjs",
     "audit cursors and keyboard focus in English and Russian",

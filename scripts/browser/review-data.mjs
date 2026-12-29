@@ -253,7 +253,7 @@ export function installReviewData(sample) {
       const target = id(700);
       const kinds = tables
         ? ["maintenance", "pause", "restore", "resume", "retry", "scrub"]
-        : ["pause", "restore"];
+        : ["pause", "restore", "resume"];
       const members = tables ? [node, source].sort() : [node];
       const ingress = {
         node: source,

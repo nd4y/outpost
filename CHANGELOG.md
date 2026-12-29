@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the node, domain and optional job before confirming pause or resume. Exercise the keyboard flow with distinct operator and recovery certificates on the isolated management service.
+
 - Migrate replicas created by the first and last v1 implementations on both architectures. Check both file versions with the current reader and the original reader after rollback.
 
 - Restore both retained file versions after interrupted index migration and verify that rollback reproduces the original index on amd64 and arm64.

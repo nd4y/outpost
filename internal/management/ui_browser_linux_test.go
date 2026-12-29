@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -106,6 +107,31 @@ func browserMaintenancePolicy(t *testing.T, h *httpFixture) (control.Config, str
 	return cfg, string(raw), string(other), operation
 }
 
+// Exercise the real session and policy routes before handing the browser
+// the isolated client certificates. The signed grant itself stays unchanged.
+func checkBrowserRole(t *testing.T, h *httpFixture, cfg control.Config, client *http.Client, role string, kinds ...string) {
+	t.Helper()
+	scope := Scope{Tenant: h.f.e.Tenant, Domain: id("domain")}
+	status, raw := h.request(t, client, http.MethodGet, "/api/v1/session", nil)
+	var p Principal
+	must(t, json.Unmarshal(raw, &p))
+	if status != http.StatusOK || p.Validate() != nil || !slices.Equal(p.Roles, []string{role}) || !slices.Equal(p.Scopes, []Scope{scope}) {
+		t.Fatal("unexpected browser session scope", role)
+	}
+	path := h.base() + "/domains/"
+	status, raw = h.request(t, client, http.MethodGet, path+scope.Domain+"/policy", nil)
+	var policy DomainPolicy
+	must(t, json.Unmarshal(raw, &policy))
+	if status != http.StatusOK || policy.ConfigurationRevision != cfg.Revision || policy.Domain != scope.Domain ||
+		len(policy.Capabilities) != 1 || !slices.Equal(policy.Capabilities[0].Kinds, kinds) ||
+		!slices.Equal(policy.Capabilities[0].Authority, []byte(cfg.Commands[0])) {
+		t.Fatal("unexpected browser command capabilities", role)
+	}
+	if status, _ = h.request(t, client, http.MethodGet, path+id("second-domain")+"/policy", nil); status != http.StatusForbidden {
+		t.Fatal("browser role crossed the domain boundary", role)
+	}
+}
+
 // Opt-in loopback fixture for the isolated browser runner. This is not a
 // product server or a substitute for worker execution/restore acceptance.
 func TestManagementBrowserFixture(t *testing.T) {
@@ -117,7 +143,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 		t.Fatal("absolute fixture output required")
 	}
 	must(t, os.Mkdir(dir, 0700))
-	h := newHTTPFixture(t)
+	h := newHTTPFixtureWithBrowserRoles(t, false, 5*time.Second, true)
 	f := h.f
 	// The owner explicitly admits the second metadata journal before unseen refusals.
 	f.r.journalCopy = true
@@ -132,6 +158,8 @@ func TestManagementBrowserFixture(t *testing.T) {
 	f.r.Fault = nil
 	h.handler.(*httpService).origin = h.server.URL
 	h.handler.(*httpService).timeout = 5 * time.Second
+	checkBrowserRole(t, h, cfg, h.operator, "operator", "pause", "resume", "retry", "scrub")
+	checkBrowserRole(t, h, cfg, h.recovery, "recovery", "restore")
 	view, e := VerifyReport(f.report(t, 1, time.Now().Unix()-20), f.e, time.Now())
 	must(t, e)
 	view.ConfigurationRevision = cfg.Revision
@@ -171,7 +199,10 @@ func TestManagementBrowserFixture(t *testing.T) {
 	future := filepath.Join(dir, "policy-future.json")
 	must(t, os.WriteFile(future, raw, 0600))
 	clients := map[string]map[string]string{}
-	for name, client := range map[string]*http.Client{"owner": h.owner, "viewer": h.viewer, "unknown": h.unknown} {
+	for name, client := range map[string]*http.Client{
+		"owner": h.owner, "viewer": h.viewer, "unknown": h.unknown,
+		"operator": h.operator, "recovery": h.recovery,
+	} {
 		cert := client.Transport.(*http.Transport).TLSClientConfig.Certificates[0]
 		key, e := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
 		must(t, e)

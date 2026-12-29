@@ -198,6 +198,7 @@ try {
   assert.equal(await el("sample-count").innerText(), "1");
   await open("viewer");
   assert(await el("kind").isDisabled());
+  assert.equal(await page.locator('#kind option[value="resume"]').count(), 0);
   assert(!(await el("config-file").isVisible()) || (await el("config-file").isDisabled()));
   stage = "contrast tables";
   await Promise.all([
@@ -327,8 +328,80 @@ try {
       ru ? "Операция" : "Operation",
     );
 
+    // Even the local emulation of the API must not receive a submission.
+    const calls = await page.evaluateHandle(() => {
+      const original = window.fetch;
+      let count = 0;
+      window.fetch = (...args) => {
+        count++;
+        return original(...args);
+      };
+      return () => {
+        window.fetch = original;
+        return count;
+      };
+    });
+    const job = await cells.nth(0).textContent();
+    for (const [kind, target, consequence] of [
+      [
+        "pause",
+        "",
+        ru ? "Приостановить работу домена на этой ноде." : "Pause this domain on this node.",
+      ],
+      ["pause", job, ru ? "Приостановить только это задание." : "Pause only this job."],
+      [
+        "resume",
+        "",
+        ru
+          ? "Снять паузу с домена на этой ноде. Отдельно приостановленные задания останутся на паузе."
+          : "Resume this domain on this node. Individually paused jobs stay paused.",
+      ],
+      [
+        "resume",
+        job,
+        ru
+          ? "Снять паузу только с этого задания. Если домен приостановлен, задание останется на паузе."
+          : "Resume only this job. If the domain is paused, the job stays paused.",
+      ],
+    ]) {
+      stage = "workflow " + kind + (target ? " job " : " domain ") + locale;
+      await el("kind").selectOption(kind);
+      await el("kind").press("Tab");
+      await page.locator("#job:focus-visible").waitFor();
+      await el("job").fill(target);
+      await page.keyboard.press("Tab");
+      await page.locator("#command-form button[type=submit]:focus-visible").waitFor();
+      await page.keyboard.press("Enter");
+      await page.locator('#send-command[aria-describedby="command-scope"]:focus-visible').waitFor();
+      const scope = page.locator("#command-review #command-scope");
+      assert.equal(await scope.locator("p").innerText(), consequence);
+      const ids = [sample.node, sample.domain];
+      const labels = ru ? ["Нода", "Домен"] : ["Node", "Domain"];
+      if (target) {
+        ids.push(target);
+        labels.push(ru ? "Идентификатор задания" : "Job identifier");
+      }
+      assert.deepEqual(await scope.locator("dt").allTextContents(), labels);
+      assert.deepEqual(await scope.locator("dd").allTextContents(), ids);
+      const command = JSON.parse(await el("command-summary").textContent());
+      for (const key of ["tenant", "node", "domain"]) assert.equal(command[key], sample[key]);
+      assert.equal(command.kind, kind);
+      assert.equal(command.job, target || undefined);
+      assert(!("generation" in command));
+      assert.equal(await el("sample-blocked").textContent(), "");
+      await page.keyboard.press("Enter");
+      await contains("sample-blocked", ru ? "Действие отключено" : "Action disabled");
+      assert.equal(await page.locator("#operations tbody tr").count(), 0);
+      await el("sample-blocked").evaluate((e) => (e.textContent = ""));
+    }
+    assert.equal(await calls.evaluate((stop) => stop()), 0);
+    await calls.dispose();
+
     stage = "workflow restore review " + locale;
     await el("kind").selectOption("restore");
+    assert(await el("command-review").isHidden());
+    assert.equal(await el("command-scope").count(), 0);
+    assert.equal(await el("send-command").getAttribute("aria-describedby"), null);
     await selectGeneration(1, "generation");
     await el("preset").fill(sample.preset);
     await el("versions").fill(sample.version);
@@ -338,6 +411,9 @@ try {
     for (const key of ["tenant", "node", "domain", "preset"])
       assert.equal(review[key], sample[key]);
     assert.equal(review.kind, "restore");
+    assert(!("job" in review));
+    assert.equal(await el("command-scope").count(), 0);
+    assert.equal(await el("send-command").getAttribute("aria-describedby"), null);
     assert.equal(review.generation, fixtureID(100));
     assert.deepEqual(review.versions, [sample.version]);
     await page.keyboard.press("Tab");

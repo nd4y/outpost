@@ -26,6 +26,7 @@ type httpFixture struct {
 	f                            *fixture
 	server                       *httptest.Server
 	owner, node, viewer, unknown *http.Client
+	operator, recovery           *http.Client
 	handler                      http.Handler
 }
 
@@ -107,6 +108,11 @@ func newHTTPFixtureWithRelay(t *testing.T, allowRelay bool) *httpFixture {
 
 func newHTTPFixtureWithReportAge(t *testing.T, allowRelay bool, reportAge time.Duration) *httpFixture {
 	t.Helper()
+	return newHTTPFixtureWithBrowserRoles(t, allowRelay, reportAge, false)
+}
+
+func newHTTPFixtureWithBrowserRoles(t *testing.T, allowRelay bool, reportAge time.Duration, browserRoles bool) *httpFixture {
+	t.Helper()
 	f := newFixture(t)
 	now := time.Now()
 	caPub, caKey, e := ed25519.GenerateKey(rand.Reader)
@@ -138,6 +144,18 @@ func newHTTPFixtureWithReportAge(t *testing.T, allowRelay bool, reportAge time.D
 	viewer := Principal{Actor: identity(viewerKey.Public().(ed25519.PublicKey)), Roles: []string{"viewer"}, Scopes: append([]Scope(nil), f.p.Scopes...)}
 	// Functional requests include durable writes on the fixture's HDD.
 	options := HTTPOptions{Principals: []Principal{f.p, viewer}, Origin: "https://management.invalid", Concurrency: 2, Timeout: 2 * time.Second, ReportMaxAge: reportAge}
+	var operatorKey, recoveryKey ed25519.PrivateKey
+	if browserRoles {
+		scoped := func(role string) ed25519.PrivateKey {
+			pub, key, err := ed25519.GenerateKey(rand.Reader)
+			must(t, err)
+			options.Principals = append(options.Principals, Principal{
+				Actor: identity(pub), Roles: []string{role}, Scopes: []Scope{{Tenant: f.e.Tenant, Domain: f.e.Domains[0].Domain}},
+			})
+			return key
+		}
+		operatorKey, recoveryKey = scoped("operator"), scoped("recovery")
+	}
 	if allowRelay {
 		options.Relays = map[string][]string{viewer.Actor: {f.e.Node}}
 	}
@@ -152,7 +170,11 @@ func newHTTPFixtureWithReportAge(t *testing.T, allowRelay bool, reportAge time.D
 		t.Cleanup(tr.CloseIdleConnections)
 		return &http.Client{Transport: tr, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	return &httpFixture{f: f, server: s, owner: client(ownerKey, 3), node: client(f.node, 4), viewer: client(viewerKey, 5), unknown: client(unknownKey, 6), handler: h}
+	fixture := &httpFixture{f: f, server: s, owner: client(ownerKey, 3), node: client(f.node, 4), viewer: client(viewerKey, 5), unknown: client(unknownKey, 6), handler: h}
+	if browserRoles {
+		fixture.operator, fixture.recovery = client(operatorKey, 7), client(recoveryKey, 8)
+	}
+	return fixture
 }
 func (h *httpFixture) base() string {
 	return "/api/v1/tenants/" + h.f.e.Tenant + "/nodes/" + h.f.e.Node

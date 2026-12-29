@@ -313,6 +313,9 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
     for helper in ("table-access", "maintenance-form", "maintenance-journal", "painted-contrast", "cell-paint"):
         name = f"scripts/browser/{helper}.mjs"
         assert evidence["source"][name] == module.verifier.distribution.measure(module.ROOT / name)["sha256"]
+    for fixture in ("http", "ui_browser"):
+        name = f"internal/management/{fixture}_linux_test.go"
+        assert evidence["source"][name] == module.verifier.distribution.measure(module.ROOT / name)["sha256"]
     assert evidence["axeViolations"] == {"en": 0, "ru": 0}
     assert evidence["axeIncomplete"] == receipt["axeIncomplete"] == {
         "en": {"rules": 2, "nodes": 7, "colorContrastNodes": 3},

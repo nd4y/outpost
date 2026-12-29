@@ -6048,6 +6048,10 @@
         },
         {
           "path": "scripts/browser/check.mjs",
+          "name": "operator and recovery certificates limit keyboard previews to the permitted domain and actions"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
           "name": "viewer has no mutation controls or cross-scope API access"
         },
         {
@@ -6438,6 +6442,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "stale owner preview cannot overwrite a concurrent signed policy"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "operator and recovery certificates limit keyboard previews to the permitted domain and actions"
         },
         {
           "path": "scripts/browser/check.mjs",
@@ -9127,6 +9135,10 @@
         },
         {
           "path": "scripts/browser/check.mjs",
+          "name": "operator and recovery certificates limit keyboard previews to the permitted domain and actions"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
           "name": "viewer has no mutation controls or cross-scope API access"
         },
         {
@@ -10725,6 +10737,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "stale owner preview cannot overwrite a concurrent signed policy"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "operator and recovery certificates limit keyboard previews to the permitted domain and actions"
         },
         {
           "path": "scripts/browser/check.mjs",

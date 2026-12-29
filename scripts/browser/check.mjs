@@ -618,6 +618,133 @@ try {
       await view.close();
     }
   };
+  await test("operator and recovery certificates limit keyboard previews to the permitted domain and actions", async () => {
+    const actors = new Set();
+    for (const [role, kinds] of [
+      ["operator", ["pause", "resume", "retry", "scrub"]],
+      ["recovery", ["restore"]],
+    ]) {
+      const session = await context(role);
+      try {
+        const view = await session.newPage();
+        observePage(view);
+        const writes = [];
+        view.on("request", (req) => {
+          if (req.method() !== "GET") writes.push(req.method());
+        });
+        const response = view.waitForResponse(meta.url + "/api/v1/session");
+        await view.goto(meta.url);
+        const principal = await (await response).json();
+        assert.deepEqual(principal.roles, [role]);
+        assert.deepEqual(principal.scopes, [{ tenant: meta.tenant, domain: meta.domain }]);
+        assert.match(principal.actor, /^[0-9a-f]{64}$/);
+        actors.add(principal.actor);
+        // The only permitted domain loads as soon as the node is selected.
+        await view.locator("#node").selectOption(meta.node);
+        await contains(view, "#policy-state", "ACTIVE");
+        await contains(view, "#report-state", "STALE");
+        assert.equal(await view.locator("#domain").inputValue(), meta.domain);
+        const choices = async (id) =>
+          view.locator("#" + id + " option").evaluateAll((items) =>
+            items
+              .map((i) => i.value)
+              .filter(Boolean)
+              .sort(),
+          );
+        const kind = view.locator("#kind");
+        const send = view.locator("#send-command");
+        const job = view.locator("#job");
+        const focus = async (id) => view.locator("#" + id + ":focus-visible").waitFor();
+        const key = async (name) => view.keyboard.press(name);
+        const absent = async () => {
+          assert.equal(await view.locator("#command-scope").count(), 0);
+          assert.equal(await send.getAttribute("aria-describedby"), null);
+        };
+        for (const locale of ["en", "ru"]) {
+          const ru = locale === "ru";
+          await view.locator("#language").selectOption(locale);
+          assert.deepEqual(await choices("domain"), [meta.domain]);
+          assert.deepEqual(await choices("kind"), kinds);
+          assert(await view.locator("#config-fields").isDisabled());
+          const review = view.getByRole("button", {
+            name: ru ? "Проверить операцию" : "Review operation",
+            exact: true,
+          });
+          const examples =
+            role === "recovery"
+              ? [["restore"]]
+              : [
+                  [
+                    "pause",
+                    "",
+                    ru
+                      ? "Приостановить работу домена на этой ноде."
+                      : "Pause this domain on this node.",
+                  ],
+                  [
+                    "resume",
+                    "c".repeat(64),
+                    ru
+                      ? "Снять паузу только с этого задания. Если домен приостановлен, задание останется на паузе."
+                      : "Resume only this job. If the domain is paused, the job stays paused.",
+                  ],
+                ];
+          for (const [action, target, consequence] of examples) {
+            await kind.selectOption(action);
+            await kind.press("Tab");
+            if (role === "operator") {
+              await focus("job");
+              assert.equal(await job.getAttribute("aria-describedby"), "command-consequence");
+              await job.fill(target);
+              await key("Tab");
+            } else {
+              assert(await job.isDisabled());
+              assert.equal(await job.getAttribute("aria-describedby"), null);
+              for (const [id, text] of [
+                ["generation", meta.generation],
+                ["preset", meta.preset],
+                ["versions", ""],
+              ]) {
+                await focus(id);
+                await view.locator("#" + id).fill(text);
+                await key("Tab");
+              }
+            }
+            assert(await review.evaluate((button) => button.matches(":focus-visible")));
+            await key("Enter");
+            await focus("send-command");
+            const summary = JSON.parse(await view.locator("#command-summary").innerText());
+            for (const k of ["tenant", "node", "domain"]) assert.equal(summary[k], meta[k]);
+            assert.equal(summary.kind, action);
+            assert.equal(summary.job, target || undefined);
+            if (role === "operator") {
+              const scope = view.locator("#command-review #command-scope");
+              assert.equal(await send.getAttribute("aria-describedby"), "command-scope");
+              assert.equal(await scope.locator("p").innerText(), consequence);
+              const ids = [meta.node, meta.domain];
+              if (target) ids.push(target);
+              assert.deepEqual(await scope.locator("dd").allTextContents(), ids);
+              assert.equal(summary.generation, undefined);
+            } else {
+              await absent();
+              assert.equal(summary.generation, meta.generation);
+              assert.equal(summary.preset, meta.preset);
+            }
+            await key("Tab");
+            await focus("cancel-review");
+            await key("Enter");
+            await focus("kind");
+            assert(await view.locator("#command-review").isHidden());
+            await absent();
+          }
+        }
+        assert.deepEqual(writes, []);
+      } finally {
+        await session.close();
+      }
+    }
+    assert.equal(actors.size, 2);
+  });
   await test("authenticated coverage retains original report age and unknown space", async () => {
     await page.goto(meta.url);
     await selectScope(page, meta);

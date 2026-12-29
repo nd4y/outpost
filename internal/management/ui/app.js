@@ -186,7 +186,11 @@ const words = {
     noNodes:
       "No enrolled nodes in this scope. Ask the owner to enroll a node or choose another tenant.",
     pausedHelp:
-      "Pause preserves backup data and pending intent. Resume continues work under current policy.",
+      "Leave the job identifier empty to apply this action to the domain on this node. Pausing keeps backups and pending work. Current policy still applies on resume.",
+    pauseDomain: "Pause this domain on this node.",
+    pauseJob: "Pause only this job.",
+    resumeDomain: "Resume this domain on this node. Individually paused jobs stay paused.",
+    resumeJob: "Resume only this job. If the domain is paused, the job stays paused.",
     restoreHelp:
       "Restore the exact selected generation into the locally admitted preset. Empty file-version selection means the whole generation. Existing paths are not silently overwritten.",
     maintenanceHelp:
@@ -450,7 +454,13 @@ const words = {
     noNodes:
       "В этой области нет зарегистрированных нод. Попросите владельца зарегистрировать ноду или выберите другой контур.",
     pausedHelp:
-      "Пауза сохраняет данные копий и запланированную работу. Возобновление продолжает работу по текущей политике.",
+      "Оставьте идентификатор задания пустым, чтобы применить действие ко всему домену на этой ноде. Пауза сохраняет копии и запланированную работу. При возобновлении действует текущая политика.",
+    pauseDomain: "Приостановить работу домена на этой ноде.",
+    pauseJob: "Приостановить только это задание.",
+    resumeDomain:
+      "Снять паузу с домена на этой ноде. Отдельно приостановленные задания останутся на паузе.",
+    resumeJob:
+      "Снять паузу только с этого задания. Если домен приостановлен, задание останется на паузе.",
     restoreHelp:
       "Восстановление точного выбранного поколения в локально разрешённый профиль. Пустой список версий означает всё поколение. Существующие пути не перезаписываются молча.",
     maintenanceHelp:
@@ -991,7 +1001,7 @@ function button(key, action) {
 }
 function resetView() {
   state.loading = false;
-  state.edit++;
+  invalidateCommand();
   invalidateConfigPreview();
   state.epoch++;
   state.abort?.abort();
@@ -1000,12 +1010,10 @@ function resetView() {
   state.report = null;
   state.reportIssue = null;
   state.retrieved = 0;
-  state.command = null;
   state.resolution = null;
   $("resolution-review").hidden = true;
   state.audit = null;
   state.auditCursor = "";
-  $("command-review").hidden = true;
   $("audit-more").hidden = true;
   $("receipt-result").textContent = "";
   for (const id of [
@@ -1151,16 +1159,14 @@ async function loadDomain() {
   const s = scope(),
     key = scopeKey();
   const epoch = ++state.epoch;
-  state.edit++;
+  invalidateCommand();
   invalidateConfigPreview();
   state.loading = true;
   state.abort?.abort();
   state.abort = new AbortController();
   const signal = state.abort.signal;
-  state.command = null;
   state.resolution = null;
   $("resolution-review").hidden = true;
-  $("command-review").hidden = true;
   $("command-fields").disabled = true;
   $("config-fields").disabled = true;
   renderOperations();
@@ -1678,6 +1684,9 @@ function commandFields() {
     $(id).disabled = !enabled;
     $(id).required = enabled && required;
   }
+  if (kind === "pause" || kind === "resume")
+    $("job").setAttribute("aria-describedby", "command-consequence");
+  else $("job").removeAttribute("aria-describedby");
   $("command-consequence").textContent = tr(
     !kind
       ? $("kind").options.length > 1
@@ -1694,10 +1703,30 @@ function commandFields() {
               : "pausedHelp",
   );
 }
+function renderPauseScope(record) {
+  const send = $("send-command");
+  $("command-scope")?.remove();
+  send.removeAttribute("aria-describedby");
+  const kind = record?.body.kind;
+  if (kind !== "pause" && kind !== "resume") return;
+  const job = record.body.job;
+  const target = el("div");
+  target.id = "command-scope";
+  const values = [
+    ["node", record.node],
+    ["domain", record.domain],
+  ];
+  if (job) values.push(["job", job]);
+  pairs(target, values);
+  target.append(localized("p", kind + (job ? "Job" : "Domain")));
+  send.parentElement.before(target);
+  send.setAttribute("aria-describedby", target.id);
+}
 function invalidateCommand() {
   state.edit++;
   state.command = null;
   $("command-review").hidden = true;
+  renderPauseScope(null);
 }
 const newID = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
@@ -1926,6 +1955,7 @@ async function reviewCommand() {
     (k, v) => (k === "authority" || k === "maintenancePermit" ? undefined : v),
     2,
   );
+  renderPauseScope(record);
   $("command-review").hidden = false;
   $("send-command").focus();
   notice(existing ? "operationReused" : "reviewed");
