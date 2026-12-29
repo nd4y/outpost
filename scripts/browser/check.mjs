@@ -76,6 +76,25 @@ async function checkUnavailableLookup(view, url, button, reply) {
   assert.deepEqual(await response.json(), reply.json);
   await contains(view, '#notice[data-level="error"]', "Requested data is unavailable");
 }
+async function checkConfigAccess(view, disabled) {
+  // A fieldset disables its descendant controls even if they have no
+  // disabled attribute of their own. Check both levels in the live DOM.
+  const fields = view.locator("#config-fields");
+  assert.equal(await fields.evaluate((group) => group.disabled), disabled);
+  const items = fields.locator("input, button");
+  assert.equal(await items.count(), 4);
+  for (const selector of [
+    "#config-file",
+    "#peer-catalog",
+    "#peer-operation",
+    "button[type=submit]",
+  ]) {
+    const control = fields.locator(selector);
+    assert.equal(await control.evaluate((item) => item.matches(":disabled")), disabled);
+    assert.equal(await control.isDisabled(), disabled);
+  }
+}
+
 async function selectScope(page, meta) {
   await page.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
   await page.locator("#node").selectOption(meta.node);
@@ -665,7 +684,7 @@ try {
           await view.locator("#language").selectOption(locale);
           assert.deepEqual(await choices("domain"), [meta.domain]);
           assert.deepEqual(await choices("kind"), kinds);
-          assert(await view.locator("#config-fields").isDisabled());
+          await checkConfigAccess(view, true);
           const review = view.getByRole("button", {
             name: ru ? "Проверить операцию" : "Review operation",
             exact: true,
@@ -1819,7 +1838,7 @@ try {
       assert(await view.locator("#generations tbody button").first().isDisabled());
       assert(await receipt(true).isEnabled());
       assert(await abandon(true).isEnabled());
-      assert(await view.locator("#config-fields").isEnabled());
+      await checkConfigAccess(view, false);
       assert.equal(posts, 0);
     } catch (error) {
       // Teardown must not hide a failed transition or session check.

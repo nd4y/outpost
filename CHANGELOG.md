@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check configuration access on the fieldset and each input and button for restricted roles and the owner.
+
 - Show the node, domain and optional job before confirming pause or resume. Exercise the keyboard flow with distinct operator and recovery certificates on the isolated management service.
 
 - Migrate replicas created by the first and last v1 implementations on both architectures. Check both file versions with the current reader and the original reader after rollback.
