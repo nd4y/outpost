@@ -66,6 +66,12 @@ A missing candidate, changed digest, multiple request hints or a simultaneous bo
 
 The catalog, JSON replies and durable state formats are unchanged. An older server advertises no hint, so the source continues sending the full catalog. An older client may ignore the header and keep the original full-body requests. A different or ambiguous response hint is ignored. The small TLS regressions force multiple verification batches and check body-byte accounting, reopen, legacy requests and rejected scope substitutions. These checks do not accept the 100 GiB integrated traffic target.
 
+## AT-10 interruption checks
+
+- `TestSourcePairedReusesCompanionAfterInterruptedForwarding` interrupts both the early transfer from B to A and admission to A's retry queue. Only B has the staged object. The source reopens the same capture and A imports the bytes from B. Both holders return the original ciphertext. The source sent the object once and neither holder advertises a full generation.
+- `TestReplicaSIGKILLMissingDependencyBlocksPublication` stops the replica process after verification and before publishing the new generation. With one part missing on restart, only the previous generation is visible. Reading the new catalog and exporting its kit both fail. Replacing the part and verifying its bytes completes publication. The test reopens the index and checks both versions and the exported kit.
+- `TestSourceSealedReceiverReplacementAndReclaimsSlot` holds back the replacement receiver's final catalog reply and refuses its receipt lookup. The replacement already has a verified generation. The source keeps the snapshot and has no checkpoint even after a restart. Once the receipt is available, the checkpoint must include the same receipt and its original verification time.
+
 ## Bounded acceptance and scale profile
 
 `TestPreparedSourceActiveCaptureSurvivesAllReceiversUnavailable` switches the producer pointer from signed export 11 to 12 after the only eligible receiver returns 503 during capture. Across two restarts, the agent must retain export 11, its operation and recorded file, keep the previous generation recoverable, and complete generation 2 from export 11 once the receiver returns. `PREPARED_ACTIVE_INGRESS_OUTAGE` reports three byte-checked restores and sampled cache charges. This small fixture measures neither physical peak disk use nor snapshot growth.

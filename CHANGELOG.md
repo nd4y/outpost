@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise three interrupted transfers. Reuse the sole accepted copy after restarting an ordinary pair, withhold publication after a verified dependency disappears, and retain the source snapshot until a replacement receiver returns its original receipt.
+
 - Count each transmitted catalog part after a temporary miss and verify that ordinary repeats add no PUT traffic. Check throttling on both the initial read and conditional write.
 
 - Compare both pause replies in the browser as the tabs receive them and verify one saved receipt and one audit entry after reopening.

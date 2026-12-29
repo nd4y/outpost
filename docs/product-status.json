@@ -679,6 +679,10 @@
         {
           "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
           "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
+        },
+        {
+          "path": "internal/sourceagent/parallel_linux_test.go",
+          "name": "TestSourcePairedReusesCompanionAfterInterruptedForwarding"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -3491,6 +3495,10 @@
         {
           "path": "internal/worker/receipt_recovery_linux_test.go",
           "name": "TestWorkerIngressVolumeLossBeforeReceipt"
+        },
+        {
+          "path": "internal/generation/crash_linux_test.go",
+          "name": "TestReplicaSIGKILLMissingDependencyBlocksPublication"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -4173,6 +4181,18 @@
         {
           "path": "internal/worker/placement_recording_linux_test.go",
           "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
+        },
+        {
+          "path": "internal/generation/crash_linux_test.go",
+          "name": "TestReplicaSIGKILLMissingDependencyBlocksPublication"
+        },
+        {
+          "path": "internal/sourceagent/parallel_linux_test.go",
+          "name": "TestSourcePairedReusesCompanionAfterInterruptedForwarding"
+        },
+        {
+          "path": "internal/sourceagent/sealed_replacement_linux_test.go",
+          "name": "TestSourceSealedReceiverReplacementAndReclaimsSlot"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
@@ -4986,6 +5006,10 @@
         {
           "path": "internal/worker/peer_capacity_linux_test.go",
           "name": "TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry"
+        },
+        {
+          "path": "internal/generation/crash_linux_test.go",
+          "name": "TestReplicaSIGKILLMissingDependencyBlocksPublication"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-18"],

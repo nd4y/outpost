@@ -555,6 +555,21 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-22", "REQ-25", "REQ-31"],
+    "internal/generation/crash_linux_test.go",
+    "TestReplicaSIGKILLMissingDependencyBlocksPublication",
+  ],
+  [
+    ["REQ-05", "REQ-25"],
+    "internal/sourceagent/parallel_linux_test.go",
+    "TestSourcePairedReusesCompanionAfterInterruptedForwarding",
+  ],
+  [
+    ["REQ-25"],
+    "internal/sourceagent/sealed_replacement_linux_test.go",
+    "TestSourceSealedReceiverReplacementAndReclaimsSlot",
+  ],
+  [
     ["REQ-19", "REQ-27"],
     "internal/storage/traffic_linux_test.go",
     "TestConditionalAdmissionSeparatesReadAndWriteTimeouts",

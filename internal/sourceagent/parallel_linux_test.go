@@ -135,6 +135,10 @@ func TestSourceSplitReusesInitialCiphertextAfterInterruptedDelivery(t *testing.T
 	testPairedCapture(t, capture.PairedSplitCoverage, false, true)
 }
 
+func TestSourcePairedReusesCompanionAfterInterruptedForwarding(t *testing.T) {
+	testPairedCapture(t, "", false, true)
+}
+
 func TestExpiredPairedCoveragePublishesAndSettlesOfflineSource(t *testing.T) {
 	if os.Getenv("OUTPOST_EXPIRY_INTEGRATION") != "1" {
 		t.Skip("real expiry integration is exercised on the dedicated HDD")
@@ -189,6 +193,7 @@ func testPairedCapture(t *testing.T, releasePolicy string, expire, interruptedDe
 	aHandler := traffic.watch(aID, aWorker)
 	var attemptedDrop, dropped atomic.Bool
 	var allowCoverage, allowPublication, refuseInitial atomic.Bool
+	var interruptForward, rejectedForward atomic.Bool
 	var peerImports atomic.Int64
 	allowCoverage.Store(!coverage)
 	allowPublication.Store(!coverage)
@@ -247,6 +252,12 @@ func testPairedCapture(t *testing.T, releasePolicy string, expire, interruptedDe
 		}
 	}
 	f.intercept = func(out http.ResponseWriter, r *http.Request) bool {
+		// Interrupt queue admission too. Otherwise A's background worker
+		// could finish the import before the reopened source retries it.
+		if interruptForward.Load() && r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/queued-imports/") {
+			http.Error(out, "queue unavailable", http.StatusServiceUnavailable)
+			return true
+		}
 		if peerRead(out, r) {
 			return true
 		}
@@ -275,6 +286,11 @@ func testPairedCapture(t *testing.T, releasePolicy string, expire, interruptedDe
 	}
 	bHandler := traffic.watch(bID, bWorker)
 	bServer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if interruptForward.Load() && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/staged/") {
+			rejectedForward.Store(true)
+			http.Error(w, "forwarding unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		if peerRead(w, r) {
 			return
 		}
@@ -349,7 +365,7 @@ func testPairedCapture(t *testing.T, releasePolicy string, expire, interruptedDe
 	must(t, os.WriteFile(f.b.Companion.AuthorityFile, companion, 0600))
 	// Two payload packs are enough to force concurrent durable writes.
 	size := 9 << 20
-	if coverage {
+	if coverage || interruptedDelivery {
 		f.b.Profile.ReleasePolicy = releasePolicy
 		size = 32 << 10
 	}
@@ -364,6 +380,27 @@ func testPairedCapture(t *testing.T, releasePolicy string, expire, interruptedDe
 	f.a, e = Open(ctx, f.b, true)
 	must(t, e)
 	must(t, f.a.Next(ctx))
+	paths := []string{
+		filepath.Join(worker.DomainDirectory(aDir, f.grant.Trust), "replica"),
+		filepath.Join(worker.DomainDirectory(bDir, f.grant.Trust), "replica"),
+	}
+	checkUnpublished := func() {
+		t.Helper()
+		for _, dir := range paths {
+			r, e := generation.Open(dir, f.grant.Trust, false)
+			must(t, e)
+			inventory, e := r.Inventory(ctx)
+			must(t, r.Close())
+			must(t, e)
+			if len(inventory) != 0 {
+				t.Fatal("staged capture entered complete inventory")
+			}
+		}
+	}
+	if interruptedDelivery && !split {
+		testPairedDelivery(t, ctx, f, traffic, &interruptForward, &rejectedForward, checkUnpublished)
+		return
+	}
 	if interruptedDelivery {
 		testSplitDelivery(t, ctx, f.a, traffic, &allowPublication, &refuseInitial)
 		return
@@ -384,20 +421,7 @@ func testPairedCapture(t *testing.T, releasePolicy string, expire, interruptedDe
 	if s.Job == nil || s.Job.Phase != "SEALED" || s.Job.Receipt != nil {
 		t.Fatal("unexpected publication before seal checkpoint", s)
 	}
-	paths := []string{
-		filepath.Join(worker.DomainDirectory(aDir, f.grant.Trust), "replica"),
-		filepath.Join(worker.DomainDirectory(bDir, f.grant.Trust), "replica"),
-	}
-	for _, dir := range paths {
-		r, e := generation.Open(dir, f.grant.Trust, false)
-		must(t, e)
-		inventory, e := r.Inventory(ctx)
-		must(t, e)
-		must(t, r.Close())
-		if len(inventory) != 0 {
-			t.Fatal("staged capture entered complete inventory")
-		}
-	}
+	checkUnpublished()
 	traffic.mu.Lock()
 	initial := len(traffic.initial)
 	both := len(traffic.payload) == 2
@@ -708,6 +732,82 @@ func checkReplicaMilestones(t *testing.T, milestones *Milestones, receipts []cap
 			t.Fatal("replica timing differs from the authenticated checkpoint", milestones.Replicas[i])
 		}
 	}
+}
+
+func testPairedDelivery(t *testing.T, ctx context.Context, f *fixture, traffic *captureTraffic, interrupt, rejected *atomic.Bool, checkUnpublished func()) {
+	t.Helper()
+	original, err := f.a.load()
+	must(t, err)
+	open := func() (*parallelSink, func()) {
+		t.Helper()
+		a := f.a
+		state, err := a.load()
+		must(t, err)
+		if !bytes.Equal(state.Intent, original.Intent) {
+			t.Fatal("source replaced the interrupted capture intent")
+		}
+		i, err := a.stateIntent(state)
+		must(t, err)
+		primary, err := ingress.NewClient(a.b.Endpoint, a.authority, state.Intent, a.b.Local.Owner, a.cert, a.roots, sourceFixtureLimits)
+		must(t, err)
+		_, prefix := a.capturePaths(state, i.Operation, i.Ingress)
+		sink, err := a.openParallelSink(i, prefix, a.companion.Ingress, a.b.Companion.Endpoint, a.companionAuthority, primary, sourceFixtureLimits, state.Phase == "PREPARING", false, nil)
+		if err != nil {
+			primary.Close()
+			t.Fatal(err)
+		}
+		closeSink := sync.OnceFunc(sink.Close)
+		t.Cleanup(closeSink)
+		must(t, a.lease.WithLock(ctx, func() error { return a.fenceCapture(ctx, &state) }))
+		must(t, sink.Begin(ctx))
+		return sink, closeSink
+	}
+	payload := bytes.Repeat([]byte{0x5a}, minIngressSample)
+	ref := filekit.Object{ID: storage.Hash(payload), Bytes: len(payload)}
+	before, closeBefore := open()
+	// Reserve the first lane as a concurrent pack would, so B gets
+	// this object. A fresh distributor chooses A for the same object.
+	_, debit := before.distribution.reserve(ref.Bytes)
+	interrupt.Store(true)
+	_, err = before.Write(ctx, ref, payload)
+	before.distribution.refund(debit)
+	if !errors.Is(err, ingress.ErrUnavailable) || !rejected.Load() {
+		t.Fatal("B did not interrupt forwarding after the source PUT", err)
+	}
+	must(t, before.companion.Check(ctx, ref))
+	if err := before.Client.Check(ctx, ref); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("A accepted an interrupted import", err)
+	}
+	checkUnpublished()
+	closeBefore()
+	f.reopen(t)
+	resumed, _ := open()
+	if !resumed.replaying || resumed.split || resumed.recoverRoute {
+		t.Fatal("expected ordinary paired replay on the original route")
+	}
+	if err := resumed.Client.Check(ctx, ref); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("missing import was completed before replay", err)
+	}
+	interrupt.Store(false)
+	created, err := resumed.Write(ctx, ref, payload)
+	must(t, err)
+	for _, holder := range []*ingress.Client{resumed.Client, resumed.companion} {
+		got, err := holder.Read(ctx, ref)
+		must(t, err)
+		if !bytes.Equal(got, payload) {
+			t.Fatal("replayed ciphertext differs from the accepted object")
+		}
+	}
+	traffic.mu.Lock()
+	objects, puts, relays := len(traffic.initial), traffic.initial[ref.ID], traffic.relayed
+	traffic.mu.Unlock()
+	if created || objects != 1 || puts != 1 || relays != 1 {
+		t.Fatal("replay did not reuse the single source PUT via B", created, objects, puts, relays)
+	}
+	if checkpoint, err := f.a.Checkpoint(ctx); !errors.Is(err, capture.ErrCopies) || len(checkpoint) != 0 {
+		t.Fatal("unsealed forwarding exposed a source checkpoint", err)
+	}
+	checkUnpublished()
 }
 
 func testSplitDelivery(t *testing.T, ctx context.Context, a *Agent, traffic *captureTraffic, allow, refuse *atomic.Bool) {

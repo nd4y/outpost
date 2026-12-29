@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -45,6 +46,8 @@ func TestSourceSealedReceiverReplacementAndReclaimsSlot(t *testing.T) {
 	var switched atomic.Bool
 	var reused, resent atomic.Int64
 	var stopReclaim atomic.Bool
+	var withhold atomic.Bool
+	var lost atomic.Pointer[ingress.Receipt]
 	for k, certificate := range []tls.Certificate{f.destination, f.replicaCertificate, third}[:copies+1] {
 		leaf, err := x509.ParseCertificate(certificate.Certificate[0])
 		must(t, err)
@@ -77,6 +80,37 @@ func TestSourceSealedReceiverReplacementAndReclaimsSlot(t *testing.T) {
 			<-h.ready
 			h.mu.RLock()
 			defer h.mu.RUnlock()
+			if withhold.Load() {
+				if req.Method == http.MethodPut && strings.HasSuffix(req.URL.Path, "/ack") {
+					t.Error("acknowledged a receiver before obtaining both receipts")
+				}
+				if k == copies && req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/receipt") {
+					http.Error(out, "receipt unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				if k == copies && req.Method == http.MethodPut && strings.HasSuffix(req.URL.Path, "/catalog") {
+					// Publish normally. Lose every final reply, but keep the
+					// real continuation headers and bodies for partial batches.
+					rec := httptest.NewRecorder()
+					h.registry.ServeHTTP(droppedCaptureReply{ResponseRecorder: rec, wire: out}, req)
+					if rec.Code == http.StatusOK {
+						var reply struct{ Receipt *ingress.Receipt }
+						if json.Unmarshal(rec.Body.Bytes(), &reply) != nil || reply.Receipt == nil {
+							t.Error("missing receipt in the replacement publication response")
+						} else if !lost.CompareAndSwap(nil, reply.Receipt) && *lost.Load() != *reply.Receipt {
+							t.Error("replacement changed its receipt during replay")
+						}
+						http.Error(out, "lost replacement receipt", http.StatusServiceUnavailable)
+						return
+					}
+					for name, values := range rec.Header() {
+						out.Header()[name] = values
+					}
+					out.WriteHeader(rec.Code)
+					_, _ = out.Write(rec.Body.Bytes())
+					return
+				}
+			}
 			h.registry.ServeHTTP(out, req)
 		}
 		if k == 0 {
@@ -213,6 +247,58 @@ func TestSourceSealedReceiverReplacementAndReclaimsSlot(t *testing.T) {
 		!slices.Equal(after.Receivers, want) || !slices.Equal(after.Superseded, before.Receivers) {
 		t.Fatal("signed replacement did not survive restart", after)
 	}
+	withhold.Store(true)
+	for attempt := 0; attempt < 4; attempt++ {
+		err = f.a.Run(ctx)
+		if lost.Load() != nil || ctx.Err() != nil || !receiverUnavailable(err) {
+			break
+		}
+	}
+	missing := lost.Load()
+	if !errors.Is(err, ingress.ErrUnavailable) || missing == nil || missing.Ingress != want[1] ||
+		missing.Operation != before.Operation || missing.Generation != frozen.Job.Generation {
+		t.Fatal("did not lose the completed replacement's receipt", err)
+	}
+	must(t, holders[2].options.Replica.VerifyComplete(ctx, missing.Generation))
+	checkProvider := func(released bool) {
+		t.Helper()
+		raw, err := f.a.root.ReadFile(filepath.Join("operations", before.Operation, "provider", "view.json"))
+		must(t, err)
+		var view struct {
+			Operation string
+			Released  *bool
+		}
+		must(t, json.Unmarshal(raw, &view))
+		if view.Operation != before.Operation || view.Released == nil || *view.Released != released {
+			t.Fatal("provider release does not match the confirmed copy threshold")
+		}
+	}
+	checkBlocked := func() {
+		t.Helper()
+		s, err := f.a.Status(ctx)
+		must(t, err)
+		if s.Operation != before.Operation || s.Phase != "ACTIVE" || s.Sequence != 0 || !slices.Equal(s.Receivers, want) ||
+			s.Job == nil || s.Job.Phase != "SEALED" || s.Job.Generation != missing.Generation || s.Job.Receipt != nil ||
+			s.Job.StagedRelease != "" || s.Milestones == nil || s.Milestones.ProviderReleaseUnix != 0 {
+			t.Fatal("replacement advanced without the required receipt")
+		}
+		checkProvider(false)
+		if raw, err := f.a.Checkpoint(ctx); !errors.Is(err, capture.ErrCopies) || len(raw) != 0 {
+			t.Fatal("source published a checkpoint without the replacement receipt", err)
+		}
+		pending, err := f.a.load()
+		must(t, err)
+		_, prefix := f.a.capturePaths(pending, s.Operation, s.Receiver)
+		for _, name := range []string{"input/companion-receipt.json", "job/state/checkpoint.json"} {
+			if _, err := f.a.root.Stat(filepath.Join(prefix, name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("replacement persisted unconfirmed evidence", err)
+			}
+		}
+	}
+	checkBlocked()
+	f.reopen(t)
+	checkBlocked()
+	withhold.Store(false)
 	for attempt := 0; attempt < 4; attempt++ {
 		err = f.a.Run(ctx)
 		if err == nil {
@@ -235,6 +321,16 @@ func TestSourceSealedReceiverReplacementAndReclaimsSlot(t *testing.T) {
 	must(t, err)
 	if c.Receipt.Ingress != want[0] || len(c.Copies) != copies || c.Sequence != 1 || c.Generation != frozen.Job.Generation {
 		t.Fatal("incorrect published copies", c)
+	}
+	checkProvider(true)
+	for _, proof := range c.Copies {
+		if proof.Target == want[1] {
+			var saved companionReceipt
+			must(t, json.Unmarshal([]byte(proof.SignedObservation), &saved))
+			if saved.Receipt != *missing || proof.ObservedUnix != missing.VerifiedAt {
+				t.Fatal("checkpoint did not preserve the original replacement receipt")
+			}
+		}
 	}
 	if reused.Load() == 0 || resent.Load() != 0 {
 		t.Fatal("replacement did not reuse the survivor's accepted objects", reused.Load(), resent.Load())
