@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -307,7 +308,7 @@ func TestMultipartDescriptorIsSelfContained(t *testing.T) {
 	}
 	defer k.Close()
 	mustRestore(t, k, e.Version, filepath.Join(base, "good"), bytes.Repeat(plain, blocks), true)
-	for _, name := range []string{"missing-final-part", "reordered-full-size-parts"} {
+	for _, name := range []string{"missing-final-part", "truncated-final-part", "reordered-full-size-parts"} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(base, name+"-kit")
 			if err := s.Export(context.Background(), e.Version, dir); err != nil {
@@ -318,13 +319,40 @@ func TestMultipartDescriptorIsSelfContained(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer bad.Close()
-			changed := e
-			changed.Parts = append([]Object(nil), e.Parts...)
-			if name == "missing-final-part" {
-				if err := bad.root.Remove(objectPath(changed.Parts[len(changed.Parts)-1].ID)); err != nil {
+			last := e.Parts[len(e.Parts)-1]
+			switch name {
+			case "missing-final-part":
+				if err := bad.root.Remove(objectPath(last.ID)); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			case "truncated-final-part":
+				part, err := bad.root.OpenFile(objectPath(last.ID), os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer part.Close()
+				before, err := part.Stat()
+				if err != nil || !before.Mode().IsRegular() || before.Size() != int64(last.Bytes) || before.Size() < 2 {
+					t.Fatal("expected an intact final descriptor part", err)
+				}
+				if err := part.Truncate(before.Size() - 1); err != nil {
+					t.Fatal(err)
+				}
+				after, err := part.Stat()
+				if err != nil || after.Size() != before.Size()-1 {
+					t.Fatal("final descriptor part was not shortened by one byte", err)
+				}
+				original, err := json.Marshal(e)
+				if err != nil {
+					t.Fatal(err)
+				}
+				root, err := bad.readFile("kit.json", MaxRoot)
+				if err != nil || !bytes.Equal(root, original) {
+					t.Fatal("truncation changed the signed envelope", err)
+				}
+			case "reordered-full-size-parts":
+				changed := e
+				changed.Parts = append([]Object(nil), e.Parts...)
 				changed.Parts[0], changed.Parts[1] = changed.Parts[1], changed.Parts[0]
 				changed, err = s.Owner.sign(changed)
 				if err != nil {
@@ -340,6 +368,8 @@ func TestMultipartDescriptorIsSelfContained(t *testing.T) {
 			out := filepath.Join(base, name+"-output")
 			if _, err := bad.Restore(context.Background(), e.Version, out); err == nil {
 				t.Fatal("invalid multipart kit accepted")
+			} else if name == "truncated-final-part" && !errors.Is(err, ErrInvalid) {
+				t.Fatal("expected integrity failure for truncated descriptor", err)
 			}
 			assertRestoreUnpublished(t, out)
 		})

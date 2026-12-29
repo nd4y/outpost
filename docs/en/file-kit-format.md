@@ -44,6 +44,8 @@ The typed `outpost-filekit-2` envelope and encrypted descriptor add a directory 
 
 Logical names use normalized relative UTF-8 paths with slash separators, no backslash/NUL, at most 255 bytes per component and 4095 bytes in total. Oversized or ambiguous names are rejected before source capture and when reading a descriptor. The boundary test restores an actual 255-byte filename; arbitrary Linux byte names outside this profile are not silently rewritten.
 
+A valid signature on `kit.json` alone cannot establish that every descriptor part is present and intact. `TestMultipartDescriptorIsSelfContained` shortens the final part by one byte while keeping the signed envelope intact. Recovery must return `ErrInvalid` and leave no output. The same test also covers a missing final part and reordered full-size parts.
+
 ## Publication and maintenance
 
 Canonical operations use an exclusive process lock for backup/repack/retire/GC and a shared lock for restore/export. Use a separate `Store` handle for each concurrent operation. This is a local filesystem protocol, not distributed fencing.

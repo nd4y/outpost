@@ -272,6 +272,7 @@ try {
       ["REQ-35", "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"],
       ["REQ-35", "TestReadObjectIgnoresUnconfirmedDamage"],
       ["REQ-35", "TestMaintenanceRevokesSharedPublications"],
+      ["REQ-49", "TestHelpExplainsFirstStep"],
       ["REQ-19", "TestRetryCleanupPull"],
       ["REQ-33", "TestRetryCleanupPull"],
       ["REQ-40", "TestRetryCleanupPull"],

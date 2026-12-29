@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain the purpose of Outpost and the first version check in English and Russian CLI help. Test recovery when the final descriptor part is one byte short and the signed kit envelope is intact.
+
 - Retry a completed peer transfer's pending hold release after restart. Preserve the verification receipt and byte counts, respect pauses and check the exact PULL release response.
 
 - Measure snapshot release at the same provider event for both ingress policies. Verify retired object paths after reopening a replica and reconcile cloud PUT bytes separately for parts and metadata.

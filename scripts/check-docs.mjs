@@ -554,6 +554,7 @@ const requiredFlows = [
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRevokesSharedPublications",
   ],
+  [["REQ-49"], "cmd/outpost/help_linux_test.go", "TestHelpExplainsFirstStep"],
   [
     ["REQ-19", "REQ-33", "REQ-40", "REQ-48"],
     "internal/peer/cleanup_linux_test.go",

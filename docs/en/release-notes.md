@@ -16,6 +16,10 @@ Compatibility is format-specific. Inspect the selected CLI's `version` result an
 
 Whole-product acceptance remains open. In particular, full-scale distributed timing, topology and provider admission, the controlled G3 throughput profile, complete-volume loss, installed cold boot and operational RPO/RTO/costs require their own evidence. The live product requirement map retains these gates. CI artifacts expire after their stated retention period; preserve an accepted candidate and its independent selection evidence in owner-controlled storage. No migration, deployment, network change or notification is performed by downloading or verifying the package.
 
+## First use
+
+Run `outpost`, `outpost help` or `outpost --help` for the same JSON response. `result.about.en` and `result.about.ru` explain what Outpost does and how to check the installed build. The first command, `outpost version`, needs no configuration and leaves backups untouched. The full command list remains in `result.commands`.
+
 ## Formats this candidate can read
 
 Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 21 fields with the identical JSON in both editions of these notes.

@@ -11117,6 +11117,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "operator tabs preserve one pause receipt after a lost response"
+        },
+        {
+          "path": "cmd/outpost/help_linux_test.go",
+          "name": "TestHelpExplainsFirstStep"
         }
       ],
       "acceptance": ["AT-31"],
