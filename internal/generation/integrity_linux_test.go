@@ -135,6 +135,91 @@ func TestIntegrityRepairQuarantinesAndReverifiesSharedGenerations(t *testing.T) 
 	ok(t, r.VerifyComplete(ctx, two))
 }
 
+func TestRecordedRecheckRequiresPublicationAndClearedDamage(t *testing.T) {
+	tt, key, _ := trust(t)
+	dir := filepath.Join(temp(t), "replica")
+	r := openTest(t, dir, tt)
+	first, objects := synthetic(t, tt, key, 1, "same-data")
+	published, err := r.Receive(ctx, first, fetch(objects))
+	ok(t, err)
+	second, _ := synthetic(t, tt, key, 2, "same-data")
+	pending, err := r.Begin(ctx, second)
+	ok(t, err)
+	refs, err := Dependencies(first, tt)
+	ok(t, err)
+	if len(refs) != 2 {
+		t.Fatal("expected a root and a payload")
+	}
+	entry := func(id string) RecordedGeneration {
+		t.Helper()
+		rows, err := r.Recorded(ctx)
+		ok(t, err)
+		for _, row := range rows {
+			if row.Generation == id {
+				return row
+			}
+		}
+		t.Fatal("missing recorded generation")
+		return RecordedGeneration{}
+	}
+	if v := entry(published); !v.Complete || v.RecheckPending {
+		t.Fatal("healthy generation selected for repair", v)
+	}
+	obj := refs[0]
+	name := filepath.Join(dir, "objects", obj.ID)
+	bad := bytes.Clone(objects[obj.ID])
+	bad[0] ^= 1
+	ok(t, os.WriteFile(name, bad, 0600))
+	_, err = r.VerifyWindow(ctx, published, Hash([]byte("detect")), 2, MaxObject)
+	if !errors.Is(err, ErrIncomplete) {
+		t.Fatal("wanted a damaged object", err)
+	}
+	for _, id := range []string{published, pending} {
+		if v := entry(id); !v.Damaged || v.Complete || v.RecheckPending {
+			t.Fatal("selected a generation with known damage", v)
+		}
+	}
+	ok(t, r.RepairPut(ctx, published, obj.ID, objects[obj.ID]))
+	v := entry(published)
+	if !v.RecheckPending || !v.Damaged || v.Complete || v.RepairToken == "" {
+		t.Fatal("missing unpublished local verification candidate", v)
+	}
+	if staged := entry(pending); staged.RecheckPending || staged.Complete || !staged.Damaged {
+		t.Fatal("an unfinished reception must never enter scrub", staged)
+	}
+	window := Hash([]byte("fresh recheck"))
+	if _, err = r.RepairWindowFor(ctx, published, window, Hash([]byte("stale")), 1, MaxObject, nil); !errors.Is(err, ErrConflict) {
+		t.Fatal("accepted the wrong damage token", err)
+	}
+	step, err := r.RepairWindowFor(ctx, published, window, v.RepairToken, 1, MaxObject, nil)
+	ok(t, err)
+	if step.Complete || step.VerifiedObjects != 1 || step.ReadBytes == 0 || !entry(published).RecheckPending {
+		t.Fatal("a partial read cannot restore publication", step)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err = r.RepairWindowFor(canceled, published, window, v.RepairToken, 1, MaxObject, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled recheck progressed", err)
+	}
+	if after := entry(published); !after.RecheckPending || after.Complete || after.RepairToken != v.RepairToken {
+		t.Fatal("cancellation lost the damage incarnation", after)
+	}
+	// A fork after the first batch must block both selection and completion.
+	fork, _ := synthetic(t, tt, key, 2, "different")
+	if _, err = r.Begin(ctx, fork); !errors.Is(err, ErrConflict) {
+		t.Fatal("fork not detected", err)
+	}
+	if entry(published).RecheckPending {
+		t.Fatal("conflicted history selected for recheck")
+	}
+	if _, err = r.RepairWindowFor(ctx, published, window, v.RepairToken, 1, MaxObject, nil); !errors.Is(err, ErrConflict) {
+		t.Fatal("recheck completed across a conflict", err)
+	}
+	if v := entry(published); v.Complete || !v.Damaged {
+		t.Fatal("conflict republished a damaged generation", v)
+	}
+}
+
 func TestIntegrityRepairQuarantineAdmissionAndTampering(t *testing.T) {
 	tt, key, _ := trust(t)
 	dir := filepath.Join(temp(t), "replica")

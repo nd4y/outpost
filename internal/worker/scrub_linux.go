@@ -91,6 +91,7 @@ type scrubCandidate struct {
 	due         int64
 	fresh       bool
 	healthToken string
+	recheck     bool
 }
 
 func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- result) error {
@@ -141,7 +142,7 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 			inventory[scrubScope{d.Trust.Domain, d.Trust.Repository, d.Trust.Epoch}] = known
 		}
 		for _, entry := range entries {
-			if !entry.Complete {
+			if !entry.Complete && !entry.RecheckPending {
 				continue
 			}
 			key := scrubKey(d.Trust.Domain, d.Trust.Repository, d.Trust.Epoch, entry.Generation)
@@ -164,7 +165,10 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 				return ErrDenied
 			}
 			if due <= now.UnixMilli() {
-				candidates = append(candidates, scrubCandidate{key, d, entry.Generation, due, fresh, entry.RepairToken})
+				candidates = append(candidates, scrubCandidate{
+					key: key, domain: d, generation: entry.Generation, due: due,
+					fresh: fresh, healthToken: entry.RepairToken, recheck: entry.RecheckPending,
+				})
 			}
 		}
 	}
@@ -256,7 +260,16 @@ func (w *Worker) scheduleScrub(v *view, running map[string]bool, results chan<- 
 		}
 		ctx, cancel := context.WithDeadline(v.ctx, deadline)
 		defer cancel()
-		checked, e := v.domains[chosen.domain.Trust.Domain].replica.VerifyWindow(ctx, chosen.generation, window, 8, generation.MaxObject)
+		replica := v.domains[chosen.domain.Trust.Domain].replica
+		var checked generation.BatchResult
+		var e error
+		if chosen.recheck {
+			// A different generation may have repaired the last shared object.
+			// Bind every batch to this damage token and never fetch in a scrub.
+			checked, e = replica.RepairWindowFor(ctx, chosen.generation, window, chosen.healthToken, 8, generation.MaxObject, nil)
+		} else {
+			checked, e = replica.VerifyWindow(ctx, chosen.generation, window, 8, generation.MaxObject)
+		}
 		if e == nil {
 			e = w.point("worker-scrub-batch-durable")
 		}

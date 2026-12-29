@@ -555,6 +555,16 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-34", "REQ-35"],
+    "internal/generation/integrity_linux_test.go",
+    "TestRecordedRecheckRequiresPublicationAndClearedDamage",
+  ],
+  [
+    ["REQ-34", "REQ-35"],
+    "internal/worker/shared_recheck_linux_test.go",
+    "TestScheduledScrubRechecksSharedRepairWithoutOldDonor",
+  ],
+  [
     ["REQ-19", "REQ-22"],
     "internal/ingress/registry_journal_linux_test.go",
     "TestRegistryJournalRestoresExactIntentAndReceiptAfterLoss",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Recheck previously published generations locally after a newer generation repairs their shared objects. Keep unfinished receptions out of scheduled checks.
+
+- Check the exact archive budget after a lost reply and the earliest expiry across multiple parts in either order.
+
 - Check configuration access on the fieldset and each input and button for restricted roles and the owner.
 
 - Recheck complete replica contents and catalog bytes after each receiver journal recovery. Cover receipt replay after a catalog conflict and missing storage during publication in the requirement checks.

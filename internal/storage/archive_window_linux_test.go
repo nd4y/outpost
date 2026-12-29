@@ -39,9 +39,14 @@ func TestArchiveMinimumWindowUsesExactDeadline(t *testing.T) {
 		}
 	}
 
-	// The first HEAD is just in time. Reading online metadata consumes part
-	// of the same second. The batch must no longer authorize recovery.
-	synctest.Test(t, func(t *testing.T) {
+	// Each payload HEAD is in time, but the earliest deadline no longer
+	// covers a full minute after the final online metadata HEAD.
+	checkWindow := func(t *testing.T, windows []time.Duration, earliest, delay time.Duration) {
+		t.Helper()
+		objects := []generation.Object{first, second, {ID: strings.Repeat("3", 64), Bytes: 1}}
+		parts := objects[:len(windows)+1]
+		limits := policy
+		limits.MaxParts, limits.MaxBytes = len(parts), int64(len(parts))
 		b, err := New(Profile{Kind: "s3", Namespace: Hash([]byte("window")), Endpoint: "https://archive.invalid/parts",
 			Region: "fixture", MaxObjectBytes: 64 << 10, Concurrency: 1, RequestsPerSecond: 1000, Attempts: 1,
 			TimeoutMillis: 2000, CredentialScope: "namespace", NoDelete: true},
@@ -51,26 +56,42 @@ func TestArchiveMinimumWindowUsesExactDeadline(t *testing.T) {
 		}
 		defer b.Close()
 		calls := 0
-		deadline := time.Now().Add(time.Minute)
+		start := time.Now()
 		b.client.Transport = meterRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 			calls++
-			if r.Method != http.MethodHead || calls > 2 {
+			if r.Method != http.MethodHead || calls > len(parts) {
 				t.Fatalf("unexpected archive request %d %s", calls, r.Method)
 			}
 			header := make(http.Header)
-			if calls == 1 {
+			if calls <= len(windows) {
 				header.Set("X-Amz-Storage-Class", policy.Class)
-				header.Set("X-Amz-Restore", restored(deadline))
+				header.Set("X-Amz-Restore", restored(start.Add(windows[calls-1])))
 			} else {
-				time.Sleep(500 * time.Millisecond)
+				time.Sleep(delay)
 			}
 			return &http.Response{StatusCode: http.StatusOK, Header: header, Body: http.NoBody, ContentLength: 1, Request: r}, nil
 		})
-		result, err := b.RetrieveArchive(t.Context(), policy, []generation.Object{first, second}, map[string]bool{second.ID: true}, 2)
-		if err != nil || calls != 2 || result.Ready || result.NeedsRequest != 0 || result.RequestsAcknowledged != 0 ||
-			result.EarliestExpiryUnix != deadline.Unix() || len(result.Parts) != 2 ||
-			result.Parts[0].State != "AVAILABLE" || result.Parts[1].State != "ONLINE" {
-			t.Fatalf("window changed during metadata check: %+v, calls=%d, err=%v", result, calls, err)
+		hot := map[string]bool{parts[len(windows)].ID: true}
+		result, err := b.RetrieveArchive(t.Context(), limits, parts, hot, len(parts))
+		if err != nil || calls != len(parts) || result.Ready || result.NeedsRequest != 0 || result.RequestsAcknowledged != 0 ||
+			result.EarliestExpiryUnix != start.Add(earliest).Unix() || len(result.Parts) != len(parts) ||
+			result.Parts[len(windows)].State != "ONLINE" {
+			t.Fatalf("window changed during metadata check: windows=%v result=%+v calls=%d err=%v", windows, result, calls, err)
 		}
+		for i, window := range windows {
+			if p := result.Parts[i]; p.State != "AVAILABLE" || p.ExpiresUnix != start.Add(window).Unix() {
+				t.Fatalf("unexpected payload observation for window %v: %+v", window, p)
+			}
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		checkWindow(t, []time.Duration{time.Minute}, time.Minute, 500*time.Millisecond)
 	})
+	// Leave room for the request gate between the two payload HEADs.
+	const short, long = time.Minute + time.Second, 10 * time.Minute
+	for _, windows := range [][]time.Duration{{short, long}, {long, short}} {
+		synctest.Test(t, func(t *testing.T) {
+			checkWindow(t, windows, short, 1500*time.Millisecond)
+		})
+	}
 }

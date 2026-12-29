@@ -5415,6 +5415,14 @@
         {
           "path": "internal/upload/descriptor_linux_test.go",
           "name": "TestMissingRepairRequiresCurrentDescriptors"
+        },
+        {
+          "path": "internal/generation/integrity_linux_test.go",
+          "name": "TestRecordedRecheckRequiresPublicationAndClearedDamage"
+        },
+        {
+          "path": "internal/worker/shared_recheck_linux_test.go",
+          "name": "TestScheduledScrubRechecksSharedRepairWithoutOldDonor"
         }
       ],
       "acceptance": ["AT-13"],
@@ -5558,6 +5566,14 @@
         {
           "path": "internal/upload/planning_cache_linux_test.go",
           "name": "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"
+        },
+        {
+          "path": "internal/generation/integrity_linux_test.go",
+          "name": "TestRecordedRecheckRequiresPublicationAndClearedDamage"
+        },
+        {
+          "path": "internal/worker/shared_recheck_linux_test.go",
+          "name": "TestScheduledScrubRechecksSharedRepairWithoutOldDonor"
         }
       ],
       "acceptance": ["AT-13"],

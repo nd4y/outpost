@@ -17,6 +17,25 @@ type RecordedGeneration struct {
 	Damaged            bool
 	CatalogUnavailable bool
 	RepairToken        string
+	// RecheckPending admits only a local read of a former publication.
+	// It is not a claim that the current payload is complete.
+	RecheckPending bool `json:"-"`
+}
+
+func (s *state) canRecheck(id string, refs map[string]Object) bool {
+	item := s.Generations[id]
+	if !item.Complete || !item.Damaged || s.Conflict != nil {
+		return false
+	}
+	if _, damaged := s.CatalogDamage[id]; damaged {
+		return false
+	}
+	for key := range refs {
+		if _, damaged := s.Damage[key]; damaged {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Replica) Recorded(ctx context.Context) ([]RecordedGeneration, error) {
@@ -48,7 +67,7 @@ func (r *Replica) RecordedWithConflict(ctx context.Context) ([]RecordedGeneratio
 			if e != nil {
 				return e
 			}
-			out = append(out, RecordedGeneration{Generation: id, Sequence: item.Sequence, CreatedUnix: catalog.SnapshotUnix, Objects: len(refs), Complete: item.Complete && !item.Damaged, Pinned: pins[id], Damaged: item.Damaged, RepairToken: item.RepairToken})
+			out = append(out, RecordedGeneration{Generation: id, Sequence: item.Sequence, CreatedUnix: catalog.SnapshotUnix, Objects: len(refs), Complete: item.Complete && !item.Damaged, Pinned: pins[id], Damaged: item.Damaged, RepairToken: item.RepairToken, RecheckPending: s.canRecheck(id, refs)})
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].Sequence < out[j].Sequence })
 		return nil

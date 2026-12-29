@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -208,6 +209,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	catalog, err := generation.VerifyCatalog(raw, trust)
 	must(err)
 	var payloadParts []string
+	payloadSizes := map[string]int64{}
 	var unrelatedParts []string
 	var selectedRoot string
 	for _, blob := range plan.Blobs {
@@ -226,6 +228,7 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 					key := "part-" + part.ID
 					if kit.Version == primary.Version {
 						payloadParts = append(payloadParts, key)
+						payloadSizes[key] = int64(part.Bytes)
 					} else {
 						unrelatedParts = append(unrelatedParts, key)
 					}
@@ -237,6 +240,8 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	if len(payloadParts) < 2 || len(unrelatedParts) < 2 || selectedRoot == "" {
 		t.Fatal("fixture needs split ciphertext and separate metadata")
 	}
+	// Requests follow the physical part IDs, not the file's chunk order.
+	slices.Sort(payloadParts)
 	must(replica.Close())
 	must(source.Close())
 	must(os.Rename(replicaPath, replicaPath+"-unavailable"))
@@ -377,11 +382,24 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 			t.Fatal("ambiguous recovery plan published output", err)
 		}
 	}
-	initial := archive(status, 0, nil)
-	if initial.Ready || initial.NeedsRequest != len(payloadParts) || initial.Currency != "XTS" ||
-		initial.RemainingEstimateMicros <= int64(len(payloadParts))*30 || initial.BatchEstimateMicros != 0 {
-		t.Fatal("cold payload was classified as ready", initial)
+	// Each non-empty part is at most 64 KiB. At 1000 micros per GiB the
+	// rounded charge is one micro per part, plus 30 for each request.
+	const partCost = 31
+	checkQuote := func(got storage.ArchiveProgress, acknowledged, pending int) {
+		t.Helper()
+		remaining := payloadParts[pending:]
+		var remainingBytes int64
+		for _, key := range remaining {
+			remainingBytes += payloadSizes[key]
+		}
+		if got.Ready || got.Currency != "XTS" || got.RequestsAcknowledged != acknowledged ||
+			got.BatchEstimateMicros != partCost*int64(acknowledged) || got.NeedsRequest != len(remaining) ||
+			got.RemainingEstimateMicros != partCost*int64(len(remaining)) || got.NeedsRequestBytes != remainingBytes {
+			t.Fatalf("incorrect retrieval estimate: acknowledged=%d pending=%d remainingBytes=%d got=%+v", acknowledged, pending, remainingBytes, got)
+		}
 	}
+	initial := archive(status, 0, nil)
+	checkQuote(initial, 0, 0)
 	onlineMetadata := 0
 	for _, part := range initial.Parts {
 		if part.Metadata && part.State == "ONLINE" {
@@ -397,12 +415,17 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 		server.Snapshot().Requests != before {
 		t.Fatal("changed plan digest reached the target", err)
 	}
-	readerProfile.Archive.Policy.Quote.MaxBatchMicros = 29
-	writeJSON("archive-reader.json", readerProfile)
-	archive(request, 1, storage.ErrCapacity)
-	countPosts(0)
-	readerProfile.Archive.Policy.Quote.MaxBatchMicros = 5000
-	writeJSON("archive-reader.json", readerProfile)
+	setBudget := func(limit int64) {
+		t.Helper()
+		readerProfile.Archive.Policy.Quote.MaxBatchMicros = limit
+		writeJSON("archive-reader.json", readerProfile)
+	}
+	for _, limit := range []int64{29, partCost - 1} {
+		setBudget(limit)
+		archive(request, 1, storage.ErrCapacity)
+		countPosts(0)
+	}
+	setBudget(partCost)
 	setState([]string{selectedRoot}, expiry(time.Now().Add(time.Hour)))
 	archive(request, 1, storage.ErrUnsupported)
 	countPosts(0)
@@ -428,12 +451,11 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	} else {
 		restarted = archive(status, 0, nil)
 	}
-	if restarted.NeedsRequest != len(payloadParts)-1 || restarted.Ready {
-		t.Fatal("status failed to reconcile the lost accepted request", restarted)
-	}
-	archive(request, len(payloadParts), nil)
+	checkQuote(restarted, 0, 1)
+	setBudget(5000)
+	checkQuote(archive(request, len(payloadParts), nil), len(payloadParts)-1, len(payloadParts))
 	countPosts(len(payloadParts))
-	archive(request, len(payloadParts), nil)
+	checkQuote(archive(request, len(payloadParts), nil), 0, len(payloadParts))
 	countPosts(len(payloadParts))
 	restorePlan := []string{"--archive-plan", planFile, "--archive-plan-sha256", storage.Hash(planBytes)}
 	coldReads := func() int {
@@ -484,10 +506,13 @@ func TestCLIArchiveRetrievalRestartsExpiresAndRestoresSelectedVersion(t *testing
 	setState(payloadParts, expiry(time.Now().Add(-time.Minute)))
 	refuseRestore("expired-restore", storage.ErrUnavailable, restorePlan...)
 	countPosts(len(payloadParts))
-	if progress := archive(status, 0, nil); progress.Ready || progress.NeedsRequest != len(payloadParts) {
-		t.Fatal("expired window was not classified", progress)
-	}
-	archive(request, len(payloadParts), nil)
+	checkQuote(archive(status, 0, nil), 0, 0)
+	setBudget(partCost)
+	checkQuote(archive(request, 1, nil), 1, 1)
+	checkQuote(archive(status, 0, nil), 0, 1)
+	countPosts(len(payloadParts) + 1)
+	setBudget(5000)
+	checkQuote(archive(request, len(payloadParts), nil), len(payloadParts)-1, len(payloadParts))
 	countPosts(len(payloadParts) * 2)
 	setState(payloadParts, expiry(time.Now().Add(time.Hour)))
 	restore("restore-after-expiry")
