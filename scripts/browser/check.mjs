@@ -1727,9 +1727,12 @@ try {
         const view = await session.newPage();
         const ru = locale === "ru";
         const sent = [];
+        const payloads = new Set();
         view.on("request", (req) => {
-          if (req.method() === "POST" && req.url().endsWith("/commands"))
+          if (req.method() === "POST" && req.url().endsWith("/commands")) {
+            payloads.add(req.postData());
             sent.push(req.postDataJSON());
+          }
         });
         await view.goto(meta.url);
         await selectScope(view, meta);
@@ -1793,6 +1796,65 @@ try {
         assert.equal(sent[0].generation, meta.generation);
         assert.equal(sent[0].preset, meta.preset);
         assert.deepEqual(sent[0].versions, versions);
+        const focused = view.locator("#send-command:enabled:focus-visible");
+        await focused.waitFor({ timeout: 5000 });
+
+        // Lose the real reply to an exact replay, then retry with the keyboard.
+        let lost;
+        await view.route(
+          "**/commands",
+          async (route) => {
+            const response = await route.fetch();
+            lost = { status: response.status(), receipt: await response.json() };
+            await route.abort("failed");
+          },
+          { times: 1 },
+        );
+        await view.keyboard.press("Enter");
+        await contains(view, "#notice", ru ? "Ответ недоступен" : "Reply unavailable");
+        await focused.waitFor({ timeout: 5000 });
+        assert.equal(lost.status, 202);
+        assert.equal(lost.receipt.operationId, summary.operationId);
+        assert.equal(lost.receipt.state, "ADMITTED");
+
+        // Let Tab choose the next control while the same submission is pending.
+        const gate = Promise.withResolvers();
+        await view.route(
+          "**/commands",
+          async (route) => {
+            await gate.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
+        let chosen;
+        try {
+          await Promise.all([
+            view.waitForRequest("**/commands", { timeout: 5000 }),
+            view.keyboard.press("Enter"),
+          ]);
+          assert(await view.locator("#send-command").isDisabled());
+          await view.keyboard.press("Tab");
+          chosen = await view.evaluateHandle(() => document.activeElement);
+          assert(
+            await chosen.evaluate(
+              (el) =>
+                el !== document.body && el.id !== "send-command" && el.matches(":focus-visible"),
+            ),
+          );
+        } finally {
+          gate.resolve();
+        }
+        await contains(view, "#notice", ru ? "Квитанция получена" : "Receipt received");
+        await view.locator("#send-command:enabled").waitFor({ timeout: 5000 });
+        assert(
+          await chosen.evaluate(
+            (el) => document.activeElement === el && el.matches(":focus-visible"),
+          ),
+        );
+        await chosen.dispose();
+        assert.equal(sent.length, 3);
+        assert.equal(payloads.size, 1);
       } finally {
         await session.close();
       }

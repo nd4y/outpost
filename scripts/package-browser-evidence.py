@@ -6,9 +6,9 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-import shutil
 import struct
 import sys
+import zlib
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("outpost_candidate_package", Path(__file__).with_name("package-release.py"))
@@ -16,7 +16,64 @@ packager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packager)
 verifier = packager.verifier
 SCREENSHOTS = {"desktop-en.png", "desktop-viewport.png", "narrow-ru.png", "narrow-viewport.png", "text-200.png"}
+MAX_SCREENSHOT = 16 << 20
+MAX_SCANLINES = 512 << 20
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def screenshot_dimensions(raw):
+    """Check the non-interlaced 8-bit screenshot, including every scanline."""
+    if len(raw) > MAX_SCREENSHOT or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("invalid screenshot")
+    offset, decoded = 8, 0
+    data = memoryview(raw)
+    stream = zlib.decompressobj()
+    seen_data = False
+    for _ in range(65536):
+        if offset + 12 > len(raw):
+            break
+        length, kind = struct.unpack_from(">I4s", raw, offset)
+        start = offset + 8
+        end = start + length
+        if end + 4 > len(raw) or zlib.crc32(data[offset + 4:end]) != struct.unpack_from(">I", raw, end)[0]:
+            raise ValueError("invalid screenshot chunk")
+        if offset == 8:
+            if kind != b"IHDR" or length != 13:
+                raise ValueError("invalid screenshot header")
+            width, height, depth, color, compression, filtering, interlace = struct.unpack_from(">IIBBBBB", raw, start)
+            # RGB, grayscale with alpha (the packaging fixture), or RGBA.
+            channels = {2: 3, 4: 2, 6: 4}.get(color)
+            if depth != 8 or not channels or compression or filtering or interlace:
+                raise ValueError("unsupported screenshot encoding")
+            stride = 1 + width * channels
+            expected = height * stride
+            if not 1 <= width <= 8192 or not 1 <= height <= 100000 or expected > MAX_SCANLINES:
+                raise ValueError("screenshot dimensions exceed bounds")
+        elif kind == b"IDAT":
+            seen_data = True
+            # Consecutive IDAT chunks form one zlib stream. Bound both input
+            # and output slices, even if a single chunk holds the entire image.
+            for pos in range(start, end, 65536):
+                pending = data[pos:min(pos + 65536, end)]
+                while pending:
+                    try:
+                        block = stream.decompress(pending, min(1 << 20, expected - decoded + 1))
+                    except zlib.error:
+                        raise ValueError("invalid screenshot compression") from None
+                    if stream.unused_data or decoded + len(block) > expected:
+                        raise ValueError("excess screenshot data")
+                    if any(value > 4 for value in block[(-decoded) % stride::stride]):
+                        raise ValueError("invalid screenshot filter")
+                    decoded += len(block)
+                    pending = stream.unconsumed_tail
+        elif kind == b"IEND":
+            if length or end + 4 != len(raw) or not stream.eof or decoded != expected:
+                raise ValueError("incomplete or trailing screenshot data")
+            return {"width": width, "height": height}
+        elif seen_data or kind not in (b"sRGB", b"gAMA", b"cHRM", b"pHYs", b"iCCP", b"sBIT"):
+            raise ValueError("unexpected screenshot chunk")
+        offset = end + 4
+    raise ValueError("missing screenshot end or excessive chunk count")
 
 
 def relative_luminance(rgb):
@@ -147,21 +204,18 @@ def package(root, output, archive, selected):
     incomplete, table_targets = {}, {}
     for lang in ("en", "ru"):
         incomplete[lang], table_targets[lang] = axe_summary(root / ("axe-" + lang + ".json"))
+    # Validate all five bounded inputs before publishing anything. Keep the
+    # checked bytes so a second read cannot substitute another screenshot.
+    images, dimensions = {}, {}
+    for name in sorted(SCREENSHOTS):
+        with verifier.distribution.regular(root / name, MAX_SCREENSHOT) as source:
+            images[name] = source.read(MAX_SCREENSHOT + 1)
+        dimensions[name] = screenshot_dimensions(images[name])
     output.mkdir(mode=0o700)
     files = {}
-    dimensions = {}
-    for name in sorted(SCREENSHOTS):
-        with verifier.distribution.regular(root / name, 16 << 20) as source:
-            header = source.read(24)
-            if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
-                raise ValueError("invalid screenshot header")
-            width, height = struct.unpack(">II", header[16:24])
-            if not 1 <= width <= 8192 or not 1 <= height <= 100000:
-                raise ValueError("screenshot dimensions exceed bounds")
-            dimensions[name] = {"width": width, "height": height}
-            source.seek(0)
-            with (output / name).open("xb") as target:
-                shutil.copyfileobj(source, target, 1 << 20)
+    for name, image in images.items():
+        with (output / name).open("xb") as target:
+            target.write(image)
         files[name] = verifier.distribution.measure(output / name)
     source_files = ["scripts/browser/check.mjs", "scripts/browser/table-access.mjs", "scripts/browser/painted-contrast.mjs",
                     "scripts/browser/cell-paint.mjs",

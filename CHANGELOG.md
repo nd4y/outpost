@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restore keyboard focus after a command reply or a lost response unless the operator has moved on. Verify the complete screenshot data before packaging browser evidence.
+
 - Reject external upload measurements when a worker outlives the recorded group interval, even if its duration fits the full phase.
 
 - Exercise a receiver outage in a disposable Btrfs guest. Track the cost of rewriting the live file, block a second snapshot at the byte limit, restore the original data and check authorized release.

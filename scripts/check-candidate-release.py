@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Adversarial checks on a real selected CI candidate; originals stay unchanged."""
 import argparse
-import base64
 import gzip
 import hashlib
 import importlib.util
@@ -10,10 +9,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("outpost_candidate_package", Path(__file__).with_name("package-release.py"))
@@ -235,6 +236,14 @@ def test_actual_verifier_cli_uses_independent_selection(root, digest, work):
     assert subprocess.run(bad, capture_output=True, timeout=45).returncode != 0
 
 
+def png_chunk(kind, payload):
+    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+
+
+def png_header(color, width=1, height=1):
+    return b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0))
+
+
 def browser_fixture(work):
     spec = importlib.util.spec_from_file_location("outpost_browser_package", Path(__file__).with_name("package-browser-evidence.py"))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
@@ -265,9 +274,14 @@ def browser_fixture(work):
         (folder / f"axe-{language}.json").write_text(json.dumps({
             "violations": [], "incomplete": counts, "tableTargets": targets,
         }))
-    # One-pixel public PNGs are packaging inputs only, never UI acceptance.
-    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3U8AAAAASUVORK5CYII=")
-    for name in module.SCREENSHOTS: (folder / name).write_bytes(png)
+    # One-pixel packaging inputs only. Include both Chromium color layouts
+    # and grayscale with alpha, with one stream split across IDAT chunks.
+    for name in module.SCREENSHOTS:
+        color = {"desktop-en.png": 2, "text-200.png": 6}.get(name, 4)
+        data = zlib.compress(b"\x00" + b"\xff" * {2: 3, 4: 2, 6: 4}[color])
+        png = (png_header(color) + png_chunk(b"sRGB", b"\x00") + png_chunk(b"IDAT", data[:3])
+               + png_chunk(b"IDAT", data[3:]) + png_chunk(b"IEND", b""))
+        (folder / name).write_bytes(png)
     (folder / "owner.key").write_text("SYNTHETIC_PRIVATE_SENTINEL")
     (folder / "ready.json").write_text("SYNTHETIC_PRIVATE_SENTINEL")
     return module, folder
@@ -286,6 +300,9 @@ def test_browser_publication_allowlist_excludes_private_fixture_files(root, dige
             assert all(value not in raw for value in (b"SYNTHETIC_PRIVATE_SENTINEL", b"synthetic-private.invalid", b"PRIVATE_DOM"))
     evidence = json.loads((output / "visual-evidence.json").read_text())
     assert evidence["state"] == "AUTOMATED_PASS_VISUAL_REVIEW_PENDING"
+    assert evidence["dimensions"] == {name: {"width": 1, "height": 1} for name in module.SCREENSHOTS}
+    for name in module.SCREENSHOTS:
+        assert (output / name).read_bytes() == (folder / name).read_bytes()
     assert evidence["manualKeyboardAcceptance"] is False and evidence["productAcceptance"] is False
     original = json.loads((folder / "result.json").read_text())
     assert evidence["browser"] == receipt["browser"] == original["browser"]
@@ -420,6 +437,30 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
         else:
             screen = folder / "desktop-en.png"; screen.unlink(); screen.symlink_to(folder / "owner.key")
         reject(lambda: module.package(folder, work / ("bad-visual-" + str(i)), work / ("bad-visual-" + str(i) + ".tar.gz"), select(root)))
+
+    module, folder = browser_fixture(work)
+    screen = folder / "text-200.png"  # Last in the allowlist. No partial output on failure.
+    header, end = png_header(6), png_chunk(b"IEND", b"")
+    row = b"\x00\xff\xff\xff\xff"
+    data = zlib.compress(row)
+    chunk = png_chunk(b"IDAT", data)
+    broken = data[:-1] + bytes([data[-1] ^ 1])
+    invalid_images = [
+        header[:24], header + end, header + chunk, header + chunk + end[:-1], header + chunk + end + b"x",
+        header + chunk[:-1] + bytes([chunk[-1] ^ 1]) + end,  # Chunk CRC.
+        header + png_chunk(b"IDAT", broken) + end,  # Bad zlib checksum with a good chunk CRC.
+        header + png_chunk(b"IDAT", data[:-1]) + end,  # All pixels, incomplete zlib trailer.
+        header + chunk + chunk + end,  # Second zlib stream.
+        header + png_chunk(b"IDAT", zlib.compress(row[:-1])) + end,
+        header + png_chunk(b"IDAT", zlib.compress(row * 2)) + end,
+        header + png_chunk(b"IDAT", zlib.compress(b"\x05" + row[1:])) + end,
+        png_header(6, 8192, 100000) + chunk + end,
+    ]
+    for i, bad in enumerate(invalid_images):
+        screen.write_bytes(bad)
+        output, archive = work / f"bad-png-{i}", work / f"bad-png-{i}.tar.gz"
+        reject(lambda: module.package(folder, output, archive, select(root)))
+        assert not output.exists() and not archive.exists()
 
     def locations(unlocated, cells):
         return {"unlocated": unlocated, "cells": cells, "colors": [None] * len(cells)}

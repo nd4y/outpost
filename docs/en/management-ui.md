@@ -30,6 +30,11 @@ Every mutation receives an operation identifier before transmission. An actor-sc
 
 Old session-storage records migrate only after the merged persistent journal is written and read back. A missing lock API, corrupt/full storage or interrupted migration blocks admission. Uncertain records cannot be removed; a terminal receipt can be removed locally without deleting its remote operation. A stale tab cannot resurrect a removed record. After capacity changes, review the draft again.
 
+When you submit a command or apply a configuration with the keyboard, the button
+is disabled while the request is pending. Focus returns to that button after a
+reply or a connection failure if you are still on the same action. If you use
+Tab, switch windows or select another control, the response leaves focus alone.
+
 Read the receipt after a lost reply; retrying configuration requires selecting the identical signed file. Current session roles/scopes are checked before dispatch, and saved configuration previews require an authorized receipt lookup or fresh preview. Role/scope changes clear the old view. Original signed grants and permits remain in the browser journal, so use a private browser profile on a controlled device. Browser storage can be cleared or evicted and is not the authoritative audit. Retain operation identifiers independently; the service's audit and receipt API remain the recovery path. Local removal and clearing browser data do not cancel remote work.
 
 The English/Russian interface uses native controls, explicit labels, visible keyboard focus, status text, bounded tables and a narrow-screen layout. Loading, empty, missing, forbidden, offline, stale and invalid states remain distinct. Automated browser checks, manual accessibility inspection and installed-service acceptance are separate gates. This document defines the interface contract before its implementation and does not grant permission to expose a port or change a working service.
@@ -99,6 +104,12 @@ The [scoped keyboard receipt](../manual-keyboard-evidence.json) supplements the 
 This uses synthetic data through a fixed loopback test-client adapter with verified upstream mTLS; it does not certify product authentication or worker execution. The first controller reached its unchanged time budget and retained exit1; cleanup still closed the owned processes/listeners. A separate short control verified normal owner-requested stop, process join and tunnel closure without changing the helper or deadline. Native screenshots stay in the review chat; the receipt records measured DOM observations and five frontend hashes. Screen-reader use, signed-policy upload and wider device coverage remain separate.
 
 A keyboard page turn within a table moves focus directly to the new region. A table that fits is centered. A taller table starts with its header in view. The region reserves space for the outline and contains vertical scrolling while keyboard focus is visible. Use Tab or Shift+Tab to leave it. Programmatic page changes made while another control has focus leave that control selected.
+
+Before creating the browser evidence archive, the packager checks all five
+screenshots. Each PNG must have valid chunk checksums, a complete compressed
+stream, the expected number of rows with valid filters and a final end marker.
+The archive contains the same bytes that passed validation. A valid image
+still requires visual review.
 
 ## AT-31 manual checklist
 

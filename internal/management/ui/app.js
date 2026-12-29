@@ -1962,6 +1962,16 @@ async function submit(record, configBody) {
     if (permit?.operation !== record.operation) throw new Error("CONFLICT");
     newWindow = permit.window;
   }
+  // A disabled submit button loses keyboard focus. A later reply may restore it
+  // only if the operator has not moved on, even if a new control also lost focus.
+  const button = $(record.type === "config" ? "apply-config" : "send-command");
+  const keyboard = button.matches(":focus-visible");
+  const watch = new AbortController();
+  const relinquish = () => watch.abort();
+  for (const type of ["focusin", "pointerdown", "keydown"])
+    document.addEventListener(type, relinquish, { capture: true, signal: watch.signal });
+  window.addEventListener("blur", relinquish, { signal: watch.signal });
+  const lostFocus = () => !watch.signal.aborted && document.activeElement === document.body;
   state.busy = true;
   $("send-command").disabled = true;
   $("apply-config").disabled = true;
@@ -2006,7 +2016,7 @@ async function submit(record, configBody) {
         ) {
           // Keep the original journal request for lookup or explicit resolution.
           invalidateCommand();
-          if (document.activeElement === document.body) $("kind").focus();
+          if (lostFocus()) $("kind").focus();
         }
         if (e.message === "OFFLINE" || e.message === "UNAVAILABLE") notice("uncertain", "error");
         else showError(e);
@@ -2018,6 +2028,14 @@ async function submit(record, configBody) {
     state.busy = false;
     $("send-command").disabled = false;
     $("apply-config").disabled = false;
+    const restore = keyboard && lostFocus();
+    relinquish();
+    if (
+      restore &&
+      !interrupted() &&
+      (record.type === "config" || state.command?.operation === record.operation)
+    )
+      button.focus();
   }
 }
 function invalidateConfigPreview() {
