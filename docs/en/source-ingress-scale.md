@@ -45,3 +45,15 @@ The opt-in `TestSourceIngressAT03RetainsEditedAndRenamedVersions` links REQ-09 a
 After removing the source and operational credentials, the packaged reader restores the initial and renamed versions from exported file kits. It restores the other three distinct versions from the replica. An independent verifier checks each file, and the test rejects a name from a different version. The replica remains mounted during kit restoration. AT-04 requires separate evidence of recovery with access restricted to the selected dependencies.
 
 Run this profile on a fresh admitted test volume with `OUTPOST_INGRESS_SCALE=1` and `OUTPOST_INGRESS_AT03=1`. The runner must supply the pinned fixture and recovery distribution, filesystem ID, a new test root and the exact byte count. Keep the 20% reserve and budget for both exported kits and all five outputs. A 128 MiB rehearsal checks the workflow. Section 20 requires a separate 100 GiB run.
+
+## Counting the blocks affected by an edit
+
+Run `TestIngressAT03RetainedBlockMeasurements` only after a successful history and five independent restores. Match each capture to its restore by generation and version. The unchanged capture uses the digest from the patched restore. Keep the generation IDs, file digests and recovery material private. Use a disconnected reader with a new scratch directory under `OUTPOST_TEST_ROOT`.
+
+Set `OUTPOST_AT03_BLOCK_INPUT` to an absolute, read-only directory with four entries.
+
+- `selection.json` contains compact JSON with keys `format` (`outpost-at03-blocks-1`), `sourceBytes` (the original length) and `points` in that order. Each point gives `phase`, `generation`, `version` and `sha256` in that order. Use the six phase names `base`, `patched`, `unchanged`, `renamed`, `scattered`, `inserted`. Pin the SHA-256 of these exact bytes in `OUTPOST_AT03_BLOCK_SELECTION_SHA256`.
+- `reader` contains the recovery owner, trust and final checkpoint from the matching recovery package.
+- `catalogs` and `objects` come from the retained replica. The verifier reads only signed catalogs, version envelopes and encrypted descriptor parts.
+
+Require six ordered `INGRESS_AT03_BLOCKS` rows, `INGRESS_AT03_BLOCKS_PASS` and a successful exit. The first row counts every block as added. Each later row counts occurrences against the preceding version. First match the same content and encrypted location, regardless of file position. Then count identical content stored at a new location as repacked. The remaining occurrences are additions or removals. Check that the added, reused and repacked counts sum to the new total and that the removed, reused and repacked counts sum to the previous total. Check both identities in logical bytes too. Compare these numbers with the separately recorded request bodies. One transferred object may contain several blocks.

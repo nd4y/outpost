@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Count added, removed, reused and repacked blocks in six retained captures. Match the signed history to the five recovered files and report traffic separately.
+
 - Sample visible text and background pixels in eight job cells selected from the unresolved contrast findings. Keep the full set available for manual review.
 
 - Add an isolated Btrfs guest profile for snapshot reuse, disposal, two offline restores and durable release tickets. Check all three results against one guest boot.

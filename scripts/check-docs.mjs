@@ -479,6 +479,26 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-09", "REQ-53"],
+    "internal/sourceagent/ingress_block_history_linux_test.go",
+    "TestIngressAT03RetainedBlockMeasurements",
+  ],
+  [
+    ["REQ-09", "REQ-53"],
+    "internal/sourceagent/ingress_blocks_fixture_linux_test.go",
+    "TestIngressBlockHistoryFollowsSixGenerations",
+  ],
+  [
+    ["REQ-09", "REQ-53"],
+    "internal/sourceagent/ingress_blocks_linux_test.go",
+    "TestIngressBlockDelta",
+  ],
+  [
+    ["REQ-09"],
+    "internal/sourceagent/ingress_descriptor_linux_test.go",
+    "TestIngressReadDescriptorVerifiesMetadataWithoutPayload",
+  ],
+  [
     ["REQ-04", "REQ-39"],
     "scripts/test_guest_storage.py",
     "test_btrfs_lifecycle_requires_the_exact_guest_tools",
