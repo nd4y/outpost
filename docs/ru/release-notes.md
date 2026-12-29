@@ -15,3 +15,47 @@
 Совместимость зависит от формата. Проверьте результат `version` выбранного CLI и связанную с исходниками инструкцию установки. Базовая предыдущая реализация native CI - документированный исходный коммит, а не ранее опубликованный промышленный образ. Сохраняйте существующие комплекты владельца и независимые доказательства отката; не сбрасывайте формат реплики ради успешного обновления.
 
 Приёмка всего продукта остаётся открытой. Отдельных доказательств требуют масштабные распределённые замеры, допуск топологии и провайдеров, контролируемый профиль скорости G3, потеря целого тома, холодная загрузка установленного окружения и эксплуатационные RPO/RTO/затраты. Матрица требований сохраняет эти ограничения. Артефакты CI удаляются по указанному сроку хранения; сохраните принятый кандидат и независимые данные его выбора в подконтрольном владельцу хранилище. Скачивание и проверка пакета не выполняют миграцию, выкладку, изменение сети или отправку уведомлений.
+
+## Какие форматы читает этот кандидат
+
+Выполните `outpost version` из проверенной установки. Отдельно сверьте `revision` с коммитом, который вы выбрали для кандидата и который указан в его манифесте. Остальные 21 поле сравните с одинаковым блоком JSON в обеих языковых версиях примечаний.
+
+Каждый массив с суффиксом `Read` перечисляет форматы, принимаемые после штатных проверок. Одиночный идентификатор обозначает базовый формат или профиль. Например, `worker` указывает версию 2, а `workerRead` включает версии с 1 по 4. Старая программа может отказаться читать данные, записанные этим кандидатом.
+
+В `replicaStateRead` входят версии индекса с 2 по 6. Если в старом `state.json` формата `outpost-generation-1` каталоги хранятся внутри файла, перед открытием реплики нужна явная миграция. Для отдельного каталога тот же идентификатор по-прежнему допустим. Сроки поддержки старых форматов и даты прекращения их чтения пока не определены.
+
+<!-- outpost-reader-contract-1 -->
+
+```json
+{
+  "bootstrap": "outpost-bootstrap-2",
+  "cli": "outpost-cli-1",
+  "config": "outpost-control-1",
+  "configRead": ["outpost-control-1", "outpost-control-2"],
+  "fileKit": "outpost-filekit-1",
+  "fileKitRead": ["outpost-filekit-1", "outpost-filekit-2"],
+  "generation": "outpost-generation-1",
+  "ingressRegistryRead": ["outpost-ingress-registry-1", "outpost-ingress-registry-2"],
+  "managementService": "outpost-management-service-1",
+  "managementSnapshot": "outpost-management-snapshot-1",
+  "ownerRecoveryPackage": "outpost-owner-recovery-1",
+  "preparedExport": "outpost-prepared-export-1",
+  "processIsolation": "outpost-process-isolation-1",
+  "recovery": "outpost-trusted-recovery-1",
+  "replicaState": "outpost-replica-state-2",
+  "replicaStateRead": [
+    "outpost-replica-state-2",
+    "outpost-replica-state-3",
+    "outpost-replica-state-4",
+    "outpost-replica-state-5",
+    "outpost-replica-state-6"
+  ],
+  "sourcePrepared": "outpost-source-agent-prepared-1",
+  "sourceReceiptRecovery": "outpost-source-receipt-recovery-1",
+  "sourceSettlement": "outpost-source-settlement-1",
+  "worker": "outpost-worker-2",
+  "workerRead": ["outpost-worker-1", "outpost-worker-2", "outpost-worker-3", "outpost-worker-4"]
+}
+```
+
+<!-- /outpost-reader-contract-1 -->

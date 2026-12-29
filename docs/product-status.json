@@ -237,6 +237,18 @@
         {
           "path": "internal/filekit/entries_linux_test.go",
           "name": "TestBackupDetectsChangedCTimeWithRestoredSizeAndMTime"
+        },
+        {
+          "path": "internal/sourceagent/operational_metadata_linux_test.go",
+          "name": "TestOperationalMetadataRejectsDrift"
+        },
+        {
+          "path": "internal/sourceagent/operational_scale_linux_test.go",
+          "name": "TestOperationalMixedPreparedHistory"
+        },
+        {
+          "path": "internal/sourceagent/operational_profile_linux_test.go",
+          "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
         }
       ],
       "acceptance": ["AT-02", "AT-23"],
@@ -3423,6 +3435,10 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalMixedPreparedHistory"
+        },
+        {
+          "path": "internal/generation/maintenance_receiving_replay_linux_test.go",
+          "name": "TestMaintenanceReplayPreservesReceivingDependencies"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -5192,6 +5208,10 @@
         {
           "path": "internal/sourceagent/operational_retention_linux_test.go",
           "name": "TestOperationalRetirementWindow"
+        },
+        {
+          "path": "internal/generation/maintenance_receiving_replay_linux_test.go",
+          "name": "TestMaintenanceReplayPreservesReceivingDependencies"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -11722,6 +11742,10 @@
         {
           "path": "scripts/test_guest_evidence.py",
           "name": "test_btrfs_pressure_binds_growth_to_held_snapshot_and_release"
+        },
+        {
+          "path": "internal/sourceagent/operational_metadata_linux_test.go",
+          "name": "TestOperationalMetadataRejectsDrift"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

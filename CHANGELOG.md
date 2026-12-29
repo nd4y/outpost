@@ -4,6 +4,14 @@
 
 - Check configuration access on the fieldset and each input and button for restricted roles and the owner.
 
+- Check permissions, ownership, nanosecond modification times, ACLs and extended attributes against both original exports in the mixed recovery drill and the detached SQLite kit.
+
+- Check that withdrawing a route preserves the offline holder's last receipt and recoverable copy. Replay an interrupted maintenance command after publishing a newer generation and verify both the original receipt and the new data.
+
+- Compare all 21 format fields reported by the installed candidate with both packaged release notes. Verify the commit separately and retain the document and format hashes in the installation receipt.
+
+- Verify that replaying an interrupted cleanup protects objects needed by a new, incomplete receive and removes only unreferenced candidates from the original plan.
+
 - Exercise missing inventory, unknown free space and overdue replica verification in the isolated notification drill. Require the independent watchdog to observe the outage without duplicate alerts and confirm recovery with a new heartbeat.
 
 - Require the guest snapshot report to preserve the same 16 MiB of free space above the growth reserve as the live Btrfs check at every measurement.

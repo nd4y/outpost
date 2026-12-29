@@ -613,7 +613,7 @@ def test_branch_state_requires_current_reader(s):
     if outpost_result(status.stdout, revision, "worker-replica-conflict-status") != {
             "format": "outpost-replica-conflict-status-1", "state": "CONFLICT", "sequence": 1}:
         raise ValueError("current reader lost the recorded fork")
-    s.result("branch_state_requires_current_reader", before=formats[0], after=formats[-1],
+    s.result("branch_state_requires_current_reader", before=formats[0], after=formats[-1], readerContract=supported,
              previousExit=7, previousCode="UNAVAILABLE", unchangedReplicaEntries=len(before),
              currentRevision=2, generation=seed["generation"], conflictSequence=1)
 

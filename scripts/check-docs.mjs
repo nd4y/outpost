@@ -550,6 +550,16 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-03", "REQ-53"],
+    "internal/sourceagent/operational_metadata_linux_test.go",
+    "TestOperationalMetadataRejectsDrift",
+  ],
+  [
+    ["REQ-22", "REQ-33"],
+    "internal/generation/maintenance_receiving_replay_linux_test.go",
+    "TestMaintenanceReplayPreservesReceivingDependencies",
+  ],
+  [
     ["REQ-50"],
     "internal/generation/preindex_writer_linux_test.go",
     "TestPreIndexWriterMigrationAndRollback",
@@ -659,6 +669,7 @@ const requiredFlows = [
   [
     [
       "REQ-02",
+      "REQ-03",
       "REQ-05",
       "REQ-10",
       "REQ-19",
@@ -748,6 +759,7 @@ const requiredFlows = [
   [
     [
       "REQ-02",
+      "REQ-03",
       "REQ-05",
       "REQ-19",
       "REQ-20",

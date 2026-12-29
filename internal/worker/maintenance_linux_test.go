@@ -15,6 +15,7 @@ import (
 
 	"github.com/nd4y/outpost/internal/command"
 	"github.com/nd4y/outpost/internal/control"
+	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/storage"
 )
@@ -343,8 +344,28 @@ func TestWorkerCommandMaintenanceSIGKILLAfterReplicaResultDoesNotDeleteLaterData
 	}
 	original, e := r.MaintenanceResult(ctx, op)
 	must(t, e)
+	// Publish a real successor while the old command has a durable GC
+	// receipt but no worker ACK. Replaying it must not move the head back.
+	store, e := filekit.OpenStore(filepath.Join(f.base, "source-kit"), f.dataOwner, false)
+	must(t, e)
+	_, prior, e := store.LoadVersion(f.version)
+	must(t, e)
+	want := append([]byte("new data after GC\n"), f.content...)
+	input := filepath.Join(f.base, "after-maintenance-input")
+	must(t, os.WriteFile(input, want, 0640))
+	version, e := store.Backup(ctx, input, filekit.BackupOptions{File: prior.File, Previous: f.version, Names: prior.Names})
+	must(t, e)
+	trust := f.domain.Trust
+	next, e := generation.Seal(ctx, store, []string{version.Version}, r, generation.Catalog{
+		Format: generation.Format, Domain: trust.Domain, Repository: trust.Repository, Epoch: trust.Epoch,
+		Sequence: 3, Parent: head, SnapshotUnix: time.Now().Unix(), Policy: f.cfg.Revision, KitFormat: generation.KitFormat,
+	}, f.writer)
+	must(t, e)
+	must(t, store.Close())
+	must(t, r.VerifyComplete(ctx, next))
+	replica := filepath.Join(DomainDirectory(w.dir, trust), "replica")
 	orphan := []byte("arrived after committed maintenance result")
-	name := filepath.Join(DomainDirectory(w.dir, f.domain.Trust), "replica", "objects", storage.Hash(orphan))
+	name := filepath.Join(replica, "objects", storage.Hash(orphan))
 	must(t, os.WriteFile(name, orphan, 0600))
 	other, e := Open(Options{Directory: w.dir, Node: w.node, Owner: w.owner, Certificate: w.cert, Roots: w.roots})
 	must(t, e)
@@ -352,12 +373,14 @@ func TestWorkerCommandMaintenanceSIGKILLAfterReplicaResultDoesNotDeleteLaterData
 	stop := start(t, other)
 	after := waitAction(t, other, envelope)
 	stop()
-	if a := verifyWorkerAck(t, other, envelope, after.Ack); a.State != "COMPLETE" {
+	if a := verifyWorkerAck(t, other, envelope, after.Ack); a.State != "COMPLETE" || a.ResultDigest != storage.Hash(after.Result) {
 		t.Fatal(a)
 	}
 	var result MaintenanceReceipt
 	must(t, json.Unmarshal(after.Result, &result))
-	if result.Result != original {
+	replayed, e := r.MaintenanceResult(ctx, op)
+	must(t, e)
+	if result.Kind != "maintenance" || result.Result != original || replayed != original {
 		t.Fatal("replica result changed on command replay")
 	}
 	got, e := os.ReadFile(name)
@@ -366,4 +389,20 @@ func TestWorkerCommandMaintenanceSIGKILLAfterReplicaResultDoesNotDeleteLaterData
 		t.Fatal("old command deleted later bytes")
 	}
 	must(t, r.VerifyComplete(ctx, head))
+	must(t, r.VerifyComplete(ctx, next))
+	current, e := r.Status(ctx)
+	must(t, e)
+	if current.LatestComplete != next || current.HighestSequence != 3 {
+		t.Fatal("command replay displaced the newer generation")
+	}
+	reader, e := f.dataOwner.RecoveryMaterial()
+	must(t, e)
+	out := filepath.Join(f.base, "after-maintenance-replay")
+	recovered, e := generation.RecoverMaterialized(ctx, replica, next, trust, reader, generation.RecoverySelection{}, out)
+	must(t, e)
+	restored, e := os.ReadFile(filepath.Join(out, prior.Names[0]))
+	must(t, e)
+	if !recovered.CheckpointMatch || recovered.Generation != next || recovered.Sequence != 3 || !bytes.Equal(restored, want) {
+		t.Fatal("command replay changed the new checkpoint or restored bytes")
+	}
 }

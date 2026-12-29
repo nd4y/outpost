@@ -12,6 +12,8 @@ For REQ-51 and AT-34 the native job verifies the candidate archive, then runs th
 
 ## AT-30 with an application and a regular file
 
+The drill records the owner and group IDs, mode, nanosecond modification time, link count, POSIX access ACL and a user attribute before creating each signed manifest. The test compares these independent observations with both files restored from each of three holders for each version, and with the first database restored from the detached kit. The checks run before opening SQLite or removing an output. A missing required attribute stops the drill. The manifest still covers names, sizes and content digests.
+
 `TestOperationalMixedPreparedHistory` signs two exports. Each contains a SQLite online backup and a fully allocated random file. The second export inverts the middle 8 MiB of a copy of the file. The producer computes each digest while writing and checks both files against the signed manifest. The ordinary file is frozen before the database snapshot.
 
 A and B reject writes during the second capture. The source reopens with its first checkpoint intact, then completes the same operation. After source shutdown, B exports only the first SQLite kit and retires its first generation under a separate permit. C restores its old copy before reconnecting and discovers the new one through A. All six full restores verify the ordinary file against the original digest and open SQLite to check its integrity, committed values and 512 rows. Each verified synthetic output file is then removed. A seventh check restores the isolated SQLite kit with all holders stopped.

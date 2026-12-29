@@ -18,17 +18,18 @@ import (
 )
 
 type operationalSQLite struct {
-	version              int
-	libraryVersion       string
-	generation, checksum string
-	size                 int64
-	exportTime           time.Duration
-	payloadBytes         int64
-	payloadSHA           string
-	prepareTime          time.Duration
-	snapshotUnix         int64
-	verifiedUnix         [2]int64
-	releaseUnix          int64
+	version                  int
+	libraryVersion           string
+	generation, checksum     string
+	size                     int64
+	exportTime               time.Duration
+	payloadBytes             int64
+	payloadSHA               string
+	databaseAttrs, fileAttrs operationalAttrs
+	prepareTime              time.Duration
+	snapshotUnix             int64
+	verifiedUnix             [2]int64
+	releaseUnix              int64
 }
 
 // Keep the paired ingress grants, observation policy and both full-copy targets.
@@ -102,12 +103,20 @@ func exportOperationalSQLite(t *testing.T, ctx context.Context, x *asymmetricFix
 	if elapsed <= 0 || proof.LibraryVersion == "" || proof.SnapshotUnix < 1 || proof.CompletedUnix < proof.SnapshotUnix || proof.CompletedUnix > time.Now().Unix() {
 		t.Fatal("missing online backup observation")
 	}
-	completed := proof.CompletedUnix
+	// Record independent filesystem observations before signing the export.
+	// The prepared manifest binds names and byte digests, not these attributes.
 	expectedFiles := 1
+	var fileAttrs operationalAttrs
 	if payloadBytes != 0 {
-		must(t, os.Rename(staged, filepath.Join(export, operationalPayloadName)))
+		payload := filepath.Join(export, operationalPayloadName)
+		must(t, os.Rename(staged, payload))
+		fileAttrs = stampOperationalAttrs(t, payload, version, "file")
 		expectedFiles++
-		completed = time.Now().Unix()
+	}
+	databaseAttrs := stampOperationalAttrs(t, filepath.Join(export, "application.sqlite"), version, "sqlite")
+	completed := time.Now().Unix()
+	if completed < proof.CompletedUnix {
+		t.Fatal("export clock moved backwards during metadata preparation")
 	}
 	claim := capture.PreparedClaim{
 		Sequence: uint64(version), Root: root, SnapshotUnix: proof.SnapshotUnix, CompletedUnix: completed,
@@ -132,6 +141,7 @@ func exportOperationalSQLite(t *testing.T, ctx context.Context, x *asymmetricFix
 	return operationalSQLite{
 		version: version, libraryVersion: proof.LibraryVersion, snapshotUnix: m.SnapshotUnix,
 		checksum: m.Files[0].SHA256, size: m.Files[0].Bytes, exportTime: elapsed,
+		databaseAttrs: databaseAttrs, fileAttrs: fileAttrs,
 		payloadSHA: payloadSHA, payloadBytes: payloadBytes, prepareTime: prepareTime,
 	}
 }
@@ -174,6 +184,10 @@ func restoreOperationalSQLite(t *testing.T, ctx context.Context, x *asymmetricFi
 		t.Fatal("SQLite recovery differs from the requested checkpoint")
 	}
 	file := filepath.Join(out, "application.sqlite")
+	v.databaseAttrs.verify(t, file)
+	if v.payloadBytes != 0 {
+		v.fileAttrs.verify(t, filepath.Join(out, operationalPayloadName))
+	}
 	raw, err := os.ReadFile(file)
 	must(t, err)
 	if int64(len(raw)) != v.size || storage.Hash(raw) != v.checksum {

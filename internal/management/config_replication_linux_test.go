@@ -5,8 +5,10 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/policy"
@@ -61,6 +63,8 @@ func TestManagementConfigurationPreviewScopesRetainedReplication(t *testing.T) {
 		cfg.Revision++
 		cfg.Replication = rules
 		input := configurationMutation(t, f, cfg, name, cfg.Revision-1)
+		_, cursor, err := f.r.Audit(ctx, f.p, f.e.Tenant, 0, 1)
+		must(t, err)
 		p, err := f.r.PreviewConfiguration(ctx, f.p, f.e.Tenant, cfg.Node, input)
 		must(t, err)
 		data, err := json.Marshal(p)
@@ -86,8 +90,44 @@ func TestManagementConfigurationPreviewScopesRetainedReplication(t *testing.T) {
 			}
 		}
 		input.PreviewDigest = p.CandidateDigest
-		_, err = f.r.ApplyConfiguration(ctx, f.p, f.e.Tenant, cfg.Node, input)
+		applied, err := f.r.ApplyConfiguration(ctx, f.p, f.e.Tenant, cfg.Node, input)
 		must(t, err)
+		if len(before) == 0 || len(after) != 0 {
+			return
+		}
+
+		// The enrolled peer is offline. COMPLETE covers only the signed policy
+		// for this node. A remote maintenance outcome would need its own evidence.
+		stored, err := f.r.Operation(ctx, f.p, f.e.Tenant, input.Operation)
+		must(t, err)
+		current, err := f.r.Configuration(ctx, f.p, f.e.Tenant, cfg.Node)
+		must(t, err)
+		if current.Node != cfg.Node || current.Revision != cfg.Revision || current.Digest != p.CandidateDigest ||
+			!bytes.Equal(current.Document, input.Document) {
+			t.Fatalf("%s: published configuration differs from the signed candidate", name)
+		}
+		wantReceipt := Receipt{
+			Format: "outpost-management-receipt-1", Operation: input.Operation,
+			RequestDigest: configurationRequestDigest(f.p, f.e.Tenant, cfg.Node, input),
+			State:         "COMPLETE", ObservedUnix: applied.ObservedUnix, ResultDigest: current.Digest,
+		}
+		if applied.ObservedUnix <= 0 || applied != wantReceipt || stored != wantReceipt {
+			t.Fatalf("%s: completion receipt must identify the exact policy change", name)
+		}
+		// Request two entries so an additional command or retention step is visible.
+		audit, _, err := f.r.Audit(ctx, f.p, f.e.Tenant, cursor, 2)
+		must(t, err)
+		wantAudit := Audit{
+			Sequence: cursor + 1, Actor: f.p.Actor, Tenant: f.e.Tenant, Operation: input.Operation,
+			Reason: "POLICY_CHANGE", Action: "APPLY_CONFIG", State: "COMPLETE",
+			ObservedUnix: stored.ObservedUnix, RequestDigest: stored.RequestDigest, ResultDigest: current.Digest,
+		}
+		if len(audit) != 1 || audit[0] != wantAudit {
+			t.Fatalf("%s: expected exactly one audited configuration change", name)
+		}
+		if _, err := f.r.Report(ctx, f.p, f.e.Tenant, peer.Node, wantDomain, time.Hour); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("%s: offline peer must still have no report, got %v", name, err)
+		}
 	}
 
 	added := []string{"mode=push", "from=" + cfg.Node, "to=" + peer.Node, "epoch=1", "peerRevision=1", "repair=false", "scope=RETAINED_COMPLETE", "estimatedBytes=UNKNOWN"}

@@ -54,6 +54,8 @@ A new permit naming even one unfinished receive returns `ErrProtected` before th
 
 Retirement is committed before whole unreferenced objects are removed. An interruption can leave extra bytes. An identical signed operation can resume cleanup after restart using the current references; it cannot repeat an unsafe root transition. Different nodes maintain independent state and pins, so an absent node does not hold every other node's garbage indefinitely. This local mechanism is not yet an external-target receipt or distributed retention protocol.
 
+A receiver can start accepting another signed catalog between the durable retirement of old roots and the retry of physical deletion. The retry checks the new references even when that catalog is still incomplete. It keeps shared objects, removes only unreferenced candidates from the original plan, and records the two counts separately. On reopening, the receiver can finish by fetching just the missing objects.
+
 ## Bounds and commands
 
 The development format accepts at most 4096 kits and 32768 unique objects per catalog, 8 MiB per object/catalog, 128 KiB per file-kit root, 256 retained or receiving catalogs, 1024 explicit pins and 1024 maintenance receipts. All bounds apply together. Serialized local state is capped at 32 MiB; cleanup inventory at 131072 objects. Reaching a bound rejects admission instead of silently dropping protected history. These are parser/admission caps, not measured production capacity. Receipt compaction, automatic retention scheduling and full-scale history costs remain unaccepted.
@@ -95,6 +97,8 @@ The [scoped receipt](../g2-history-evidence.json) records an actual `OUTPOST_OFF
 `TestHolderEpochTransitionRevokesOldBranchAndPreservesIndependentHistory` exercises real worker mTLS transfer into separately keyed epochs. Current policy denies the old configuration and operation; the new replica rejects an old catalog before fetching payloads. Reopening the worker preserves the epoch floor even against a higher configuration revision. Both retained epochs restore independently with their matching read-only owner material after source access is removed. This race-enabled HDD check took 24.59 s and peaked at 119443456 bytes. Superseded key destruction, full-scale lifecycle, complete volume loss and independently admitted credentials remain open.
 
 ## Frozen maintenance replay
+
+A worker may stop after the replica has committed its maintenance result but before the worker has acknowledged the command. Even if a newer generation is published in that interval, replay must return the original result. The latest complete generation must remain current and independently recoverable.
 
 On a state 2 or 3 replica, detected object damage advances local metadata to `outpost-replica-state-4`. Later formats retain their version. The [integrity contract](integrity-repair.md) covers shared data, quarantine and separately authorized repair.
 

@@ -200,6 +200,7 @@ func restoreOperationalKit(t *testing.T, ctx context.Context, kit operationalKit
 		t.Fatal("kit descriptor does not match the first signed SQLite export")
 	}
 	file := filepath.Join(out, "application.sqlite")
+	first.databaseAttrs.verify(t, file)
 	raw, err := os.ReadFile(file)
 	must(t, err)
 	if int64(len(raw)) != first.size || generation.Hash(raw) != first.checksum {

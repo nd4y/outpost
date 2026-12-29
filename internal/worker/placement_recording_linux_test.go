@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
+	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/policy"
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/teststore"
@@ -112,9 +115,10 @@ func TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement(t *testing.T) {
 		}
 		check(data)
 	}
-	var pushed, pulled, cloudBalance atomic.Int64
+	var pushed, pulled, cloudBalance, bridgeRequests atomic.Int64
 	bridge := f.endpoint(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bridgeRequests.Add(1)
 			var body bytes.Buffer
 			r.Body = struct {
 				io.Reader
@@ -201,15 +205,15 @@ func TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement(t *testing.T) {
 	must(t, a.Accept(ctx, signed))
 	f.config(t, 1, []control.Job{push})
 	stopBridge := start(t, b)
-	active := func(revision uint64) {
+	active := func(w *Worker, revision uint64) {
 		t.Helper()
 		wait(t, func() bool {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			return b.active != nil && b.active.cfg.Revision == revision
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return w.active != nil && w.active.cfg.Revision == revision
 		})
 	}
-	active(1)
+	active(b, 1)
 	stopSource := start(t, a)
 	waitFor(t, 90*time.Second, func() bool {
 		state, err := a.Status(ctx)
@@ -243,21 +247,56 @@ func TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement(t *testing.T) {
 	lease(http.MethodPost, http.StatusForbidden)
 	f.cfg.Revision = 2
 	f.config(t, 1, []control.Job{push, pull})
-	active(2)
-	f.config(t, 2, []control.Job{pull})
+	active(b, 2)
+	granted := f.config(t, 2, []control.Job{pull})
+	if node, ok := granted.NodeByID(c.node); !ok || node.Class != "untrusted" {
+		t.Fatal("withdrawal requires an untrusted holder")
+	}
 	stopFollower := start(t, c)
 	waitFor(t, 90*time.Second, func() bool { return complete(c, pull.Operation) })
 	stopFollower()
+	prior, err := c.Status(ctx)
+	must(t, err)
+	job := prior.Jobs[pull.Operation]
+	var result peer.Result
+	must(t, json.Unmarshal(job.Receipt, &result))
+	if prior.Revision != 2 || len(prior.Jobs) != 1 || job.Phase != "COMPLETE" ||
+		job.Binding != binding(pull) || job.Attempts == 0 || result.Receipt.Format != peer.WindowReceiptFormat ||
+		result.Receipt.Operation != pull.Operation || result.Receipt.ObservedUnix <= 0 ||
+		result.Receipt.Target != c.node || result.Receipt.Generation != f.generation ||
+		result.Receipt.CatalogDigest != f.generation || result.Receipt.Verification != "local-window-read" {
+		t.Fatal("missing original verified PULL on the untrusted holder")
+	}
+	checkHistory := func(revision uint64) {
+		t.Helper()
+		state, err := c.Status(ctx)
+		must(t, err)
+		if state.Revision != revision || state.Phase != "ACTIVE" || len(state.Rejected) != 0 ||
+			!reflect.DeepEqual(state.Jobs, prior.Jobs) {
+			t.Fatal("withdrawal changed the recorded transfer or admitted another job")
+		}
+	}
 	lease(http.MethodDelete, http.StatusOK)
 	f.cfg.Revision = 3
 	f.domain.Placement.Holders = []string{a.node}
 	f.domain.Placement.Edges = f.domain.Placement.Edges[:1]
+	// Only the source receives both domains. Preserve its local-only policy
+	// and cloud grants while removing the same holder and PULL edge as on B.
+	public.Placement.Holders = f.domain.Placement.Holders
+	public.Placement.Edges = f.domain.Placement.Edges
+	cfg.Revision, cfg.Domains = f.cfg.Revision, []control.Domain{public, local}
+	narrowed, err := control.Sign(cfg, f.owner)
+	must(t, err)
+	must(t, a.Accept(ctx, narrowed))
 	f.config(t, 1, []control.Job{push})
-	active(3)
+	active(b, 3)
 	lease(http.MethodDelete, http.StatusForbidden)
 	lease(http.MethodPost, http.StatusForbidden)
 	stopBridge()
-	bridge.Close()
+	checkHistory(2)
+	if media, err := c.ReplicaMediaStatus(ctx, trust.Domain); err != nil || media.Format != generation.RecordedMediaFormat {
+		t.Fatal("offline holder lost its previously admitted scope", err)
+	}
 	if pushed.Load() < int64(len(f.content)) || pulled.Load() < int64(len(f.content)) {
 		t.Fatal("missing peer object body observations")
 	}
@@ -293,6 +332,30 @@ func TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement(t *testing.T) {
 		scan(w.dir)
 		verify(filepath.Join(DomainDirectory(w.dir, trust), "replica"), role)
 	}
+	// The listener still counts requests while the bridge worker is stopped.
+	// Rejoining under the narrower policy revokes access without erasing history.
+	requests, cloud := bridgeRequests.Load(), cloudBalance.Load()
+	f.config(t, 2, nil)
+	stopFollower = start(t, c)
+	active(c, 3)
+	checkHistory(3)
+	c.mu.Lock()
+	withdrawn := c.active != nil && c.active.domains[trust.Domain] == nil
+	c.mu.Unlock()
+	if !withdrawn {
+		t.Fatal("withdrawn domain remained active on the former holder")
+	}
+	if media, err := c.ReplicaMediaStatus(ctx, trust.Domain); !errors.Is(err, ErrDenied) || media != (generation.RecordedMedia{}) {
+		t.Fatal("withdrawn holder still has access to replica status", err)
+	}
+	stopFollower()
+	bridge.Close()
+	checkHistory(3)
+	if bridgeRequests.Load() != requests || cloudBalance.Load() != cloud {
+		t.Fatal("withdrawn holder initiated another transfer")
+	}
+	scan(c.dir)
+	verify(filepath.Join(DomainDirectory(c.dir, trust), "replica"), "withdrawn-follower")
 	for _, target := range cfg.Targets {
 		s := targets[target.ID]
 		if s.Snapshot().Writes["complete-"+f.generation] != 1 {

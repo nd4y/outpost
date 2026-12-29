@@ -15,3 +15,47 @@ The distribution includes checksums, license notices, packaging inputs and a bin
 Compatibility is format-specific. Inspect the selected CLI's `version` result and the source-bound installation documentation. The native CI baseline is the documented previous implementation, not a previously published production image. Keep existing owner kits and independent rollback evidence; never reset a replica format to make an upgrade succeed.
 
 Whole-product acceptance remains open. In particular, full-scale distributed timing, topology and provider admission, the controlled G3 throughput profile, complete-volume loss, installed cold boot and operational RPO/RTO/costs require their own evidence. The live product requirement map retains these gates. CI artifacts expire after their stated retention period; preserve an accepted candidate and its independent selection evidence in owner-controlled storage. No migration, deployment, network change or notification is performed by downloading or verifying the package.
+
+## Formats this candidate can read
+
+Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 21 fields with the identical JSON in both editions of these notes.
+
+Each `Read` array lists formats the corresponding reader accepts subject to its normal validation. A single identifier names a base format or profile. For example, `worker` identifies version 2 while `workerRead` includes versions 1 through 4. An older reader may reject data written by this candidate.
+
+`replicaStateRead` covers index versions 2 through 6. A legacy `state.json` with embedded catalogs and format `outpost-generation-1` requires explicit migration before opening the replica. The same identifier remains valid for a standalone catalog. No support periods or retirement dates have been set for older formats.
+
+<!-- outpost-reader-contract-1 -->
+
+```json
+{
+  "bootstrap": "outpost-bootstrap-2",
+  "cli": "outpost-cli-1",
+  "config": "outpost-control-1",
+  "configRead": ["outpost-control-1", "outpost-control-2"],
+  "fileKit": "outpost-filekit-1",
+  "fileKitRead": ["outpost-filekit-1", "outpost-filekit-2"],
+  "generation": "outpost-generation-1",
+  "ingressRegistryRead": ["outpost-ingress-registry-1", "outpost-ingress-registry-2"],
+  "managementService": "outpost-management-service-1",
+  "managementSnapshot": "outpost-management-snapshot-1",
+  "ownerRecoveryPackage": "outpost-owner-recovery-1",
+  "preparedExport": "outpost-prepared-export-1",
+  "processIsolation": "outpost-process-isolation-1",
+  "recovery": "outpost-trusted-recovery-1",
+  "replicaState": "outpost-replica-state-2",
+  "replicaStateRead": [
+    "outpost-replica-state-2",
+    "outpost-replica-state-3",
+    "outpost-replica-state-4",
+    "outpost-replica-state-5",
+    "outpost-replica-state-6"
+  ],
+  "sourcePrepared": "outpost-source-agent-prepared-1",
+  "sourceReceiptRecovery": "outpost-source-receipt-recovery-1",
+  "sourceSettlement": "outpost-source-settlement-1",
+  "worker": "outpost-worker-2",
+  "workerRead": ["outpost-worker-1", "outpost-worker-2", "outpost-worker-3", "outpost-worker-4"]
+}
+```
+
+<!-- /outpost-reader-contract-1 -->

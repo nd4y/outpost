@@ -87,6 +87,63 @@ def unpack_download(selection, metadata, artifact, output):
             raise ValueError("invalid or conflicting download") from exc
 
 
+# These are the fields reported by the selected current image. Historical
+# images and archive-only verification need not expose the current interface.
+READ_RANGES = {
+    "workerRead": ("worker", 1, 4), "configRead": ("control", 1, 2),
+    "ingressRegistryRead": ("ingress-registry", 1, 2), "fileKitRead": ("filekit", 1, 2),
+    "replicaStateRead": ("replica-state", 2, 6),
+}
+FORMAT_KEYS = {
+    "cli", "worker", "managementService", "managementSnapshot", "ownerRecoveryPackage",
+    "processIsolation", "recovery", "bootstrap", "config", "sourceSettlement", "sourceReceiptRecovery",
+    "sourcePrepared", "preparedExport", "generation", "fileKit", "replicaState", *READ_RANGES,
+}
+BEGIN = "<!-- outpost-reader-contract-1 -->"
+END = "<!-- /outpost-reader-contract-1 -->"
+
+
+def note_formats(raw):
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    if text.count(BEGIN) != 1 or text.count(END) != 1:
+        raise ValueError("one reader contract per language is required")
+    _, _, marked = text.partition(BEGIN)
+    value, end, _ = marked.partition(END)
+    lines = value.strip("\n").split("\n")
+    if (not end or not value.startswith("\n") or not value.endswith("\n")
+            or len(lines) < 3 or lines[0] != "```json" or lines[-1] != "```"):
+        raise ValueError("malformed reader contract block")
+    formats = json.loads("\n".join(lines[1:-1]), object_pairs_hook=candidate.distribution.unique)
+    if not isinstance(formats, dict) or set(formats) != FORMAT_KEYS:
+        raise ValueError("unexpected reader contract fields")
+    for key in FORMAT_KEYS - READ_RANGES.keys():
+        if not isinstance(formats[key], str) or not re.fullmatch(r"outpost-[a-z]+(?:-[a-z]+)*-[1-9][0-9]*", formats[key]):
+            raise ValueError("invalid format identifier")
+    for key, (family, first, last) in READ_RANGES.items():
+        if formats[key] != [f"outpost-{family}-{n}" for n in range(first, last + 1)]:
+            raise ValueError("unexpected reader compatibility list")
+    return formats
+
+
+def selected_reader_notes(root, selection):
+    # Re-bind the exact bytes parsed here to the independently selected
+    # manifest, even if a file changed since extraction.
+    with candidate.distribution.regular(root / "candidate.json", candidate.MAX_DOCUMENT) as source:
+        manifest = candidate.candidate_document(source.read(candidate.MAX_DOCUMENT + 1),
+                                                selection["manifestSHA256"], selection_fields(selection))
+    contracts, digests = {}, {}
+    for name in sorted(candidate.NOTES):
+        with candidate.distribution.regular(root / name, candidate.MAX_MATERIAL) as source:
+            raw = source.read(candidate.MAX_MATERIAL + 1)
+        digests[name] = hashlib.sha256(raw).hexdigest()
+        if manifest["files"][name] != {"sha256": digests[name], "bytes": len(raw)}:
+            raise ValueError("reader documentation differs from the selected candidate")
+        contracts[name] = note_formats(raw)
+    if contracts["notes/en/release-notes.md"] != contracts["notes/ru/release-notes.md"]:
+        raise ValueError("reader contracts disagree between languages")
+    return contracts["notes/en/release-notes.md"], digests
+
+
 def test_downloaded_candidate_install(args):
     _, selection = candidate.document(args.selection)
     _, metadata = candidate.document(args.metadata)
@@ -103,6 +160,7 @@ def test_downloaded_candidate_install(args):
     if checked["state"] != "VERIFIED_CANDIDATE_BYTES" or checked["manifestSHA256"] != selection["manifestSHA256"]:
         raise ValueError("candidate verification did not complete")
     script_digest, _ = worker_materials(selection, checked)
+    reader_notes = selected_reader_notes(root, selection)
     install = args.work / "native"
     subprocess.run([sys.executable, "-I", "-B", str(HERE / "check-container.py"),
                     "--root", str(root / "distribution"), "--manifest-sha256", checked["distributionManifestSHA256"],
@@ -114,7 +172,7 @@ def test_downloaded_candidate_install(args):
     _, branch = candidate.document(install / "branch-status.json")
     previous = candidate.distribution.verify(args.previous_root, args.previous_manifest_sha256)
     _, bootstrap = candidate.document(install / "bootstrap-status.json")
-    proof = verify_installation(selection, checked, receipt, clean, branch, previous, bootstrap)
+    proof = verify_installation(selection, checked, receipt, clean, branch, previous, bootstrap, reader_notes)
     proof["receiptSHA256"] = hashlib.sha256(raw).hexdigest()
     print("DOWNLOADED_CANDIDATE_PASS " + json.dumps(proof, sort_keys=True), flush=True)
 
@@ -130,7 +188,7 @@ def worker_materials(selection, checked):
     return script, guides
 
 
-def verify_installation(selection, checked, receipt, clean, branch, expected_previous, bootstrap):
+def verify_installation(selection, checked, receipt, clean, branch, expected_previous, bootstrap, reader_notes):
     script_digest, guides = worker_materials(selection, checked)
     current, previous = receipt["current"], receipt["previous"]
     if (receipt.get("format") != "outpost-container-check-1" or receipt.get("fullProductAcceptance") is not False
@@ -143,6 +201,12 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
         raise ValueError("installation receipt differs from selected distribution or required cases")
     results = {item["test"]: item for item in receipt["checks"]}
     fresh, fence, restored = (results[name] for name in CASES[-3:])
+    formats, digests = reader_notes
+    if (fence.get("readerContract") != dict(formats, revision=selection["commit"])
+            or set(digests) != candidate.NOTES or not all(sha256(d) for d in digests.values())):
+        raise ValueError("the installed reader differs from the selected release notes")
+    canonical = json.dumps(formats, sort_keys=True, separators=(",", ":")).encode()
+    reader = dict(contractSHA256=hashlib.sha256(canonical).hexdigest(), notesSHA256=digests)
     staged = fresh.get("bootstrap")
     if (not isinstance(staged, dict)
             or set(staged) != {"planSHA256", "scriptSHA256", "origin", "node", "refusals", "previewWrites", "autoStarted", "cachedRevision"}
@@ -187,7 +251,7 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
     return dict(**selection_fields(selection), artifactId=selection["artifactId"], artifactSHA256=selection["artifactSHA256"],
                 archiveSHA256=selection["archiveSHA256"], manifestSHA256=selection["manifestSHA256"],
                 distributionManifestSHA256=current["manifestSHA256"], previousManifestSHA256=previous["manifestSHA256"],
-                priorKit=prior, bootstrapScriptSHA256=staged["scriptSHA256"], bootstrapPlanSHA256=staged["planSHA256"],
+                readerFormats=reader, priorKit=prior, bootstrapScriptSHA256=staged["scriptSHA256"], bootstrapPlanSHA256=staged["planSHA256"],
                 bootstrapRefusals=staged["refusals"], bootstrapCachedRevision=staged["cachedRevision"],
                 bootstrapOrigin=staged["origin"], workerGuideSHA256=guides,
                 previousRevision=previous["revision"], currentImage=receipt["image"], previousImage=receipt["previousImage"],

@@ -2,6 +2,7 @@
 """Check candidate download identity and ZIP contents without network access."""
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -112,8 +113,81 @@ class DownloadedInstallTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.reject(*self.package(members=entries))
 
+    def selected_notes(self, selection):
+        # Use the actual pair as the independent declaration. Bind the bytes to
+        # a synthetic candidate inventory just as the real archive does.
+        root = self.artifact.parent / "notes-fixture"
+        root.mkdir()
+        entries = {}
+        for name in sorted(checks.candidate.NOTES):
+            path = root / name
+            path.parent.mkdir(parents=True)
+            data = (Path(__file__).resolve().parents[1] / "docs" / name.removeprefix("notes/")).read_bytes()
+            path.write_bytes(data)
+            entries[name] = dict(sha256=sha256(data), bytes=len(data))
+        for name in checks.candidate.GUIDES | {checks.candidate.BOOTSTRAP}:
+            entries[name] = dict(sha256=sha256(name.encode()), bytes=len(name))
+        manifest = dict(**checks.selection_fields(selection), format=selection["kind"], state="DEVELOPMENT_CANDIDATE",
+                        distributionManifestSHA256="c" * 64, sbomManifestSHA256="d" * 64, files=entries)
+
+        def select():
+            raw = json.dumps(manifest).encode()
+            (root / "candidate.json").write_bytes(raw)
+            selection["manifestSHA256"] = sha256(raw)
+            return checks.selected_reader_notes(root, selection)
+
+        return root, entries, select
+
+    def test_selected_notes_match_each_other_and_the_manifest(self):
+        selection, _ = self.package()
+        root, entries, select = self.selected_notes(selection)
+        formats, digests = select()
+        self.assertEqual(len(formats), 21)
+        self.assertEqual(set(digests), checks.candidate.NOTES)
+        self.assertEqual(formats["workerRead"], [f"outpost-worker-{i}" for i in range(1, 5)])
+        opening = checks.BEGIN + "\n```json\n"
+        closing = "\n```\n" + checks.END
+        body = json.dumps(formats)
+        block = (opening + body + closing).encode()
+        self.assertEqual(checks.note_formats(block), formats)
+        for name in sorted(checks.candidate.NOTES):
+            path = root / name
+            original = path.read_bytes()
+            prior = entries[name]
+            path.write_bytes(original + b"\n")
+            with self.assertRaises(ValueError):
+                select()
+            invalid = [
+                b"missing", block + block, block.replace(b"```json", b"```"),
+                block.replace(checks.END.encode(), b""),
+                (opening + body.replace("{", '{"cli":"outpost-cli-1",', 1) + closing).encode(),
+            ]
+            for other in (
+                    dict(formats, revision=COMMIT), dict(formats, worker=1),
+                    dict(formats, bootstrap="outpost-bootstrap-3"),
+                    dict(formats, workerRead=formats["workerRead"][1:]),
+                    dict(formats, configRead=formats["configRead"][::-1]),
+                    dict(formats, fileKitRead=formats["fileKitRead"] * 2),
+                    {k: v for k, v in formats.items() if k != "sourceSettlement"},
+            ):
+                invalid.append((opening + json.dumps(other) + closing).encode())
+            for changed in invalid:
+                path.write_bytes(changed)
+                entries[name] = dict(sha256=sha256(changed), bytes=len(changed))
+                with self.subTest(name=name, digest=sha256(changed)), self.assertRaises(ValueError):
+                    select()
+            path.write_bytes(original)
+            entries[name] = prior
+        self.assertEqual(select(), (formats, digests))
+        with self.assertRaises(ValueError):
+            checks.selected_reader_notes(root, dict(selection, manifestSHA256="f" * 64))
+
     def test_receipt_requires_both_selected_images_and_the_full_native_sequence(self):
         selection, _ = self.package()
+        _, _, select = self.selected_notes(selection)
+        reader_notes = select()
+        formats, digests = reader_notes
+        supported = dict(formats, revision=COMMIT)
         # A selected candidate need not have the same script as this checkout.
         checked = {"distributionManifestSHA256": "c" * 64, "format": selection["kind"],
                    "manifestSHA256": selection["manifestSHA256"], "bootstrapScriptSHA256": sha256(b"selected script"),
@@ -127,7 +201,7 @@ class DownloadedInstallTests(unittest.TestCase):
         staged = dict(planSHA256="4" * 64, scriptSHA256=checked["bootstrapScriptSHA256"], origin="candidate",
                       node=bootstrap["node"], refusals=5, previewWrites=0, autoStarted=False, cachedRevision=1)
         rows[-3].update(revision=1, volumeUnchanged=True, reinitialization="VOLUME_UNAVAILABLE", bootstrap=staged)
-        rows[-2].update(before="outpost-replica-state-2", after="outpost-replica-state-6",
+        rows[-2].update(readerContract=supported, before="outpost-replica-state-2", after="outpost-replica-state-6",
                         previousExit=7, previousCode="UNAVAILABLE", unchangedReplicaEntries=12,
                         currentRevision=2, generation="e" * 64, conflictSequence=1)
         prior = dict(writerRevision="b" * 40, readerRevision=COMMIT, version="f" * 64,
@@ -141,7 +215,7 @@ class DownloadedInstallTests(unittest.TestCase):
                    "previous": {"revision": "b" * 40, "manifestSHA256": previous, "sourceDigest": "3" * 64}}
 
         def verify(r=receipt, installed=clean, upgraded=branch, boot=bootstrap):
-            return checks.verify_installation(selection, checked, r, installed, upgraded, receipt["previous"], boot)
+            return checks.verify_installation(selection, checked, r, installed, upgraded, receipt["previous"], boot, reader_notes)
 
         for bad in (None, {}, dict(staged, origin="checkout"), dict(staged, scriptSHA256=sha256(b"other")),
                     dict(staged, node=clean["node"]), dict(staged, autoStarted=0), dict(staged, autoStarted=True),
@@ -157,6 +231,13 @@ class DownloadedInstallTests(unittest.TestCase):
         self.assertEqual((proof["checks"], proof["oldReaderExit"], proof["restoredSHA256"], proof["restoredBytes"]),
                          (9, 7, sample_sha, 19456))
         self.assertFalse(proof["fullProductAcceptance"] or proof["coldHostBootVerified"])
+        canonical = json.dumps(formats, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(proof["readerFormats"], dict(contractSHA256=sha256(canonical), notesSHA256=digests))
+        for bad in (None, {}, formats, dict(supported, revision="b" * 40), dict(supported, extra="unknown"),
+                    dict(supported, cli="outpost-cli-2"), dict(supported, workerRead=["outpost-worker-1"]),
+                    dict(supported, configRead=formats["configRead"][::-1])):
+            with self.subTest(supported=bad), self.assertRaises(ValueError):
+                verify(dict(receipt, checks=rows[:-2] + [dict(rows[-2], readerContract=bad), rows[-1]]))
         self.assertEqual(proof["priorKit"], prior)
         self.assertEqual(proof["bootstrapOrigin"], "candidate")
         self.assertEqual(proof["bootstrapScriptSHA256"], checked["bootstrapScriptSHA256"])
