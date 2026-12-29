@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sample visible text and background pixels in eight job cells selected from the unresolved contrast findings. Keep the full set available for manual review.
+
 - Add an isolated Btrfs guest profile for snapshot reuse, disposal, two offline restores and durable release tickets. Check all three results against one guest boot.
 
 - Require the full configured archive window after all metadata checks. Test recovery after access lapses during a read, retry after both receivers run out of space and catch-up after an offline holder upgrade.

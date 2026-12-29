@@ -8,6 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { observeSessionReply } from "./session-observation.mjs";
 import { checkMaintenanceForm } from "./maintenance-form.mjs";
 import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
+import { checkCellPaint } from "./cell-paint.mjs";
 import { checkPaintedContrast } from "./painted-contrast.mjs";
 import { checkJobTableAccess, checkWorkerResultRead, reviewTableDigest } from "./table-access.mjs";
 
@@ -279,6 +280,8 @@ async function checkAccessibility(page, locale) {
   const tableTargets = await locateContrastCells(page, targets);
   assert.equal(tableTargets.cells.length + tableTargets.unlocated, incomplete.colorContrastNodes);
   assert.equal(tableTargets.colors.length, tableTargets.cells.length);
+  const samples = await checkCellPaint(page, locale, tableTargets);
+  console.log("TABLE_CELL_PAINT", JSON.stringify({ locale, samples }));
   const review = process.env.OUTPOST_REVIEW_COORDINATES;
   if (review) {
     assert(path.isAbsolute(review));
@@ -3458,7 +3461,7 @@ try {
   // locations are retained, never selectors, response text or arguments.
   const source =
     String(error?.stack).match(
-      /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast|session-observation)\.mjs:\d{1,5}:\d{1,5}\b/g,
+      /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast|cell-paint|session-observation)\.mjs:\d{1,5}:\d{1,5}\b/g,
     ) ?? [];
   const location = source.slice(0, 3).join(", ") || "check.mjs";
   const failure = `BROWSER_FAIL ${activeCase} (${location})`;

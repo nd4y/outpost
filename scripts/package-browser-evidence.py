@@ -164,6 +164,7 @@ def package(root, output, archive, selected):
                 shutil.copyfileobj(source, target, 1 << 20)
         files[name] = verifier.distribution.measure(output / name)
     source_files = ["scripts/browser/check.mjs", "scripts/browser/table-access.mjs", "scripts/browser/painted-contrast.mjs",
+                    "scripts/browser/cell-paint.mjs",
                     "scripts/browser/maintenance-form.mjs", "scripts/browser/maintenance-journal.mjs",
                     "internal/management/commands_linux_test.go", "internal/management/domain_policy_linux_test.go",
                     "scripts/browser/package.json", "scripts/browser/package-lock.json",

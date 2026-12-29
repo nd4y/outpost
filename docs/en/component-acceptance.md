@@ -158,6 +158,8 @@ The arrays `axeTableTargets.en.cells` and `axeTableTargets.ru.cells` list unreso
 
 Use the same index in `cells`, `colors` and `ratios`. For plain cell text, the first three integers are the red, green and blue components of the computed text color. The last three describe the first solid background. The packager calculates the contrast ratio from these sRGB values and stops if it is below 4.5 before rounding. For mixed content, visual effects or uncertain colors, the pair and ratio are both `null`. These measurements describe the CSS in the captured state. They leave the original accessibility findings open. Scroll each target into view and check clipping, the actual pixels and the focused state separately.
 
+The browser job writes one `TABLE_CELL_PAINT` line per language. For Operation and State in the jobs table, it selects the first and last data rows that axe flagged on the first page in each column. Match each `cell` to the corresponding coordinates and colors in the archive. Chromium scrolls the label below the sticky heading and checks that both are visible. It samples solid text and background pixels from the screenshot and requires a contrast ratio of at least 4.5:1 before rounding. The four offsets in `scroll` give the horizontal and vertical positions of the page, then of the table. The check restores both positions and verifies that focus stayed on the same element. These eight samples leave the original findings and the manual review in place.
+
 ## AT-31 manual acceptance record
 
 The following checks are pending. Keep separate results for English and Russian. Use the [management interface checklist](management-ui.md#at-31-manual-checklist) on the same revision as the browser run.
