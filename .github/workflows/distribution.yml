@@ -126,6 +126,7 @@ jobs:
           cases=(
             TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState
             TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory
+            TestIndexMigrationSIGKILLRestoresBothFileKits
             TestManagementHTTPSConsumerEnrollmentPreviewReportsAndRoles
             TestCLIConfigSigningAndNoOverwriteWithUnicodePaths
           )
@@ -135,7 +136,9 @@ jobs:
           if grep -Fq -- '--- SKIP:' "$log"; then exit 1; fi
           for name in "${cases[@]}" \
             TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/intact \
-            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/missing-old-object; do
+            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/missing-old-object \
+            TestIndexMigrationSIGKILLRestoresBothFileKits/migration-before-switch \
+            TestIndexMigrationSIGKILLRestoresBothFileKits/state-durable; do
             test "$(grep -Ec "^[[:space:]]*--- PASS: $name " "$log")" -eq 1
           done
       - name: Check dataset rebuild and damaged kits with the selected native CLI

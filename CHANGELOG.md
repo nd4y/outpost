@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restore both retained file versions after interrupted index migration and verify that rollback reproduces the original index on amd64 and arm64.
+
 - Restore keyboard focus after a command reply or a lost response unless the operator has moved on. Verify the complete screenshot data before packaging browser evidence.
 
 - Reject external upload measurements when a worker outlives the recorded group interval, even if its duration fits the full phase.

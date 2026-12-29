@@ -116,7 +116,16 @@ After publication the retry checks both versions and rejects missing
 historical data. The same jobs exercise an HTTPS API consumer with different
 roles and CLI configuration signing with a Unicode path. The signing test
 also checks that a second request preserves the existing file. Each job
-requires all four tests and both post-switch cases to pass without skips.
+requires all five tests and all four named interruption cases to pass
+without skips.
+
+The file recovery test creates two signed generations with an older embedded
+index, then removes the original files and their source store. After a crash
+on either side of the index switch, it retries migration and checks the pin
+on the older generation. It exports both versions from the reopened replica
+and restores their bytes, hard links and permissions without the signing key.
+Rollback must reproduce the original index byte for byte. This test recreates
+the old layout locally. The supported release pair still needs its own run.
 
 For AT-33 and AT-34 the native job also checks a complete replica from the
 previous development baseline `7747e0b`. Its source and worker processes use

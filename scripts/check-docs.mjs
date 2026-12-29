@@ -479,6 +479,11 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-50"],
+    "internal/generation/index_migration_restore_linux_test.go",
+    "TestIndexMigrationSIGKILLRestoresBothFileKits",
+  ],
+  [
     ["REQ-02", "REQ-04", "REQ-05", "REQ-44", "REQ-53"],
     "internal/sourceagent/btrfs_pressure_linux_test.go",
     "TestBtrfsReceiverOutageRetainsMeasuredSnapshot",

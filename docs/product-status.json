@@ -11090,6 +11090,10 @@
         {
           "path": "internal/generation/index_migration_linux_test.go",
           "name": "TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState"
+        },
+        {
+          "path": "internal/generation/index_migration_restore_linux_test.go",
+          "name": "TestIndexMigrationSIGKILLRestoresBothFileKits"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
