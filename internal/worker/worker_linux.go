@@ -931,8 +931,7 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 		return nil, err
 	}
 	if j.Kind == "push" || j.Kind == "pull" {
-		n, _ := v.cfg.NodeByID(j.Peer)
-		client, e := peer.NewClient(n.Endpoint, j.Peer, w.cert, w.roots, peerPolicy(v.cfg, d, w.node, false, j), local.journal, d.Trust, w.transferLimits(v.cfg.Limits))
+		client, e := w.transferClient(v, d, j, local)
 		if e != nil {
 			return nil, e
 		}

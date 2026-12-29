@@ -1891,6 +1891,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "offline refresh retains explicitly last-known report and disables commands"
+        },
+        {
+          "path": "internal/worker/peer_cleanup_linux_test.go",
+          "name": "TestWorkerPullRetriesOnlyPendingLeaseAfterRestart"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2926,6 +2930,22 @@
         {
           "path": "internal/storage/traffic_linux_test.go",
           "name": "TestConditionalAdmissionSeparatesReadAndWriteTimeouts"
+        },
+        {
+          "path": "internal/peer/cleanup_linux_test.go",
+          "name": "TestRetryCleanupPull"
+        },
+        {
+          "path": "internal/peer/cleanup_linux_test.go",
+          "name": "TestRetryCleanupPush"
+        },
+        {
+          "path": "internal/worker/peer_cleanup_linux_test.go",
+          "name": "TestWorkerPullRetriesOnlyPendingLeaseAfterRestart"
+        },
+        {
+          "path": "internal/sourceagent/operational_follower_linux_test.go",
+          "name": "TestFollowerCompletionWaitsForLeaseRelease"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -5300,6 +5320,14 @@
         {
           "path": "internal/generation/maintenance_receiving_replay_linux_test.go",
           "name": "TestMaintenanceReplayPreservesReceivingDependencies"
+        },
+        {
+          "path": "internal/peer/cleanup_linux_test.go",
+          "name": "TestRetryCleanupPull"
+        },
+        {
+          "path": "internal/peer/cleanup_linux_test.go",
+          "name": "TestRetryCleanupPush"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -7415,6 +7443,14 @@
         {
           "path": "internal/worker/discovery_linux_test.go",
           "name": "TestAutonomousDiscoveryReplicatesRetainedHistoryThroughOutboundOnlyNode"
+        },
+        {
+          "path": "internal/peer/cleanup_linux_test.go",
+          "name": "TestRetryCleanupPull"
+        },
+        {
+          "path": "internal/worker/peer_cleanup_linux_test.go",
+          "name": "TestWorkerPullRetriesOnlyPendingLeaseAfterRestart"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -10697,6 +10733,10 @@
         {
           "path": "internal/ingress/http_linux_test.go",
           "name": "TestIngressUnavailableVolumeIsNotAMissingObject"
+        },
+        {
+          "path": "internal/peer/cleanup_linux_test.go",
+          "name": "TestRetryCleanupPull"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -11898,6 +11938,10 @@
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricProviderReleaseTiming"
+        },
+        {
+          "path": "internal/sourceagent/operational_follower_linux_test.go",
+          "name": "TestFollowerCompletionWaitsForLeaseRelease"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

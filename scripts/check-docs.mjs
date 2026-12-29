@@ -555,6 +555,22 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-19", "REQ-33", "REQ-40", "REQ-48"],
+    "internal/peer/cleanup_linux_test.go",
+    "TestRetryCleanupPull",
+  ],
+  [["REQ-19", "REQ-33"], "internal/peer/cleanup_linux_test.go", "TestRetryCleanupPush"],
+  [
+    ["REQ-18", "REQ-19", "REQ-40"],
+    "internal/worker/peer_cleanup_linux_test.go",
+    "TestWorkerPullRetriesOnlyPendingLeaseAfterRestart",
+  ],
+  [
+    ["REQ-19", "REQ-53"],
+    "internal/sourceagent/operational_follower_linux_test.go",
+    "TestFollowerCompletionWaitsForLeaseRelease",
+  ],
+  [
     ["REQ-05", "REQ-53"],
     "internal/sourceagent/asymmetric_linux_test.go",
     "TestAsymmetricProviderReleaseTiming",

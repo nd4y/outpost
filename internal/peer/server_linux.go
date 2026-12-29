@@ -297,7 +297,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, e)
 			return
 		}
-		if e = h.replica.ReleasePin(ctx, leasePin(binding)); e != nil {
+		if e = h.replica.ReleaseGenerationPin(ctx, id, leasePin(binding)); e != nil {
 			fail(w, e)
 			return
 		}

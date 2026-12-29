@@ -698,16 +698,32 @@ func (r *Replica) ReleasePin(ctx context.Context, id string) error {
 	})
 }
 
+// ReleaseGenerationPin releases only the named generation hold. An absent
+// hold is a successful replay, including after retirement.
+func (r *Replica) ReleaseGenerationPin(ctx context.Context, generation, id string) error {
+	if !validID(generation) || !validID(id) {
+		return ErrInvalid
+	}
+	return r.releaseGenerationPins(ctx, generation, id)
+}
+
 // ReleaseGenerationPins atomically removes two scoped upload pins. An absent
 // pin is an idempotent replay; a pin bound to other data blocks the whole change.
 func (r *Replica) ReleaseGenerationPins(ctx context.Context, generation, first, second string) error {
 	if !validID(generation) || !validID(first) || !validID(second) || first == second {
 		return ErrInvalid
 	}
+	return r.releaseGenerationPins(ctx, generation, first, second)
+}
+
+func (r *Replica) releaseGenerationPins(ctx context.Context, generation string, ids ...string) error {
 	return r.locked(ctx, func(s *state) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		want := Pin{Generation: generation, Kind: "generation"}
 		changed := false
-		for _, id := range []string{first, second} {
+		for _, id := range ids {
 			if pin, ok := s.Pins[id]; ok {
 				if pin != want {
 					return ErrConflict

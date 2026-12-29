@@ -19,7 +19,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -975,33 +974,32 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	}
 	// C has no server and no route to B or source. It was not running at
 	// provider release and now catches up by an authenticated pull from A.
-	var cObserved time.Duration
-	var cUpdatedUnix int64
+	job := control.Replication{Domain: f.grant.Trust.Domain, From: x.ids[0], To: x.ids[2], Mode: "pull", Epoch: 1, PeerRevision: 1}.Job(f.grant.Trust, r.Generation)
+	var completion followerCompletion
 	stopC := runCaptureWorker(t, ctx, x.workers[2])
 	for {
 		state, err := x.workers[2].Status(ctx)
 		must(t, err)
-		job := control.Replication{Domain: f.grant.Trust.Domain, From: x.ids[0], To: x.ids[2], Mode: "pull", Epoch: 1, PeerRevision: 1}.Job(f.grant.Trust, r.Generation)
-		if done := state.Jobs[job.Operation]; done.Phase == "COMPLETE" {
-			if x.deferRecoveries {
-				r.deferred.cObserved = time.Now()
-			} else {
-				cObserved = time.Since(started)
-			}
-			if state.Node != x.ids[2] || !reflect.DeepEqual(done.Job, job) || done.UpdatedUnix <= 0 {
-				t.Fatal("completion does not identify the assigned follower pull")
-			}
-			cUpdatedUnix = done.UpdatedUnix
+		observed := time.Now()
+		if state.Node != x.ids[2] {
+			t.Fatal("completion does not identify the assigned follower")
+		}
+		done := state.Jobs[job.Operation]
+		released, err := completion.observe(job, done, observed)
+		must(t, err)
+		if released {
 			break
 		}
 		select {
 		case <-time.After(100 * time.Millisecond):
 		case <-ctx.Done():
-			t.Fatal("outbound follower", ctx.Err(), state.Jobs[job.Operation])
+			t.Fatal("outbound follower PULL or lease release", ctx.Err(), done.Phase, done.ErrorCode)
 		}
 	}
 	stopC()
+	// Shutdown includes any lease retries. The first COMPLETE does not.
 	r.FollowerSeconds = time.Since(started).Seconds()
+	cObserved, cUpdatedUnix := completion.first.Sub(started), completion.updatedUnix
 	r.Traffic = x.traffic.snapshot()
 	seen := map[string]bool{}
 	latest := map[string]time.Time{}
@@ -1045,7 +1043,8 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	readback, err := asymmetricReadbackTimes(x.ids, verified)
 	must(t, err)
 	if x.deferRecoveries {
-		r.deferred.started, r.deferred.readback, r.deferred.cUpdatedUnix = started, readback, cUpdatedUnix
+		r.deferred.started, r.deferred.cObserved = started, completion.first
+		r.deferred.readback, r.deferred.cUpdatedUnix = readback, cUpdatedUnix
 	}
 	// Measure the existing serial checks after catch-up, never publication time.
 	// Check this capture first so retained versions cannot inflate its timings.

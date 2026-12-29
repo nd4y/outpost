@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Retry a completed peer transfer's pending hold release after restart. Preserve the verification receipt and byte counts, respect pauses and check the exact PULL release response.
+
 - Measure snapshot release at the same provider event for both ingress policies. Verify retired object paths after reopening a replica and reconcile cloud PUT bytes separately for parts and metadata.
 
 - Exercise three interrupted transfers. Reuse the sole accepted copy after restarting an ordinary pair, withhold publication after a verified dependency disappears, and retain the source snapshot until a replacement receiver returns its original receipt.

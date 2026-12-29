@@ -16,6 +16,7 @@ type result struct {
 	action        *actionResult
 	scrub         *scrubResult
 	externalAudit string
+	cleanup       *peerCleanup
 	coverage      string
 	advanced      bool
 }
@@ -45,6 +46,8 @@ func (w *Worker) jobs(v *view) error {
 	results := make(chan result, v.cfg.Limits.Parallel)
 	running := map[string]bool{}
 	coverageNext := map[string]time.Time{}
+	cleanupNext := map[string]time.Time{}
+	cleanupRunning := false
 	preferCapture := false
 	scheduleCapture := func(limit int) bool {
 		started := 0
@@ -109,6 +112,17 @@ func (w *Worker) jobs(v *view) error {
 		if r.action != nil {
 			delete(running, "command/"+r.action.envelope.Request.Operation)
 			return w.finishAction(ctx, v, r.action)
+		}
+		if r.cleanup != nil {
+			op := r.cleanup.job.Operation
+			delete(running, op)
+			cleanupRunning = false
+			if r.err != nil {
+				cleanupNext[op] = time.Now().Add(5 * time.Second)
+				return nil
+			}
+			cleanupNext[op] = time.Time{}
+			return w.finishPeerCleanup(ctx, r.cleanup)
 		}
 		delete(running, r.job.Operation)
 		return w.updateObserved(ctx, func(s *Status) error {
@@ -186,12 +200,21 @@ func (w *Worker) jobs(v *view) error {
 		if preferCapture && scheduleCapture(1) {
 			preferCapture = false
 		}
+		var release *peerCleanup
 		for _, j := range desired {
 			if j.Executor != w.node || s.Rejected[j.Operation] != "" || running[j.Operation] || len(running) >= v.cfg.Limits.Parallel || v.paused(j.Domain, j.Operation) || s.Controls.paused(j.Domain, j.Operation) {
 				continue
 			}
 			old := s.Jobs[j.Operation]
 			now := time.Now()
+			if old.Phase == "COMPLETE" {
+				if !cleanupRunning && (release == nil || cleanupNext[j.Operation].Before(cleanupNext[release.job.Operation])) {
+					if c := pendingPeerCleanup(j, old, cleanupNext, now); c != nil && v.cfg.DomainActive(j.Domain, now) {
+						release = c
+					}
+				}
+				continue
+			}
 			if old.Phase != "QUEUED" && old.Phase != "RETRY_WAIT" || old.NextMillis > now.UnixMilli() || !v.cfg.DomainActive(j.Domain, now) {
 				continue
 			}
@@ -215,6 +238,16 @@ func (w *Worker) jobs(v *view) error {
 				receipt, e := w.attempt(ctx, v, job)
 				results <- result{job: job, receipt: receipt, err: e}
 			}(j)
+		}
+		// A disconnected holder must not occupy the entire transfer pool.
+		// Use one spare slot, preferring new cleanups to a failed retry.
+		if release != nil && len(running) < v.cfg.Limits.Parallel {
+			cleanupRunning = true
+			running[release.job.Operation] = true
+			preferCapture = true
+			go func() {
+				results <- result{cleanup: release, err: w.retryPeerCleanup(v, release)}
+			}()
 		}
 		if len(running) < v.cfg.Limits.Parallel {
 			if e = w.scheduleScrub(v, running, results); e != nil {

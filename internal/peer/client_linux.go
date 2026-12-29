@@ -328,13 +328,17 @@ func (c *Client) RepairPull(ctx context.Context, operation, id, token string, ta
 	return copy.transfer(ctx, operation, id, target, false)
 }
 
-func (c *Client) transfer(ctx context.Context, operation, id string, local *generation.Replica, push bool) (result Result, err error) {
-	if !validID(operation) || !validID(id) || local == nil {
-		return result, ErrDenied
+func (c *Client) matchesLocal(local *generation.Replica) bool {
+	if local == nil {
+		return false
 	}
 	t, _ := json.Marshal(c.trust)
 	u, _ := json.Marshal(local.Trust())
-	if !bytes.Equal(t, u) {
+	return bytes.Equal(t, u)
+}
+
+func (c *Client) transfer(ctx context.Context, operation, id string, local *generation.Replica, push bool) (result Result, err error) {
+	if !validID(operation) || !validID(id) || !c.matchesLocal(local) {
 		return result, ErrDenied
 	}
 	if err = c.authorized(push); err != nil {
@@ -375,9 +379,8 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 	}
 	var raw []byte
 	var refs []generation.Object
-	localPin := generation.Hash([]byte(Format + "/send/" + jobKey(binding)))
 	if push {
-		if err = local.Pin(ctx, localPin, id, "generation"); err != nil {
+		if err = local.Pin(ctx, sendPin(binding), id, "generation"); err != nil {
 			return result, err
 		}
 		raw, err = local.Catalog(ctx, id)
@@ -410,16 +413,8 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 				_, err = local.BeginHistorical(ctx, raw)
 				if errors.Is(err, generation.ErrProtected) {
 					result.CleanupPending = true
-					release, releaseErr := c.request(ctx, operation, id, kind, http.MethodDelete, "lease", nil, 1024, nil)
-					if releaseErr != nil {
+					if releaseErr := c.releaseLease(ctx, binding); releaseErr != nil {
 						return result, errors.Join(err, releaseErr)
-					}
-					var reply struct {
-						Generation string `json:"generation"`
-						State      string `json:"state"`
-					}
-					if decode(release.data, &reply, 1024) != nil || reply.Generation != id || reply.State != "RELEASED" {
-						return result, errors.Join(err, ErrProtocol)
 					}
 					result.CleanupPending = false
 					// An uncertain local write may already have committed RELEASED.
@@ -571,12 +566,7 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 	if err = c.journal.Update(ctx, binding, "COMPLETE", &result.Receipt, counters()); err != nil {
 		return result, err
 	}
-	if push {
-		result.CleanupPending = local.ReleasePin(ctx, localPin) != nil
-	} else {
-		_, e = c.request(ctx, operation, id, kind, http.MethodDelete, "lease", nil, 1024, nil)
-		result.CleanupPending = e != nil
-	}
+	result.CleanupPending = c.releaseTransferHold(ctx, binding, local) != nil
 	return result, nil
 }
 

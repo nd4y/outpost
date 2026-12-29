@@ -3,6 +3,7 @@ package sourceagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -11,8 +12,105 @@ import (
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/peer"
+	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/worker"
 )
+
+// A completed PULL can still owe the sender a lease DELETE. Observe the
+// original readback once, then wait for its release without timing the cleanup
+// as more copying or accepting a replacement attempt.
+type followerCompletion struct {
+	first       time.Time
+	updatedUnix int64
+	attempts    uint64
+	result      peer.Result
+}
+
+func followerReadback(want control.Job, done worker.JobState) (peer.Result, error) {
+	var result peer.Result
+	if done.Phase != "COMPLETE" || !reflect.DeepEqual(done.Job, want) ||
+		done.Attempts == 0 || done.UpdatedUnix <= 0 || done.NextMillis != 0 || done.ErrorCode != "" ||
+		storage.Decode(done.Receipt, &result, 1<<20) != nil {
+		return peer.Result{}, errors.New("invalid completed follower PULL")
+	}
+	proof := result.Receipt
+	if proof.Format != peer.WindowReceiptFormat || proof.Operation != want.Operation || proof.Target != want.Executor ||
+		proof.Generation != want.Generation || proof.CatalogDigest != want.Generation ||
+		proof.Verification != "local-window-read" || proof.ObservedUnix <= 0 {
+		return peer.Result{}, errors.New("missing local readback for follower PULL")
+	}
+	return result, nil
+}
+
+func (c *followerCompletion) observe(want control.Job, done worker.JobState, now time.Time) (bool, error) {
+	if done.Phase != "COMPLETE" && c.first.IsZero() {
+		return false, nil
+	}
+	result, err := followerReadback(want, done)
+	if err != nil {
+		return false, err
+	}
+	if c.first.IsZero() {
+		c.first, c.updatedUnix, c.attempts = now, done.UpdatedUnix, done.Attempts
+	} else {
+		previous := c.result
+		if done.Attempts != c.attempts || done.UpdatedUnix != c.updatedUnix || !previous.CleanupPending && result.CleanupPending {
+			return false, errors.New("completed follower PULL restarted")
+		}
+		previous.CleanupPending = result.CleanupPending
+		if !reflect.DeepEqual(previous, result) {
+			return false, errors.New("completed follower PULL readback changed")
+		}
+	}
+	c.result = result
+	return !result.CleanupPending, nil
+}
+
+func TestFollowerCompletionWaitsForLeaseRelease(t *testing.T) {
+	job := control.Job{Kind: "pull", Executor: "C", Operation: "pull-from-A", Generation: "version"}
+	result := peer.Result{CleanupPending: true, Receipt: peer.Receipt{
+		Format: peer.WindowReceiptFormat, Operation: job.Operation, Target: job.Executor,
+		Generation: job.Generation, CatalogDigest: job.Generation, Verification: "local-window-read", ObservedUnix: 10,
+	}}
+	state := func(r peer.Result) worker.JobState {
+		raw, err := json.Marshal(r)
+		must(t, err)
+		return worker.JobState{Job: job, Phase: "COMPLETE", Attempts: 2, UpdatedUnix: 11, Receipt: raw}
+	}
+	var c followerCompletion
+	first := time.Unix(12, 0)
+	for _, now := range []time.Time{first, first.Add(time.Second)} {
+		ready, err := c.observe(job, state(result), now)
+		if err != nil || ready {
+			t.Fatal("pending lease did not keep the worker running", err)
+		}
+	}
+	later := first.Add(5 * time.Second)
+	result.CleanupPending = false
+	malformed := state(result)
+	malformed.Receipt = nil
+	wrong := result
+	wrong.Receipt.Operation = "other"
+	var fresh followerCompletion
+	if ready, err := fresh.observe(job, state(wrong), first); err == nil || ready || !fresh.first.IsZero() {
+		t.Fatal("accepted a receipt for a different operation")
+	}
+	changed := result
+	changed.Receipt.ObservedUnix++
+	another := state(result)
+	another.Attempts++
+	retimed := state(result)
+	retimed.UpdatedUnix = later.Unix()
+	for _, bad := range []worker.JobState{malformed, state(changed), another, retimed, {Phase: "RUNNING"}} {
+		probe := c
+		if ready, err := probe.observe(job, bad, later); err == nil || ready {
+			t.Fatal("accepted an invalid or replaced completion during cleanup")
+		}
+	}
+	if ready, err := c.observe(job, state(result), later); err != nil || !ready || !c.first.Equal(first) || c.updatedUnix != 11 {
+		t.Fatal("lease release lost the original completion time", err)
+	}
+}
 
 type operationalPull struct {
 	elapsed        time.Duration
@@ -48,6 +146,7 @@ func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetric
 	defer tick.Stop()
 	pull := operationalPull{beforePullUnix: start.Unix()}
 	var attempt time.Duration
+	var completion followerCompletion
 	for {
 		state, err := follower.Status(ctx)
 		must(t, err)
@@ -65,14 +164,14 @@ func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetric
 				attempt = elapsed
 			}
 		}
-		if item.Phase == "COMPLETE" {
+		released, err := completion.observe(job, item, observed)
+		must(t, err)
+		if released {
 			if attempt == 0 {
 				t.Fatal("follower completed without an attempt")
 			}
-			if pull.elapsed == 0 {
-				pull.elapsed = elapsed
-				pull.completeUnix = observed.Unix()
-			}
+			pull.elapsed = completion.first.Sub(start)
+			pull.completeUnix = completion.first.Unix()
 			// The discovery journal is written separately after admission.
 			discovery, err := follower.DiscoveryStatus(ctx)
 			must(t, err)
@@ -84,7 +183,7 @@ func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetric
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("follower PULL or discovery did not complete", ctx.Err(), item.Phase, item.ErrorCode)
+			t.Fatal("follower PULL, lease release or discovery did not complete", ctx.Err(), item.Phase, item.ErrorCode)
 		case <-tick.C:
 		}
 	}
@@ -122,22 +221,18 @@ func catchUpOperationalFollower(t *testing.T, ctx context.Context, x *asymmetric
 	for index, entry := range history {
 		want := rule.Job(trust, entry.Generation)
 		done := saved.Jobs[want.Operation]
-		if entry.Sequence != uint64(index+1) || !reflect.DeepEqual(done.Job, want) || done.Phase != "COMPLETE" ||
-			done.Attempts == 0 || done.UpdatedUnix <= 0 || done.NextMillis != 0 || done.ErrorCode != "" {
-			t.Fatal("generation does not match a completed automatic PULL")
-		}
-		var result peer.Result
-		must(t, json.Unmarshal(done.Receipt, &result))
-		proof := result.Receipt
-		if proof.Format != peer.WindowReceiptFormat || proof.Operation != want.Operation || proof.Target != rule.To ||
-			proof.Generation != entry.Generation || proof.CatalogDigest != entry.Generation ||
-			proof.Verification != "local-window-read" || proof.ObservedUnix <= 0 || result.CleanupPending {
-			t.Fatal("missing local readback or lease release for automatic PULL")
+		result, err := followerReadback(want, done)
+		must(t, err)
+		if entry.Sequence != uint64(index+1) || result.CleanupPending {
+			t.Fatal("missing generation or lease release for automatic PULL")
 		}
 		must(t, replica.VerifyComplete(ctx, entry.Generation))
 		if entry.Sequence == uint64(expected) && entry.Generation == generationID {
+			if done.Attempts != completion.attempts || done.UpdatedUnix != completion.updatedUnix || !reflect.DeepEqual(result, completion.result) {
+				t.Fatal("completed follower PULL changed after shutdown")
+			}
 			// Keep the receipt's supporting read time, not the later local audit.
-			pull.verifiedUnix = proof.ObservedUnix
+			pull.verifiedUnix = result.Receipt.ObservedUnix
 		}
 	}
 	t.Logf("OPERATIONAL_FOLLOWER_PASS expected=%d firstAttemptObservedNS=%d completeObservedNS=%d", expected, attempt.Nanoseconds(), pull.elapsed.Nanoseconds())
