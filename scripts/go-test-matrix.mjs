@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { createGoTestObserver } from "./go-test-events.mjs";
 import { createMixedLineage } from "./operational-evidence.mjs";
+import { readAccountUsage } from "./worker-usage.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const modulePath = "github.com/nd4y/outpost/";
@@ -479,12 +480,12 @@ const accountFields = [
 const accountLine = new RegExp(
   "^[ \\t]*(?:upload_linux_test\\.go:[1-9]\\d*: )?AT-14 accounts " +
     accountFields.map((field) => field + "=([1-9]\\d{0,15})").join(" ") +
-    "(?:\\r?\\n)?$",
+    " usage=(\\[[^\\r\\n]+\\])(?:\\r?\\n)?$",
 );
 function accountUploadTiming(output) {
   const fields = accountLine.exec(output);
   assert(fields, "malformed account upload timing");
-  const values = fields.slice(1).map(BigInt);
+  const values = fields.slice(1, -1).map(BigInt);
   const [rate, parts, bytes, singleNS, threeNS, threeActiveNS, denied, restores] = values;
   const scaledBytes = bytes * 1_000_000_000n;
   // Compare exact byte counts and elapsed nanoseconds without rounding rates.
@@ -504,7 +505,10 @@ function accountUploadTiming(output) {
       restores === 2n,
     "invalid account upload timing",
   );
-  return Object.fromEntries(accountFields.map((field, i) => [field, Number(values[i])]));
+  return {
+    ...Object.fromEntries(accountFields.map((field, i) => [field, Number(values[i])])),
+    usage: readAccountUsage(fields.at(-1), Number(singleNS), Number(threeNS)),
+  };
 }
 
 // Each measurement belongs to a running, sequential protocol subtest. The Go

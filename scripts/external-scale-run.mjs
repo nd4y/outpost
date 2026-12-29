@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { validateExternalAdmission } from "./external-scale-admission.mjs";
 import { validateExternalHTTP, validateExternalDownload } from "./external-scale-http.mjs";
 import { validateExternalWriters } from "./external-scale-writers.mjs";
+import { readWorkerUsage } from "./worker-usage.mjs";
 
 const testName = "TestFullGenerationExternalScale";
 const phases = ["base", "patched", "unchanged"];
@@ -87,6 +88,7 @@ function validateRun(log, profile) {
       const unchanged = phase === "unchanged" ? next() : null;
       const writers = next(),
         workers = [],
+        usage = [],
         caches = [];
       for (let n = 0; n < 3; n++) {
         const prefix = loc + " worker=" + n;
@@ -103,17 +105,26 @@ function validateRun(log, profile) {
           const [, records, preserved, oldest] = cache.map(Number);
           caches.push({ records, preserved, oldest });
         }
-        workers.push(tail("EXTERNAL_SCALE_HTTP " + prefix + " counts="));
+        const row = /^(\S+) counts=(\S+)$/.exec(tail("EXTERNAL_SCALE_HTTP " + prefix + " usage="));
+        check(row);
+        usage.push(row[1]);
+        workers.push(row[2]);
       }
       const parent = tail("EXTERNAL_SCALE_HTTP " + loc + " worker=parent counts=");
+      const capture = next();
       const window = validateExternalWriters({
         protocol,
         phase,
         sourceBytes,
-        capture: next(),
+        capture,
         writers,
         unchanged,
       });
+      // The validated capture ends in seconds with six decimals. Retain the
+      // upper half-microsecond of rounding without converting through float.
+      const seconds = capture.split(" seconds=")[1];
+      const maxElapsedNS = BigInt(seconds.replace(".", "")) * 1000n + 500n;
+      const workerUsage = usage.map((raw) => readWorkerUsage(raw, maxElapsedNS));
       // In this corpus the last signed kit is unchanged and the catalog
       // fits in a single target part. Repeated attempts stay in the totals.
       if (phase === "unchanged") check(window.parts === 1 && window.dependencyBytes === 0);
@@ -149,7 +160,7 @@ function validateRun(log, profile) {
             check(c.records === prior[n].records && c.oldest === prior[n].oldest);
         }
       }
-      measured[phase] = { window, network };
+      measured[phase] = { window, network, workerUsage };
     }
     previousTarget = target;
     admission.push(next());

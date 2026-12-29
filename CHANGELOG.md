@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record elapsed time, CPU time and peak resident memory for each upload worker in the account comparison and the external storage scale test.
+
 - Check whether each fast receiver could have accepted its initial uploads and mandatory peer transfers within the recorded time before the catalog was sealed.
 
 - Count added, removed, reused and repacked blocks in six retained captures. Match the signed history to the five recovered files and report traffic separately.

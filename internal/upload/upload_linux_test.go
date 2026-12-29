@@ -166,6 +166,7 @@ type child struct {
 	log    bytes.Buffer
 	done   chan error
 	onExit func(error)
+	usage  uploadWorkerUsage
 	config childConfig
 	path   string
 }
@@ -193,14 +194,9 @@ func (c *child) start(t *testing.T) {
 	c.cmd.Stdout = &c.log
 	c.cmd.Stderr = &c.log
 	c.done = make(chan error, 1)
+	started := time.Now()
 	must(t, c.cmd.Start())
-	go func() {
-		err := c.cmd.Wait()
-		if c.onExit != nil {
-			c.onExit(err)
-		}
-		c.done <- err
-	}()
+	go c.waitForUpload(started)
 	t.Cleanup(func() {
 		if c.cmd.Process != nil {
 			_ = c.cmd.Process.Kill()
@@ -576,7 +572,11 @@ func compareCloudRecovery(t *testing.T, assignment string, accounts bool) {
 				if denied != 3 {
 					t.Fatal("missing refusal for C")
 				}
-				t.Logf("AT-14 accounts rate=%d parts=%d bytes=%d singleNS=%d threeNS=%d threeActiveNS=%d denied=%d restores=2", accountRate, len(snapshot.Events), accountBytes, singleTime.Nanoseconds(), parallelTime.Nanoseconds(), overlap.Nanoseconds(), denied)
+				usage, err := json.Marshal([4]uploadWorkerUsage{
+					single.checkedUsage(t), children[0].checkedUsage(t), children[1].checkedUsage(t), children[2].checkedUsage(t),
+				})
+				must(t, err)
+				t.Logf("AT-14 accounts rate=%d parts=%d bytes=%d singleNS=%d threeNS=%d threeActiveNS=%d denied=%d restores=2 usage=%s", accountRate, len(snapshot.Events), accountBytes, singleTime.Nanoseconds(), parallelTime.Nanoseconds(), overlap.Nanoseconds(), denied, usage)
 			}
 			if profiled {
 				t.Log("latency profile correctness: false marker rejected; old and new versions restored independently after source replicas removed; signed claims and ciphertext confidentiality checked")

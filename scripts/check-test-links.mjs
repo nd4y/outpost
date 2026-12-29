@@ -252,6 +252,7 @@ try {
       ["REQ-35", "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"],
       ["REQ-35", "TestReadObjectIgnoresUnconfirmedDamage"],
       ["REQ-35", "TestMaintenanceRevokesSharedPublications"],
+      ["REQ-53", "TestUploadWorkerUsage"],
       ["REQ-09", "TestIngressAT03RetainedBlockMeasurements"],
       ["REQ-53", "TestIngressAT03RetainedBlockMeasurements"],
       ["REQ-09", "TestIngressBlockHistoryFollowsSixGenerations"],

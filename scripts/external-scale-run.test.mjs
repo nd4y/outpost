@@ -6,6 +6,16 @@ const MiB = 1024 ** 2,
   GiB = 1024 * MiB;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const testName = "TestFullGenerationExternalScale";
+function usage(i) {
+  // The last child is exactly at the upper rounding boundary of its phase.
+  return {
+    elapsedNS: i === 17 ? 12_345_678_500 : 12_345_677_983 + i,
+    userUS: 13_000_000 + i,
+    systemUS: 100_000 + i,
+    peakRSSKiB: 32768 + i,
+  };
+}
+
 function counts(bytes, received) {
   const puts = bytes ? 12 : 0;
   const moves = 0;
@@ -82,6 +92,7 @@ function example(readbackAge, slots) {
     admission("holder-" + n);
     add("EXTERNAL_SCALE_HOLDER_READY holder=" + n + " retained-generations=3");
   }
+  let child = 0;
   for (const protocol of ["s3", "webdav"]) {
     rows.push("=== RUN   " + testName + "/" + protocol);
     admission(protocol + "-upload");
@@ -141,7 +152,8 @@ function example(readbackAge, slots) {
           result: { Receipt: receipt, CleanupPending: false },
           http: counts(split[n] + 3000, base || !readbackAge ? sourceBytes + 10000 : 20000),
         };
-        add("EXTERNAL_SCALE_HTTP " + who + " counts=" + JSON.stringify(worker));
+        const reading = JSON.stringify(usage(child++));
+        add(`EXTERNAL_SCALE_HTTP ${who} usage=${reading} counts=${JSON.stringify(worker)}`);
       }
       add(
         "EXTERNAL_SCALE_HTTP " + loc + " worker=parent counts=" + JSON.stringify(counts(0, 2000)),
@@ -161,7 +173,7 @@ function example(readbackAge, slots) {
           (repeat ? 1 : 3) +
           " peak=" +
           (repeat ? 1 : 3) +
-          " seconds=25.123456",
+          (protocol === "webdav" && repeat ? " seconds=12.345678" : " seconds=25.123456"),
       );
     }
     admission(protocol + "-recover");
@@ -202,6 +214,17 @@ for (const [age, slots] of [
   assert.equal(report.targets.s3.phases.base.window.peak, 3);
   assert.equal(report.targets.webdav.phases.unchanged.window.actors, 1);
   assert.equal(report.targets.webdav.phases.patched.network.caches.length, age ? 3 : 0);
+  let child = 0;
+  for (const protocol of ["s3", "webdav"]) {
+    for (const phase of ["base", "patched", "unchanged"]) {
+      assert.deepEqual(report.targets[protocol].phases[phase].workerUsage, [
+        usage(child++),
+        usage(child++),
+        usage(child++),
+      ]);
+    }
+  }
+  assert.equal(child, 18);
   const reject = (text, expected = profile) =>
     assert.throws(
       () => validateExternalScaleRun(text, expected),
@@ -243,7 +266,20 @@ for (const [age, slots] of [
   replace('"incomplete":false', '"incomplete":true');
   replace('"objectRequestBytes":50332648', '"objectRequestBytes":10');
   replace('"objectResponseBytes":145762064', '"objectResponseBytes":134217728');
-  replace("worker=1 counts=", "worker=2 counts=");
+  const first = JSON.stringify(usage(0));
+  replace("worker=0 usage=", "worker=0  usage=");
+  replace("worker=1 usage=", "worker=2 usage=");
+  replace("phase=patched worker=0 usage=", "phase=base worker=0 usage=");
+  replace("usage=" + first + " counts=", "counts=");
+  replace("usage=" + first, "usage=" + first + " usage=" + first);
+  replace(first + " counts=", first + "  counts=");
+  replace(first, first.replace("{", "{ "));
+  replace(first, first.replace("32768", "0"));
+  replace("worker=parent counts=", "worker=parent usage=" + first + " counts=");
+  replace("phase=recover counts=", "phase=recover usage=" + first + " counts=");
+  // This child would fit any other phase, but not its own.
+  replace('"elapsedNS":12345678500', '"elapsedNS":12345678501');
+  replace("seconds=12.345678", "seconds=12.345677");
   replace("=== NAME  ", "=== RUN   ");
   if (age) {
     replace("records=17 preserved=14", "records=17 preserved=12");

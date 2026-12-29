@@ -478,6 +478,7 @@ const requiredFlows = [
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRevokesSharedPublications",
   ],
+  [["REQ-53"], "internal/upload/worker_usage_linux_test.go", "TestUploadWorkerUsage"],
   [
     ["REQ-09", "REQ-53"],
     "internal/sourceagent/ingress_block_history_linux_test.go",
@@ -1109,6 +1110,7 @@ execFileSync(process.execPath, [path.join(root, "scripts/external-scale-admissio
 execFileSync(process.execPath, [path.join(root, "scripts/external-scale-writers.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/external-scale-http.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/external-scale-run.test.mjs")]);
+execFileSync(process.execPath, [path.join(root, "scripts/worker-usage.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/external-scale-readers.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/browser/session-observation.test.mjs")]);
 execFileSync(process.execPath, [path.join(root, "scripts/asymmetric-serial-evidence.test.mjs")]);

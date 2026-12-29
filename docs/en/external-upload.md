@@ -252,6 +252,19 @@ the single process throughput **and** at least 1.5 times the configured
 one-account ceiling. This tests independent account limits on a shared
 runner. It does not measure three physical network paths.
 
+The `usage` array lists the single worker followed by the three parallel
+workers, in assignment order, for the first generation. Each entry reports
+wall time from process start through its own wait (`elapsedNS`), user and
+system CPU time (`userUS` and `systemUS`) and peak resident memory
+(`peakRSSKiB`). A worker must fit within its run. CPU time can exceed wall
+time when threads run in parallel.
+
+The scale test records the same four measurements next to each worker's
+HTTP counts. The report keeps three entries in `workerUsage` for each
+protocol and phase. Compare these with the corresponding worker's requests
+and bytes. The workers can reach their memory peaks at different times.
+Use the test cgroup to measure their combined peak with the parent process.
+
 A, B and D may upload. C obtains both complete generations locally from A,
 has no account and must be denied before journal creation or any HTTP
 request on each of the three plans. The test reopens C and verifies its

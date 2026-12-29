@@ -641,9 +641,10 @@ func externalScaleRunChildren(t *testing.T, children []*child, timeout time.Dura
 		c.cmd.Env = append(os.Environ(), "OUTPOST_FULL_EXTERNAL_CHILD="+c.path)
 		c.cmd.Stdout, c.cmd.Stderr = &c.log, &c.log
 		c.done = make(chan error, 1)
+		workerStart := time.Now()
 		must(t, c.cmd.Start())
 		started++
-		go func() { c.done <- c.cmd.Wait() }()
+		go c.waitForUpload(workerStart)
 		go func() { done <- outcome{index, <-c.done} }()
 	}
 	deadline := time.NewTimer(timeout + 5*time.Second)
@@ -900,7 +901,9 @@ func TestFullGenerationExternalScale(t *testing.T) {
 						priorEvidence[n] = records
 						t.Logf("EXTERNAL_SCALE_CACHE protocol=%s phase=%s worker=%d records=%d preserved=%d oldest=%d", kind, name, n, len(records), preserved, oldest)
 					}
-					t.Logf("EXTERNAL_SCALE_HTTP protocol=%s phase=%s worker=%d counts=%s", kind, name, n, data)
+					usage, err := json.Marshal(c.checkedUsage(t))
+					must(t, err)
+					t.Logf("EXTERNAL_SCALE_HTTP protocol=%s phase=%s worker=%d usage=%s counts=%s", kind, name, n, usage, data)
 				}
 				parentCounts, err := json.Marshal(externalScaleMeter(t, phaseMeter))
 				must(t, err)

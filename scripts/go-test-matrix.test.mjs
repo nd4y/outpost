@@ -260,6 +260,13 @@ const accountMatrix = encode([
   },
 ]);
 const accountReport = (stream) => goTestReport(stream, accountMatrix, commit, tree);
+const accountUsage = (singleNS, threeNS) =>
+  [singleNS, threeNS, threeNS, threeNS].map((elapsedNS, i) => ({
+    elapsedNS,
+    userUS: 100_000 + i,
+    systemUS: 25_000 + i,
+    peakRSSKiB: 16_384 + i,
+  }));
 // Eighteen seconds at one account's limit gives exact 1.5x and 3x boundaries.
 const slower = {
   rate: 196608,
@@ -270,13 +277,22 @@ const slower = {
   threeActiveNS: 1,
   denied: 3,
   restores: 2,
+  usage: accountUsage(16_000_000_000, 10_000_000_000),
 };
-const faster = { ...slower, parts: 128, threeNS: 6_000_000_000, threeActiveNS: 6_000_000_000 };
-const accountLine = (fields) =>
+const faster = {
+  ...slower,
+  parts: 128,
+  threeNS: 6_000_000_000,
+  threeActiveNS: 6_000_000_000,
+  usage: accountUsage(18_000_000_000, 6_000_000_000),
+};
+const accountLine = ({ usage, ...fields }) =>
   "    upload_linux_test.go:373: AT-14 accounts " +
   Object.entries(fields)
     .map(([k, v]) => k + "=" + v)
     .join(" ") +
+  " usage=" +
+  JSON.stringify(usage) +
   "\n";
 const firstAccount = accountLine(slower);
 const secondAccount = accountLine(faster);
@@ -328,8 +344,32 @@ for (const lines of [
   [firstAccount + secondAccount],
   [firstAccount.replace("upload_linux_test.go", "other_linux_test.go")],
   [firstAccount.replace(" threeActiveNS=1", "")],
+  [firstAccount.replace(/ usage=.*/, "")],
 ])
   await assert.rejects(accountLines(lines), /account upload timing/);
+for (const usage of [
+  slower.usage.slice(1),
+  [...slower.usage, slower.usage[0]],
+  accountUsage(slower.singleNS + 1, slower.threeNS),
+  slower.usage.map((row, i) => (i === 3 ? { ...row, elapsedNS: slower.threeNS + 1 } : row)),
+  slower.usage.map((row, i) => (i === 3 ? { ...row, peakRSSKiB: 0 } : row)),
+])
+  await assert.rejects(accountLines([accountLine({ ...slower, usage })]));
+for (const line of [
+  firstAccount.replace('{"elapsedNS"', '{ "elapsedNS"'),
+  firstAccount.replace('"userUS":', '"userUS":1,"userUS":'),
+  firstAccount.replace(" usage=", " usage=[] usage="),
+])
+  await assert.rejects(accountLines([line]));
+// The S3 workers fit their own window but exceed the WebDAV interval.
+await assert.rejects(
+  accountReport(
+    uploadEvents(accounts, [
+      ...s3Case,
+      ...uploadCase(accountDAV, [accountLine({ ...faster, usage: slower.usage })]),
+    ]),
+  ),
+);
 for (const children of [
   s3Case,
   webdavCase,
