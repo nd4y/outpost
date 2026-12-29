@@ -85,8 +85,22 @@ resumed.putBytes = 3072;
 edit(resumed, (row) => (row.result.Receipt.verification = cached));
 assert.equal(validateExternalHTTP(resumed).workers[0].result.Receipt.verification, cached);
 const reused = fixture("unchanged");
-edit(reused, (row) => (row.http.objectRequestBytes = 0));
+// A cached non-writer can finish with just its probe PUTs. Keep the
+// three catalog reads separate from the probe and plan binding.
+reused.putBytes = 2 * 1024 + 64;
+edit(reused, (row) =>
+  Object.assign(row.http, {
+    requests: 8,
+    getRequests: 6,
+    putRequests: 2,
+    requestBytes: 64,
+    objectRequestBytes: 0,
+    repeatedRequestBytes: 0,
+  }),
+);
 assert.equal(validateExternalHTTP(reused).workers[0].http.objectRequestBytes, 0);
+edit(reused, (row) => Object.assign(row.http, { requests: 7, getRequests: 5 }));
+assert.throws(() => validateExternalHTTP(reused), error);
 
 function reject(change, phase, age) {
   const input = fixture(phase, age);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure snapshot release at the same provider event for both ingress policies. Verify retired object paths after reopening a replica and reconcile cloud PUT bytes separately for parts and metadata.
+
 - Exercise three interrupted transfers. Reuse the sole accepted copy after restarting an ordinary pair, withhold publication after a verified dependency disappears, and retain the source snapshot until a replacement receiver returns its original receipt.
 
 - Count each transmitted catalog part after a temporary miss and verify that ordinary repeats add no PUT traffic. Check throttling on both the initial read and conditional write.

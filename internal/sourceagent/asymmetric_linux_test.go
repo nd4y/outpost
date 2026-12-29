@@ -772,6 +772,54 @@ func TestAsymmetricVerificationTimingScope(t *testing.T) {
 	}
 }
 
+// Both policies release the provider before saving the subsequent job state.
+// In split mode the later durable event pauses execution before publication.
+func (r *asymmetricResult) observeRelease(point string, elapsed time.Duration, pause error) error {
+	switch point {
+	case "source-provider-released":
+		if elapsed <= 0 || elapsed.Seconds() < r.SealedSeconds {
+			return errors.New("provider release before the durable seal")
+		}
+		if r.ReleasedSeconds == 0 {
+			r.ReleasedSeconds = elapsed.Seconds()
+		}
+	case "source-coverage-release-durable":
+		if r.ReleasePolicy != capture.PairedSplitCoverage || r.ReleasedSeconds == 0 || elapsed.Seconds() < r.ReleasedSeconds {
+			return errors.New("coverage release without a prior provider release")
+		}
+		return pause
+	}
+	return nil
+}
+
+func TestAsymmetricProviderReleaseTiming(t *testing.T) {
+	pause := errors.New("pause before publication")
+	for _, policy := range []string{"", capture.PairedSplitCoverage} {
+		r := asymmetricResult{ReleasePolicy: policy, SealedSeconds: 1}
+		if err := r.observeRelease("source-provider-released", time.Millisecond, pause); err == nil {
+			t.Fatal("provider release accepted before the seal")
+		}
+		if err := r.observeRelease("source-coverage-release-durable", 2*time.Second, pause); err == nil || errors.Is(err, pause) {
+			t.Fatal("durable stop accepted without a provider release")
+		}
+		must(t, r.observeRelease("source-coverage-checkpoint-durable", 2*time.Second, pause))
+		if r.ReleasedSeconds != 0 {
+			t.Fatal("checkpoint counted as provider release")
+		}
+		first := 3*time.Second + time.Nanosecond
+		must(t, r.observeRelease("source-provider-released", first, pause))
+		must(t, r.observeRelease("source-provider-released", 4*time.Second, pause))
+		if policy == capture.PairedSplitCoverage {
+			if err := r.observeRelease("source-coverage-release-durable", 5*time.Second, pause); !errors.Is(err, pause) {
+				t.Fatal("missing durable stop after split release", err)
+			}
+		}
+		if r.ReleasedSeconds != first.Seconds() {
+			t.Fatal("lost the original provider release time", policy)
+		}
+	}
+}
+
 func TestAsymmetricDeferredTimingScope(t *testing.T) {
 	started := time.Date(2026, 1, 2, 4, 0, 0, 1, time.FixedZone("fixture", 3600))
 	ready := started.Add(10 * time.Second)
@@ -853,7 +901,9 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	required, err := x.traffic.checkRelays(x.ids[0], x.ids[1], x.split)
 	must(t, err)
 	t.Logf("ASYMMETRIC_PRESEAL split=%t verified-handoffs=%d", x.split, required)
-	c.job.Fault = nil
+	c.job.Fault = func(point string) error {
+		return r.observeRelease(point, time.Since(started), pause)
+	}
 	err = run()
 	if x.split {
 		if !errors.Is(err, ingress.ErrIncomplete) {
@@ -864,18 +914,12 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	}
 	s, err := f.a.Status(ctx)
 	must(t, err)
-	if x.withheld.Load() == before || s.Job == nil || s.Job.StagedRelease != "" || s.Milestones == nil || s.Milestones.ProviderReleaseUnix != 0 {
+	if x.withheld.Load() == before || r.ReleasedSeconds != 0 || s.Job == nil || s.Job.StagedRelease != "" || s.Milestones == nil || s.Milestones.ProviderReleaseUnix != 0 {
 		t.Fatal("required proof did not block provider release", s)
 	}
 	r.RequiredProofRefused = true
 	x.proof.Store(true)
 	if x.split {
-		c.job.Fault = func(point string) error {
-			if point == "source-coverage-release-durable" {
-				return pause
-			}
-			return nil
-		}
 		if err = run(); !errors.Is(err, pause) {
 			t.Fatal("coverage did not release before publication", err)
 		}
@@ -884,17 +928,10 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 		if s.Job.Phase != "SEALED" || s.Job.StagedRelease != "RELEASED" || s.Job.Receipt != nil || s.Milestones.ProviderReleaseUnix == 0 || s.Milestones.FirstReplicaVerifiedUnix != 0 {
 			t.Fatal("partition release was confused with a full copy", s)
 		}
-		r.ReleasedSeconds = time.Since(started).Seconds()
 		// Removing the path after the durable release keeps the same inode for
 		// the next incremental generation, while all publication runs without it.
 		must(t, os.Rename(filepath.Join(f.tree, "private.bin"), filepath.Join(f.base, "offline.bin")))
 		x.publication.Store(true)
-	}
-	c.job.Fault = func(point string) error {
-		if point == "source-provider-released" {
-			r.ReleasedSeconds = time.Since(started).Seconds()
-		}
-		return nil
 	}
 	for {
 		err = run()

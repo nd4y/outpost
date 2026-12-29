@@ -20,9 +20,10 @@ type operationalStorage struct {
 	CatalogBytes, AllocatedBytes                int64
 }
 
-// Inspect only the two signed catalogs and their object closure on a stopped
-// holder. Opening a worker could replay pending work and change the observation.
-func measureOperationalHistory(t *testing.T, x *asymmetricFixture, holder int, first, second string) operationalStorage {
+// Measure the two signed catalogs and their object closure on a stopped
+// holder. For B also record the names eligible for the upcoming retirement.
+// Opening a worker could replay pending work and change the observation.
+func measureOperationalHistory(t *testing.T, x *asymmetricFixture, holder int, first, second string) (operationalStorage, []string) {
 	t.Helper()
 	if holder < 0 || holder >= len(x.dirs) || !storage.ID(first) || !storage.ID(second) || first == second {
 		t.Fatal("invalid operational history selection")
@@ -62,13 +63,48 @@ func measureOperationalHistory(t *testing.T, x *asymmetricFixture, holder int, f
 		refs[i], err = generation.Dependencies(raw, trust)
 		must(t, err)
 	}
-	return countOperationalHistory(t, catalogs, refs, func(id string) syscall.Stat_t {
+	cost, oldOnly := countOperationalHistory(t, catalogs, refs, func(id string) syscall.Stat_t {
 		_, stat := read("objects", id, generation.MaxObject)
 		return stat
 	})
+	if holder != 1 {
+		return cost, nil
+	}
+
+	// B's fresh maintenance also collects objects outside both signed
+	// catalogs. Account for these separately from the history cost.
+	objects, err := localfs.OpenFile(replica, "objects", os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	must(t, err)
+	names, err := objects.Readdirnames(generation.MaxObjects*4 + 1)
+	must(t, objects.Close())
+	must(t, err)
+	if len(names) > generation.MaxObjects*4 {
+		t.Fatal("unexpected object count before B maintenance")
+	}
+	known := make(map[string]bool, len(names))
+	for _, list := range refs {
+		for _, ref := range list {
+			known[ref.ID] = true
+		}
+	}
+	expected := oldOnly
+	for _, name := range names {
+		if !storage.ID(name) {
+			t.Fatal("unexpected object name before B maintenance")
+		}
+		if known[name] {
+			delete(known, name)
+		} else {
+			expected = append(expected, name)
+		}
+	}
+	if len(oldOnly) == 0 || int64(len(oldOnly)) != cost.OldOnlyObjects || len(known) != 0 {
+		t.Fatal("B object directory disagrees with signed history")
+	}
+	return cost, expected
 }
 
-func countOperationalHistory(t *testing.T, catalogs [2]syscall.Stat_t, refs [2][]generation.Object, object func(string) syscall.Stat_t) operationalStorage {
+func countOperationalHistory(t *testing.T, catalogs [2]syscall.Stat_t, refs [2][]generation.Object, object func(string) syscall.Stat_t) (operationalStorage, []string) {
 	t.Helper()
 	var cost operationalStorage
 	// Linux st_blocks is in 512-byte units. This is an allocation observation,
@@ -92,6 +128,7 @@ func countOperationalHistory(t *testing.T, catalogs [2]syscall.Stat_t, refs [2][
 			versions[ref] |= 1 << i
 		}
 	}
+	var oldOnly []string
 	for ref, mask := range versions {
 		stat := object(ref.ID)
 		if stat.Size != int64(ref.Bytes) {
@@ -100,6 +137,7 @@ func countOperationalHistory(t *testing.T, catalogs [2]syscall.Stat_t, refs [2][
 		charge(stat)
 		switch mask {
 		case 1:
+			oldOnly = append(oldOnly, ref.ID)
 			cost.OldOnlyObjects++
 			cost.OldOnlyBytes += stat.Size
 		case 2:
@@ -110,7 +148,7 @@ func countOperationalHistory(t *testing.T, catalogs [2]syscall.Stat_t, refs [2][
 			cost.SharedBytes += stat.Size
 		}
 	}
-	return cost
+	return cost, oldOnly
 }
 
 func TestOperationalStorageCountsSharedReferencesAndUniqueInodes(t *testing.T) {
@@ -126,9 +164,9 @@ func TestOperationalStorageCountsSharedReferencesAndUniqueInodes(t *testing.T) {
 		"old":  {Dev: 2, Ino: 1, Size: 11, Blocks: 32}, // same inode number on a different device
 		"new":  {Dev: 1, Ino: 3, Size: 13, Blocks: 0},
 	}
-	refs := [2][]generation.Object{{old, shared, shared}, {shared, added}}
+	refs := [2][]generation.Object{{old, shared, shared, old}, {shared, added}}
 	reads := 0
-	got := countOperationalHistory(t, catalogs, refs, func(id string) syscall.Stat_t {
+	got, removed := countOperationalHistory(t, catalogs, refs, func(id string) syscall.Stat_t {
 		reads++
 		return objects[id]
 	})
@@ -137,7 +175,7 @@ func TestOperationalStorageCountsSharedReferencesAndUniqueInodes(t *testing.T) {
 		SharedBytes: 19, AddedBytes: 13, OldOnlyBytes: 11,
 		CatalogBytes: 42, AllocatedBytes: (8 + 16 + 32) * 512,
 	}
-	if got != want || reads != 3 {
-		t.Fatalf("operational storage %+v, reads %d", got, reads)
+	if got != want || reads != 3 || len(removed) != 1 || removed[0] != old.ID {
+		t.Fatalf("operational storage %+v, reads %d, old-only %v", got, reads, removed)
 	}
 }

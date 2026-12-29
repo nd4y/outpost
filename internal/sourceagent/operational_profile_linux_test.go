@@ -200,9 +200,9 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 	f.a = nil
 	hideOperationalProducer(t, x)
 	x.stopB()
-	bStore := measureOperationalHistory(t, x, 1, first.generation, second.generation)
+	bStore, expectedRemoval := measureOperationalHistory(t, x, 1, first.generation, second.generation)
 	kit := exportOperationalKit(t, ctx, x, first, bStore)
-	removed, maintenanceTime := retireOperationalBase(t, ctx, x, volumes.holders[1], maintenance, first.generation, second.generation)
+	removed, maintenanceTime := retireOperationalBase(t, ctx, x, volumes.holders[1], maintenance, first.generation, second.generation, expectedRemoval)
 	isolated := restoreOperationalSQLite(t, ctx, x, 2, first, "offline-c-before-pull")
 	if x.traffic.snapshot().transfers[x.ids[2]] != 0 {
 		t.Fatal("holder C received data while stopped")
@@ -214,8 +214,8 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 		t.Fatal("missing authenticated PULL traffic for C")
 	}
 	x.stopA()
-	aStore := measureOperationalHistory(t, x, 0, first.generation, second.generation)
-	cStore := measureOperationalHistory(t, x, 2, first.generation, second.generation)
+	aStore, _ := measureOperationalHistory(t, x, 0, first.generation, second.generation)
+	cStore, _ := measureOperationalHistory(t, x, 2, first.generation, second.generation)
 	var recoveryTime time.Duration
 	for _, sample := range []struct {
 		holder  int

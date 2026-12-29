@@ -25,7 +25,7 @@ function counts(bytes, received) {
     putRequests: puts,
     moveRequests: moves,
     requestBytes: bytes,
-    objectRequestBytes: bytes ? bytes - 2000 : 0,
+    objectRequestBytes: bytes ? bytes - 3000 : 0,
     repeatedRequestBytes: 0,
     responseBytes: received + 1024,
     objectResponseBytes: received,
@@ -100,7 +100,7 @@ function example(readbackAge, slots) {
       const loc = "protocol=" + protocol + " phase=" + phase;
       const base = phase === "base",
         repeat = phase === "unchanged";
-      const partBytes = base ? sourceBytes + 2000 : repeat ? 2000 : 10 * MiB + 2000;
+      const partBytes = base ? sourceBytes + 2000 : repeat ? 4000 : 10 * MiB + 2000;
       const split = base
         ? [48 * MiB, 40 * MiB, 40 * MiB + 2000]
         : repeat
@@ -112,7 +112,7 @@ function example(readbackAge, slots) {
         add(
           "EXTERNAL_SCALE_UNCHANGED_PARTS protocol=" +
             protocol +
-            " catalog-body-bytes=2000 dependency-body-bytes=0 total-part-body-bytes=2000",
+            " catalog-body-bytes=4000 dependency-body-bytes=0 total-part-body-bytes=4000",
         );
       add(
         "successful part writes phase=" +
@@ -152,6 +152,13 @@ function example(readbackAge, slots) {
           result: { Receipt: receipt, CleanupPending: false },
           http: counts(split[n] + 3000, base || !readbackAge ? sourceBytes + 10000 : 20000),
         };
+        // The target saw two complete catalog PUT bodies for one durable
+        // key. The retry remains in both body totals, not the writer count.
+        if (repeat && n === 1) {
+          worker.http.requestBytes += 2000;
+          worker.http.objectRequestBytes += 2000;
+          worker.http.repeatedRequestBytes = 2000;
+        }
         const reading = JSON.stringify(usage(child++));
         add(`EXTERNAL_SCALE_HTTP ${who} usage=${reading} counts=${JSON.stringify(worker)}`);
       }
@@ -264,7 +271,26 @@ for (const [age, slots] of [
   replace(hash("s3"), hash("foreign"));
   replace(new RegExp(hash("webdav"), "g"), hash("s3"));
   replace('"incomplete":false', '"incomplete":true');
-  replace('"objectRequestBytes":50332648', '"objectRequestBytes":10');
+  replace('"objectRequestBytes":50331648', '"objectRequestBytes":10');
+  // Total bytes and the successful writer's 2000-byte contribution alone
+  // cannot detect a one-byte shift between repeated part and metadata PUTs.
+  const sent = '"requestBytes":7000,"objectRequestBytes":4000';
+  for (const parts of [3999, 4001]) {
+    replace(sent, `"requestBytes":7000,"objectRequestBytes":${parts}`);
+  }
+  // An interrupted request can leave either sent counter one byte higher.
+  for (const parts of [4000, 4001]) {
+    const extra = log.replace(sent, `"requestBytes":7001,"objectRequestBytes":${parts}`);
+    assert.notEqual(extra, log);
+    assert.equal(validateExternalScaleRun(extra, profile).transcriptSHA256, hash(extra));
+  }
+  // Six successful keys include at least five misses. Reading 128 MiB
+  // plus 10000 bytes takes 17 part GETs. Five GETs use non-part keys.
+  const calls = '"requests":217,"getRequests":205';
+  const low = log.replace(calls, '"requests":39,"getRequests":27');
+  assert.notEqual(low, log);
+  assert.equal(validateExternalScaleRun(low, profile).transcriptSHA256, hash(low));
+  replace(calls, '"requests":38,"getRequests":26');
   replace('"objectResponseBytes":145762064', '"objectResponseBytes":134217728');
   const first = JSON.stringify(usage(0));
   replace("worker=0 usage=", "worker=0  usage=");

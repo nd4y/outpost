@@ -54,6 +54,9 @@ function checkCounts(c, worker) {
   check(c.objectRequestBytes <= c.requestBytes && c.repeatedRequestBytes <= c.requestBytes);
   check(c.objectResponseBytes > 0 && c.objectResponseBytes < c.responseBytes);
   if (worker) {
+    // Both producer versions read the probe twice and the signed plan
+    // binding at least once, in addition to the three catalog reads.
+    check(c.getRequests >= 6);
     // Probe sends two 32-byte non-part bodies even on a reused target.
     check(c.putRequests >= 2 && c.requestBytes - c.objectRequestBytes >= 64);
   } else {

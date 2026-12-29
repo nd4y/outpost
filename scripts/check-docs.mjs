@@ -555,6 +555,11 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [
+    ["REQ-05", "REQ-53"],
+    "internal/sourceagent/asymmetric_linux_test.go",
+    "TestAsymmetricProviderReleaseTiming",
+  ],
+  [
     ["REQ-22", "REQ-25", "REQ-31"],
     "internal/generation/crash_linux_test.go",
     "TestReplicaSIGKILLMissingDependencyBlocksPublication",

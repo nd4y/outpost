@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
+	"github.com/nd4y/outpost/internal/localfs"
 	"github.com/nd4y/outpost/internal/worker"
 )
 
@@ -57,7 +59,7 @@ func TestOperationalRetirementWindow(t *testing.T) {
 
 // The caller has stopped B after both acknowledgements. Never release pins or
 // initialize an absent replica to make this fixture eligible for retirement.
-func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixture, holder operationalVolume, maintenance ed25519.PrivateKey, baseID, latestID string) (int, time.Duration) {
+func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixture, holder operationalVolume, maintenance ed25519.PrivateKey, baseID, latestID string, expectedRemoval []string) (int, time.Duration) {
 	t.Helper()
 	trust := x.f.grant.Trust
 	key, ok := x.f.replicaCertificate.PrivateKey.(ed25519.PrivateKey)
@@ -67,7 +69,7 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 	}
 	admit := func() error { return holder.checkHandle(ctx) }
 	path := filepath.Join(worker.DomainDirectory("", trust), "replica")
-	visit := func(check func(*generation.Replica)) {
+	visit := func(check func(*generation.Replica, *os.Root)) {
 		t.Helper()
 		must(t, admit())
 		root, err := holder.binding.Open(ctx, x.dirs[1], false)
@@ -76,7 +78,7 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		r, err := generation.OpenWorkerAt(root, path, trust, false, key)
 		must(t, err)
 		defer func() { must(t, r.Close()) }()
-		check(r)
+		check(r, root)
 	}
 	history := []generation.InventoryEntry{{Generation: baseID, Sequence: 1}, {Generation: latestID, Sequence: 2}}
 	inspect := func(r *generation.Replica, want []generation.InventoryEntry) generation.Status {
@@ -102,7 +104,7 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 	var elapsed time.Duration
 	var after generation.Status
 	var receipt generation.MaintenanceReceipt
-	visit(func(r *generation.Replica) {
+	visit(func(r *generation.Replica, _ *os.Root) {
 		before := inspect(r, history)
 		now := time.Now()
 		p := generation.Permit{
@@ -139,12 +141,32 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 			t.Fatal("B maintenance outcome disagrees with the fresh single-generation retirement")
 		}
 	})
-	visit(func(r *generation.Replica) {
+	visit(func(r *generation.Replica, root *os.Root) {
 		got, err := r.MaintenanceResult(ctx, receipt.Operation)
 		must(t, err)
 		if got != receipt || !reflect.DeepEqual(after, inspect(r, history[1:])) {
 			t.Fatal("B did not retain the maintenance outcome after reopening")
 		}
+		if got.AbsentObjects != len(expectedRemoval) {
+			t.Fatal("B receipt does not match the independently observed removal set")
+		}
+		// Check names against the reopened binding. This does not measure
+		// reclaimed blocks or imply erasure of any other copy.
+		absent := func(directory string, names []string) {
+			t.Helper()
+			dir, err := localfs.OpenAt(root, filepath.Join(path, directory), false)
+			must(t, err)
+			defer func() { must(t, dir.Close()) }()
+			for _, name := range names {
+				must(t, ctx.Err())
+				if _, err := dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("retired B entry was not confirmed absent", directory)
+				}
+			}
+		}
+		absent("catalogs", []string{baseID})
+		absent("objects", expectedRemoval)
+		must(t, admit())
 	})
 	return removed, elapsed
 }

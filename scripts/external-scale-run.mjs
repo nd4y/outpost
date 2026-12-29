@@ -142,6 +142,8 @@ function validateRun(log, profile) {
       executorOrder ??= network.executors;
       check(network.target === target && target !== previousTarget);
       check(network.executors.every((id, n) => id === executorOrder[n]));
+      let sentParts = 0n;
+      let sentMetadata = 0n;
       for (const [n, { result, http }] of network.workers.entries()) {
         // A successful durable part must have been sent by this worker.
         // Probe, other metadata and retries cannot replace that body.
@@ -149,9 +151,26 @@ function validateRun(log, profile) {
           http.objectRequestBytes >= window.workerBytes[n] &&
             http.putRequests >= window.workerParts[n] + 2,
         );
+        // Each accepted dependency first returned 404 to ReadPart. Those
+        // responses contribute no part bytes. At most one successful key
+        // is the signed catalog, which fits in an 8 MiB part. A bounded
+        // GET reads at most one extra overflow byte, even on an error.
+        const missing = Math.max(0, window.workerParts[n] - 1);
+        const partReads = Math.ceil(http.objectResponseBytes / (8 * 2 ** 20 + 1));
+        // Two probe reads, the plan binding, marker and descriptor use
+        // separate keys. Older PUT retries can skip a fresh read.
+        check(http.getRequests >= 5 + missing + partReads);
+        sentParts += BigInt(http.objectRequestBytes);
+        sentMetadata += BigInt(http.requestBytes - http.objectRequestBytes);
         const observed = result.Receipt.observedUnix;
         check(observed >= startedUnix && observed <= finishedUnix);
       }
+      // Both sides include repeated part bodies, including catalog parts.
+      // Interrupted requests can raise the sent count in either category.
+      check(
+        sentParts >= BigInt(window.partBytes) &&
+          sentMetadata >= BigInt(window.putBytes - window.partBytes),
+      );
       if (readbackAge !== 0 && phase !== "base") {
         const prior = measured[phase === "patched" ? "base" : "patched"].network.caches;
         for (const [n, c] of caches.entries()) {

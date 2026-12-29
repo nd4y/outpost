@@ -272,6 +272,8 @@ try {
       ["REQ-35", "TestMultipartPlanningResumesAfterDurableObjectWithoutRereadingIt"],
       ["REQ-35", "TestReadObjectIgnoresUnconfirmedDamage"],
       ["REQ-35", "TestMaintenanceRevokesSharedPublications"],
+      ["REQ-05", "TestAsymmetricProviderReleaseTiming"],
+      ["REQ-53", "TestAsymmetricProviderReleaseTiming"],
       ["REQ-22", "TestReplicaSIGKILLMissingDependencyBlocksPublication"],
       ["REQ-25", "TestReplicaSIGKILLMissingDependencyBlocksPublication"],
       ["REQ-31", "TestReplicaSIGKILLMissingDependencyBlocksPublication"],
