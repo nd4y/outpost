@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the live notice text and refresh button focus in the Chromium accessibility tree during loading, failure and recovery in both languages.
+
 - Exercise four registered runtime roots with a 20% reserve in the SQLite drill and check each persisted budget after reopening and at completion.
 
 - Scope the simulated catalog error to the selected transfer and verify the preceding PUSH readback independently.

@@ -103,6 +103,13 @@ REQ-49 / AT-31 covers paths containing Unicode and spaces, refusal to overwrite,
 
 ## Browser coverage for REQ-49 and AT-31
 
+The refresh scenario inspects the Chromium accessibility tree at loading,
+failure and recovery in Russian and English. Each of the six observations must
+expose the full current notice as a polite status and retain focus on the
+enabled refresh button under its localized name. The test emits `STATUS_ACCESS`
+only after all six match. A person using a screen reader still needs to check
+what is spoken, when it is spoken and whether the messages are clear.
+
 In both languages the browser distinguishes an empty report (404) from a failed read (503). While loading, commands stay unavailable. After a failure, the last known report keeps its original observation time. Keyboard refresh retries the read. A failed operation lookup cannot create a fresh policy preview or resubmit an update. Repeating a preview clears the previous approval. The recovery form rejects duplicate version IDs and submits the two selected IDs after keyboard confirmation. These checks cover the browser request and receipt. Recovery of the actual bytes is verified separately.
 
 The earlier component record at `bc29008` reports 31 passing browser scenarios. They covered the three main workflows, roles and refusals, offline and empty states, keyboard navigation in both languages, layout at 320 px and 200 percent text size. At that checkpoint, the five frontend files matched the earlier manual keyboard sample.

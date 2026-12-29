@@ -278,6 +278,54 @@ async function checkAccessibility(page, locale) {
     JSON.stringify({ violations: [], incomplete, tableTargets }, null, 2),
   );
 }
+// Observe the settled Chromium tree. This cannot tell whether a screen reader
+// actually announced the update, or in which order it spoke the messages.
+async function checkStatusAccess(page, selector, refreshName) {
+  const expected = await page.locator(selector).innerText();
+  assert(expected.length > 0);
+  const client = await page.context().newCDPSession(page);
+  try {
+    await client.send("Accessibility.enable");
+    const { root } = await client.send("DOM.getDocument", { depth: 0 });
+    const backendId = async (selector) => {
+      const { nodeId } = await client.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+      assert(nodeId, "missing notice or focused refresh button");
+      const { node } = await client.send("DOM.describeNode", { nodeId });
+      return node.backendNodeId;
+    };
+    const statusId = await backendId(selector);
+    const buttonId = await backendId("#refresh:focus-visible");
+    const property = (node, name) => node.properties?.find((p) => p.name === name)?.value.value;
+    const deadline = performance.now() + 3000;
+    let failure;
+    do {
+      const { nodes } = await client.send("Accessibility.getFullAXTree");
+      const exposed = (id) => nodes.find((n) => !n.ignored && n.backendDOMNodeId === id);
+      const status = exposed(statusId);
+      const button = exposed(buttonId);
+      if (status?.role.value !== "status" || property(status, "live") !== "polite") {
+        failure = "missing polite status in accessibility tree";
+      } else if (
+        button?.role.value !== "button" ||
+        button.name?.value !== refreshName ||
+        property(button, "disabled") === true ||
+        property(button, "focused") !== true
+      ) {
+        failure = "missing focused refresh button in accessibility tree";
+      } else {
+        const text = nodes.filter(
+          (n) => !n.ignored && n.role.value === "StaticText" && status.childIds?.includes(n.nodeId),
+        );
+        if (text.length === 1 && text[0].name?.value === expected) return;
+        failure = "incomplete or stale accessible status text";
+      }
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    } while (performance.now() < deadline);
+    throw new Error(failure);
+  } finally {
+    await client.detach();
+  }
+}
 async function checkClippedAction(page, panel, action) {
   // Position the outer viewport only. The key must reveal the action on both inner axes.
   await panel.locator(".table-wrap").scrollIntoViewIfNeeded();
@@ -1269,11 +1317,18 @@ try {
     // Keep policy available. A report-only 503 must differ from the empty
     // scope's 404, and a successful reread must retain the observation time.
     const report = "**/domains/**/report";
+    const statusAccess = { ru: [], en: [] };
     for (const locale of ["ru", "en"]) {
       const ru = locale === "ru";
       await page.locator("#language").selectOption(locale);
-      const refresh = page.getByRole("button", { name: ru ? "Обновить" : "Refresh", exact: true });
+      const refreshName = ru ? "Обновить" : "Refresh";
+      const refresh = page.getByRole("button", { name: refreshName, exact: true });
       const notice = '#notice[role="status"][aria-live="polite"]';
+      const checkNotice = async (state) => {
+        await checkPaintedContrast(page, locale, state);
+        await checkStatusAccess(page, notice, refreshName);
+        statusAccess[locale].push(state);
+      };
       const age = await page.locator("#report-age").innerText();
       const lastKnown = ru ? "Показано последнее известное состояние" : "Last known view";
       const gate = Promise.withResolvers();
@@ -1304,7 +1359,7 @@ try {
         await contains(page, notice, ru ? "Загрузка…" : "Loading…");
         assert(await page.locator("#command-form button[type=submit]").isDisabled());
         assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
-        await checkPaintedContrast(page, locale, "loading");
+        await checkNotice("loading");
         gate.resolve();
         await contains(
           page,
@@ -1316,7 +1371,7 @@ try {
         assert.equal(await page.locator("#report-age").innerText(), age);
         assert.equal(await page.locator("#generations tbody tr").count(), 1);
         assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
-        await checkPaintedContrast(page, locale, "error");
+        await checkNotice("error");
       } finally {
         gate.resolve();
         await page.unroute(report);
@@ -1338,8 +1393,12 @@ try {
         age.split(" · ")[0],
       );
       assert.equal(await page.locator("#refresh:focus-visible").count(), 1);
-      await checkPaintedContrast(page, locale, "loaded");
+      await checkNotice("loaded");
     }
+    for (const states of Object.values(statusAccess)) {
+      assert.deepEqual(states, ["loading", "error", "loaded"]);
+    }
+    console.log("STATUS_ACCESS", JSON.stringify(statusAccess));
 
     // Delay the session check for an explicit journal retry. A failed report
     // must stop both entry points, even if the response arrives after recovery.
