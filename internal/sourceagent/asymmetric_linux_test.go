@@ -244,6 +244,7 @@ type asymmetricRelay struct {
 }
 
 type asymmetricTraffic struct {
+	calls               int64
 	mu                  sync.Mutex
 	source              string
 	input, output       map[string]*asymmetricRate
@@ -267,6 +268,9 @@ func newAsymmetricTraffic(source, a, b, c string) *asymmetricTraffic {
 
 func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		m.calls++
+		m.mu.Unlock()
 		actor := ""
 		if r.TLS != nil && len(r.TLS.PeerCertificates) != 0 {
 			actor = peer.Identity(r.TLS.PeerCertificates[0])
@@ -383,6 +387,7 @@ func (m *asymmetricTraffic) checkRelays(a, b string, split bool) (int, error) {
 }
 
 type asymmetricSnapshot struct {
+	calls               int64 // handler entries, including rejected requests
 	Requests, Responses map[string]int64
 	Puts                []asymmetricEvent
 	PeerBytes, PreSeal  int64
@@ -393,6 +398,7 @@ func (m *asymmetricTraffic) snapshot() asymmetricSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return asymmetricSnapshot{
+		calls:    m.calls,
 		Requests: maps.Clone(m.requests), Responses: maps.Clone(m.responses), transfers: maps.Clone(m.transfers),
 		Puts: append([]asymmetricEvent(nil), m.puts...), PeerBytes: m.peerBytes, PreSeal: m.forwardedBeforeSeal,
 	}
@@ -401,6 +407,7 @@ func (m *asymmetricTraffic) snapshot() asymmetricSnapshot {
 func (m *asymmetricTraffic) begin() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls = 0
 	m.requests, m.responses = map[string]int64{}, map[string]int64{}
 	m.transfers = map[string]int64{}
 	m.puts, m.relays, m.peerBytes, m.forwardedBeforeSeal, m.sealed = nil, nil, 0, 0, false

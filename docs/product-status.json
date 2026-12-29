@@ -11351,6 +11351,14 @@
         {
           "path": "internal/peer/offline_history_linux_test.go",
           "name": "TestOfflineHistoryAcrossMaintenanceAndPolicyChange"
+        },
+        {
+          "path": "internal/sourceagent/operational_process_linux_test.go",
+          "name": "TestOperationalProcessUsageRejectsRegressionsAndKeepsLifetimePeaks"
+        },
+        {
+          "path": "internal/sourceagent/operational_storage_linux_test.go",
+          "name": "TestOperationalStorageCountsSharedReferencesAndUniqueInodes"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

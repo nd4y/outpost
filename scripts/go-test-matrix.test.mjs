@@ -533,11 +533,51 @@ const nextPull =
   "OPERATIONAL_FOLLOWER_PASS expected=2 firstAttemptObservedNS=300 completeObservedNS=300\n";
 const operationalRow =
   "    operational_profile_linux_test.go:124: OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=1 sourceReopens=1 removedObjectsB=2 followerBytes=32768 restores=6 rowsPerRestore=512 baseBytes=712704 nextBytes=712704 exportNS=250 baseNS=338 nextNS=1530 firstPullNS=210 maintenanceNS=47 isolatedRestoreNS=60 catchUpNS=300 finalRestoresNS=787\n";
-const operationalLines = [firstPull, nextPull, operationalRow];
+const costRow =
+  "    operational_profile_linux_test.go:160: OUTPOST_SQLITE_COST elapsedNS=5000 selfCPUUS=254 childrenCPUUS=13 processMaxRSSKiB=1214 childMaxRSSKiB=652 baseCalls=16 baseIn=56 baseOut=89 basePuts=5 nextCalls=21 nextIn=169 nextOut=34005 nextPuts=3 sharedObjects=1 addedObjects=2 oldOnlyObjects=2 sharedBytes=29 addedBytes=170 oldOnlyBytes=165 catalogBytes=1413 allocatedA=2048 allocatedB=3072 allocatedC=4096\n";
+const operationalLines = [firstPull, nextPull, operationalRow, costRow];
 const emitted = operatingEvents(operationalLines);
 const joined = await operatingReport(emitted);
 assert.equal(joined.operationalSQLite.removedObjectsB, 2);
 assert.equal(joined.operationalSQLite.restores, 6);
+assert.equal(joined.operationalCost.processMaxRSSKiB, 1214);
+assert.equal(joined.operationalCost.allocatedB, 3072);
+assert.equal(joined.operationalCost.nextOut, 34005);
+const noShared = await operatingReport(
+  operatingEvents([
+    ...operationalLines.slice(0, 3),
+    costRow
+      .replace("sharedObjects=1", "sharedObjects=0")
+      .replace("sharedBytes=29", "sharedBytes=0"),
+  ]),
+);
+assert.equal(noShared.operationalCost.sharedBytes, 0);
+for (const wrong of [
+  costRow.replace("elapsedNS=5000", "elapsedNS=51"),
+  costRow.replace("selfCPUUS=254", "selfCPUUS=0"),
+  costRow.replace("childrenCPUUS=13", "childrenCPUUS=01"),
+  costRow.replace("childMaxRSSKiB=652", "childMaxRSSKiB=9007199254740992"),
+  costRow.replace("baseCalls=16", "baseCalls=2"),
+  costRow.replace("nextCalls=21", "nextCalls=3"),
+  costRow.replace("nextOut=34005", "nextOut=32767"),
+  costRow.replace("sharedBytes=29", "sharedBytes=0"),
+  costRow.replace("addedObjects=2", "addedObjects=32768"),
+  costRow.replace("oldOnlyObjects=2", "oldOnlyObjects=3"),
+  costRow.replace("catalogBytes=1413", "catalogBytes=16777217"),
+  costRow.replace("allocatedC=4096", "allocatedC=4097"),
+  costRow.replace("operational_profile", "unknown"),
+  costRow.trimEnd() + " extra=1\n",
+])
+  await assert.rejects(
+    operatingReport(operatingEvents([...operationalLines.slice(0, 3), wrong])),
+    /operational/,
+  );
+for (const wrong of [
+  operationalLines.slice(0, 3),
+  [...operationalLines, costRow],
+  [firstPull, nextPull, costRow, operationalRow],
+])
+  await assert.rejects(operatingReport(operatingEvents(wrong)), /operational/);
 assert.equal(joined.fullAcceptance, false);
 assert.deepEqual(joined.operationalSQLite.followers, [
   { firstAttemptObservedNS: 100, completeObservedNS: 210 },
@@ -585,7 +625,7 @@ for (const [field, bad] of [
   const badRow = operationalRow.replace(new RegExp(" " + field + "=\\d+"), " " + field + "=" + bad);
   assert.notEqual(badRow, operationalRow);
   await assert.rejects(
-    operatingReport(operatingEvents([firstPull, nextPull, badRow])),
+    operatingReport(operatingEvents([firstPull, nextPull, badRow, costRow])),
     /operational/,
   );
 }

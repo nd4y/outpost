@@ -265,6 +265,8 @@ try {
       ["REQ-33", "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"],
       ["REQ-36", "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"],
       ["REQ-53", "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"],
+      ["REQ-53", "TestOperationalProcessUsageRejectsRegressionsAndKeepsLifetimePeaks"],
+      ["REQ-53", "TestOperationalStorageCountsSharedReferencesAndUniqueInodes"],
       ["REQ-53", "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites"],
       ["REQ-53", "TestOfflineHistoryAcrossMaintenanceAndPolicyChange"],
       ["REQ-02", "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites"],

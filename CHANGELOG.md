@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure CPU time, resident memory, HTTP request counts and body bytes across the SQLite outage and restore drill. Compare the signed objects shared by both versions and the extra space for history on A, B and C.
+
 - Report `UPGRADE_REQUIRED` for an authenticated catalog from a newer generation format. Preserve the existing replica and prevent automatic retries of incompatible peer transfers.
 - Check loss of the last complete generation with an unknown snapshot time and verify that the local recovery point age disappears until a complete copy returns.
 

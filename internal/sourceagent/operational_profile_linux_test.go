@@ -25,6 +25,7 @@ import (
 // restricted local maintenance and a returning outbound-only holder.
 // Each reader must open its own committed SQLite version with the source down.
 func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T) {
+	process := startOperationalProcess(t)
 	t.Setenv("PYTHONOPTIMIZE", "1")
 	ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
 	defer cancel()
@@ -121,6 +122,7 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	}
 	first, checkpoint, baseTime := captureVersion(1, nil)
 	initialPull := catchUpOperationalFollower(t, ctx, x, first.generation, 1)
+	baseTraffic := x.traffic.snapshot()
 	second, _, patchTime := captureVersion(2, checkpoint)
 	if first.generation == second.generation || first.checksum == second.checksum {
 		t.Fatal("second export did not advance the application")
@@ -129,17 +131,21 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	f.a = nil
 	hideOperationalProducer(t, x)
 	x.stopB()
+	bStore := measureOperationalHistory(t, x, 1, first.generation, second.generation)
 	removed, maintenanceTime := retireOperationalBase(t, ctx, x, maintenance, first.generation, second.generation)
 	isolated := restoreOperationalSQLite(t, ctx, x, 2, first, "offline-c-before-pull")
 	if x.traffic.snapshot().transfers[x.ids[2]] != 0 {
 		t.Fatal("holder C received data while stopped")
 	}
 	catchup := catchUpOperationalFollower(t, ctx, x, second.generation, 2)
-	transfer := x.traffic.snapshot().transfers[x.ids[2]]
+	patchTraffic := x.traffic.snapshot()
+	transfer := patchTraffic.transfers[x.ids[2]]
 	if transfer <= 0 {
 		t.Fatal("missing authenticated PULL traffic for C")
 	}
 	x.stopA()
+	aStore := measureOperationalHistory(t, x, 0, first.generation, second.generation)
+	cStore := measureOperationalHistory(t, x, 2, first.generation, second.generation)
 	var recoveryTime time.Duration
 	for _, sample := range []struct {
 		holder  int
@@ -150,4 +156,46 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	}
 	t.Logf("OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=%d sourceReopens=1 removedObjectsB=%d followerBytes=%d restores=6 rowsPerRestore=512 baseBytes=%d nextBytes=%d exportNS=%d baseNS=%d nextNS=%d firstPullNS=%d maintenanceNS=%d isolatedRestoreNS=%d catchUpNS=%d finalRestoresNS=%d",
 		refused.Load(), removed, transfer, first.size, second.size, (first.exportTime + second.exportTime).Nanoseconds(), baseTime.Nanoseconds(), patchTime.Nanoseconds(), initialPull.Nanoseconds(), maintenanceTime.Nanoseconds(), isolated.Nanoseconds(), catchup.Nanoseconds(), recoveryTime.Nanoseconds())
+	recordOperationalCosts(t, process.finish(t), baseTraffic, patchTraffic, aStore, bStore, cStore, refused.Load(), removed)
+}
+
+func recordOperationalCosts(t *testing.T, usage operationalUsage, base, patch asymmetricSnapshot, a, b, c operationalStorage, refused int32, removed int) {
+	t.Helper()
+	// Concurrent handlers may overlap a window boundary. Count handler starts
+	// and bytes seen by the monitors, not TCP retransmits or TLS framing.
+	totals := func(parts map[string]int64) int64 {
+		var sum int64
+		for _, n := range parts {
+			if n < 0 {
+				t.Fatal("negative HTTP body counter")
+			}
+			sum += n
+		}
+		return sum
+	}
+	puts := func(s asymmetricSnapshot, failures int32) int {
+		ok, unavailable := 0, 0
+		for _, p := range s.Puts {
+			if p.Status >= 200 && p.Status < 300 {
+				ok++
+			}
+			if p.Status == http.StatusServiceUnavailable {
+				unavailable++
+			}
+		}
+		if ok == 0 || s.calls < int64(len(s.Puts)) || int64(unavailable) < int64(failures) {
+			t.Fatal("missing HTTP attempts or completed object writes")
+		}
+		return ok
+	}
+	same := func(s operationalStorage) operationalStorage { s.AllocatedBytes = 0; return s }
+	if same(a) != same(b) || same(a) != same(c) || a.OldOnlyObjects > int64(removed) {
+		t.Fatal("inconsistent signed closures or missing history retirement")
+	}
+	t.Logf("OUTPOST_SQLITE_COST elapsedNS=%d selfCPUUS=%d childrenCPUUS=%d processMaxRSSKiB=%d childMaxRSSKiB=%d baseCalls=%d baseIn=%d baseOut=%d basePuts=%d nextCalls=%d nextIn=%d nextOut=%d nextPuts=%d sharedObjects=%d addedObjects=%d oldOnlyObjects=%d sharedBytes=%d addedBytes=%d oldOnlyBytes=%d catalogBytes=%d allocatedA=%d allocatedB=%d allocatedC=%d",
+		usage.ElapsedNS, usage.SelfCPUUS, usage.ChildrenCPUUS, usage.ProcessMaxRSSKiB, usage.ChildMaxRSSKiB,
+		base.calls, totals(base.Requests), totals(base.Responses), puts(base, 0),
+		patch.calls, totals(patch.Requests), totals(patch.Responses), puts(patch, refused),
+		a.SharedObjects, a.AddedObjects, a.OldOnlyObjects, a.SharedBytes, a.AddedBytes, a.OldOnlyBytes, a.CatalogBytes,
+		a.AllocatedBytes, b.AllocatedBytes, c.AllocatedBytes)
 }

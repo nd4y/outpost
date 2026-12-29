@@ -161,6 +161,83 @@ function operationalMeasurement(output, followers) {
   return { captures: 2, holders: 3, ...values, followers };
 }
 
+const costFields = [
+  "elapsedNS",
+  "selfCPUUS",
+  "childrenCPUUS",
+  "processMaxRSSKiB",
+  "childMaxRSSKiB",
+  "baseCalls",
+  "baseIn",
+  "baseOut",
+  "basePuts",
+  "nextCalls",
+  "nextIn",
+  "nextOut",
+  "nextPuts",
+  "sharedObjects",
+  "addedObjects",
+  "oldOnlyObjects",
+  "sharedBytes",
+  "addedBytes",
+  "oldOnlyBytes",
+  "catalogBytes",
+  "allocatedA",
+  "allocatedB",
+  "allocatedC",
+];
+const costLine = new RegExp(
+  "^[ \\t]*(?:operational_profile_linux_test\\.go:[1-9]\\d*: )?OUTPOST_SQLITE_COST " +
+    costFields.map((name) => name + "=(0|[1-9]\\d{0,15})").join(" ") +
+    "(?:\\r?\\n)?$",
+);
+function operationalCostMeasurement(output, application) {
+  const match = costLine.exec(output);
+  assert(match, "malformed operational cost measurement");
+  const values = Object.fromEntries(costFields.map((key, i) => [key, Number(match[i + 1])]));
+  const sequential = [
+    "exportNS",
+    "baseNS",
+    "nextNS",
+    "firstPullNS",
+    "maintenanceNS",
+    "isolatedRestoreNS",
+    "catchUpNS",
+    "finalRestoresNS",
+  ].reduce((total, key) => total + application[key], 0);
+  assert(
+    Object.values(values).every(Number.isSafeInteger) &&
+      Number.isSafeInteger(sequential) &&
+      values.elapsedNS >= sequential &&
+      values.selfCPUUS > 0 &&
+      values.childrenCPUUS > 0 &&
+      values.processMaxRSSKiB > 0 &&
+      values.childMaxRSSKiB > 0 &&
+      values.baseIn > 0 &&
+      values.baseOut > 0 &&
+      values.nextIn > 0 &&
+      values.nextOut >= application.followerBytes &&
+      values.basePuts > 0 &&
+      values.nextPuts > 0 &&
+      values.baseCalls >= values.basePuts &&
+      values.nextCalls >= values.nextPuts + application.refusedPuts &&
+      (values.sharedBytes === 0) === (values.sharedObjects === 0) &&
+      values.sharedBytes >= values.sharedObjects &&
+      values.oldOnlyObjects > 0 &&
+      values.addedObjects > 0 &&
+      values.addedBytes >= values.addedObjects &&
+      values.oldOnlyObjects <= application.removedObjectsB &&
+      values.oldOnlyBytes >= values.oldOnlyObjects &&
+      values.sharedObjects + values.oldOnlyObjects <= 32768 &&
+      values.sharedObjects + values.addedObjects <= 32768 &&
+      values.catalogBytes > 0 &&
+      values.catalogBytes <= 2 * 8 * 1024 * 1024 &&
+      [values.allocatedA, values.allocatedB, values.allocatedC].every((n) => n % 512 === 0),
+    "inconsistent operational cost measurement",
+  );
+  return values;
+}
+
 function independentLinkMeasurement(output) {
   const fields =
     /^[ \t]*(?:link_budget_linux_test\.go:[1-9]\d*: )?REQ-27 independent-link held-puts=([1-9]\d*) independent-put-bytes=([1-9]\d*) independent-get-bytes=([1-9]\d*) shared-readbacks=([1-9]\d*)(?:\r?\n)?$/.exec(
@@ -275,6 +352,7 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   const sqliteRecovery = [];
   let operationalActive = false;
   let operationalSQLite;
+  let operationalCost;
   const followers = [];
   let activeProtocol;
   let active = false;
@@ -309,6 +387,13 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
         "unexpected operational SQLite measurement",
       );
       operationalSQLite = operationalMeasurement(event.Output, followers);
+    }
+    if (event.Action === "output" && event.Output.includes("OUTPOST_SQLITE_COST")) {
+      assert(
+        fromOperational && operationalActive && operationalSQLite && !operationalCost,
+        "unexpected operational cost measurement",
+      );
+      operationalCost = operationalCostMeasurement(event.Output, operationalSQLite);
     }
     const fromSQLite = event.Package === sqlitePackage && event.Test === sqliteTest;
     if (fromSQLite && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
@@ -396,10 +481,11 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   const operational = sqlitePackage + "#" + operationalTest;
   if (results.has(operational)) {
     assert(
-      results.get(operational) === "pass" && operationalSQLite,
+      results.get(operational) === "pass" && operationalSQLite && operationalCost,
       "missing successful operational SQLite run",
     );
     report.operationalSQLite = operationalSQLite;
+    report.operationalCost = operationalCost;
   }
   const sqlite = sqlitePackage + "#" + sqliteTest;
   if (results.has(sqlite)) {

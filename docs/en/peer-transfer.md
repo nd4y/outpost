@@ -7,6 +7,8 @@ The [bounded verification-window contract](verification-windows.md) specifies th
 Status: bounded Linux library candidate in `internal/peer`, built on the [G2 replica](generation-replicas.md). It transfers real encrypted file kits over mutually authenticated HTTPS. Full G3, distributed external upload, large-file bandwidth and operational acceptance remain **NOT_VERIFIED**. No worker daemon, live certificates or network configuration are installed by this change.
 When an older retirement record cannot establish a sequence, an incoming historical PUSH returns HTTP 409. A local PULL reports the equivalent migration requirement. The worker blocks that job as `CONFLICT` in both cases. This job status alone does not establish a signed fork. An uncertain lease release remains retryable until its outcome is known.
 
+A verified newer catalog uses HTTP 422 with exactly one `Outpost-Catalog-Status: UPGRADE_REQUIRED` header. The sender checks that marker only on a catalog operation. An ordinary HTTP 422 or ambiguous marker remains a protocol error. PUSH verifies the requested digest before inspecting the signed envelope. PULL verifies the digest before interpreting a successful response body. Neither path produces a new completion receipt or automatically retries the blocked worker job. See the [upgrade procedure](distribution.md).
+
 ## Local worker bandwidth
 
 Set `peerReceiveBodyBytesPerSecond` and `peerSendBodyBytesPerSecond` in the worker's private `outpost-bootstrap-2` configuration. Each accepts an integer from 1048576 to 1073741824 bytes per second. Zero or omission leaves that direction unlimited by this feature. A configured peer or ingress rate below 1 MiB/s is unsupported. Reopen the worker with the updated bootstrap to change a rate.

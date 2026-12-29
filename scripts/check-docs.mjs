@@ -506,6 +506,16 @@ const requiredFlows = [
   ],
   [
     ["REQ-53"],
+    "internal/sourceagent/operational_process_linux_test.go",
+    "TestOperationalProcessUsageRejectsRegressionsAndKeepsLifetimePeaks",
+  ],
+  [
+    ["REQ-53"],
+    "internal/sourceagent/operational_storage_linux_test.go",
+    "TestOperationalStorageCountsSharedReferencesAndUniqueInodes",
+  ],
+  [
+    ["REQ-53"],
     "internal/sourceagent/prepared_application_linux_test.go",
     "TestPreparedSourceRestoresNativeSQLiteOnlineBackupsWithUncommittedWrites",
   ],
