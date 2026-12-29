@@ -199,6 +199,7 @@ jobs:
           timeout 45s gh api "repos/CycloneDX/cyclonedx-gomod/releases/assets/$asset" \
             --header 'Accept: application/octet-stream' > "$RUNNER_TEMP/sbom-generator.tar.gz"
           current_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/current-receipt.json"))["manifestSHA256"])')
+          python3 -B scripts/test_sbom.py
           python3 scripts/build-sbom.py --root "$RUNNER_TEMP/current" --manifest-sha256 "$current_hash" \
             --generator-archive "$RUNNER_TEMP/sbom-generator.tar.gz" --output "$RUNNER_TEMP/sbom"
       - name: Restore frozen plans and replica metadata with the selected native CLI

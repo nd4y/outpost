@@ -554,6 +554,16 @@ const requiredFlows = [
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRevokesSharedPublications",
   ],
+  [["REQ-01", "REQ-51"], "scripts/test_sbom.py", "test_native_and_cross_generated_inventories"],
+  [["REQ-51"], "scripts/test_sbom.py", "test_build_identity_and_settings"],
+  [["REQ-01", "REQ-51"], "scripts/test_sbom.py", "test_no_replaced_empty_or_duplicated_modules"],
+  [
+    ["REQ-01", "REQ-51"],
+    "scripts/test_sbom.py",
+    "test_exact_library_and_standard_library_inventory",
+  ],
+  [["REQ-51"], "scripts/test_sbom.py", "test_application_revision_and_cli"],
+  [["REQ-51"], "scripts/test_sbom.py", "test_purls_must_agree_before_architecture_correction"],
   [
     ["REQ-34", "REQ-35"],
     "internal/generation/integrity_linux_test.go",
@@ -1175,6 +1185,7 @@ for (const item of product.requirements) {
         "scripts/test_guest_storage.py",
         "scripts/test_guest_evidence.py",
         "scripts/test_monitoring_delivery.py",
+        "scripts/test_sbom.py",
       ].includes(check.path)
     ) {
       const suite = {
@@ -1182,6 +1193,7 @@ for (const item of product.requirements) {
           /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u,
         "scripts/test_guest_storage.py": /^class GuestStorageTests\(unittest\.TestCase\):/u,
         "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
+        "scripts/test_sbom.py": /^class SBOMInventoryTests\(unittest\.TestCase\):/u,
         "scripts/test_monitoring_delivery.py":
           /^class MonitoringDeliveryTests\(unittest\.TestCase\):/u,
       }[check.path];

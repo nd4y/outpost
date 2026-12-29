@@ -71,6 +71,18 @@
         {
           "path": "scripts/check-candidate-release.py",
           "name": "test_independent_commit_run_architecture_and_digest_selection"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_native_and_cross_generated_inventories"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_no_replaced_empty_or_duplicated_modules"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_exact_library_and_standard_library_inventory"
         }
       ],
       "acceptance": ["AT-24", "AT-25"],
@@ -11325,6 +11337,30 @@
         {
           "path": "cmd/outpost/prior_holder_linux_test.go",
           "name": "TestPriorOfflineHolderCatchesUpWithSelectedCLI"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_native_and_cross_generated_inventories"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_build_identity_and_settings"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_no_replaced_empty_or_duplicated_modules"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_exact_library_and_standard_library_inventory"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_application_revision_and_cli"
+        },
+        {
+          "path": "scripts/test_sbom.py",
+          "name": "test_purls_must_agree_before_architecture_correction"
         }
       ],
       "acceptance": ["AT-34"],

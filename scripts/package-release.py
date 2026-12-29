@@ -42,7 +42,9 @@ def package(root, manifest_hash, sbom, output, archive, selected):
     _, manifest = verifier.document(root / "manifest.json")
     if checked["revision"] != selected["commit"] or selected["nativeArchitecture"] not in checked["architectures"]:
         raise ValueError("candidate compilation does not match the selected commit")
-    sbom_raw, _ = verifier.document(sbom / "sbom-manifest.json")
+    sbom_raw, receipt = verifier.document(sbom / "sbom-manifest.json")
+    if not isinstance(receipt, dict) or receipt.get("format") != verifier.SBOM_V2:
+        raise ValueError("new packages require a verified linked module inventory")
     sbom_hash = hashlib.sha256(sbom_raw).hexdigest()
     sbom_names = verifier.verify_sbom(sbom, checked, manifest, sbom_hash)
     inputs = {"distribution/" + name: root / name for name in set(manifest["files"]) | {"manifest.json", "SHA256SUMS"}}

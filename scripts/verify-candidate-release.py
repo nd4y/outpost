@@ -78,13 +78,58 @@ def candidate_document(raw, expected, selected):
     return d
 
 
+SBOM_V1 = "outpost-distribution-sbom-1"
+SBOM_V2 = "outpost-distribution-sbom-2"
+MODULE = "github.com/nd4y/outpost"
+
+
+def inventory_modules(bom, name, architecture, go_version, revision, generator_arch=None):
+    """Read the pinned generator's module inventory. Consumers never rewrite it."""
+    metadata = bom.get("metadata") if isinstance(bom, dict) else None
+    app = metadata.get("component") if isinstance(metadata, dict) else None
+    if (not isinstance(app, dict) or bom.get("bomFormat") != "CycloneDX" or bom.get("specVersion") != "1.6"
+            or app.get("type") != "application" or app.get("name") != MODULE or app.get("version") != revision
+            or not isinstance(bom.get("components"), list)):
+        raise ValueError("unexpected CycloneDX application")
+
+    def purl(item, arch):
+        suffix = "#cmd/" + name if item is app else ""
+        return f"pkg:golang/{item['name']}@{item['version']}?goarch={arch}&goos=linux&type=module{suffix}"
+
+    modules = {}
+    for item in bom["components"]:
+        if (not isinstance(item, dict) or item.get("type") != "library"
+                or not isinstance(item.get("name"), str) or not item["name"] or item["name"] in modules
+                or not isinstance(item.get("version"), str) or not item["version"]):
+            raise ValueError("missing or duplicate CycloneDX library identity")
+        modules[item["name"]] = item["version"]
+    if modules.pop("std", None) != go_version or not modules:
+        raise ValueError("incomplete CycloneDX module inventory")
+    items = [app, *bom["components"]]
+    if any("group" in item for item in items):
+        raise ValueError("expected full Go module paths")
+    if not all(item.get("purl") == purl(item, architecture) for item in items):
+        # cyclonedx-gomod 1.12.0 can use the runner's architecture for every
+        # PURL of a cross-build. Only the producer has the verified ELF.
+        if not generator_arch or not all(item.get("purl") == purl(item, generator_arch) for item in items):
+            raise ValueError("CycloneDX package identity mismatch")
+        for item in items:
+            item["purl"] = purl(item, architecture)
+    return modules
+
+
+def module_binding(modules):
+    data = json.dumps(modules, sort_keys=True, separators=(",", ":")).encode()
+    return {"moduleCount": len(modules), "modulesSHA256": hashlib.sha256(data).hexdigest()}
+
+
 def verify_sbom(root, selected, manifest, expected):
     if not root.is_absolute() or root.resolve(strict=True) != root:
         raise ValueError("real absolute SBOM root required")
     raw, receipt = document(root / "sbom-manifest.json")
     if (hashlib.sha256(raw).hexdigest() != expected
             or not isinstance(receipt, dict) or set(receipt) != {"format", "revision", "sourceDigest", "manifestSHA256", "generator", "files"}
-            or receipt["format"] != "outpost-distribution-sbom-1"
+            or receipt["format"] not in (SBOM_V1, SBOM_V2)
             or receipt["revision"] != selected["revision"] or receipt["sourceDigest"] != selected["sourceDigest"]
             or receipt["manifestSHA256"] != selected["manifestSHA256"]
             or receipt["generator"] != "cyclonedx-gomod 1.12.0"):
@@ -97,9 +142,12 @@ def verify_sbom(root, selected, manifest, expected):
     records = receipt["files"]
     if not isinstance(records, dict) or set(records) != set(allowed):
         raise ValueError("incomplete or unexpected binary SBOM set")
+    fields = {"sha256", "artifact", "artifactSHA256"}
+    if receipt["format"] == SBOM_V2:
+        fields.update(("moduleCount", "modulesSHA256"))
     for name, artifact in allowed.items():
         item = records[name]
-        if (not isinstance(item, dict) or set(item) != {"sha256", "artifact", "artifactSHA256"}
+        if (not isinstance(item, dict) or set(item) != fields
                 or item["artifact"] != artifact or item["artifactSHA256"] != manifest["files"][artifact]["sha256"]):
             raise ValueError("SBOM artifact identity differs")
         raw, bom = document(root / name, 4 << 20)
@@ -112,6 +160,12 @@ def verify_sbom(root, selected, manifest, expected):
                 or not isinstance(bom.get("components"), list)
                 or not any(isinstance(x, dict) and x.get("name") == "std" and x.get("version") == manifest["goVersion"] for x in bom["components"])):
             raise ValueError("invalid binary-bound CycloneDX inventory")
+        if receipt["format"] == SBOM_V2:
+            folder, binary = artifact.split("/")
+            modules = inventory_modules(bom, binary, folder.removeprefix("linux_"), manifest["goVersion"], selected["revision"])
+            if (type(item["moduleCount"]) is not int
+                    or any(item[key] != value for key, value in module_binding(modules).items())):
+                raise ValueError("SBOM linked module inventory differs")
     observed = set()
     for item in root.iterdir():
         if item.is_symlink() or not item.is_file():

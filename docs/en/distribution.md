@@ -34,6 +34,10 @@ python3 scripts/build-sbom.py --root /build/outpost-dist \
 
 Use a new output directory outside the distribution. The final `sbom-manifest.json` binds the distribution manifest, revision, exact binary SHA-256 and SBOM SHA-256. Store this receipt alongside the selected distribution evidence. Each SBOM includes the linked Go modules and standard library version. This inventory covers the selected binaries. Release signatures and published installation acceptance remain separate.
 
+For each verified binary the builder reads `go version -m -json` offline. It checks the CLI path, Go version, Linux architecture and disabled cgo. Every linked module and version must appear exactly once. Missing, extra, duplicate or replaced modules stop the build. When the pinned generator uses the build host architecture throughout a cross-build inventory, the builder sets the package URLs to the verified target architecture. Mixed labels and other discrepancies stop the build.
+
+New packages require `outpost-distribution-sbom-2`. Each record adds the number of third-party modules and the SHA-256 of their sorted, compact JSON map from module path to version. The standard library version is checked separately. The Python verifier checks the URLs and reconstructs this map without Go or execution of the selected binaries. Keep the independently selected digest. It binds the receipt to the candidate. Earlier `outpost-distribution-sbom-1` downloads remain readable with their original checks. Their package URLs can describe the build host.
+
 ## Container and private runtime preparation
 
 The [Dockerfile](../../packaging/Dockerfile) consumes the verified output directory. It starts from an empty root filesystem and copies only the two binaries and license notices. It contains no shell, package manager, source code, credentials or runtime initialization. Select the matching platform and `TARGETARCH`, pass the verified revision, build a local candidate image and retain its immutable image ID. Building an arm64 image without executing it is only a cross-build result.

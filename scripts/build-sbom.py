@@ -15,9 +15,10 @@ import tarfile
 import tempfile
 
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("outpost_verify", Path(__file__).with_name("verify-release.py"))
-verifier = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(verifier)
+spec = importlib.util.spec_from_file_location("outpost_candidate", Path(__file__).with_name("verify-candidate-release.py"))
+candidate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(candidate)
+verifier = candidate.distribution
 
 TOOL_VERSION = "1.12.0"
 TOOL_ARCHIVES = {
@@ -41,6 +42,39 @@ def extract_generator(archive, destination):
         with source.extractfile(member) as binary, destination.open("xb") as output:
             shutil.copyfileobj(binary, output)
     destination.chmod(0o700)
+
+
+def linked_modules(build, name, architecture, go_version):
+    main = build.get("Main") if isinstance(build, dict) else None
+    if (not isinstance(main, dict) or main.get("Path") != candidate.MODULE or main.get("Replace") is not None
+            or build.get("Path") != candidate.MODULE + "/cmd/" + name or build.get("GoVersion") != go_version
+            or not isinstance(build.get("Settings"), list) or not isinstance(build.get("Deps"), list)
+            or not build["Deps"]):
+        raise ValueError("unexpected Go build identity")
+    settings = {}
+    for entry in build["Settings"]:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("Key"), str)
+                or not entry["Key"] or entry["Key"] in settings):
+            raise ValueError("missing or duplicate Go build setting")
+        settings[entry["Key"]] = entry.get("Value")
+    if settings.get("GOOS") != "linux" or settings.get("GOARCH") != architecture or settings.get("CGO_ENABLED") != "0":
+        raise ValueError("unexpected Go build target")
+    deps = {}
+    for dep in build["Deps"]:
+        if (not isinstance(dep, dict) or dep.get("Replace") is not None
+                or not isinstance(dep.get("Path"), str) or not dep["Path"] or dep["Path"] in deps
+                or not isinstance(dep.get("Version"), str) or not dep["Version"].startswith("v")):
+            raise ValueError("missing, replaced or duplicate Go module")
+        deps[dep["Path"]] = dep["Version"]
+    return deps
+
+
+def validate_inventory(bom, build, name, architecture, go_version, revision, generator_arch):
+    expected = linked_modules(build, name, architecture, go_version)
+    modules = candidate.inventory_modules(bom, name, architecture, go_version, revision, generator_arch)
+    if modules != expected:
+        raise ValueError("CycloneDX inventory differs from linked Go modules")
+    return bom
 
 
 def generate(root, manifest_hash, generator_archive, output):
@@ -74,16 +108,22 @@ def generate(root, manifest_hash, generator_archive, output):
                      "-std", "-version", selected["revision"], str(binary)],
                     env=offline, stdout=subprocess.PIPE, check=True, timeout=45,
                 ).stdout
+                info = subprocess.run(
+                    ["go", "version", "-m", "-json", str(binary)], env=offline,
+                    stdout=subprocess.PIPE, check=True, timeout=30,
+                ).stdout
+                if not 0 < len(info) <= 4 << 20 or verifier.measure(binary) != manifest["files"][artifact]:
+                    raise ValueError("invalid Go metadata or changed binary")
+                build = json.loads(info, object_pairs_hook=verifier.unique)
                 binary.unlink()
                 if not 0 < len(generated) <= 4 << 20:
                     raise ValueError("invalid SBOM size")
                 bom = json.loads(generated, object_pairs_hook=verifier.unique)
-                component = bom.get("metadata", {}).get("component", {})
-                standard_library = any(item.get("name") == "std" and item.get("version") == manifest["goVersion"]
-                                       for item in bom.get("components", []))
-                if (bom.get("bomFormat") != "CycloneDX" or bom.get("specVersion") != "1.6"
-                        or component.get("version") != selected["revision"] or not standard_library):
-                    raise ValueError("invalid CycloneDX output")
+                generator_arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
+                validate_inventory(bom, build, name, architecture, manifest["goVersion"], selected["revision"], generator_arch)
+                generated = (json.dumps(bom, sort_keys=True, indent=2) + "\n").encode()
+                if len(generated) > 4 << 20:
+                    raise ValueError("normalized SBOM too large")
                 inventory = artifact.replace("/", "-") + ".cdx.json"
                 with (output / inventory).open("xb") as f:
                     f.write(generated)
@@ -91,8 +131,9 @@ def generate(root, manifest_hash, generator_archive, output):
                     "sha256": hashlib.sha256(generated).hexdigest(),
                     "artifact": artifact,
                     "artifactSHA256": manifest["files"][artifact]["sha256"],
+                    **candidate.module_binding(linked_modules(build, name, architecture, manifest["goVersion"])),
                 }
-    receipt = {"format": "outpost-distribution-sbom-1", "revision": selected["revision"],
+    receipt = {"format": candidate.SBOM_V2, "revision": selected["revision"],
                "sourceDigest": selected["sourceDigest"], "manifestSHA256": manifest_hash,
                "generator": "cyclonedx-gomod " + TOOL_VERSION, "files": records}
     with (output / "sbom-manifest.json").open("x", encoding="utf-8") as f:

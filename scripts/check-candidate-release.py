@@ -92,17 +92,78 @@ def test_sbom_and_binary_binding_cannot_be_relabelled(root, digest, work):
     target = clone(root, work)
     sbom = target / "sbom/sbom-manifest.json"
     raw, d = verifier.document(sbom)
+    selected = select(root)
+    assert d["format"] == "outpost-distribution-sbom-2"
+    _, candidate = verifier.document(target / "candidate.json")
+
+    def bind(receipt):
+        # Refresh the outer checksums, leaving the build's module claims intact.
+        for name, item in receipt["files"].items():
+            measured = verifier.distribution.measure(sbom.parent / name)
+            candidate["files"]["sbom/" + name] = measured
+            item["sha256"] = measured["sha256"]
+        replace(sbom, (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode())
+        measured = verifier.distribution.measure(sbom)
+        candidate["files"]["sbom/sbom-manifest.json"] = measured
+        candidate["sbomManifestSHA256"] = measured["sha256"]
+        return rebind(target, candidate)
+
     first = next(iter(d["files"].values()))
     first["artifactSHA256"] = "0" * 64
-    # Even with a freshly selected outer digest, the inner binary binding is
-    # checked. A checksum inventory alone cannot turn this into a valid SBOM.
-    replace(sbom, (json.dumps(d, indent=2, sort_keys=True) + "\n").encode())
-    _, candidate = verifier.document(target / "candidate.json")
-    candidate["files"]["sbom/sbom-manifest.json"] = verifier.distribution.measure(sbom)
-    candidate["sbomManifestSHA256"] = candidate["files"]["sbom/sbom-manifest.json"]["sha256"]
-    new_digest = rebind(target, candidate)
-    reject(lambda: verifier.verify(target, new_digest, select(root)))
+    new_digest = bind(d)
+    reject(lambda: verifier.verify(target, new_digest, selected))
     assert raw != sbom.read_bytes()
+
+    host = selected["nativeArchitecture"]
+    other = "arm64" if host == "amd64" else "amd64"
+    arch = other if f"linux_{other}-outpost.cdx.json" in d["files"] else host
+    name = f"linux_{arch}-outpost.cdx.json"
+    path = sbom.parent / name
+    original, bom = verifier.document(path, 4 << 20)
+    modules = [c for c in bom["components"] if c["name"] != "std"]
+    count = d["files"][name]["moduleCount"]
+    assert type(count) is int and count == len(modules) > 0
+
+    def invalid(data=original, **claims):
+        receipt = json.loads(raw)
+        receipt["files"][name].update(claims)
+        replace(path, data)
+        changed = bind(receipt)
+        reject(lambda: verifier.verify(target, changed, selected))
+
+    def relabel(data, before, after):
+        changed = data.replace(("goarch=" + before).encode(), ("goarch=" + after).encode())
+        assert changed != data
+        return changed
+
+    invalid(relabel(original, arch, host if arch == other else other))
+    invalid(moduleCount=count + 1)
+    invalid(modulesSHA256=hashlib.sha256(b"different module inventory").hexdigest())
+    module = next(c for c in modules if "@" + c["version"] + "?" in c["purl"])
+    index = bom["components"].index(module)
+    bom["components"].insert(index, module)
+    invalid(json.dumps(bom).encode())
+    del bom["components"][index:index + 2]
+    invalid(json.dumps(bom).encode())
+    module["purl"] = module["purl"].replace("@" + module["version"] + "?", "@v999.0.0?")
+    module["version"] = "v999.0.0"
+    bom["components"].insert(index, module)
+    invalid(json.dumps(bom).encode())
+
+    # Historical generators emitted the host architecture even for cross builds.
+    legacy = json.loads(raw)
+    legacy["format"] = "outpost-distribution-sbom-1"
+    for filename, item in legacy["files"].items():
+        del item["moduleCount"], item["modulesSHA256"]
+        data = (root / "sbom" / filename).read_bytes()
+        if item["artifact"].startswith("linux_" + other + "/"):
+            data = relabel(data, other, host)
+        replace(sbom.parent / filename, data)
+    legacy_digest = bind(legacy)
+    archive = work / "legacy-sbom.tar.gz"
+    packager.write_archive(target, set(candidate["files"]) | {"candidate.json", "SHA256SUMS"}, archive)
+    result = verifier.extract(archive, work / "legacy-sbom", legacy_digest, selected)
+    assert result["state"] == "VERIFIED_CANDIDATE_BYTES" and result["runtimeAcceptance"] is False
 
 
 def rebind(root, d):
@@ -227,13 +288,14 @@ def test_tar_member_count_and_aggregate_size_are_bounded(root, digest, work):
 
 def test_actual_verifier_cli_uses_independent_selection(root, digest, work):
     selected = select(root)
-    command = [sys.executable, str(Path(__file__).with_name("verify-candidate-release.py")), "--root", str(root), "--sha256", digest,
+    env = dict(os.environ, PATH="")
+    command = [os.path.abspath(sys.executable), str(Path(__file__).with_name("verify-candidate-release.py")), "--root", str(root), "--sha256", digest,
                "--repository", selected["repository"], "--commit", selected["commit"], "--run-id", str(selected["runId"]),
                "--run-attempt", str(selected["runAttempt"]), "--native-architecture", selected["nativeArchitecture"]]
-    result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=45)
+    result = subprocess.run(command, env=env, capture_output=True, text=True, check=True, timeout=45)
     assert json.loads(result.stdout)["state"] == "VERIFIED_CANDIDATE_BYTES"
     bad = command.copy(); bad[bad.index("--run-id") + 1] = str(selected["runId"] + 1)
-    assert subprocess.run(bad, capture_output=True, timeout=45).returncode != 0
+    assert subprocess.run(bad, env=env, capture_output=True, timeout=45).returncode != 0
 
 
 def png_chunk(kind, payload):
