@@ -6,6 +6,16 @@ The [component receipt](../final-component-evidence.json) records three separate
 
 For REQ-51 and AT-34 the native job verifies the candidate archive, then runs the bootstrap bytes from the verified extraction on a fresh synthetic volume. The receipt binds the script and the English and Russian guides to that download. Missing, changed or linked installation files fail verification. Historical candidate archives can still be checked for integrity. Their reports cannot establish this newer installation check. See [first installation](worker-install.md).
 
+## AT-30 with an application and a regular file
+
+`TestOperationalMixedPreparedHistory` signs two exports. Each contains a SQLite online backup and a fully allocated random file. The second export inverts the middle 8 MiB of a copy of the file. The producer computes each digest while writing and checks both files against the signed manifest. The ordinary file is frozen before the database snapshot.
+
+A and B reject writes during the second capture. The source reopens with its first checkpoint intact, then completes the same operation. After source shutdown, B exports only the first SQLite kit and retires its first generation under a separate permit. C restores its old copy before reconnecting and discovers the new one through A. All six full restores verify the ordinary file against the original digest and open SQLite to check its integrity, committed values and 512 rows. Each verified synthetic output file is then removed. A seventh check restores the isolated SQLite kit with all holders stopped.
+
+The default CI file is 16 MiB. `GO_CHECK_REPORT.operationalMixed` records this exercise separately from the SQLite-only run. It includes `application`, `cost`, `kit`, `volumes` and `file`. File preparation is timed separately. The kit excludes the ordinary file. Four registered directories share one filesystem. Request bodies, process RSS and CPU time have the same limits of interpretation as in the smaller exercise below.
+
+For a separate rehearsal or full run, select only this test on an admitted isolated volume. Set `OUTPOST_TEST_ROOT` to the new test root, `OUTPOST_OPERATIONAL_VOLUME_FSID` to the observed filesystem ID in hexadecimal and `OUTPOST_OPERATIONAL_BYTES` to `134217728` or `107374182400`. The test requires nine file sizes plus 12 GiB free above the 20% reserve and creates a fresh child. It retains inputs and evidence for the controller. Allow for the test deadline of 6 or 96 hours respectively. The controller must also check resources and collect effective limits, peaks and terminal results. The short CI result grants no large-run or deployment approval.
+
 ## Go checks by requirement
 
 `GO_CHECK_REPORT.operationalVolumes` records four distinct registered roots

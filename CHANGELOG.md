@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise SQLite and a changing regular file together across a receiver outage, maintenance and offline recovery. Report the two-file case separately and require explicit volume admission for larger runs.
+
 - Compare one upload account with three independently limited accounts. Check that the local-only holder cannot start an external upload and that both versions restore from each target.
 
 - Verify the live notice text and refresh button focus in the Chromium accessibility tree during loading, failure and recovery in both languages.

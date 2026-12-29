@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/nd4y/outpost/internal/capture"
-	"github.com/nd4y/outpost/internal/control"
-	"github.com/nd4y/outpost/internal/diskbudget"
 	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/ingress"
@@ -26,9 +24,13 @@ import (
 // restricted local maintenance and a returning outbound-only holder.
 // Each reader must open its own committed SQLite version with the source down.
 func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T) {
+	exerciseOperationalHistory(t, shortOperationalRun(0))
+}
+
+func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 	process := startOperationalProcess(t)
 	t.Setenv("PYTHONOPTIMIZE", "1")
-	ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), run.limit)
 	defer cancel()
 	owner, err := filekit.NewOwner()
 	must(t, err)
@@ -39,14 +41,9 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	epoch := &fixtureEpoch{owner: owner, writer: key, trust: generation.Trust{
 		Domain: owner.Domain, Repository: storage.Hash([]byte("operational SQLite lineage")), Epoch: 1, Writer: writer, Maintenance: public,
 	}}
-	// Keep the previous usable budgets (120 and 240 MiB) with a 20% reserve.
 	var volumes operationalVolumes
-	holderLimits := control.Limits{Parallel: 2, AttemptMillis: 30000, PollSeconds: 1, CapacityBytes: 300 << 20, ReserveBytes: 60 << 20, SpoolBytes: 64 << 20, TelemetryBytes: 1 << 20}
-	x := newAsymmetricFixtureOptions(t, epoch, false, 2*time.Hour, time.Hour, fixtureOptions{
-		MaxSourceBytes: 8 << 20, MaxBytes: 64 << 20, MaxObjects: 4096, InitialSource: func(*testing.T, string) {},
-		Limits:          diskbudget.Limits{Capacity: 150 << 20, Reserve: 30 << 20, Spool: 64 << 20, Telemetry: 1 << 20},
-		ConfigureHolder: volumes.enrollHolder,
-	}, holderLimits)
+	options, holderLimits := run.options(&volumes)
+	x := newAsymmetricFixtureOptions(t, epoch, false, run.authority, run.observationAge, options, holderLimits)
 	f := x.f
 	signing := openOperationalProducer(t, ctx, x)
 	x.proof.Store(true)
@@ -68,7 +65,7 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	var reopened int
 	captureVersion := func(sequence int, previous []byte) (operationalSQLite, []byte, time.Duration) {
 		t.Helper()
-		v := exportOperationalSQLite(t, ctx, x, signing, sequence)
+		v := exportOperationalSQLite(t, ctx, x, signing, sequence, run.bytes)
 		if sequence == 1 {
 			volumes.trackSource(t, ctx, f)
 		}
@@ -135,6 +132,9 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	initialPull := catchUpOperationalFollower(t, ctx, x, first.generation, 1)
 	baseTraffic := x.traffic.snapshot()
 	second, _, patchTime := captureVersion(2, checkpoint)
+	if run.bytes != 0 && (first.payloadSHA == second.payloadSHA || first.prepareTime <= 0 || second.prepareTime <= 0) {
+		t.Fatal("mixed source did not advance")
+	}
 	if first.generation == second.generation || first.checksum == second.checksum {
 		t.Fatal("second export did not advance the application")
 	}
@@ -181,6 +181,12 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 		kit.exportTime.Nanoseconds(), kitRestore.Nanoseconds(), kit.objects, kit.logicalBytes, kit.allocatedBytes, rows)
 	t.Logf("OUTPOST_SQLITE_VOLUMES registered=4 filesystems=1 reopened=%d finalChecks=%d sourceCapacity=%d sourceReserve=%d holderCapacity=%d holderReserve=%d",
 		reopened, finalChecks, f.b.Limits.Capacity, f.b.Limits.Reserve, holderLimits.CapacityBytes, holderLimits.ReserveBytes)
+	if run.bytes != 0 {
+		if kit.logicalBytes >= run.bytes || aStore.SharedBytes+aStore.OldOnlyBytes < run.bytes || aStore.SharedBytes+aStore.AddedBytes < run.bytes {
+			t.Fatal("mixed catalog or standalone kit has unexpected size")
+		}
+		t.Logf("OUTPOST_MIXED_FILE bytes=%d patchBytes=%d versions=2 restores=6 prepareNS=%d baseSHA256=%s nextSHA256=%s", run.bytes, operationalPatchBytes, (first.prepareTime + second.prepareTime).Nanoseconds(), first.payloadSHA, second.payloadSHA)
+	}
 }
 
 func recordOperationalCosts(t *testing.T, usage operationalUsage, base, patch asymmetricSnapshot, a, b, c operationalStorage, refused int32, removed int) {

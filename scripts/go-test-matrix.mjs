@@ -252,7 +252,7 @@ const kitLine = new RegExp(
     kitFields.map((name) => name + "=(0|[1-9]\\d{0,15})").join(" ") +
     "(?:\\r?\\n)?$",
 );
-function operationalKitMeasurement(output, application, cost) {
+function operationalKitMeasurement(output, application, cost, mixed) {
   const match = kitLine.exec(output);
   assert(match, "malformed operational kit measurement");
   const kit = Object.fromEntries(kitFields.map((key, i) => [key, Number(match[i + 1])]));
@@ -263,8 +263,13 @@ function operationalKitMeasurement(output, application, cost) {
       elapsed <= cost.elapsedNS &&
       kit.exportNS > 0 &&
       kit.restoreNS > 0 &&
-      kit.objects === cost.oldOnlyObjects + cost.sharedObjects &&
-      kit.logicalBytes === cost.oldOnlyBytes + cost.sharedBytes &&
+      (mixed
+        ? kit.objects > 0 &&
+          kit.logicalBytes > 0 &&
+          kit.objects < cost.oldOnlyObjects + cost.sharedObjects &&
+          kit.logicalBytes < cost.oldOnlyBytes + cost.sharedBytes
+        : kit.objects === cost.oldOnlyObjects + cost.sharedObjects &&
+          kit.logicalBytes === cost.oldOnlyBytes + cost.sharedBytes) &&
       kit.allocatedBytes % 512 === 0 &&
       kit.rows === application.rowsPerRestore &&
       kit.restores === 1,
@@ -285,10 +290,10 @@ const volumeFields = [
 ];
 const volumeLine = new RegExp(
   "^[ \\t]*(?:operational_profile_linux_test\\.go:[1-9]\\d*: )?OUTPOST_SQLITE_VOLUMES " +
-    volumeFields.map((name) => name + "=([1-9]\\d{0,8})").join(" ") +
+    volumeFields.map((name) => name + "=([1-9]\\d{0,11})").join(" ") +
     "(?:\\r?\\n)?$",
 );
-function operationalVolumeMeasurement(output) {
+function operationalVolumeMeasurement(output, mixed) {
   const match = volumeLine.exec(output);
   assert(match, "malformed operational volumes measurement");
   const volumes = Object.fromEntries(volumeFields.map((key, i) => [key, Number(match[i + 1])]));
@@ -297,13 +302,116 @@ function operationalVolumeMeasurement(output) {
       volumes.filesystems === 1 &&
       volumes.reopened === volumes.registered &&
       volumes.finalChecks === volumes.registered &&
-      volumes.sourceCapacity === 150 * 1024 * 1024 &&
+      ((volumes.sourceCapacity === 150 * 1024 * 1024 &&
+        volumes.holderCapacity === 300 * 1024 * 1024) ||
+        (mixed &&
+          volumes.sourceCapacity === 2000 * 1024 * 1024 &&
+          volumes.holderCapacity === 500 * 1024 ** 3)) &&
       volumes.sourceReserve * 5 === volumes.sourceCapacity &&
-      volumes.holderCapacity === 300 * 1024 * 1024 &&
       volumes.holderReserve * 5 === volumes.holderCapacity,
     "inconsistent operational volumes measurement",
   );
   return volumes;
+}
+
+const mixedTest = "TestOperationalMixedPreparedHistory";
+const shortBytes = 16 * 1024 * 1024;
+function mixedFileMeasurement(output, run) {
+  const match =
+    /^[ \t]*(?:operational_profile_linux_test\.go:[1-9]\d*: )?OUTPOST_MIXED_FILE bytes=(16777216|134217728|107374182400) patchBytes=8388608 versions=2 restores=6 prepareNS=([1-9]\d{0,15}) baseSHA256=([0-9a-f]{64}) nextSHA256=([0-9a-f]{64})(?:\r?\n)?$/.exec(
+      output,
+    );
+  assert(match, "malformed operational mixed file");
+  const bytes = Number(match[1]),
+    prepareNS = Number(match[2]);
+  const { application, cost, kit, volumes } = run;
+  const elapsed = sequentialOperationNS(application) + kit.exportNS + kit.restoreNS + prepareNS;
+  const oldBytes = cost.oldOnlyBytes + cost.sharedBytes;
+  const nextBytes = cost.addedBytes + cost.sharedBytes;
+  assert(
+    Number.isSafeInteger(elapsed) &&
+      elapsed <= cost.elapsedNS &&
+      match[3] !== match[4] &&
+      Number.isSafeInteger(oldBytes) &&
+      Number.isSafeInteger(nextBytes) &&
+      oldBytes >= bytes &&
+      nextBytes >= bytes &&
+      kit.logicalBytes < bytes &&
+      (bytes === shortBytes) === (volumes.sourceCapacity === 150 * 1024 * 1024),
+    "inconsistent operational mixed file",
+  );
+  return {
+    bytes,
+    patchBytes: 8388608,
+    versions: 2,
+    restores: 6,
+    prepareNS,
+    baseSHA256: match[3],
+    nextSHA256: match[4],
+  };
+}
+
+// Only the emitting top-level test may advance its own sequence. Both lineages
+// use the same markers, even when Go interleaves their package events.
+function operationalRuns() {
+  const runs = new Map(
+    [operationalTest, mixedTest].map((name) => [name, { active: false, followers: [] }]),
+  );
+  function accept(event) {
+    const run = event.Package === sqlitePackage ? runs.get(event.Test) : undefined;
+    const mixed = event.Test === mixedTest;
+    if (run && ["run", "cont", "pause", "pass", "skip", "fail"].includes(event.Action))
+      run.active = event.Action === "run" || event.Action === "cont";
+    if (event.Action !== "output") return;
+    const line = event.Output;
+    if (line.includes("OPERATIONAL_FOLLOWER_PASS")) {
+      assert(
+        run?.active && !run.application && run.followers.length < 2,
+        "unexpected operational follower",
+      );
+      run.followers.push(operationalFollower(line, run.followers.length + 1));
+    } else if (line.includes("OUTPOST_OPERATIONAL_SQLITE")) {
+      assert(run?.active && !run.application, "unexpected operational SQLite measurement");
+      run.application = operationalMeasurement(line, run.followers);
+    } else if (line.includes("OUTPOST_SQLITE_COST")) {
+      assert(
+        run?.active && run.application && !run.cost,
+        "unexpected operational cost measurement",
+      );
+      run.cost = operationalCostMeasurement(line, run.application);
+    } else if (line.includes("OUTPOST_SQLITE_KIT")) {
+      assert(run?.active && run.cost && !run.kit, "unexpected operational kit measurement");
+      run.kit = operationalKitMeasurement(line, run.application, run.cost, mixed);
+    } else if (line.includes("OUTPOST_SQLITE_VOLUMES")) {
+      assert(run?.active && run.kit && !run.volumes, "unexpected operational volumes measurement");
+      run.volumes = operationalVolumeMeasurement(line, mixed);
+    } else if (line.includes("OUTPOST_MIXED_FILE")) {
+      assert(mixed && run?.active && run.volumes && !run.file, "unexpected operational mixed file");
+      run.file = mixedFileMeasurement(line, run);
+    }
+  }
+  function collect(results, report) {
+    for (const [name, run] of runs) {
+      const key = sqlitePackage + "#" + name;
+      if (!results.has(key)) continue;
+      const { application, cost, kit, volumes, file } = run;
+      assert(
+        results.get(key) === "pass" && application && cost && kit,
+        "missing successful operational SQLite run",
+      );
+      assert(volumes, "missing operational volumes measurement");
+      if (name === mixedTest) {
+        assert(file, "missing operational mixed file");
+        report.operationalMixed = { application, cost, kit, volumes, file };
+      } else {
+        report.operationalSQLite = application;
+        report.operationalCost = cost;
+        report.operationalKit = kit;
+        report.operationalVolumes = volumes;
+      }
+    }
+  }
+  return { accept, collect };
 }
 
 function independentLinkMeasurement(output) {
@@ -517,12 +625,7 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   let historyMaintenance;
   let sqliteActive = false;
   const sqliteRecovery = [];
-  let operationalActive = false;
-  let operationalSQLite;
-  let operationalCost;
-  let operationalKit;
-  let operationalVolumes;
-  const followers = [];
+  const operations = operationalRuns();
   let active = false;
   let timing;
   for await (const line of lines) {
@@ -539,44 +642,7 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
     const fromHistory = event.Package === historyPackage && event.Test === historyTest;
     if (fromHistory && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
       historyActive = event.Action === "run" || event.Action === "cont";
-    const fromOperational = event.Package === sqlitePackage && event.Test === operationalTest;
-    if (fromOperational && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
-      operationalActive = event.Action === "run" || event.Action === "cont";
-    if (event.Action === "output" && event.Output.includes("OPERATIONAL_FOLLOWER_PASS")) {
-      assert(
-        fromOperational && operationalActive && !operationalSQLite && followers.length < 2,
-        "unexpected operational follower",
-      );
-      followers.push(operationalFollower(event.Output, followers.length + 1));
-    }
-    if (event.Action === "output" && event.Output.includes("OUTPOST_OPERATIONAL_SQLITE")) {
-      assert(
-        fromOperational && operationalActive && !operationalSQLite,
-        "unexpected operational SQLite measurement",
-      );
-      operationalSQLite = operationalMeasurement(event.Output, followers);
-    }
-    if (event.Action === "output" && event.Output.includes("OUTPOST_SQLITE_COST")) {
-      assert(
-        fromOperational && operationalActive && operationalSQLite && !operationalCost,
-        "unexpected operational cost measurement",
-      );
-      operationalCost = operationalCostMeasurement(event.Output, operationalSQLite);
-    }
-    if (event.Action === "output" && event.Output.includes("OUTPOST_SQLITE_KIT")) {
-      assert(
-        fromOperational && operationalActive && operationalCost && !operationalKit,
-        "unexpected operational kit measurement",
-      );
-      operationalKit = operationalKitMeasurement(event.Output, operationalSQLite, operationalCost);
-    }
-    if (event.Action === "output" && event.Output.includes("OUTPOST_SQLITE_VOLUMES")) {
-      assert(
-        fromOperational && operationalActive && operationalKit && !operationalVolumes,
-        "unexpected operational volumes measurement",
-      );
-      operationalVolumes = operationalVolumeMeasurement(event.Output);
-    }
+    operations.accept(event);
     const fromSQLite = event.Package === sqlitePackage && event.Test === sqliteTest;
     if (fromSQLite && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
       sqliteActive = event.Action === "run" || event.Action === "cont";
@@ -637,18 +703,7 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
     report.offlineHistory = offlineHistory;
     report.historyMaintenance = historyMaintenance;
   }
-  const operational = sqlitePackage + "#" + operationalTest;
-  if (results.has(operational)) {
-    assert(
-      results.get(operational) === "pass" && operationalSQLite && operationalCost && operationalKit,
-      "missing successful operational SQLite run",
-    );
-    assert(operationalVolumes, "missing operational volumes measurement");
-    report.operationalSQLite = operationalSQLite;
-    report.operationalCost = operationalCost;
-    report.operationalKit = operationalKit;
-    report.operationalVolumes = operationalVolumes;
-  }
+  operations.collect(results, report);
   const sqlite = sqlitePackage + "#" + sqliteTest;
   if (results.has(sqlite)) {
     assert(
@@ -679,6 +734,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   );
   assert(result.sqliteRecovery, "missing SQLite recovery test in full suite");
   assert(result.operationalSQLite, "missing operational SQLite test in full suite");
+  assert(
+    result.operationalMixed?.file.bytes === shortBytes,
+    "missing short operational mixed test in full suite",
+  );
   assert(result.bridgeResume, "missing bridge test in full suite");
   assert(result.queueHandoff, "missing queue handoff test in full suite");
   assert(result.accountUpload, "missing account upload test in full suite");

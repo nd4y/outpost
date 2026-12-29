@@ -14,6 +14,40 @@ import (
 	"github.com/nd4y/outpost/internal/worker"
 )
 
+// Choose one fixed validity period before signing. Large profiles must allow
+// for a full read of both generations after the rejected writer permit.
+func operationalRetirementWindow(node string, now time.Time, maxSourceBytes int64) *generation.PermitWindow {
+	lifetime := 5 * time.Minute
+	if maxSourceBytes >= 100<<30 {
+		lifetime = 12 * time.Hour
+	}
+	return &generation.PermitWindow{Node: node, StartUnix: now.Unix(), ExpiresUnix: now.Add(lifetime).Unix()}
+}
+
+func TestOperationalRetirementWindow(t *testing.T) {
+	node := generation.Hash([]byte("holder B"))
+	now := time.Unix(1_800_000_000, 900_000_000)
+	for _, tc := range []struct {
+		maxSourceBytes, seconds int64
+	}{
+		{8 << 20, 300},
+		{(100 << 30) - 1, 300},
+		{100 << 30, 43_200},
+		{(100 << 30) + 1, 43_200},
+		{(100 << 30) + (8 << 20), 43_200},
+	} {
+		window := operationalRetirementWindow(node, now, tc.maxSourceBytes)
+		if window.Node != node || window.StartUnix != now.Unix() || window.ExpiresUnix != now.Unix()+tc.seconds {
+			t.Fatalf("unexpected retirement window for %d bytes", tc.maxSourceBytes)
+		}
+		must(t, generation.ValidatePermitDraft(generation.Permit{
+			Format: generation.PermitWindowFormat, Domain: generation.Hash([]byte("domain")),
+			Repository: generation.Hash([]byte("repository")), Epoch: 1, Revision: 2,
+			Operation: generation.Hash([]byte("retire")), Retire: []string{generation.Hash([]byte("base"))}, Window: window,
+		}))
+	}
+}
+
 // The caller has stopped B after both acknowledgements. Never release pins or
 // initialize an absent replica to make this fixture eligible for retirement.
 func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixture, holder operationalVolume, maintenance ed25519.PrivateKey, baseID, latestID string) (int, time.Duration) {
@@ -67,7 +101,7 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		p := generation.Permit{
 			Format: generation.PermitWindowFormat, Domain: trust.Domain, Repository: trust.Repository, Epoch: trust.Epoch,
 			Revision: before.Revision, Operation: generation.Hash([]byte("operational-retire/" + x.ids[1] + "/" + baseID)),
-			Retire: []string{baseID}, Window: &generation.PermitWindow{Node: x.ids[1], StartUnix: now.Unix(), ExpiresUnix: now.Add(5 * time.Minute).Unix()},
+			Retire: []string{baseID}, Window: operationalRetirementWindow(x.ids[1], now, x.f.b.Profile.MaxSourceBytes),
 		}
 		wrong, err := generation.SignPermit(p, x.f.writer)
 		must(t, err)

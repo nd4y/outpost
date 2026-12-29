@@ -635,13 +635,13 @@ const operatingMatrix = encode([
   },
 ]);
 const operatingReport = (stream) => goTestReport(stream, operatingMatrix, commit, tree);
-const operatingEvents = (lines, end = "pass") =>
+const operatingEvents = (lines, end = "pass", owner = operating) =>
   [
-    { Package: operating.Package, Action: "start" },
-    { ...operating, Action: "run" },
-    ...lines.map((line) => output(operating, line)),
-    { ...operating, Action: end },
-    { Package: operating.Package, Action: "pass" },
+    { Package: owner.Package, Action: "start" },
+    { ...owner, Action: "run" },
+    ...lines.map((line) => output(owner, line)),
+    { ...owner, Action: end },
+    { Package: owner.Package, Action: "pass" },
   ].map((event) => JSON.stringify(event));
 const firstPull =
   "    operational_profile_linux_test.go:104: OPERATIONAL_FOLLOWER_PASS expected=1 firstAttemptObservedNS=100 completeObservedNS=210\n";
@@ -879,6 +879,218 @@ for (const stream of [
   ],
 ])
   await assert.rejects(operatingReport(stream), /operational/);
+
+const mixed = { Package: operating.Package, Test: "TestOperationalMixedPreparedHistory" };
+const mixedMatrix = (...owners) =>
+  encode([
+    {
+      id: "REQ-53",
+      checks: owners.map(({ Test }) => ({
+        path:
+          Test === mixed.Test
+            ? "internal/sourceagent/operational_scale_linux_test.go"
+            : "internal/sourceagent/operational_profile_linux_test.go",
+        name: Test,
+      })),
+    },
+  ]);
+const mixedOnly = mixedMatrix(mixed);
+const mixedReport = (stream) => goTestReport(stream, mixedOnly, commit, tree);
+const mixedEvents = (lines, end) => operatingEvents(lines, end, mixed);
+const mixedFile = {
+  bytes: 16 << 20,
+  patchBytes: 8 << 20,
+  versions: 2,
+  restores: 6,
+  prepareNS: 17,
+  baseSHA256: "ab19".repeat(16),
+  nextSHA256: "ab19".repeat(15) + "ab18",
+};
+const fileLine = (fields) =>
+  "    operational_profile_linux_test.go:210: OUTPOST_MIXED_FILE " +
+  Object.entries(fields)
+    .map(([field, value]) => field + "=" + value)
+    .join(" ") +
+  "\n";
+const mixedFileRow = fileLine(mixedFile);
+// Both generations exactly cover the large file. The SQLite kit covers only
+// three of four objects. Sequential phases plus the kit and preparation use
+// 3522 + 5 (longer first PULL) + 211 + 113 + 17 = 3868 ns.
+const mixedCostRow = costRow
+  .replace("elapsedNS=5000", "elapsedNS=3868")
+  .replace("sharedObjects=1", "sharedObjects=2")
+  .replace(
+    "sharedBytes=29 addedBytes=170 oldOnlyBytes=165",
+    "sharedBytes=8388608 addedBytes=8388608 oldOnlyBytes=8388608",
+  );
+const mixedKitRow = kitRow.replace("logicalBytes=194", "logicalBytes=4096");
+const mixedLines = [
+  firstPull.replace("completeObservedNS=210", "completeObservedNS=215"),
+  nextPull,
+  operationalRow.replace("firstPullNS=210", "firstPullNS=215"),
+  mixedCostRow,
+  mixedKitRow,
+  volumeRow,
+  mixedFileRow,
+];
+const mixedStream = mixedEvents(mixedLines);
+const mixedProof = await mixedReport(mixedStream);
+const sqliteFields = [
+  "operationalSQLite",
+  "operationalCost",
+  "operationalKit",
+  "operationalVolumes",
+];
+for (const field of sqliteFields) assert(!Object.hasOwn(mixedProof, field));
+assert(!Object.hasOwn(joined, "operationalMixed"));
+assert.deepEqual(mixedProof.operationalMixed, {
+  application: {
+    ...joined.operationalSQLite,
+    firstPullNS: 215,
+    followers: [
+      { firstAttemptObservedNS: 100, completeObservedNS: 215 },
+      joined.operationalSQLite.followers[1],
+    ],
+  },
+  cost: {
+    ...joined.operationalCost,
+    elapsedNS: 3868,
+    sharedObjects: 2,
+    sharedBytes: 8388608,
+    addedBytes: 8388608,
+    oldOnlyBytes: 8388608,
+  },
+  kit: { ...joined.operationalKit, logicalBytes: 4096 },
+  volumes: joined.operationalVolumes,
+  file: mixedFile,
+});
+assert.equal(mixedProof.fullAcceptance, false);
+const mixedAction = (Action, Test = mixed.Test) => JSON.stringify({ ...mixed, Test, Action });
+for (const stream of [
+  [...emitted.slice(0, -1), ...mixedStream.slice(1)],
+  [...mixedStream.slice(0, -1), ...emitted.slice(1)],
+  [
+    ...mixedStream.slice(0, 4),
+    mixedAction("pause"),
+    ...emitted.slice(1, -1),
+    mixedAction("cont"),
+    ...mixedStream.slice(4),
+  ],
+]) {
+  const pair = await goTestReport(stream, mixedMatrix(operating, mixed), commit, tree);
+  assert.equal(pair.pass, 2);
+  for (const field of sqliteFields) assert.deepEqual(pair[field], joined[field]);
+  assert.deepEqual(pair.operationalMixed, mixedProof.operationalMixed);
+}
+const invalidMixed = (lines) =>
+  assert.rejects(mixedReport(mixedEvents(lines)), /operational|mixed/i);
+// Only the counters change here. A parser fixture is not a physical scale run.
+const scaledVolumes = volumeRow
+  .replace(
+    "sourceCapacity=157286400 sourceReserve=31457280",
+    "sourceCapacity=2097152000 sourceReserve=419430400",
+  )
+  .replace(
+    "holderCapacity=314572800 holderReserve=62914560",
+    "holderCapacity=536870912000 holderReserve=107374182400",
+  );
+for (const bytes of [128 * 1024 ** 2, 100 * 1024 ** 3]) {
+  const file = { ...mixedFile, bytes };
+  const cost = mixedCostRow.replace(
+    "sharedBytes=8388608",
+    "sharedBytes=" + (bytes - mixedFile.patchBytes),
+  );
+  const lines = mixedLines.with(3, cost).with(5, scaledVolumes).with(6, fileLine(file));
+  const { operationalMixed } = await mixedReport(mixedEvents(lines));
+  assert.deepEqual(operationalMixed.file, file);
+  assert.equal(operationalMixed.volumes.holderReserve, 100 * 1024 ** 3);
+  await invalidMixed(lines.with(5, volumeRow));
+  await invalidMixed(lines.with(5, scaledVolumes.replace("419430400", "419430401")));
+  await invalidMixed(lines.with(6, fileLine({ ...file, bytes: bytes - 1 })));
+}
+await invalidMixed(mixedLines.with(5, scaledVolumes));
+for (const [i, line] of mixedLines.entries()) {
+  await invalidMixed(mixedLines.toSpliced(i, 1));
+  await invalidMixed(mixedLines.toSpliced(i, 0, line));
+  if (i > 0) await invalidMixed(mixedLines.toSpliced(i - 1, 2, line, mixedLines[i - 1]));
+}
+for (const patch of [
+  { bytes: mixedFile.bytes - 1 },
+  { bytes: 100 * 1024 ** 3 },
+  { patchBytes: 8388607 },
+  { versions: 1 },
+  { restores: 5 },
+  { prepareNS: 0 },
+  { prepareNS: "017" },
+  { prepareNS: 18 },
+  { prepareNS: Number.MAX_SAFE_INTEGER + 1 },
+  { baseSHA256: mixedFile.nextSHA256 },
+  { nextSHA256: mixedFile.nextSHA256.toUpperCase() },
+  { baseSHA256: mixedFile.baseSHA256.slice(1) },
+  { nextSHA256: "g".repeat(64) },
+  { extra: 1 },
+])
+  await invalidMixed(mixedLines.with(-1, fileLine({ ...mixedFile, ...patch })));
+for (const wrong of [
+  mixedFileRow.replace("operational_profile", "wrong"),
+  mixedFileRow.replace(" prepareNS=17", ""),
+  mixedFileRow.replace(" versions=2", " versions=2 versions=2"),
+  mixedFileRow.trimEnd() + " extra\n",
+])
+  await invalidMixed(mixedLines.with(-1, wrong));
+for (const [index, from, to] of [
+  [2, "exportNS=250", "exportNS=251"],
+  [3, "elapsedNS=3868", "elapsedNS=3867"],
+  [3, "oldOnlyBytes=8388608", "oldOnlyBytes=8388607"],
+  [3, "addedBytes=8388608", "addedBytes=8388607"],
+  [4, "objects=3", "objects=0"],
+  [4, "objects=3", "objects=4"],
+  [4, "objects=3", "objects=5"],
+  [4, "logicalBytes=4096", "logicalBytes=0"],
+  [4, "logicalBytes=4096", "logicalBytes=16777216"],
+  [4, "exportNS=211", "exportNS=212"],
+  [4, "restoreNS=113", "restoreNS=114"],
+]) {
+  const wrong = mixedLines[index].replace(from, to);
+  assert.notEqual(wrong, mixedLines[index]);
+  await invalidMixed(mixedLines.with(index, wrong));
+}
+// Even when the first generation is larger, the kit cannot include the file.
+await invalidMixed(
+  mixedLines
+    .with(3, mixedCostRow.replace("oldOnlyBytes=8388608", "oldOnlyBytes=8388609"))
+    .with(4, mixedKitRow.replace("logicalBytes=4096", "logicalBytes=16777216")),
+);
+await invalidMixed([...operationalLines, mixedFileRow]);
+await assert.rejects(operatingReport(operatingEvents(mixedLines.slice(0, -1))), /operational kit/);
+await assert.rejects(
+  operatingReport(operatingEvents([...operationalLines, mixedFileRow])),
+  /operational|mixed/i,
+);
+const preFile = mixedStream.slice(0, -3);
+const [fileEvent, mixedPass, mixedPackagePass] = mixedStream.slice(-3);
+for (const stream of [
+  mixedEvents(mixedLines, "skip"),
+  [preFile[0], fileEvent, ...preFile.slice(1), mixedPass, mixedPackagePass],
+  [...preFile, mixedPass, fileEvent, mixedPackagePass],
+  [...preFile, mixedAction("pause"), fileEvent, mixedAction("cont"), mixedPass, mixedPackagePass],
+  [
+    ...preFile,
+    fileEvent,
+    mixedAction("run", mixed.Test + "/child"),
+    mixedAction("skip", mixed.Test + "/child"),
+    mixedPass,
+    mixedPackagePass,
+  ],
+  ...[operating.Test, mixed.Test + "/child"].map((name) => [
+    ...preFile,
+    fileEvent.replace(mixed.Test, name),
+    mixedPass,
+    mixedPackagePass,
+  ]),
+  mixedStream.map((e) => e.replace(mixed.Package, p + "peer")),
+])
+  await assert.rejects(mixedReport(stream), /operational|mixed/i);
 
 const worker = { Package: p + "worker" };
 const link = { ...worker, Test: "TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic" };

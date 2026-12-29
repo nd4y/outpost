@@ -470,10 +470,10 @@ func TestAsymmetricObservationPollingFloor(t *testing.T) {
 	}
 }
 
-// The outbound follower verifies the entire local generation, even when the
-// pull fetches only a few changed objects. Keep each HTTP request bounded.
-func asymmetricHolderLimits(limits control.Limits, sourceBytes int64, holder int) control.Limits {
-	if holder == 2 && sourceBytes == 100<<30 {
+// The follower verifies the entire local generation, including profiles with
+// a 100 GiB file and additional exports. Keep each HTTP request bounded.
+func asymmetricHolderLimits(limits control.Limits, maxSourceBytes int64, holder int) control.Limits {
+	if holder == 2 && maxSourceBytes >= 100<<30 {
 		limits.OperationMillis = (12 * time.Hour).Milliseconds()
 	}
 	return limits
@@ -486,7 +486,10 @@ func TestAsymmetricFollowerOperationWindow(t *testing.T) {
 	}{
 		{24 << 20, 0},
 		{128 << 20, 0},
+		{(100 << 30) - 1, 0},
 		{100 << 30, 43_200_000},
+		{(100 << 30) + 1, 43_200_000},
+		{(100 << 30) + (8 << 20), 43_200_000},
 	} {
 		for holder := range 3 {
 			want := base
@@ -497,7 +500,7 @@ func TestAsymmetricFollowerOperationWindow(t *testing.T) {
 			}
 			got := asymmetricHolderLimits(base, tc.sourceBytes, holder)
 			must(t, got.Validate())
-			if got != want || got.OperationTimeout() != wantTimeout {
+			if got != want || got.AttemptMillis != 30_000 || got.OperationTimeout() != wantTimeout {
 				t.Fatalf("source bytes %d holder %d got %+v (%s), want %+v (%s)", tc.sourceBytes, holder, got, got.OperationTimeout(), want, wantTimeout)
 			}
 		}
