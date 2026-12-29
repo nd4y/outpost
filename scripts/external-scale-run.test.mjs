@@ -107,7 +107,7 @@ function example(readbackAge, slots) {
           ? [0, 2000, 0]
           : [5 * MiB, 5 * MiB, 2000];
       const parts = base ? [6, 5, 6] : repeat ? [0, 1, 0] : [1, 1, 1];
-      const active = repeat ? [10, 900000, 0, 0] : [1, 20, 50, 8500000];
+      const active = repeat ? [12_344_778_500, 900000, 0, 0] : [12_350_000_000, 20, 50, 8500000];
       if (repeat)
         add(
           "EXTERNAL_SCALE_UNCHANGED_PARTS protocol=" +
@@ -277,7 +277,10 @@ for (const [age, slots] of [
   replace(first, first.replace("32768", "0"));
   replace("worker=parent counts=", "worker=parent usage=" + first + " counts=");
   replace("phase=recover counts=", "phase=recover usage=" + first + " counts=");
-  // This child would fit any other phase, but not its own.
+  // One ns too long for the children, well within the whole phase.
+  replace('"elapsedNS":12345677983', '"elapsedNS":12358500071');
+  replace("active-0-ns=12344778500", "active-0-ns=12344777990");
+  // The final child exactly fits its window and the phase rounding allowance.
   replace('"elapsedNS":12345678500', '"elapsedNS":12345678501');
   replace("seconds=12.345678", "seconds=12.345677");
   replace("=== NAME  ", "=== RUN   ");

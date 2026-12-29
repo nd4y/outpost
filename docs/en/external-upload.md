@@ -272,6 +272,11 @@ protocol and phase. Compare these with the corresponding worker's requests
 and bytes. The workers can reach their memory peaks at different times.
 Use the test cgroup to measure their combined peak with the parent process.
 
+For each phase, add the four `activeNS` buckets, including time with zero
+writers. This gives the exact interval from just before launching the workers
+until they have all exited. Each worker's elapsed time must fit that interval.
+The surrounding phase includes setup and its duration rounds to microseconds.
+
 A, B and D may upload. C obtains both complete generations locally from A,
 has no account and must be denied before journal creation or any HTTP
 request on each of the three plans. The test reopens C and verifies its

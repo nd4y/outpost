@@ -120,10 +120,10 @@ function validateRun(log, profile) {
         writers,
         unchanged,
       });
-      // The validated capture ends in seconds with six decimals. Retain the
-      // upper half-microsecond of rounding without converting through float.
-      const seconds = capture.split(" seconds=")[1];
-      const maxElapsedNS = BigInt(seconds.replace(".", "")) * 1000n + 500n;
+      // The parent times all three children from before launch until all
+      // have exited. The buckets partition that interval, including time
+      // with no successful part in flight. The phase also includes setup.
+      const maxElapsedNS = window.activeNS.reduce((sum, ns) => sum + BigInt(ns), 0n);
       const workerUsage = usage.map((raw) => readWorkerUsage(raw, maxElapsedNS));
       // In this corpus the last signed kit is unchanged and the catalog
       // fits in a single target part. Repeated attempts stay in the totals.
