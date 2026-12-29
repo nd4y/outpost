@@ -114,6 +114,54 @@ def rebind(root, d):
     return digest
 
 
+def test_bootstrap_and_both_guides_belong_to_the_selected_candidate(root, digest, work):
+    target = clone(root, work)
+    selected = select(root)
+    _, manifest = verifier.document(target / "candidate.json")
+    checked = verifier.verify(target, digest, selected)
+    assert checked["format"] == verifier.FORMAT
+    assert set(checked["workerGuideSHA256"]) == verifier.GUIDES
+    spec = importlib.util.spec_from_file_location("container_check", Path(__file__).with_name("check-container.py"))
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    read = lambda: runner.read_bootstrap(target / "distribution", checked["bootstrapScriptSHA256"])
+    payload, origin = read()
+    assert origin == "candidate" and payload == (packager.ROOT / "scripts/bootstrap-worker.py").read_bytes()
+    for name in sorted(verifier.GUIDES):
+        assert (target / name).read_bytes() == (packager.ROOT / "docs" / name.removeprefix("notes/")).read_bytes()
+        assert checked["workerGuideSHA256"][name] == manifest["files"][name]["sha256"]
+    for name in sorted(verifier.GUIDES | {verifier.BOOTSTRAP}):
+        target_file = target / name
+        raw = target_file.read_bytes()
+        replace(target_file, raw + b"\n")
+        reject(lambda: verifier.verify(target, digest, selected))
+        if name == verifier.BOOTSTRAP:
+            reject(read)
+        target_file.unlink()
+        item = manifest["files"].pop(name)
+        missing = rebind(target, manifest)
+        reject(lambda: verifier.verify(target, missing, selected))
+        if name == verifier.BOOTSTRAP:
+            reject(read)
+            target_file.symlink_to(root / name)
+            reject(read)
+            target_file.unlink()
+        replace(target_file, raw)
+        manifest["files"][name] = item
+        assert rebind(target, manifest) == digest
+    # Keep verification of historical downloads, without granting them an
+    # installation result or falling back to an adjacent checkout.
+    for name in verifier.GUIDES | {verifier.BOOTSTRAP}:
+        del manifest["files"][name]
+        (target / name).unlink()
+    (target / "install").rmdir()
+    manifest["format"] = verifier.LEGACY_FORMAT
+    legacy = verifier.verify(target, rebind(target, manifest), selected)
+    assert legacy["format"] == verifier.LEGACY_FORMAT and legacy["runtimeAcceptance"] is False
+    assert "bootstrapScriptSHA256" not in legacy and "workerGuideSHA256" not in legacy
+    reject(read)
+
+
 def test_duplicate_json_and_invalid_inventory_are_rejected(root, digest, work):
     raw, d = verifier.document(root / "candidate.json")
     duplicate = b'{"format":"duplicate",' + raw.lstrip()[1:]
@@ -448,6 +496,7 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
 
 TESTS = [test_selected_candidate_and_archive_roundtrip, test_independent_commit_run_architecture_and_digest_selection,
          test_changed_unlisted_and_symlinked_candidate_files, test_sbom_and_binary_binding_cannot_be_relabelled,
+         test_bootstrap_and_both_guides_belong_to_the_selected_candidate,
          test_duplicate_json_and_invalid_inventory_are_rejected, test_tar_paths_links_and_duplicate_members_are_rejected,
          test_special_tar_headers_are_refused_before_reading_bodies, test_tar_member_count_and_aggregate_size_are_bounded,
          test_actual_verifier_cli_uses_independent_selection,

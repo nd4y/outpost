@@ -150,6 +150,7 @@ class Suite:
                 or not self.work.parent.is_dir() or self.work.parent.resolve() != self.work.parent):
             raise ValueError("new absolute work directory with an existing nonsymlink parent required")
         self.current = verifier.verify(args.root, args.manifest_sha256)
+        self.bootstrap, self.bootstrap_origin = read_bootstrap(args.root, args.candidate_bootstrap_sha256)
         self.previous = verifier.verify(args.previous_root, args.previous_manifest_sha256)
         with verifier.regular(args.root / "manifest.json", 2 << 20) as manifest:
             raw = manifest.read()
@@ -416,6 +417,25 @@ def volume_snapshot(root):
     return entries
 
 
+def read_bootstrap(root, expected):
+    # Direct development checks can run against an unpackaged build. A
+    # downloaded candidate must provide its own independently pinned bytes.
+    if expected is None:
+        path = Path(__file__).with_name("bootstrap-worker.py")
+        origin = "checkout"
+    else:
+        path = root.parent / "install/bootstrap-worker.py"
+        if root.name != "distribution" or path.parent.resolve(strict=True) != path.parent:
+            raise ValueError("expected the verified candidate bootstrap directory")
+        origin = "candidate"
+    limit = 128 << 10
+    with verifier.regular(path, limit) as source:
+        script = source.read(limit + 1)
+    if not 0 < len(script) <= limit or (expected is not None and hashlib.sha256(script).hexdigest() != expected):
+        raise ValueError("worker bootstrap differs from the selected candidate")
+    return script, origin
+
+
 def exercise_worker_bootstrap(s):
     # Use a distinct synthetic volume. The registration profile carries only
     # the node's TLS material, a public trust anchor and the selected policy.
@@ -424,13 +444,13 @@ def exercise_worker_bootstrap(s):
     meta = prepare_empty_fixture(s, fixture)
     data, private = fixture / "data", fixture / "private"
     (private / "policy-next.json").rename(fixture / "unselected-policy.json")
-    script = Path(__file__).with_name("bootstrap-worker.py")
     revision = s.current["revision"]
 
     def invoke(*extra, reject=False, image=s.image, selected=revision, target=data):
-        cmd = [sys.executable, "-I", "-B", "-O", str(script), "--image", image, "--revision", selected,
+        # Execute exactly the bytes measured before building the images.
+        cmd = [sys.executable, "-I", "-B", "-O", "-", "--image", image, "--revision", selected,
                "--node", meta["node"], "--private", str(private), "--data", str(target), *extra]
-        p = subprocess.run(cmd, capture_output=True, timeout=100)
+        p = subprocess.run(cmd, input=s.bootstrap, capture_output=True, timeout=100)
         if reject:
             if p.returncode != 1 or p.stdout or not p.stderr.startswith(b"Worker bootstrap failed."):
                 raise AssertionError("incorrect bootstrap refusal")
@@ -482,7 +502,7 @@ def exercise_worker_bootstrap(s):
     status = run_cached_worker(s, "bootstrap", fixture, meta, old=False, revision=1)
     write_json(s.work / "bootstrap-status.json", status)
     print("WORKER_BOOTSTRAP_PASS refusals=5 previewWrites=0 initialized=true autoStarted=false cachedRevision=1", flush=True)
-    return dict(planSHA256=approved, scriptSHA256=hashlib.sha256(script.read_bytes()).hexdigest(),
+    return dict(planSHA256=approved, scriptSHA256=hashlib.sha256(s.bootstrap).hexdigest(), origin=s.bootstrap_origin,
                 node=meta["node"], refusals=5, previewWrites=0, autoStarted=False, cachedRevision=1)
 
 
@@ -771,6 +791,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--previous-manifest-sha256", required=True)
+    parser.add_argument("--candidate-bootstrap-sha256")
     args = parser.parse_args()
     suite = Suite(args)
     try:

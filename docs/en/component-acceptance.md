@@ -2,6 +2,10 @@
 
 The [component receipt](../final-component-evidence.json) records three separately selected downloaded-binary installation runs, actual pinned Collector interoperability and a new current-code 128 MiB streaming check. These results finish component checks; full-scale cloud/asymmetric and product acceptance remain separate.
 
+## Worker installation from the selected download
+
+For REQ-51 and AT-34 the native job verifies the candidate archive, then runs the bootstrap bytes from the verified extraction on a fresh synthetic volume. The receipt binds the script and the English and Russian guides to that download. Missing, changed or linked installation files fail verification. Historical candidate archives can still be checked for integrity. Their reports cannot establish this newer installation check. See [first installation](worker-install.md).
+
 ## Go checks by requirement
 
 The bounded SQLite drill emits `GO_CHECK_REPORT.operationalCost` alongside `operationalSQLite`. The two capture windows end after C catches up. For each window, `Calls` counts entries into the monitored HTTP handlers, `In` and `Out` count request bytes read and response bytes written, and `Puts` counts successful source object writes. Failed calls contribute their observed bytes. The follower's response bytes are already included. Headers, TLS overhead, TCP retries and provider charges are outside these counters.

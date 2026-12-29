@@ -399,6 +399,7 @@ try {
       ["REQ-47", "test_downloaded_candidate_install"],
       ["REQ-50", "test_downloaded_candidate_install"],
       ["REQ-51", "test_downloaded_candidate_install"],
+      ["REQ-51", "test_bootstrap_and_both_guides_belong_to_the_selected_candidate"],
       ["REQ-51", "test_image_and_enforced_isolation"],
     ].map(([id, name]) => [
       `missing-flow-${id}-${name}`,

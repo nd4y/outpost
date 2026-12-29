@@ -102,9 +102,11 @@ def test_downloaded_candidate_install(args):
     checked = candidate.extract(archive, root, selection["manifestSHA256"], selected)
     if checked["state"] != "VERIFIED_CANDIDATE_BYTES" or checked["manifestSHA256"] != selection["manifestSHA256"]:
         raise ValueError("candidate verification did not complete")
+    script_digest, _ = worker_materials(selection, checked)
     install = args.work / "native"
     subprocess.run([sys.executable, "-I", "-B", str(HERE / "check-container.py"),
                     "--root", str(root / "distribution"), "--manifest-sha256", checked["distributionManifestSHA256"],
+                    "--candidate-bootstrap-sha256", script_digest,
                     "--previous-root", str(args.previous_root), "--previous-manifest-sha256", args.previous_manifest_sha256,
                     "--fixture-binary", str(args.fixture_binary), "--work", str(install)], check=True)
     raw, receipt = candidate.document(install / "receipt.json")
@@ -117,7 +119,19 @@ def test_downloaded_candidate_install(args):
     print("DOWNLOADED_CANDIDATE_PASS " + json.dumps(proof, sort_keys=True), flush=True)
 
 
+def worker_materials(selection, checked):
+    guides = checked.get("workerGuideSHA256")
+    script = checked.get("bootstrapScriptSHA256")
+    if (selection.get("kind") != candidate.FORMAT or checked.get("format") != candidate.FORMAT
+            or checked.get("manifestSHA256") != selection["manifestSHA256"]
+            or not sha256(script) or not isinstance(guides, dict) or set(guides) != candidate.GUIDES
+            or not all(sha256(digest) for digest in guides.values())):
+        raise ValueError("candidate lacks selected worker installation materials")
+    return script, guides
+
+
 def verify_installation(selection, checked, receipt, clean, branch, expected_previous, bootstrap):
+    script_digest, guides = worker_materials(selection, checked)
     current, previous = receipt["current"], receipt["previous"]
     if (receipt.get("format") != "outpost-container-check-1" or receipt.get("fullProductAcceptance") is not False
             or receipt["architecture"] != selection["nativeArchitecture"]
@@ -131,9 +145,9 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
     fresh, fence, restored = (results[name] for name in CASES[-3:])
     staged = fresh.get("bootstrap")
     if (not isinstance(staged, dict)
-            or set(staged) != {"planSHA256", "scriptSHA256", "node", "refusals", "previewWrites", "autoStarted", "cachedRevision"}
+            or set(staged) != {"planSHA256", "scriptSHA256", "origin", "node", "refusals", "previewWrites", "autoStarted", "cachedRevision"}
             or not sha256(staged["planSHA256"]) or not sha256(staged["node"])
-            or staged["scriptSHA256"] != hashlib.sha256((HERE / "bootstrap-worker.py").read_bytes()).hexdigest()
+            or staged["origin"] != "candidate" or staged["scriptSHA256"] != script_digest
             or staged["node"] in (clean["node"], branch["node"]) or staged["node"] != bootstrap.get("node")
             or bootstrap.get("phase") != "ACTIVE" or staged["autoStarted"] is not False):
         raise ValueError("the independently bootstrapped worker was not verified")
@@ -175,6 +189,7 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
                 distributionManifestSHA256=current["manifestSHA256"], previousManifestSHA256=previous["manifestSHA256"],
                 priorKit=prior, bootstrapScriptSHA256=staged["scriptSHA256"], bootstrapPlanSHA256=staged["planSHA256"],
                 bootstrapRefusals=staged["refusals"], bootstrapCachedRevision=staged["cachedRevision"],
+                bootstrapOrigin=staged["origin"], workerGuideSHA256=guides,
                 previousRevision=previous["revision"], currentImage=receipt["image"], previousImage=receipt["previousImage"],
                 checks=len(CASES), restoredSHA256=restored["sha256"], restoredBytes=restored["bytes"],
                 oldReaderExit=fence["previousExit"], unchangedReplicaEntries=fence["unchangedReplicaEntries"],

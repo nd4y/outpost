@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ship the worker bootstrap script and both installation guides inside each native candidate. The downloaded installation check runs the script bytes selected by the candidate manifest and records the guide hashes.
+
 - Measure CPU time, resident memory, HTTP request counts and body bytes across the SQLite outage and restore drill. Compare the signed objects shared by both versions and the extra space for history on A, B and C.
 
 - Report `UPGRADE_REQUIRED` for an authenticated catalog from a newer generation format. Preserve the existing replica and prevent automatic retries of incompatible peer transfers.

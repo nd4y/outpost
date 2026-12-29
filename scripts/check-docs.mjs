@@ -807,6 +807,11 @@ const requiredFlows = [
     "scripts/check-downloaded-install.py",
     "test_downloaded_candidate_install",
   ],
+  [
+    ["REQ-51"],
+    "scripts/check-candidate-release.py",
+    "test_bootstrap_and_both_guides_belong_to_the_selected_candidate",
+  ],
   [["REQ-51"], "scripts/check-container.py", "test_image_and_enforced_isolation"],
 ];
 for (const item of product.requirements) {

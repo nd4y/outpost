@@ -10910,6 +10910,10 @@
         },
         {
           "path": "scripts/check-candidate-release.py",
+          "name": "test_bootstrap_and_both_guides_belong_to_the_selected_candidate"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
           "name": "test_independent_commit_run_architecture_and_digest_selection"
         },
         {

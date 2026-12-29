@@ -47,13 +47,16 @@ def package(root, manifest_hash, sbom, output, archive, selected):
     sbom_names = verifier.verify_sbom(sbom, checked, manifest, sbom_hash)
     inputs = {"distribution/" + name: root / name for name in set(manifest["files"]) | {"manifest.json", "SHA256SUMS"}}
     inputs.update({"sbom/" + name: sbom / name for name in sbom_names})
-    inputs.update({"notes/" + lang + "/release-notes.md": ROOT / "docs" / lang / "release-notes.md" for lang in ("en", "ru")})
+    for name in verifier.NOTES | verifier.GUIDES:
+        inputs[name] = ROOT / "docs" / name.removeprefix("notes/")
+    inputs[verifier.BOOTSTRAP] = ROOT / "scripts" / "bootstrap-worker.py"
     output.mkdir(mode=0o700)
     records = {}
     for name, source in sorted(inputs.items()):
         target = output / name
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        maximum = 128 << 10 if name in verifier.NOTES else verifier.distribution.MAX_FILE
+        maximum = (verifier.MAX_MATERIAL if name in verifier.NOTES | verifier.GUIDES | {verifier.BOOTSTRAP}
+                   else verifier.distribution.MAX_FILE)
         with verifier.distribution.regular(source, maximum) as original, target.open("xb") as destination:
             shutil.copyfileobj(original, destination, 1 << 20)
         target.chmod(0o755 if source.name in ("outpost", "outpost-kit") else 0o644)

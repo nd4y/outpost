@@ -2,6 +2,8 @@
 
 [Русский](../ru/release-notes.md)
 
+Use the [first installation guide](worker-install.md) and `install/bootstrap-worker.py` from the same verified candidate. The installer leaves the worker stopped. The owner supplies the identity, trust anchor and signed policy separately.
+
 This is an experimental development candidate. It is not an accepted production release. Select the exact source commit, CI run, attempt, native architecture and independently retained candidate digest before downloading or executing its artifacts.
 
 The candidate provides Linux amd64 and arm64 programs for source capture, peer replication, S3-compatible and WebDAV uploads, owner recovery and the management API/interface. Workers hold ciphertext without data decryption keys. Capture encrypts content and original paths before transfer. Retained file versions share unchanged encrypted blocks and remain independently recoverable with the corresponding owner material. Placement and transit permissions apply per domain.

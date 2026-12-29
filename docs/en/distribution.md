@@ -110,6 +110,8 @@ Native CI also runs the selected distribution's `restore-external` against isola
 
 ## Downloadable CI candidates
 
+Format `outpost-ci-candidate-2` includes `install/bootstrap-worker.py` and `notes/{en,ru}/worker-install.md` in the selected inventory. See [first worker installation](worker-install.md). The native check reads the script once from the verified download, compares its SHA-256 with the selected manifest and runs those same bytes for preview, application and refusal checks. An ordinary local build can use the checkout script. Its receipt identifies the checkout and cannot satisfy downloaded installation. Format 1 remains readable for historical verification only.
+
 A successful native distribution job preserves one allowlisted candidate for seven days. Its artifact name binds the source commit, native architecture, Actions run and attempt. Both architectures have separate native execution evidence. The candidate contains the exact distribution, checksums/licenses, binary-bound CycloneDX files, both language versions of the candidate release notes and `candidate.json`. It includes no fixture data, recovery keys or owner journals. A candidate is not a GitHub Release or an accepted production deployment.
 
 Select the commit and successful job independently. Retain its `CANDIDATE_SELECTION` log record or job-summary receipt outside the download: repository, run/attempt, architecture, candidate-manifest SHA-256, inner archive SHA-256, artifact ID and the Actions artifact SHA-256. Match the authenticated Actions API metadata and download digest. Checksums taken only from the downloaded archive do not establish that selection. CI checks out the exact source head and embeds that commit in the candidate binaries.

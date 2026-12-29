@@ -15,11 +15,15 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("outpost_distribution_verifier", Path(__file__).with_name("verify-release.py"))
 distribution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(distribution)
-FORMAT = "outpost-ci-candidate-1"
+LEGACY_FORMAT = "outpost-ci-candidate-1"
+FORMAT = "outpost-ci-candidate-2"
 MAX_FILES = 64
 MAX_TOTAL = 512 << 20
 MAX_DOCUMENT = 2 << 20
 NOTES = {"notes/en/release-notes.md", "notes/ru/release-notes.md"}
+GUIDES = {"notes/en/worker-install.md", "notes/ru/worker-install.md"}
+BOOTSTRAP = "install/bootstrap-worker.py"
+MAX_MATERIAL = 128 << 10
 
 
 def document(path, maximum=MAX_DOCUMENT):
@@ -50,7 +54,7 @@ def candidate_document(raw, expected, selected):
         raise ValueError("wrong independently selected candidate manifest")
     d = json.loads(raw, object_pairs_hook=distribution.unique)
     if (not isinstance(d, dict) or set(d) != {"format", "state", *selected, "distributionManifestSHA256", "sbomManifestSHA256", "files"}
-            or d["format"] != FORMAT or d["state"] != "DEVELOPMENT_CANDIDATE"
+            or d["format"] not in (FORMAT, LEGACY_FORMAT) or d["state"] != "DEVELOPMENT_CANDIDATE"
             or any(type(d[k]) is not type(v) or d[k] != v for k, v in selected.items())):
         raise ValueError("candidate provenance does not match the independent selection")
     if any(not isinstance(d[k], str) or not re.fullmatch(r"[0-9a-f]{64}", d[k]) for k in ("distributionManifestSHA256", "sbomManifestSHA256")):
@@ -58,16 +62,19 @@ def candidate_document(raw, expected, selected):
     files = d["files"]
     if not isinstance(files, dict) or not 1 <= len(files) <= MAX_FILES:
         raise ValueError("invalid candidate inventory")
+    materials = NOTES if d["format"] == LEGACY_FORMAT else NOTES | GUIDES | {BOOTSTRAP}
     total = 0
     for name, item in files.items():
-        if (not safe_name(name) or not (name.startswith("distribution/") or name.startswith("sbom/") or name in NOTES)
+        if (not safe_name(name) or not (name.startswith("distribution/") or name.startswith("sbom/") or name in materials)
                 or not isinstance(item, dict) or set(item) != {"bytes", "sha256"}
-                or type(item["bytes"]) is not int or not 0 < item["bytes"] <= distribution.MAX_FILE
+                or type(item["bytes"]) is not int or not 0 < item["bytes"] <= (MAX_MATERIAL if name in materials else distribution.MAX_FILE)
                 or not isinstance(item["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])):
             raise ValueError("invalid candidate file")
         total += item["bytes"]
     if total + len(raw) + 65536 > MAX_TOTAL:
         raise ValueError("candidate inventory exceeds byte bound")
+    if not materials.issubset(files):
+        raise ValueError("candidate publication materials incomplete")
     return d
 
 
@@ -147,15 +154,24 @@ def verify(root, expected, selected):
         raise ValueError("compiled revision or native architecture differs")
     sbom_names = verify_sbom(root / "sbom", checked, manifest, d["sbomManifestSHA256"])
     allowed = {"distribution/" + x for x in manifest["files"]} | {"distribution/manifest.json", "distribution/SHA256SUMS"}
-    allowed |= {"sbom/" + x for x in sbom_names} | NOTES
+    notes = NOTES if d["format"] == LEGACY_FORMAT else NOTES | GUIDES
+    allowed |= {"sbom/" + x for x in sbom_names} | notes
+    if d["format"] == FORMAT:
+        allowed.add(BOOTSTRAP)
     if set(d["files"]) != allowed:
         raise ValueError("candidate contains files outside the publication allowlist")
-    for name in NOTES:
-        with distribution.regular(root / name, 128 << 10) as source:
-            if len(source.read().decode("utf-8").strip()) < 100:
-                raise ValueError("missing meaningful candidate release notes")
-    return {"format": FORMAT, **selected, "manifestSHA256": expected, "distributionManifestSHA256": d["distributionManifestSHA256"],
-            "state": "VERIFIED_CANDIDATE_BYTES", "runtimeAcceptance": False}
+    for name in notes:
+        with distribution.regular(root / name, MAX_MATERIAL) as source:
+            text = source.read().decode("utf-8").strip()
+            if len(text) < 100 or (name in GUIDES and (BOOTSTRAP not in text or "--approve" not in text)):
+                raise ValueError("missing candidate release notes or worker instructions")
+    result = {"format": d["format"], **selected, "manifestSHA256": expected,
+              "distributionManifestSHA256": d["distributionManifestSHA256"],
+              "state": "VERIFIED_CANDIDATE_BYTES", "runtimeAcceptance": False}
+    if d["format"] == FORMAT:
+        result["bootstrapScriptSHA256"] = d["files"][BOOTSTRAP]["sha256"]
+        result["workerGuideSHA256"] = {name: d["files"][name]["sha256"] for name in sorted(GUIDES)}
+    return result
 
 
 def extract(archive, output, expected, selected):

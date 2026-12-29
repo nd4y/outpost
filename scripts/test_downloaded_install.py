@@ -44,7 +44,7 @@ class DownloadedInstallTests(unittest.TestCase):
         self.artifact.chmod(0o600)
         raw = self.artifact.read_bytes()
         selection = {
-            "format": "outpost-ci-artifact-selection-1", "kind": "outpost-ci-candidate-1",
+            "format": "outpost-ci-artifact-selection-1", "kind": "outpost-ci-candidate-2",
             "repository": "sample/outpost", "commit": COMMIT, "runId": 127, "runAttempt": 2,
             "nativeArchitecture": arch, "artifactId": 918, "artifactSHA256": sha256(raw),
             "manifestSHA256": sha256(b"manifest"), "archiveSHA256": sha256(ARCHIVE),
@@ -114,14 +114,17 @@ class DownloadedInstallTests(unittest.TestCase):
 
     def test_receipt_requires_both_selected_images_and_the_full_native_sequence(self):
         selection, _ = self.package()
-        checked = {"distributionManifestSHA256": "c" * 64}
+        # A selected candidate need not have the same script as this checkout.
+        checked = {"distributionManifestSHA256": "c" * 64, "format": selection["kind"],
+                   "manifestSHA256": selection["manifestSHA256"], "bootstrapScriptSHA256": sha256(b"selected script"),
+                   "workerGuideSHA256": {name: sha256(name.encode()) for name in checks.candidate.GUIDES}}
         previous = "d" * 64
         clean = {"node": "2" * 64, "phase": "ACTIVE", "configurationRevision": 1}
         branch = {"node": "1" * 64, "phase": "ACTIVE", "configurationRevision": 2}
         rows = [{"test": name, "state": "PASS"} for name in checks.CASES]
         rows[2].update(node=branch["node"])
         bootstrap = dict(clean, node="3" * 64)
-        staged = dict(planSHA256="4" * 64, scriptSHA256=sha256((checks.HERE / "bootstrap-worker.py").read_bytes()),
+        staged = dict(planSHA256="4" * 64, scriptSHA256=checked["bootstrapScriptSHA256"], origin="candidate",
                       node=bootstrap["node"], refusals=5, previewWrites=0, autoStarted=False, cachedRevision=1)
         rows[-3].update(revision=1, volumeUnchanged=True, reinitialization="VOLUME_UNAVAILABLE", bootstrap=staged)
         rows[-2].update(before="outpost-replica-state-2", after="outpost-replica-state-6",
@@ -140,7 +143,8 @@ class DownloadedInstallTests(unittest.TestCase):
         def verify(r=receipt, installed=clean, upgraded=branch, boot=bootstrap):
             return checks.verify_installation(selection, checked, r, installed, upgraded, receipt["previous"], boot)
 
-        for bad in (None, {}, dict(staged, node=clean["node"]), dict(staged, autoStarted=0), dict(staged, autoStarted=True),
+        for bad in (None, {}, dict(staged, origin="checkout"), dict(staged, scriptSHA256=sha256(b"other")),
+                    dict(staged, node=clean["node"]), dict(staged, autoStarted=0), dict(staged, autoStarted=True),
                     dict(staged, planSHA256=""), dict(staged, scriptSHA256="a" * 64), dict(staged, refusals=4),
                     dict(staged, previewWrites=False), dict(staged, cachedRevision=True), dict(staged, extra=True)):
             with self.subTest(bootstrap=bad), self.assertRaises(ValueError):
@@ -154,6 +158,14 @@ class DownloadedInstallTests(unittest.TestCase):
                          (9, 7, sample_sha, 19456))
         self.assertFalse(proof["fullProductAcceptance"] or proof["coldHostBootVerified"])
         self.assertEqual(proof["priorKit"], prior)
+        self.assertEqual(proof["bootstrapOrigin"], "candidate")
+        self.assertEqual(proof["bootstrapScriptSHA256"], checked["bootstrapScriptSHA256"])
+        self.assertEqual(proof["workerGuideSHA256"], checked["workerGuideSHA256"])
+        for bad in (dict(format=checks.candidate.LEGACY_FORMAT), dict(manifestSHA256="0" * 64),
+                    dict(workerGuideSHA256={}), dict(workerGuideSHA256={"ru": "a" * 64}),
+                    dict(bootstrapScriptSHA256=None), dict(bootstrapScriptSHA256="bad")):
+            with self.subTest(materials=bad), self.assertRaises(ValueError):
+                checks.worker_materials(selection, dict(checked, **bad))
         for field in ("generation", "bytes", "sha256"):
             incomplete = {k: v for k, v in rows[-1].items() if k != field}
             with self.subTest(missing=field), self.assertRaises(ValueError):
