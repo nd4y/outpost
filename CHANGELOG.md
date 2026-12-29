@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Scope the simulated catalog error to the selected transfer and verify the preceding PUSH readback independently.
+
 - Check remaining space before transferring ordinary PUSH and PULL object bodies. Keep the last complete generation available and show a verified shortfall in local worker status when the estimate is available.
 
 - Check that the downloaded native CLI can restore a complete replica created by the previous source and worker after removing their private data.
