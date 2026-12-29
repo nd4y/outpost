@@ -60,6 +60,10 @@ The checker requires eight space checks in order, two complete protocols, three 
 
 ## Independent consumers and completion
 
+Pass independent expectations and the seven results to [validateExternalScaleReaders](../../scripts/external-scale-readers.mjs). Take the transcript SHA-256, size and generation IDs from the verified producer run, the two file digests from the verified source history, and the reader revision and executable digests from the pinned distributions. The report cannot supply its own expectations.
+
+Keep separate hashes for the restore log, verification log and output inspection of each case. All 21 hashes must be distinct. Each process runs offline with a 752 MiB memory limit. Reject a measured peak over 768 MiB, an out-of-memory event or swap use. The validator checks the report after the controller has read back the logs and inspected the files. It leaves overall acceptance open.
+
 Run seven independent restores. In each of the three holders, select generation 3 and compare it with the patched file. For each of the two downloaded replicas, select generations 1 and 2 and compare each with its own source digest. Verify hardlinks and attributes on every output.
 
 The harness ends with `standalone-consumers-pending=true`. This is an explicit incomplete acceptance stage. After it stops, fresh consumer processes must mount only the recovered immutable catalogs/objects, owner recovery material, a separately acquired and checksum-pinned standalone reader, and an empty output directory. Source input, all upload journals, holder indexes, planner/worker keys, running endpoints and network must be absent from those mount namespaces.

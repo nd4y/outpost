@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match seven offline restores to the external storage run, the selected generation and the original file digests. Reject reused evidence or missing resource measurements.
+
 - Check the session reply received by the page while an operator changes scope or refreshes a report. A cancelled request cannot pass the authority check.
 
 - Verify each external storage phase against its own worker, transfer and free space records. Keep offline reader acceptance separate from producer completion.
