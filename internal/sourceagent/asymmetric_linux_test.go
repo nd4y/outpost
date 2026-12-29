@@ -522,8 +522,13 @@ func newAsymmetricFixtureOptions(t *testing.T, epoch *fixtureEpoch, split bool, 
 	x.traffic = newAsymmetricTraffic(f.grant.Source, x.ids[0], x.ids[1], x.ids[2])
 	certs := [3]tls.Certificate{f.destination, f.replicaCertificate, follower}
 	for n := range 3 {
-		x.dirs[n] = filepath.Join(f.base, "asymmetric-holder-"+string(rune('a'+n)))
-		w, err := worker.Open(worker.Options{Directory: x.dirs[n], Node: x.ids[n], Owner: f.b.Local.Owner, Certificate: certs[n], Roots: f.roots, Initialize: true})
+		dir := filepath.Join(f.base, "asymmetric-holder-"+string(rune('a'+n)))
+		opts := worker.Options{Directory: dir, Node: x.ids[n], Owner: f.b.Local.Owner, Certificate: certs[n], Roots: f.roots, Initialize: true}
+		if options.ConfigureHolder != nil {
+			options.ConfigureHolder(t, n, &opts)
+		}
+		x.dirs[n] = opts.Directory
+		w, err := worker.Open(opts)
 		must(t, err)
 		x.workers[n] = w
 		t.Cleanup(func() { must(t, w.Close()) })

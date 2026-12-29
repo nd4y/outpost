@@ -8,6 +8,15 @@ For REQ-51 and AT-34 the native job verifies the candidate archive, then runs th
 
 ## Go checks by requirement
 
+`GO_CHECK_REPORT.operationalVolumes` records four distinct registered roots
+on one filesystem in the short AT-30 SQLite drill. Each holder has a 300 MiB
+budget with 60 MiB reserved. The source has 150 MiB with 30 MiB reserved.
+All four retain 20% while the usable budgets stay at 240 and 120 MiB. The
+test restarts the source agent. It checks all four directory bindings and
+reopens their capacity ledgers at that point and again at the end. B also
+checks its binding around retention. The counts measure directory and ledger
+checks. Independent disks and a four-host restart require separate evidence.
+
 The bounded SQLite drill emits `GO_CHECK_REPORT.operationalCost` alongside `operationalSQLite`. The two capture windows end after C catches up. For each window, `Calls` counts entries into the monitored HTTP handlers, `In` and `Out` count request bytes read and response bytes written, and `Puts` counts successful source object writes. Failed calls contribute their observed bytes. The follower's response bytes are already included. Headers, TLS overhead, TCP retries and provider charges are outside these counters.
 
 The test verifies both signed catalogs and the union of their objects at each stopped holder. It measures B before retention and A and C after catch-up. `shared`, `added` and `oldOnly` count objects and logical bytes common to both versions, unique to the new version and unique to history. `catalogBytes` covers the two signed catalogs. `allocatedA/B/C` counts 512-byte blocks once per device and inode for those files. Snapshot values exclude index, journal and directory overhead. They cannot establish a volume peak or predict freed space.

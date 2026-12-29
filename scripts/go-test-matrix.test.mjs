@@ -537,7 +537,9 @@ const costRow =
   "    operational_profile_linux_test.go:160: OUTPOST_SQLITE_COST elapsedNS=5000 selfCPUUS=254 childrenCPUUS=13 processMaxRSSKiB=1214 childMaxRSSKiB=652 baseCalls=16 baseIn=56 baseOut=89 basePuts=5 nextCalls=21 nextIn=169 nextOut=34005 nextPuts=3 sharedObjects=1 addedObjects=2 oldOnlyObjects=2 sharedBytes=29 addedBytes=170 oldOnlyBytes=165 catalogBytes=1413 allocatedA=2048 allocatedB=3072 allocatedC=4096\n";
 const kitRow =
   "    operational_profile_linux_test.go:166: OUTPOST_SQLITE_KIT exportNS=211 restoreNS=113 objects=3 logicalBytes=194 allocatedBytes=12288 rows=512 restores=1\n";
-const operationalLines = [firstPull, nextPull, operationalRow, costRow, kitRow];
+const volumeRow =
+  "    operational_profile_linux_test.go:182: OUTPOST_SQLITE_VOLUMES registered=4 filesystems=1 reopened=4 finalChecks=4 sourceCapacity=157286400 sourceReserve=31457280 holderCapacity=314572800 holderReserve=62914560\n";
+const operationalLines = [firstPull, nextPull, operationalRow, costRow, kitRow, volumeRow];
 const emitted = operatingEvents(operationalLines);
 const joined = await operatingReport(emitted);
 assert.equal(joined.operationalSQLite.removedObjectsB, 2);
@@ -554,6 +556,73 @@ assert.deepEqual(joined.operationalKit, {
   rows: 512,
   restores: 1,
 });
+assert.deepEqual(joined.operationalVolumes, {
+  registered: 4,
+  filesystems: 1,
+  reopened: 4,
+  finalChecks: 4,
+  sourceCapacity: 150 * 1024 * 1024,
+  sourceReserve: 30 * 1024 * 1024,
+  holderCapacity: 300 * 1024 * 1024,
+  holderReserve: 60 * 1024 * 1024,
+});
+assert(!Object.hasOwn(dbProof, "operationalVolumes"));
+const beforeVolumes = operationalLines.slice(0, -1);
+const volumeIndex = emitted.findIndex((line) => line.includes("OUTPOST_SQLITE_VOLUMES"));
+assert.equal(volumeIndex, emitted.length - 3);
+const [volumeEvent, testPass, packagePass] = emitted.slice(volumeIndex);
+for (const wrong of [
+  volumeRow.replace("registered=4", "registered=3"),
+  volumeRow.replace("filesystems=1", "filesystems=4"),
+  volumeRow.replace("reopened=4", "reopened=3"),
+  volumeRow.replace("finalChecks=4", "finalChecks=0"),
+  volumeRow.replace("sourceReserve=31457280", "sourceReserve=31457279"),
+  volumeRow.replace("holderReserve=62914560", "holderReserve=62914561"),
+  volumeRow.replace(
+    "sourceCapacity=157286400 sourceReserve=31457280",
+    "sourceCapacity=78643200 sourceReserve=15728640",
+  ),
+  volumeRow.replace(
+    "holderCapacity=314572800 holderReserve=62914560",
+    "holderCapacity=157286400 holderReserve=31457280",
+  ),
+  volumeRow.replace("registered=4", "registered=04"),
+  volumeRow.replace("filesystems=1 ", ""),
+  volumeRow.replace("operational_profile", "operational_follower"),
+  volumeRow.trimEnd() + " extra=1\n",
+]) {
+  assert.notEqual(wrong, volumeRow);
+  await assert.rejects(
+    operatingReport(operatingEvents([...beforeVolumes, wrong])),
+    /operational volumes/,
+  );
+}
+for (const stream of [
+  operatingEvents(beforeVolumes),
+  operatingEvents([...operationalLines, volumeRow]),
+  operatingEvents([...beforeVolumes.slice(0, -1), volumeRow, kitRow]),
+  emitted.map((item) =>
+    item === volumeEvent ? item.replace(operating.Test, operating.Test + "/child") : item,
+  ),
+  [...emitted.slice(0, volumeIndex), testPass, volumeEvent, packagePass],
+  [
+    ...emitted.slice(0, volumeIndex),
+    JSON.stringify({ ...operating, Action: "pause" }),
+    volumeEvent,
+    JSON.stringify({ ...operating, Action: "cont" }),
+    testPass,
+    packagePass,
+  ],
+])
+  await assert.rejects(operatingReport(stream), /operational volumes/);
+await assert.rejects(
+  operatingReport(
+    emitted.map((item) =>
+      item === volumeEvent ? item.replace(operating.Package, p + "peer") : item,
+    ),
+  ),
+  /outside the active Go package/,
+);
 for (const wrong of [
   kitRow.replace("exportNS=211", "exportNS=0"),
   kitRow.replace("restoreNS=113", "restoreNS=0"),
@@ -570,7 +639,7 @@ for (const wrong of [
 ]) {
   assert.notEqual(wrong, kitRow);
   await assert.rejects(
-    operatingReport(operatingEvents([...operationalLines.slice(0, 4), wrong])),
+    operatingReport(operatingEvents([...operationalLines.slice(0, 4), wrong, volumeRow])),
     /operational kit/,
   );
 }
@@ -599,6 +668,7 @@ const noShared = await operatingReport(
       .replace("objects=3", "objects=2")
       .replace("logicalBytes=194", "logicalBytes=165")
       .replace("allocatedBytes=12288", "allocatedBytes=0"),
+    volumeRow,
   ]),
 );
 assert.equal(noShared.operationalCost.sharedBytes, 0);
@@ -619,7 +689,7 @@ for (const wrong of [
   costRow.trimEnd() + " extra=1\n",
 ])
   await assert.rejects(
-    operatingReport(operatingEvents([...operationalLines.slice(0, 3), wrong, kitRow])),
+    operatingReport(operatingEvents([...operationalLines.slice(0, 3), wrong, kitRow, volumeRow])),
     /operational/,
   );
 for (const wrong of [
@@ -675,7 +745,7 @@ for (const [field, bad] of [
   const badRow = operationalRow.replace(new RegExp(" " + field + "=\\d+"), " " + field + "=" + bad);
   assert.notEqual(badRow, operationalRow);
   await assert.rejects(
-    operatingReport(operatingEvents([firstPull, nextPull, badRow, costRow, kitRow])),
+    operatingReport(operatingEvents([firstPull, nextPull, badRow, costRow, kitRow, volumeRow])),
     /operational/,
   );
 }

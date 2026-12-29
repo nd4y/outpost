@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise four registered runtime roots with a 20% reserve in the SQLite drill and check each persisted budget after reopening and at completion.
+
 - Scope the simulated catalog error to the selected transfer and verify the preceding PUSH readback independently.
 
 - Check remaining space before transferring ordinary PUSH and PULL object bodies. Keep the last complete generation available and show a verified shortfall in local worker status when the estimate is available.

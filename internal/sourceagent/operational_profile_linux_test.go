@@ -14,6 +14,7 @@ import (
 
 	"github.com/nd4y/outpost/internal/capture"
 	"github.com/nd4y/outpost/internal/control"
+	"github.com/nd4y/outpost/internal/diskbudget"
 	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/ingress"
@@ -38,9 +39,14 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	epoch := &fixtureEpoch{owner: owner, writer: key, trust: generation.Trust{
 		Domain: owner.Domain, Repository: storage.Hash([]byte("operational SQLite lineage")), Epoch: 1, Writer: writer, Maintenance: public,
 	}}
+	// Keep the previous usable budgets (120 and 240 MiB) with a 20% reserve.
+	var volumes operationalVolumes
+	holderLimits := control.Limits{Parallel: 2, AttemptMillis: 30000, PollSeconds: 1, CapacityBytes: 300 << 20, ReserveBytes: 60 << 20, SpoolBytes: 64 << 20, TelemetryBytes: 1 << 20}
 	x := newAsymmetricFixtureOptions(t, epoch, false, 2*time.Hour, time.Hour, fixtureOptions{
 		MaxSourceBytes: 8 << 20, MaxBytes: 64 << 20, MaxObjects: 4096, InitialSource: func(*testing.T, string) {},
-	}, control.Limits{Parallel: 2, AttemptMillis: 30000, PollSeconds: 1, CapacityBytes: 256 << 20, ReserveBytes: 16 << 20, SpoolBytes: 64 << 20, TelemetryBytes: 1 << 20})
+		Limits:          diskbudget.Limits{Capacity: 150 << 20, Reserve: 30 << 20, Spool: 64 << 20, Telemetry: 1 << 20},
+		ConfigureHolder: volumes.enrollHolder,
+	}, holderLimits)
 	f := x.f
 	signing := openOperationalProducer(t, ctx, x)
 	x.proof.Store(true)
@@ -59,9 +65,13 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 		http.Error(w, "test receiver unavailable", http.StatusServiceUnavailable)
 		return true
 	}
+	var reopened int
 	captureVersion := func(sequence int, previous []byte) (operationalSQLite, []byte, time.Duration) {
 		t.Helper()
 		v := exportOperationalSQLite(t, ctx, x, signing, sequence)
+		if sequence == 1 {
+			volumes.trackSource(t, ctx, f)
+		}
 		x.traffic.begin()
 		began := time.Now()
 		must(t, f.a.Next(ctx))
@@ -79,6 +89,7 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 				t.Fatal("second capture did not hit the receiver outage", err)
 			}
 			f.reopen(t)
+			reopened = volumes.check(t, ctx, x, holderLimits)
 			pending, err := f.a.Status(ctx)
 			must(t, err)
 			saved, err := f.a.Checkpoint(ctx)
@@ -133,7 +144,7 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	x.stopB()
 	bStore := measureOperationalHistory(t, x, 1, first.generation, second.generation)
 	kit := exportOperationalKit(t, ctx, x, first, bStore)
-	removed, maintenanceTime := retireOperationalBase(t, ctx, x, maintenance, first.generation, second.generation)
+	removed, maintenanceTime := retireOperationalBase(t, ctx, x, volumes.holders[1], maintenance, first.generation, second.generation)
 	isolated := restoreOperationalSQLite(t, ctx, x, 2, first, "offline-c-before-pull")
 	if x.traffic.snapshot().transfers[x.ids[2]] != 0 {
 		t.Fatal("holder C received data while stopped")
@@ -159,11 +170,17 @@ func TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance(t *testing.T
 	recovery, err := f.owner.RecoveryMaterial()
 	must(t, err)
 	kitRestore, rows := restoreOperationalKit(t, ctx, kit, recovery, first)
+	finalChecks := volumes.check(t, ctx, x, holderLimits)
+	if reopened != 4 || finalChecks != 4 {
+		t.Fatal("incomplete SQLite volume checks")
+	}
 	t.Logf("OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=%d sourceReopens=1 removedObjectsB=%d followerBytes=%d restores=6 rowsPerRestore=512 baseBytes=%d nextBytes=%d exportNS=%d baseNS=%d nextNS=%d firstPullNS=%d maintenanceNS=%d isolatedRestoreNS=%d catchUpNS=%d finalRestoresNS=%d",
 		refused.Load(), removed, transfer, first.size, second.size, (first.exportTime + second.exportTime).Nanoseconds(), baseTime.Nanoseconds(), patchTime.Nanoseconds(), initialPull.Nanoseconds(), maintenanceTime.Nanoseconds(), isolated.Nanoseconds(), catchup.Nanoseconds(), recoveryTime.Nanoseconds())
 	recordOperationalCosts(t, process.finish(t), baseTraffic, patchTraffic, aStore, bStore, cStore, refused.Load(), removed)
 	t.Logf("OUTPOST_SQLITE_KIT exportNS=%d restoreNS=%d objects=%d logicalBytes=%d allocatedBytes=%d rows=%d restores=1",
 		kit.exportTime.Nanoseconds(), kitRestore.Nanoseconds(), kit.objects, kit.logicalBytes, kit.allocatedBytes, rows)
+	t.Logf("OUTPOST_SQLITE_VOLUMES registered=4 filesystems=1 reopened=%d finalChecks=%d sourceCapacity=%d sourceReserve=%d holderCapacity=%d holderReserve=%d",
+		reopened, finalChecks, f.b.Limits.Capacity, f.b.Limits.Reserve, holderLimits.CapacityBytes, holderLimits.ReserveBytes)
 }
 
 func recordOperationalCosts(t *testing.T, usage operationalUsage, base, patch asymmetricSnapshot, a, b, c operationalStorage, refused int32, removed int) {

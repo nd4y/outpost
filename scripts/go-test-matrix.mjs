@@ -276,6 +276,39 @@ function operationalKitMeasurement(output, application, cost) {
   return kit;
 }
 
+const volumeFields = [
+  "registered",
+  "filesystems",
+  "reopened",
+  "finalChecks",
+  "sourceCapacity",
+  "sourceReserve",
+  "holderCapacity",
+  "holderReserve",
+];
+const volumeLine = new RegExp(
+  "^[ \\t]*(?:operational_profile_linux_test\\.go:[1-9]\\d*: )?OUTPOST_SQLITE_VOLUMES " +
+    volumeFields.map((name) => name + "=([1-9]\\d{0,8})").join(" ") +
+    "(?:\\r?\\n)?$",
+);
+function operationalVolumeMeasurement(output) {
+  const match = volumeLine.exec(output);
+  assert(match, "malformed operational volumes measurement");
+  const volumes = Object.fromEntries(volumeFields.map((key, i) => [key, Number(match[i + 1])]));
+  assert(
+    volumes.registered === 4 &&
+      volumes.filesystems === 1 &&
+      volumes.reopened === volumes.registered &&
+      volumes.finalChecks === volumes.registered &&
+      volumes.sourceCapacity === 150 * 1024 * 1024 &&
+      volumes.sourceReserve * 5 === volumes.sourceCapacity &&
+      volumes.holderCapacity === 300 * 1024 * 1024 &&
+      volumes.holderReserve * 5 === volumes.holderCapacity,
+    "inconsistent operational volumes measurement",
+  );
+  return volumes;
+}
+
 function independentLinkMeasurement(output) {
   const fields =
     /^[ \t]*(?:link_budget_linux_test\.go:[1-9]\d*: )?REQ-27 independent-link held-puts=([1-9]\d*) independent-put-bytes=([1-9]\d*) independent-get-bytes=([1-9]\d*) shared-readbacks=([1-9]\d*)(?:\r?\n)?$/.exec(
@@ -392,6 +425,7 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
   let operationalSQLite;
   let operationalCost;
   let operationalKit;
+  let operationalVolumes;
   const followers = [];
   let activeProtocol;
   let active = false;
@@ -440,6 +474,13 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
         "unexpected operational kit measurement",
       );
       operationalKit = operationalKitMeasurement(event.Output, operationalSQLite, operationalCost);
+    }
+    if (event.Action === "output" && event.Output.includes("OUTPOST_SQLITE_VOLUMES")) {
+      assert(
+        fromOperational && operationalActive && operationalKit && !operationalVolumes,
+        "unexpected operational volumes measurement",
+      );
+      operationalVolumes = operationalVolumeMeasurement(event.Output);
     }
     const fromSQLite = event.Package === sqlitePackage && event.Test === sqliteTest;
     if (fromSQLite && ["run", "cont", "pause", "pass", "skip"].includes(event.Action))
@@ -530,9 +571,11 @@ export async function goTestReport(lines, matrix, commit, tree, expectedUpdates 
       results.get(operational) === "pass" && operationalSQLite && operationalCost && operationalKit,
       "missing successful operational SQLite run",
     );
+    assert(operationalVolumes, "missing operational volumes measurement");
     report.operationalSQLite = operationalSQLite;
     report.operationalCost = operationalCost;
     report.operationalKit = operationalKit;
+    report.operationalVolumes = operationalVolumes;
   }
   const sqlite = sqlitePackage + "#" + sqliteTest;
   if (results.has(sqlite)) {

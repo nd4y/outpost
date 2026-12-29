@@ -166,6 +166,7 @@ type fixtureOptions struct {
 	Limits              diskbudget.Limits
 	CertificateLifetime time.Duration
 	InitialSource       func(*testing.T, string)
+	ConfigureHolder     func(*testing.T, int, *worker.Options)
 	RetainContext       bool
 }
 

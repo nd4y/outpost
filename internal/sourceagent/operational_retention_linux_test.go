@@ -11,13 +11,12 @@ import (
 	"time"
 
 	"github.com/nd4y/outpost/internal/generation"
-	"github.com/nd4y/outpost/internal/localfs"
 	"github.com/nd4y/outpost/internal/worker"
 )
 
 // The caller has stopped B after both acknowledgements. Never release pins or
 // initialize an absent replica to make this fixture eligible for retirement.
-func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixture, maintenance ed25519.PrivateKey, baseID, latestID string) (int, time.Duration) {
+func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixture, holder operationalVolume, maintenance ed25519.PrivateKey, baseID, latestID string) (int, time.Duration) {
 	t.Helper()
 	trust := x.f.grant.Trust
 	key, ok := x.f.replicaCertificate.PrivateKey.(ed25519.PrivateKey)
@@ -25,12 +24,14 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		!trust.Writer.Equal(x.f.writer.Public()) || baseID == latestID {
 		t.Fatal("invalid B maintenance fixture")
 	}
-	root, err := localfs.OpenRoot(x.dirs[1])
-	must(t, err)
-	defer func() { must(t, root.Close()) }()
+	admit := func() error { return holder.checkHandle(ctx) }
 	path := filepath.Join(worker.DomainDirectory("", trust), "replica")
 	visit := func(check func(*generation.Replica)) {
 		t.Helper()
+		must(t, admit())
+		root, err := holder.binding.Open(ctx, x.dirs[1], false)
+		must(t, err)
+		defer func() { must(t, root.Close()) }()
 		r, err := generation.OpenWorkerAt(root, path, trust, false, key)
 		must(t, err)
 		defer func() { must(t, r.Close()) }()
@@ -70,7 +71,7 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		}
 		wrong, err := generation.SignPermit(p, x.f.writer)
 		must(t, err)
-		if n, err := r.MaintainOnNode(ctx, wrong, x.ids[1], nil); n != 0 || !errors.Is(err, generation.ErrInvalid) {
+		if n, err := r.MaintainOnNode(ctx, wrong, x.ids[1], admit); n != 0 || !errors.Is(err, generation.ErrInvalid) {
 			t.Fatalf("B did not reject writer maintenance: removed=%d err=%v", n, err)
 		}
 		if !reflect.DeepEqual(before, inspect(r, history)) {
@@ -79,7 +80,7 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		raw, err := generation.SignPermit(p, maintenance)
 		must(t, err)
 		start := time.Now()
-		removed, err = r.MaintainOnNode(ctx, raw, x.ids[1], nil)
+		removed, err = r.MaintainOnNode(ctx, raw, x.ids[1], admit)
 		elapsed = time.Since(start)
 		must(t, err)
 		after = inspect(r, history[1:])
