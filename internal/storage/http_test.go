@@ -446,42 +446,120 @@ func TestProtocolProbeStaysBoundedAcrossRestartsConcurrentWorkersAndLostReply(t 
 func TestProtocolRetriesAndLostReply(t *testing.T) {
 	for _, kind := range []string{"s3", "webdav"} {
 		t.Run(kind, func(t *testing.T) {
-			var throttle atomic.Int64
-			var cut atomic.Bool
-			s := teststore.New(t, teststore.Options{Kind: kind, Namespace: Hash([]byte(kind)), Before: func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
-				if r.Method == "PUT" && strings.HasPrefix(key, "part-") && throttle.Add(1) <= 2 {
-					w.Header().Set("Retry-After", "0")
-					w.WriteHeader(429)
-					return true
-				}
-				return false
-			}, AfterWrite: func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
-				if strings.HasPrefix(key, "part-") && !cut.Swap(true) {
-					conn, _, e := w.(http.Hijacker).Hijack()
-					if e == nil {
-						conn.Close()
-					}
-					return true
-				}
-				return false
-			}})
-			b := backend(t, s)
 			data := []byte("opaque payload")
 			part := generation.Object{ID: Hash(data), Bytes: len(data)}
-			// First budget ends at the lost durable-write reply. A new invocation safely resumes.
-			e := b.PutPart(context.Background(), part, data)
-			if e != nil && !errors.Is(e, ErrUnavailable) {
-				t.Fatal(e)
-			}
-			if e = b.PutPart(context.Background(), part, data); e != nil {
-				t.Fatal(e)
-			}
-			if s.Snapshot().Writes["part-"+part.ID] != 1 || !cut.Load() {
-				t.Fatal("duplicate or lost-reply path not exercised")
+			name := "part-" + part.ID
+			// Lose a durable reply both with retries left and on the last attempt.
+			for _, throttled := range []int32{0, 2} {
+				var puts, gets atomic.Int32
+				var pending, blindRetry, cut atomic.Bool
+				s := teststore.New(t, teststore.Options{
+					Kind: kind, Namespace: Hash([]byte(kind)),
+					Before: func(w http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
+						if key != name {
+							return false
+						}
+						// Count attempts before the target can reject a duplicate with 412.
+						switch r.Method {
+						case http.MethodGet:
+							gets.Add(1)
+							pending.Store(false)
+						case http.MethodPut:
+							if pending.Swap(true) {
+								blindRetry.Store(true)
+							}
+							if puts.Add(1) <= throttled {
+								w.Header().Set("Retry-After", "0")
+								w.WriteHeader(http.StatusTooManyRequests)
+								return true
+							}
+						}
+						return false
+					},
+					AfterWrite: func(_ http.ResponseWriter, _ *http.Request, _, key string, _ []byte) bool {
+						if key == name && !cut.Swap(true) {
+							panic(http.ErrAbortHandler)
+						}
+						return false
+					},
+				})
+				b := backend(t, s)
+				err := b.PutPart(t.Context(), part, data)
+				if err != nil && !errors.Is(err, ErrUnavailable) {
+					t.Fatal(err)
+				}
+				if !cut.Load() || err == nil && pending.Load() {
+					t.Fatalf("throttled=%d: missing lost reply or unverified success", throttled)
+				}
+				// A new invocation must check the existing bytes without another PUT.
+				before := gets.Load()
+				if err := b.PutPart(t.Context(), part, data); err != nil {
+					t.Fatal(err)
+				}
+				if s.Snapshot().Writes[name] != 1 || puts.Load() != throttled+1 || blindRetry.Load() ||
+					pending.Load() || gets.Load() == before {
+					t.Fatalf("throttled=%d: unexpected part replay, PUT=%d GET=%d blind retry=%t", throttled, puts.Load(), gets.Load(), blindRetry.Load())
+				}
 			}
 		})
 	}
 }
+func TestUncertainCreateRefusesUnverifiedReadback(t *testing.T) {
+	for _, kind := range []string{"s3", "webdav"} {
+		for _, fault := range []string{"denied", "unavailable", "conflict"} {
+			t.Run(kind+"/"+fault, func(t *testing.T) {
+				data := []byte("durable immutable part")
+				key := "part-" + Hash(data)
+				var written atomic.Bool
+				var puts, reads atomic.Int32
+				target := teststore.New(t, teststore.Options{
+					Kind: kind, Namespace: Hash([]byte(t.Name())),
+					Before: func(w http.ResponseWriter, r *http.Request, _, id string, _ []byte) bool {
+						if id != key {
+							return false
+						}
+						if r.Method == http.MethodPut {
+							puts.Add(1)
+						}
+						if !written.Load() || r.Method != http.MethodGet {
+							return false
+						}
+						reads.Add(1)
+						switch fault {
+						case "denied":
+							w.WriteHeader(http.StatusForbidden)
+						case "unavailable":
+							w.WriteHeader(http.StatusServiceUnavailable)
+						case "conflict":
+							_, _ = w.Write([]byte("changed immutable part"))
+						}
+						return true
+					},
+					AfterWrite: func(w http.ResponseWriter, _ *http.Request, _, id string, _ []byte) bool {
+						if id != key {
+							return false
+						}
+						written.Store(true)
+						w.WriteHeader(http.StatusBadGateway)
+						return true
+					},
+				})
+				want := map[string]error{"denied": ErrDenied, "unavailable": ErrUnavailable, "conflict": ErrConflict}[fault]
+				for i := 1; i <= 2; i++ {
+					// Fresh backend, no in-memory knowledge of the previous operation.
+					b := backend(t, target)
+					before := reads.Load()
+					err := b.Put(t.Context(), key, data)
+					b.Close()
+					if !errors.Is(err, want) || puts.Load() != 1 || reads.Load() <= before || target.Snapshot().Writes[key] != 1 {
+						t.Fatalf("call %d issued a blind write or accepted an unverified part: %v", i, err)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestProtocolLongThrottlePersistsAcrossCalls(t *testing.T) {
 	for _, kind := range []string{"s3", "webdav"} {
 		for _, hint := range []string{"60", "184467440737095516160"} {

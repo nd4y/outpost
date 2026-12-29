@@ -93,6 +93,8 @@ The [bounded signing receipt](../s3-signing-evidence.json) records six focused a
 
 ## Complete generations and recovery
 
+Before a conditional create, the worker reads the destination. Identical bytes finish the operation. Only a missing object allows a PUT. A lost reply or transient error requires another GET before any retry, including when a new worker takes over. A denied or failed read stops the write. A mismatch reports a conflict. After a successful PUT or a precondition failure, the worker retries only the confirming read. The separate probe deliberately tests rejection of a conflicting write.
+
 `TestExternalPublicationReadbackTimeoutResumesBothProtocols` (AT-16) stalls a controlled HTTPS response after status 200 and one byte of the second part. For S3 and WebDAV, the request must time out while the caller still has time to retry. The client must account for the partial response, release its single request slot and leave the previous version recoverable. The failed attempt must publish no marker. A retry through the same client must verify the whole part without rewriting it, publish once and allow independent recovery of both versions. This covers conditional PUT. WebDAV MOVE and each configured endpoint require their own checks.
 
 When retrying an already prepared part, the worker checks its current volume guard, spool quota and physical free-space reserve before network work. The worker reads the capacity ledger and then checks the live volume again before proceeding. Durable preparation and verified completion still reserve space and update the journal through their normal admission paths.

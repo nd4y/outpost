@@ -554,6 +554,27 @@ const requiredFlows = [
     "internal/generation/maintenance_damage_linux_test.go",
     "TestMaintenanceRevokesSharedPublications",
   ],
+  [
+    ["REQ-19", "REQ-27"],
+    "internal/storage/traffic_linux_test.go",
+    "TestConditionalAdmissionSeparatesReadAndWriteTimeouts",
+  ],
+  [["REQ-19"], "internal/storage/http_test.go", "TestProtocolRetriesAndLostReply"],
+  [
+    ["REQ-19"],
+    "internal/storage/move_http_linux_test.go",
+    "TestWebDAVMoveLostRepliesResumeOwnedStage",
+  ],
+  [
+    ["REQ-19", "REQ-28"],
+    "internal/storage/http_test.go",
+    "TestUncertainCreateRefusesUnverifiedReadback",
+  ],
+  [
+    ["REQ-19", "REQ-42", "REQ-53"],
+    "internal/storage/traffic_linux_test.go",
+    "TestHTTPMeterCountsOnlyVerifiedMissRetries",
+  ],
   [["REQ-01", "REQ-51"], "scripts/test_sbom.py", "test_native_and_cross_generated_inventories"],
   [["REQ-51"], "scripts/test_sbom.py", "test_build_identity_and_settings"],
   [["REQ-01", "REQ-51"], "scripts/test_sbom.py", "test_no_replaced_empty_or_duplicated_modules"],

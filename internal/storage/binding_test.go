@@ -63,9 +63,9 @@ func TestEnsureBindingConditional(t *testing.T) {
 				ops = nil
 			}
 
-			const probes = "PUT probe, GET probe, PUT probe, GET probe, "
-			check(b.Probe(ctx), nil, probes+"GET layout, PUT layout, GET layout")
-			check(b.Probe(ctx), nil, probes+"GET layout")
+			const verifyProbe = "GET probe, PUT probe, GET probe, "
+			check(b.Probe(ctx), nil, "GET probe, PUT probe, "+verifyProbe+"GET layout, PUT layout, GET layout")
+			check(b.Probe(ctx), nil, "GET probe, PUT probe, "+verifyProbe+"GET layout")
 			data := []byte("binding")
 			check(b.EnsureBinding(ctx, "layout", data), ErrConflict, "GET layout")
 			check(b.EnsureBinding(ctx, plan, data), nil, "GET plan, PUT plan, GET plan")

@@ -67,8 +67,13 @@ func TestWebDAVMoveLostRepliesResumeOwnedStage(t *testing.T) {
 	defer book.Close()
 	ctx = WithWriteAttempts(context.Background(), book)
 	dropMove.Store(true)
-	if err := b.Put(ctx, key, data); err != nil {
+	measured, meter := WithHTTPMeter(ctx, b.Profile())
+	if err := b.Put(measured, key, data); err != nil {
 		t.Fatal("lost MOVE reply was not settled by readback", err)
+	}
+	if counts := meter.Snapshot(); counts.Incomplete || counts.MoveRequests != 1 || counts.PutRequests != 0 ||
+		counts.ObjectResponseBytes != int64(len(data)) || counts.StagingResponseBytes != int64(len(data)) {
+		t.Fatal("uncertain MOVE repeated a mutation or skipped readback", counts)
 	}
 	if got := destination.Load(); got != b.resourceURL(key) {
 		t.Fatal("unexpected MOVE destination", got)

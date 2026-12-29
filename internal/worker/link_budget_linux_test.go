@@ -93,7 +93,7 @@ func TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic(t *testing.T) {
 			shared = max(shared, r.elapsed)
 		}
 		n := int64(len(data))
-		if r.counts.RequestBytes != n || r.counts.ResponseBytes != n || r.counts.Requests != 2 {
+		if r.counts.RequestBytes != n || r.counts.ResponseBytes != n || r.counts.Requests != 3 || r.counts.GetRequests != 2 || r.counts.PutRequests != 1 {
 			t.Fatal("body pacing changed measured data", r)
 		}
 		got, err := os.ReadFile(servers[r.index].Path(key))
@@ -125,8 +125,8 @@ func TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic(t *testing.T) {
 	verify := func(r result) {
 		t.Helper()
 		c, n := r.counts, int64(len(probe))
-		if r.err != nil || !c.Valid() || c.Incomplete || c.Requests != 2 || c.PutRequests != 1 ||
-			c.GetRequests != 1 || c.RequestBytes != n || c.ResponseBytes != n {
+		if r.err != nil || !c.Valid() || c.Incomplete || c.Requests != 3 || c.PutRequests != 1 ||
+			c.GetRequests != 2 || c.RequestBytes != n || c.ResponseBytes != n {
 			t.Fatal("link probe did not complete one PUT and exact readback", r.index)
 		}
 		s := servers[r.index]
@@ -160,7 +160,8 @@ func TestBootstrapLinkBudgetPacesSharedS3AndWebDAVBodyTraffic(t *testing.T) {
 	for range held {
 		r := <-done
 		verify(r)
-		readbacks += r.counts.GetRequests
+		// One GET establishes absence. Only the second returns the stored body.
+		readbacks += r.counts.ResponseBytes / int64(len(probe))
 	}
 	t.Logf("REQ-27 independent-link held-puts=%d independent-put-bytes=%d independent-get-bytes=%d shared-readbacks=%d",
 		len(held), independent.counts.RequestBytes, independent.counts.ResponseBytes, readbacks)

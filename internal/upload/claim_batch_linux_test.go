@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -302,19 +303,30 @@ func TestClaimBatchCacheRequiresActualReadbackAndCurrentLease(t *testing.T) {
 	}
 	round, end := j.plan.round(time.Now())
 	var cache partClaimCache
+	var puts, readbacks atomic.Int32
 	target.Options.Before = func(w http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
-		if r.Method == http.MethodGet && strings.HasPrefix(key, "claim-") {
+		if !strings.HasPrefix(key, "claim-") {
+			return false
+		}
+		if r.Method == http.MethodPut {
+			puts.Add(1)
+		}
+		// Let the initial GET miss. Corrupt only the first read of the
+		// claim that the target has already committed and synced.
+		if r.Method == http.MethodGet && target.Snapshot().Writes[key] == 1 && readbacks.Add(1) == 1 {
 			_, _ = w.Write([]byte("wrong claim readback"))
 			return true
 		}
 		return false
 	}
 	err = cache.ensure(ctx, backend, j, tasks, State{}, tasks[0].Part, round, end, f.keys[0])
-	if !errors.Is(err, storage.ErrConflict) || len(cache.ready) != 0 {
-		t.Fatal("false readback populated the claim cache", err)
+	if !errors.Is(err, storage.ErrConflict) || len(cache.ready) != 0 || puts.Load() != 1 || readbacks.Load() != 1 {
+		t.Fatal("expected rejection of a false readback after one durable claim PUT", err)
 	}
-	target.Options.Before = nil
 	must(t, cache.ensure(ctx, backend, j, tasks, State{}, tasks[0].Part, round, end, f.keys[0]))
+	if puts.Load() != 1 || readbacks.Load() != 2 {
+		t.Fatal("claim retry must verify the stored bytes without another PUT")
+	}
 	requests := target.Snapshot().Requests
 	must(t, cache.ensure(ctx, backend, j, tasks, State{}, tasks[1].Part, round, end, f.keys[0]))
 	if target.Snapshot().Requests != requests || len(cache.ready) != maxClaimBatchMembers {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read the destination before retrying uncertain S3-compatible and WebDAV writes, even after restart. Count only the payload bytes actually resent and reconcile a lost WebDAV MOVE response before a new move.
+
 - Match each CycloneDX module list and package URL to its Linux binary. Correct host architecture labels on cross-builds. The Python verifier accepts previous inventories and checks the linked module count and digest for new candidates.
 
 - Recheck previously published generations locally after a newer generation repairs their shared objects. Keep unfinished receptions out of scheduled checks.

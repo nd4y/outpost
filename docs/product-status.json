@@ -2898,6 +2898,26 @@
         {
           "path": "internal/ingress/catalog_conflict_linux_test.go",
           "name": "TestRegistryCatalogConflictFencesAdmissionAndKeepsReceiptReplay"
+        },
+        {
+          "path": "internal/storage/http_test.go",
+          "name": "TestProtocolRetriesAndLostReply"
+        },
+        {
+          "path": "internal/storage/move_http_linux_test.go",
+          "name": "TestWebDAVMoveLostRepliesResumeOwnedStage"
+        },
+        {
+          "path": "internal/storage/http_test.go",
+          "name": "TestUncertainCreateRefusesUnverifiedReadback"
+        },
+        {
+          "path": "internal/storage/traffic_linux_test.go",
+          "name": "TestHTTPMeterCountsOnlyVerifiedMissRetries"
+        },
+        {
+          "path": "internal/storage/traffic_linux_test.go",
+          "name": "TestConditionalAdmissionSeparatesReadAndWriteTimeouts"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -4461,6 +4481,10 @@
         {
           "path": "internal/upload/upload_linux_test.go",
           "name": "TestThreeIndependentAccountsAndRestrictedHolder"
+        },
+        {
+          "path": "internal/storage/traffic_linux_test.go",
+          "name": "TestConditionalAdmissionSeparatesReadAndWriteTimeouts"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -4599,6 +4623,10 @@
         {
           "path": "internal/upload/scale_linux_test.go",
           "name": "TestFullGenerationExternalScale"
+        },
+        {
+          "path": "internal/storage/http_test.go",
+          "name": "TestUncertainCreateRefusesUnverifiedReadback"
         }
       ],
       "acceptance": ["AT-16"],
@@ -8037,6 +8065,10 @@
         {
           "path": "internal/worker/telemetry_snapshot_linux_test.go",
           "name": "TestWorkerTelemetrySnapshotFitsFullExternalPage"
+        },
+        {
+          "path": "internal/storage/traffic_linux_test.go",
+          "name": "TestHTTPMeterCountsOnlyVerifiedMissRetries"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -11830,6 +11862,10 @@
         {
           "path": "internal/sourceagent/operational_metadata_linux_test.go",
           "name": "TestOperationalMetadataRejectsDrift"
+        },
+        {
+          "path": "internal/storage/traffic_linux_test.go",
+          "name": "TestHTTPMeterCountsOnlyVerifiedMissRetries"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

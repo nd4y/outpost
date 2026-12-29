@@ -279,7 +279,15 @@ func (g *RequestGate) cooldown(account *RequestGate, delay time.Duration) {
 	}
 }
 
+// One traffic counter per logical conditional create, including the bytes
+// actually resent after a verified miss.
+type conditionalWrite struct {
+	traffic *requestTraffic
+	delay   time.Duration
+}
+
 type requestOptions struct {
+	write       *conditionalWrite
 	stage       bool
 	objectStage bool
 	destination string
@@ -318,12 +326,15 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 		return nil, 0, ErrDenied
 	}
 	attempts := b.profile.Attempts
+	if method == http.MethodPut || method == "MOVE" {
+		// Mutations are retried by their caller only after reconciling the
+		// destination. Staging and MOVE use the durable attempt book.
+		attempts = 1
+	}
 	if options.stage {
 		if b.profile.WriteMode != WebDAVMoveMode || method != http.MethodPut || !moveTemporary(key) || options.destination != "" {
 			return nil, 0, ErrDenied
 		}
-		// A lost staging PUT reply is reconciled from the attempt book.
-		attempts = 1
 	}
 	if method == "MOVE" || options.destination != "" {
 		if b.profile.WriteMode != WebDAVMoveMode || method != "MOVE" || !moveTemporary(key) || !safeName(options.destination, 170) || moveTemporary(options.destination) || len(payload) != 0 {
@@ -368,7 +379,12 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 		defer b.account.leave()
 	}
 	var last int
-	traffic := b.requestTraffic(ctx, method, key, options)
+	var traffic *requestTraffic
+	if options.write != nil {
+		traffic = options.write.traffic
+	} else {
+		traffic = b.requestTraffic(ctx, method, key, options)
+	}
 	for attempt := 0; attempt < attempts; attempt++ {
 		if time.Now().Unix() >= b.credentials.ExpiresUnix {
 			return nil, 0, ErrCredentialsExpired
@@ -392,9 +408,10 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 			req.Header.Set("Content-Type", "application/xml")
 			req.GetBody = nil
 		}
-		if options.stage {
+		if options.stage || options.write != nil {
 			req.GetBody = nil
-		} else if method == http.MethodPut {
+		}
+		if !options.stage && method == http.MethodPut {
 			req.Header.Set("If-None-Match", "*")
 		}
 		if method == "MOVE" {
@@ -461,6 +478,9 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 						delay = min(remaining, max(time.Duration(0), delay))
 						// Preserve server backoff across calls and already waiting requests.
 						b.gate.cooldown(b.account, delay)
+						if options.write != nil {
+							options.write.delay = delay
+						}
 						if delay > 30*time.Second {
 							return nil, last, ErrUnavailable
 						}
@@ -491,10 +511,40 @@ func (b *Backend) Put(ctx context.Context, key string, data []byte) error {
 	if b.profile.WriteMode == WebDAVMoveMode {
 		return b.putMove(ctx, key, data)
 	}
-	_, _, e := b.request(ctx, http.MethodPut, key, data)
-	if e != nil && !errors.Is(e, ErrConflict) {
-		return e
+	return b.putConditional(ctx, key, data, false)
+}
+
+func (b *Backend) putConditional(ctx context.Context, key string, data []byte, probe bool) error {
+	if !safeName(key, 170) || len(data) > b.profile.MaxObjectBytes {
+		return ErrCapacity
 	}
+	// Each request gets its own admission timeout. The caller's deadline
+	// and the credential lifetime still bound the complete operation.
+	ctx, cancel := context.WithDeadline(ctx, b.CredentialExpiry())
+	defer cancel()
+	write := conditionalWrite{traffic: b.requestTraffic(ctx, http.MethodPut, key, requestOptions{})}
+	for attempt := 0; ; attempt++ {
+		// A previous process may have lost the reply. Only confirmed
+		// absence permits a write. The diagnostic probe also deliberately
+		// tests duplicate creation with its fixed public bytes once.
+		err := b.exact(ctx, key, data)
+		if !errors.Is(err, ErrNotFound) && !(probe && attempt == 0 && err == nil) {
+			return err
+		}
+		write.delay = time.Duration(attempt+1) * 50 * time.Millisecond
+		_, _, err = b.requestWith(ctx, http.MethodPut, key, data, requestOptions{write: &write})
+		if err == nil || errors.Is(err, ErrConflict) {
+			break
+		}
+		if !errors.Is(err, ErrUnavailable) || attempt+1 >= b.profile.Attempts || write.delay > 30*time.Second {
+			return err
+		}
+		if err = pause(ctx, write.delay); err != nil {
+			return err
+		}
+	}
+	// Even a successful create or a precondition failure needs independent
+	// confirmation. Delayed visibility here may retry reads only.
 	for attempt := 0; attempt < b.profile.Attempts; attempt++ {
 		got, readErr := b.Get(ctx, key)
 		if readErr == nil {
@@ -507,7 +557,7 @@ func (b *Backend) Put(ctx context.Context, key string, data []byte) error {
 			return readErr
 		}
 		if attempt+1 < b.profile.Attempts {
-			if e = pause(ctx, 50*time.Millisecond); e != nil {
+			if e := pause(ctx, 50*time.Millisecond); e != nil {
 				return e
 			}
 		}
@@ -527,9 +577,6 @@ func (b *Backend) EnsureBinding(ctx context.Context, key string, data []byte) er
 	if len(data) < 1 || len(data) > b.profile.MaxObjectBytes {
 		return ErrCapacity
 	}
-	if err := b.exact(ctx, key, data); !errors.Is(err, ErrNotFound) {
-		return err
-	}
 	return b.Put(ctx, key, data)
 }
 
@@ -545,7 +592,7 @@ func (b *Backend) Probe(ctx context.Context) error {
 	value := sha256.Sum256([]byte("outpost-storage-probe-1\x00" + b.profile.Namespace))
 	data := value[:]
 	key := "probe-" + Hash(data)
-	if e := b.Put(ctx, key, data); e != nil {
+	if e := b.putConditional(ctx, key, data, true); e != nil {
 		return e
 	}
 	other := append([]byte(nil), data...)

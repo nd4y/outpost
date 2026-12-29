@@ -458,10 +458,22 @@ func TestQueueInterruptedAdmissionExpiryAndCompletionCleanup(t *testing.T) {
 	}
 }
 func TestQueueThrottleDeadlineSurvivesReopen(t *testing.T) {
+	for _, kind := range []string{"s3", "webdav"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			checkReopenedThrottle(t, kind)
+		})
+	}
+}
+
+func checkReopenedThrottle(t *testing.T, kind string) {
+	t.Helper()
 	f := newFixture(t)
-	target := f.server(t, "webdav", 0, func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
+	var notBefore atomic.Int64
+	target := f.server(t, kind, 0, func(w http.ResponseWriter, r *http.Request, actor, key string, body []byte) bool {
+		notBefore.CompareAndSwap(0, time.Now().Add(time.Minute).UnixMilli())
 		w.Header().Set("Retry-After", "60")
-		w.WriteHeader(429)
+		w.WriteHeader(http.StatusTooManyRequests)
 		return true
 	})
 	q, dir := queueFor(t, f, queueLimits())
@@ -481,20 +493,35 @@ func TestQueueThrottleDeadlineSurvivesReopen(t *testing.T) {
 	if e := q.Run(ctx, f.replicas[0], shortLived, f.keys[0]); !errors.Is(e, context.DeadlineExceeded) {
 		t.Fatal(e)
 	}
-	state, e := q.Status(context.Background())
-	must(t, e)
-	if state.Jobs[op].NextMillis < time.Now().Add(30*time.Second).UnixMilli() {
-		t.Fatal("server cooldown not persisted")
+	waiting := func(queue *Queue) int64 {
+		t.Helper()
+		state, err := queue.Status(t.Context())
+		must(t, err)
+		job := state.Jobs[op]
+		if job.Phase != "RETRY_WAIT" || job.Attempts != 1 || job.Receipt != nil || job.CleanupPending {
+			t.Fatal("throttled job advanced without permission", job.Phase, job.Attempts)
+		}
+		return job.NextMillis
 	}
 	before := target.Snapshot().Requests
+	next := waiting(q)
+	if before != 1 || notBefore.Load() == 0 || next < notBefore.Load() ||
+		next > time.Now().Add(time.Minute).UnixMilli() || next < time.Now().Add(30*time.Second).UnixMilli() {
+		t.Fatal("server cooldown not persisted after the first request")
+	}
 	must(t, q.Close())
 	reopened, e := OpenQueue(dir, f.workers[0].ID, f.authority, queueLimits(), false)
 	must(t, e)
 	defer reopened.Close()
+	if waiting(reopened) != next {
+		t.Fatal("reopening changed the retry deadline")
+	}
 	bounded, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer stop()
-	_ = reopened.Run(bounded, f.replicas[0], f.resolve(t, target), f.keys[0])
-	if target.Snapshot().Requests != before {
+	if err := reopened.Run(bounded, f.replicas[0], f.resolve(t, target), f.keys[0]); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("queue did not wait for the persisted cooldown", err)
+	}
+	if time.Now().UnixMilli() >= next || target.Snapshot().Requests != before || waiting(reopened) != next {
 		t.Fatal("restart bypassed persisted throttle")
 	}
 }
