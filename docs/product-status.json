@@ -10752,6 +10752,8 @@
         "internal/worker",
         "internal/diskbudget",
         "cmd/outpost",
+        "cmd/outpost-kit",
+        "scripts/first-file.sh",
         "internal/isolation",
         "internal/telemetry",
         "packaging",
@@ -11121,6 +11123,10 @@
         {
           "path": "cmd/outpost/help_linux_test.go",
           "name": "TestHelpExplainsFirstStep"
+        },
+        {
+          "path": "cmd/outpost-kit/help_linux_test.go",
+          "name": "TestKitHelpExplainsFirstStep"
         }
       ],
       "acceptance": ["AT-31"],

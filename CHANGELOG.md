@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add bilingual `outpost-kit` help and a first backup guide with two separately restored file versions. Explain how to configure a receiver before worker installation and confirm data receipt.
+
 - Explain the purpose of Outpost and the first version check in English and Russian CLI help. Test recovery when the final descriptor part is one byte short and the signed kit envelope is intact.
 
 - Retry a completed peer transfer's pending hold release after restart. Preserve the verification receipt and byte counts, respect pauses and check the exact PULL release response.

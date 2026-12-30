@@ -438,6 +438,18 @@ jobs:
             --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/downloaded-install" \
             --previous-root "$RUNNER_TEMP/previous" --previous-manifest-sha256 "$previous_hash" \
             --fixture-binary "$RUNNER_TEMP/container-fixture.test"
+      - name: Restore both versions from the packaged first file guide
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/downloaded-install/selected"
+          example="$PWD/scripts/first-file.sh"
+          for lang in en ru; do
+            sed -n '/^<!-- first-file-example -->$/,/^<!-- \/first-file-example -->$/p' "$root/notes/$lang/worker-install.md" |
+              sed -n '/^```sh$/,/^```$/p' | sed '1d;$d' | cmp "$example" -
+          done
+          cd "$root"
+          timeout 30s env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ARCH="$NATIVE_ARCHITECTURE" \
+            OUTPOST_TRIAL_PARENT="$RUNNER_TEMP" sh "$example"
       - name: Recover a complete replica written by the previous CLI using the downloaded CLI
         run: |
           set -euo pipefail

@@ -555,6 +555,7 @@ const requiredFlows = [
     "TestMaintenanceRevokesSharedPublications",
   ],
   [["REQ-49"], "cmd/outpost/help_linux_test.go", "TestHelpExplainsFirstStep"],
+  [["REQ-49"], "cmd/outpost-kit/help_linux_test.go", "TestKitHelpExplainsFirstStep"],
   [
     ["REQ-19", "REQ-33", "REQ-40", "REQ-48"],
     "internal/peer/cleanup_linux_test.go",
@@ -1302,7 +1303,9 @@ for (const item of product.requirements) {
       );
       continue;
     }
-    assert(/^(?:internal\/[a-z_]+|cmd\/outpost)\/[a-z][a-z0-9_]*_test\.go$/.test(check.path));
+    assert(
+      /^(?:internal\/[a-z_]+|cmd\/outpost(?:-kit)?)\/[a-z][a-z0-9_]*_test\.go$/.test(check.path),
+    );
     assert(/^Test[A-Za-z0-9]+$/.test(check.name));
     assert(
       read(check.path).includes(`func ${check.name}(t *testing.T)`),

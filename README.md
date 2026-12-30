@@ -1,5 +1,87 @@
 # Outpost
 
+[Русский](README.ru.md) | [Candidate release notes](docs/en/release-notes.md)
+
+Outpost encrypts files at the source so you can restore an earlier version from an exported kit even when the original storage and other nodes are offline.
+
+![Outpost encrypts data before sending copies to permitted nodes and external storage](docs/assets/architecture.svg)
+
+## Back up and restore your first file
+
+Try `outpost-kit` with a test file on one Linux machine. You need no running services. This is a development candidate for amd64 and arm64.
+
+1. **[Verify the download](docs/en/distribution.md#downloadable-ci-candidates).** Match the selected commit, CI run, architecture and checksums against the independent job receipt before running the binary.
+2. **[Back up two versions](docs/en/worker-install.md#first-file-backup).** Follow the example to create an owner key and encrypt a file. Save the file and version IDs, edit the file and use those IDs with `--file` and `--previous` for the second backup.
+3. **[Restore the first version offline](docs/en/file-kit-format.md#standalone-recovery).** Create a recovery key with `recovery-key` and export the first version with `export`. Run `restore` with that kit, the recovery key and the saved first version ID. Compare the restored bytes with the original contents.
+
+Keep both keys separate from the kit. A newly generated key cannot recover an existing backup.
+
+## Connect nodes
+
+[Install a worker](docs/en/worker-install.md) with its own TLS identity and an owner-signed policy. Installation leaves it stopped. Configure [recipients and routes](docs/en/peer-transfer.md#trust-and-routes) and the [source agent](docs/en/source-agent.md) separately. A local restore checks the file kit only. [Full system acceptance](docs/en/roadmap.md) is still open.
+
+## Planned workflows
+
+- Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.
+- Restore one retained file version independently, including when other nodes and the control plane are unavailable.
+- Reconcile and repair replicas after weeks or months offline, using authorized intermediate nodes when direct links are impossible.
+
+## Storage and privacy
+
+Policies distinguish **trusted nodes**, **untrusted nodes** and **external storage** using S3-compatible APIs or WebDAV. Each dataset selects permitted categories, concrete recipients and transit routes. Untrusted workers receive ciphertext without decryption keys. Trusted worker status alone grants no decryption rights. External storage is a backend, not an implicit worker.
+
+Names and file metadata are encrypted at the source. Technical sizes, timing and block-reuse patterns are not hidden. A complete replica covers its assigned datasets and retained versions. Every cloud target must be independently complete for its assignments; eligible workers divide uploads.
+
+## Read and check this repository
+
+```sh
+git clone https://github.com/nd4y/outpost.git
+cd outpost
+npm ci --prefix .standards --ignore-scripts --no-audit --no-fund
+node .standards/install-gitleaks.mjs
+node .standards/install-hooks.mjs
+node .standards/check.mjs structure
+node scripts/check-docs.mjs
+node scripts/check-format.mjs
+```
+
+These commands validate documentation and the standard toolkit. They do not start a backup service. Development requires Git, Node.js 22+, npm, tar and a POSIX shell for hooks; CI pins its exact versions. The G1 CLI targets Linux and reuses the pinned restic chunker with standard Go cryptography. The older restic 0.19.1 experiment remains a comparison; planned workers target Linux amd64/arm64.
+
+## Documentation
+
+- [Project passport and workflows](docs/en/project.md)
+- [Technical specification 1.5](docs/en/specification.md)
+- [Milestones and open acceptance](docs/en/roadmap.md)
+- [Product completion and signed configuration](docs/en/product-development.md)
+- [Development standard and commands](docs/en/development-standard.md)
+- [Audit against all 45 rules](docs/en/standard-review.md)
+- [G1 executable experiment and limits](docs/en/g1-prototype.md)
+- [Independent file-kit format and engine decision](docs/en/file-kit-format.md)
+- [G1 acceptance, cost bounds and commands](docs/en/g1-acceptance.md)
+- [Infrastructure profile contract](docs/en/infrastructure-profile.md)
+- [Machine-readable requirement trace](docs/requirements.json)
+- [G1 requirements linked to executable checks](docs/g1-trace.json)
+- [G2 generation and replica contracts](docs/en/generation-replicas.md)
+- [G2 scoped requirement-to-check trace](docs/g2-trace.json)
+- [G3 peer protocol, evidence and limits](docs/en/peer-transfer.md)
+- [Distributed external upload, recovery and limits](docs/en/external-upload.md) - S3-compatible and WebDAV targets with bounded repeated capability checks.
+- [Delayed archive recovery](docs/en/archive-recovery.md) - selected S3 retrieval with signed part maps, bounded cost and a temporary availability window.
+- [Autonomous external planning](docs/en/delegated-upload.md)
+- [Immutable-object readback reuse contract](docs/en/readback-reuse.md)
+- [G3 scoped requirement-to-check trace](docs/g3-trace.json)
+- [Previous Outpost receiver](https://github.com/nd4y/outpost-legacy)
+
+[Repository checks](https://github.com/nd4y/outpost/actions) assess source/documentation mechanics. Product builds, releases, installation, restore and runtime acceptance remain separate. The pinned toolkit is autonomous and needs no private-repository credentials. CI verifies the unchanged scanner checksum even when using the official release API download route.
+
+## Support and licensing
+
+Track design defects and scoped proposals in [Issues](https://github.com/nd4y/outpost/issues). Use [SECURITY.md](SECURITY.md) for sensitive reports. No runtime compatibility or response-time SLA is promised at this stage. [CONTRIBUTING.md](CONTRIBUTING.md) explains bilingual PRs and owner merges.
+
+Original project material is [MIT licensed](LICENSE). The vendored toolkit retains its [MIT notice](.standards/LICENSE). Restic and other future runtime dependencies retain their own licenses; none is bundled as a product release here.
+
+<details>
+<summary>Development notes and verification history</summary>
+
 Set [an offline deadline per domain](docs/en/management-api.md) to pause one domain while other backups continue.
 
 The [browser evidence archive](docs/en/component-acceptance.md) includes the Chromium version and eight keyboard focus contrast measurements.
@@ -66,8 +148,6 @@ The [owner export correction](docs/en/owner-export-mount.md) accepts the same en
 
 The [verification work correction](docs/en/verification-batch.md) removes repeated prefix stamp scans while retaining the final publication sweep. Controlled HDD and race checks pass; the failed 36-hour full-size run remains unaccepted.
 
-[Русский](README.ru.md)
-
 [Real source expiry](docs/en/source-agent.md#real-authority-expiry-on-the-hdd) now has a current, explicitly enabled HDD receipt for expired ACTIVE retirement and offline split-coverage publication. The three bounded native cases preserve authority, receipt-time and release thresholds; physical 100 GiB and product acceptance remain separate.
 
 The [actual CLI process flow](docs/en/process-flow.md) runs a selected distribution for source capture and two autonomous receiver processes. Its [bounded HDD receipt](docs/cli-process-flow-evidence.json) records outbound-only catch-up after source/center loss, unchanged restart receipts, four independent materialized restores and rejection of wrong artifact selections. The 2 MiB fixture complements the separate full-size and isolation gates.
@@ -79,10 +159,6 @@ When [restoring a file](docs/en/file-kit-format.md), choose a destination outsid
 [Bounded verification windows](docs/en/verification-windows.md) continue peer generation checks across HTTPS requests and cloud object hashing across physical parts. Receipts preserve original read time. Short tests exercise interrupted progress, fresh operations, legacy peers, corruption and independent recovery; this does not close the full product or large-scale gates.
 
 During [catalog publication](docs/en/source-ingress.md), both ordinary and staging-enabled HTTPS receivers can verify up to eight large objects totaling at most 64 MiB from the pinned parent in a separate read-only step. They hash the local ciphertext through a 64 KiB buffer. [Per-step limits](docs/en/catalog-publication.md) for new data remain 8 MiB across up to 256 objects in ordinary mode or one object with staging.
-
-![Outpost architecture preview: encrypted replicas and policy-controlled storage](docs/assets/architecture.svg)
-
-Autonomous encrypted backups with complete assigned replicas, granular placement and recovery after long disconnections.
 
 **Stage: M0; G1 accepted, G2/G3 implementation candidates.** The [G1 file-kit format](docs/en/file-kit-format.md) streams files into encrypted objects and restores a selected version without a global repository index. Typed kits also preserve directory attributes and symbolic links without following their targets; regular files retain the original format. There is no production backup service yet. Start with the [specification](docs/en/specification.md) and [G1-G3 feasibility gates](docs/en/roadmap.md). The previous receiver remains in [outpost-legacy](https://github.com/nd4y/outpost-legacy).
 
@@ -141,64 +217,6 @@ The [bounded source-ingress receipt](docs/source-ingress-evidence.json) records 
 The [bounded maintenance-plan receipt](docs/maintenance-plan-evidence.json) covers export and exact restoration of a lost frozen deletion plan, including real process termination, stopped-worker admission and the selected CLI. The current index and signed retention ledger must survive; combined metadata loss remains open.
 
 [Whole-operation windows](docs/en/operation-windows.md) let the owner explicitly admit long generation work while keeping short request, claim and authority deadlines. Omitted settings preserve the prior effective budget and default queue identity.
-
-## Planned workflows
-
-- Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.
-- Restore one retained file version independently, including when other nodes and the control plane are unavailable.
-- Reconcile and repair replicas after weeks or months offline, using authorized intermediate nodes when direct links are impossible.
-
-## Storage and privacy
-
-Policies distinguish **trusted nodes**, **untrusted nodes** and **external storage** using S3-compatible APIs or WebDAV. Each dataset selects permitted categories, concrete recipients and transit routes. Untrusted workers receive ciphertext without decryption keys. Trusted worker status alone grants no decryption rights. External storage is a backend, not an implicit worker.
-
-Names and file metadata are encrypted at the source. Technical sizes, timing and block-reuse patterns are not hidden. A complete replica covers its assigned datasets and retained versions. Every cloud target must be independently complete for its assignments; eligible workers divide uploads.
-
-## Read and check this repository
-
-```sh
-git clone https://github.com/nd4y/outpost.git
-cd outpost
-npm ci --prefix .standards --ignore-scripts --no-audit --no-fund
-node .standards/install-gitleaks.mjs
-node .standards/install-hooks.mjs
-node .standards/check.mjs structure
-node scripts/check-docs.mjs
-node scripts/check-format.mjs
-```
-
-These commands validate documentation and the standard toolkit. They do not start a backup service. Development requires Git, Node.js 22+, npm, tar and a POSIX shell for hooks; CI pins its exact versions. The G1 CLI targets Linux and reuses the pinned restic chunker with standard Go cryptography. The older restic 0.19.1 experiment remains a comparison; planned workers target Linux amd64/arm64.
-
-## Documentation
-
-- [Project passport and workflows](docs/en/project.md)
-- [Technical specification 1.5](docs/en/specification.md)
-- [Milestones and open acceptance](docs/en/roadmap.md)
-- [Product completion and signed configuration](docs/en/product-development.md)
-- [Development standard and commands](docs/en/development-standard.md)
-- [Audit against all 45 rules](docs/en/standard-review.md)
-- [G1 executable experiment and limits](docs/en/g1-prototype.md)
-- [Independent file-kit format and engine decision](docs/en/file-kit-format.md)
-- [G1 acceptance, cost bounds and commands](docs/en/g1-acceptance.md)
-- [Infrastructure profile contract](docs/en/infrastructure-profile.md)
-- [Machine-readable requirement trace](docs/requirements.json)
-- [G1 requirements linked to executable checks](docs/g1-trace.json)
-- [G2 generation and replica contracts](docs/en/generation-replicas.md)
-- [G2 scoped requirement-to-check trace](docs/g2-trace.json)
-- [G3 peer protocol, evidence and limits](docs/en/peer-transfer.md)
-- [Distributed external upload, recovery and limits](docs/en/external-upload.md) - S3-compatible and WebDAV targets with bounded repeated capability checks.
-- [Delayed archive recovery](docs/en/archive-recovery.md) - selected S3 retrieval with signed part maps, bounded cost and a temporary availability window.
-- [Autonomous external planning](docs/en/delegated-upload.md)
-- [Immutable-object readback reuse contract](docs/en/readback-reuse.md)
-- [G3 scoped requirement-to-check trace](docs/g3-trace.json)
-
-[Repository checks](https://github.com/nd4y/outpost/actions) assess source/documentation mechanics. Product builds, releases, installation, restore and runtime acceptance remain separate. The pinned toolkit is autonomous and needs no private-repository credentials. CI verifies the unchanged scanner checksum even when using the official release API download route.
-
-## Support and licensing
-
-Track design defects and scoped proposals in [Issues](https://github.com/nd4y/outpost/issues). Use [SECURITY.md](SECURITY.md) for sensitive reports. No runtime compatibility or response-time SLA is promised at this stage. [CONTRIBUTING.md](CONTRIBUTING.md) explains bilingual PRs and owner merges.
-
-Original project material is [MIT licensed](LICENSE). The vendored toolkit retains its [MIT notice](.standards/LICENSE). Restic and other future runtime dependencies retain their own licenses; none is bundled as a product release here.
 
 The private source agent supports a [durable interval schedule](docs/en/source-scheduling.md) with pause, restart and unchanged pending-operation recovery. Explicit source-authority renewal preserves that history and migrates the signed journal without expanding scope. Initial installation publishes only a complete runtime, keeps interrupted candidates and bounds retries. Full product acceptance remains open.
 
@@ -269,3 +287,5 @@ An [isolated guest check](docs/en/virtual-powerloss.md#separate-disposable-stora
 The [catalog publication evidence](docs/catalog-publication-evidence.json) records the original100GiB catalog timeout and its exact partial batch, followed by a bounded8MiB publication fix,48 ordinary ingress regressions, a cancellation-bound race control and128MiB two-version recovery through fresh independently selected CLI consumers. The corrected100GiB and G3 quantitative gates remain open; see [publication behavior](docs/en/catalog-publication.md).
 
 [Cold receiver volume transition](docs/en/runtime-volume.md#cold-disk-transition-on-one-host) is available for a separately enrolled receiver on one host. Its host authority fences the previous disk's writable epoch before the prepared copy can start. Physical acceptance requires a site test.
+
+</details>

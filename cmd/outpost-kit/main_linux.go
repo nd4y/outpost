@@ -4,9 +4,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,9 +30,54 @@ type report struct {
 	Result          any     `json:"result"`
 }
 
+type introduction struct {
+	Purpose    string   `json:"purpose"`
+	NextStep   string   `json:"nextStep"`
+	Steps      []string `json:"steps"`
+	KeyStorage string   `json:"keyStorage"`
+	Guide      string   `json:"guide"`
+}
+
+type kitHelp struct {
+	Format   string                  `json:"format"`
+	Revision string                  `json:"revision"`
+	About    map[string]introduction `json:"about"`
+	Commands []string                `json:"commands"`
+}
+
 func run(ctx context.Context, args []string) (any, error) {
-	if len(args) == 0 {
-		return nil, errors.New("operation required: keygen, recovery-key, backup, export, restore, restore-store, repack, retire, gc, inspect")
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
+		if len(args) > 1 {
+			return nil, filekit.ErrInvalid
+		}
+		return kitHelp{
+			Format: "outpost-kit-cli-1", Revision: revision,
+			About: map[string]introduction{
+				"en": {
+					Purpose:  "Create an encrypted file backup and restore a selected version offline.",
+					NextStep: `For a new store, run outpost-kit keygen --owner "$PWD/owner.json" in a private directory.`,
+					Steps: []string{
+						"Use backup with --owner, --store, --source and --name. Save the file and version IDs.",
+						"To reuse a version with --previous, pass its file ID with --file.",
+						"Use export with --version. For restore, use the kit, saved key and trusted version ID.",
+					},
+					KeyStorage: "Keep owner and recovery keys separate from the kit. A new key cannot restore an existing backup.",
+					Guide:      "Follow notes/en/worker-install.md in the downloaded candidate to save and restore two versions.",
+				},
+				"ru": {
+					Purpose:  "Создайте зашифрованную резервную копию файла и восстановите выбранную версию без сети.",
+					NextStep: `Для нового хранилища выполните outpost-kit keygen --owner "$PWD/owner.json" в закрытом каталоге.`,
+					Steps: []string{
+						"Выполните backup с --owner, --store, --source и --name. Сохраните ID файла и версии.",
+						"При указании версии через --previous передайте её ID файла через --file.",
+						"Выгрузите версию через export с --version. Для restore нужны комплект, сохранённый ключ и проверенный ID версии.",
+					},
+					KeyStorage: "Храните ключи владельца и восстановления отдельно от комплекта. Новый ключ не откроет прежнюю копию.",
+					Guide:      "Сохраните и восстановите две версии по инструкции notes/ru/worker-install.md из скачанного архива.",
+				},
+			},
+			Commands: []string{"keygen", "recovery-key", "backup", "export", "restore", "restore-store", "repack", "retire", "gc", "inspect"},
+		}, nil
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	key := fs.String("owner", "", "private owner JSON file (0600)")
@@ -138,20 +183,28 @@ func run(ctx context.Context, args []string) (any, error) {
 	}
 }
 
-func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+func execute(ctx context.Context, args []string, out io.Writer) error {
 	start := time.Now()
-	r, err := run(ctx, os.Args[1:])
+	r, err := run(ctx, args)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return err
+	}
+	enc := json.NewEncoder(out)
+	if _, help := r.(kitHelp); help {
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
 	}
 	var usage syscall.Rusage
 	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &usage)
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
-	if err = json.NewEncoder(os.Stdout).Encode(report{os.Args[1], filekit.Format, revision, time.Since(start).Seconds(), usage.Maxrss, mem.HeapSys, r}); err != nil {
+	return enc.Encode(report{args[0], filekit.Format, revision, time.Since(start).Seconds(), usage.Maxrss, mem.HeapSys, r})
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := execute(ctx, os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

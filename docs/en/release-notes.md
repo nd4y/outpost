@@ -2,6 +2,8 @@
 
 [Русский](../ru/release-notes.md)
 
+- Run `outpost-kit --help` for the first steps. The [first file backup](worker-install.md#first-file-backup) uses the packaged binary to back up and restore two file versions without a worker, Docker or a network. Choose the worker's receiving role before previewing its installation.
+
 Use the [first installation guide](worker-install.md) and `install/bootstrap-worker.py` from the same verified candidate. The installer leaves the worker stopped. The owner supplies the identity, trust anchor and signed policy separately.
 
 This is an experimental development candidate. It is not an accepted production release. Select the exact source commit, CI run, attempt, native architecture and independently retained candidate digest before downloading or executing its artifacts.
