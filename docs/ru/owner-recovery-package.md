@@ -53,6 +53,38 @@ outpost recovery-package-extract --input /owner/private/recovery-001.tar \
 
 Для отдельно экспортированного комплекта файла используйте `restore-kit --key ... --store ... --version VERSION_ID --output ...`. Проверяйте восстановление выбранного файла и полной реплики отдельно. Оба сценария используют материал восстановления только для чтения.
 
+### Найти версию по имени
+
+Возьмите проверенную контрольную точку, сохранённую отдельно от реплики. Если `recovery-package-inspect` вернул `checkpointPresent=true`, сверьте домен, репозиторий, эпоху и порядковый номер, затем запишите значение `generation` в `GENERATION_ID`. Иначе возьмите ID из другой доверенной контрольной точки. `verifiedUnix` обозначает время проверки копии. `snapshotUnix` указывает время снимка источника. Для перехода к более новому поколению явно выберите и проверьте его контрольную точку.
+
+Выберите одну команду. Сохраните новый **незашифрованный** файл (0600) в своём существующем каталоге (0700). Этот каталог и реплика не должны быть вложены друг в друга. Не выводите пути и содержимое в общие журналы. Для S3-совместимого хранилища или WebDAV нужен приватный профиль чтения с сетевым доступом без `archive`. Обе команды отклоняют `--archive-plan` и `--version`.
+
+```sh
+key=/owner/private/unpacked-001/recovery-owner.json
+trust=/owner/private/unpacked-001/trust.json
+/owner/tools/outpost list-replica --store /ciphertext/replica \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --output /owner/private/local-list.json
+
+/owner/tools/outpost list-external --bootstrap /owner/private/reader.json \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --output /owner/private/external-list.json
+```
+
+Поле `result` ответа содержит только `generation`, `listed` и `metadataOnly=true`. Содержимое файлов не читается. Список не подтверждает доступность данных.
+
+В приватном файле сверьте `format=outpost-recovery-list-1`, `generation`, `epoch`, `sequence`, `snapshotUnix` и `parentCheckpoint`, если он есть. Каждая запись `entries` содержит `file`, `version`, `names`, `kind` (`file`, `directory` или `symlink`) и `size`.
+
+Найдите нужное имя в `names`. У версии с жёсткими ссылками может быть несколько имён. Чтобы ограничить любой из списков каталогом, добавьте `--input SELECTION` с приватным JSON-файлом вида `{"directory":"reports"}`. Для точного восстановления сохраните `{"versions":["VERSION_ID"]}` в `/owner/private/selection.json` (0600), заменив `VERSION_ID` на значение `version` найденной записи. Чтобы исключить жёсткие ссылки вне выбранного каталога, добавьте то же поле `directory`. Используйте то же поколение и тот же источник копии.
+
+```sh
+/owner/tools/outpost restore-replica --store /ciphertext/replica \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --input /owner/private/selection.json --output /restore/selected
+```
+
+Для внешней копии замените `restore-replica --store /ciphertext/replica` на `restore-external --bootstrap /owner/private/reader.json`. Каждый раз выбирайте новый выходной каталог и проверяйте восстановленные данные и атрибуты.
+
 ## Подготовить новую эпоху ключей
 
 На автономном хосте владельца допустите приватный том с областью, равной SHA-256 исходных байтов публичного ключа полномочий Ed25519. Создайте на нём приватный родительский каталог для результата. Приватный запрос `outpost-owner-epoch-request-1` содержит привязку `volume`, абсолютный путь родителя `directory`, непрозрачный `operationId` и причину `reason`. Для первой эпохи укажите `initial`. Для `scheduled-rotation`, `key-compromise` или `placement-change` передайте `prior.path` и независимо сохранённый `prior.sha256` предыдущего комплекта с проверенной контрольной точкой.

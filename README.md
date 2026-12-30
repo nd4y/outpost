@@ -16,6 +16,8 @@ Try `outpost-kit` with a test file on one Linux machine. You need no running ser
 
 Keep both keys separate from the kit. A newly generated key cannot recover an existing backup.
 
+If you have the recovery key and a trusted generation ID but have lost the file version ID, [find it by name](docs/en/owner-recovery-package.md#find-a-version-by-name) on a replica or in online storage. Keep the resulting list private.
+
 ## Connect nodes
 
 The [preparation step](docs/en/worker-install.md#prepare-the-worker-image-and-directories) checks the selected data disk and previews a local build. Approve the plan to build the image from the verified download and create two empty directories.

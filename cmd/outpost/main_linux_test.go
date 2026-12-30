@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -144,7 +145,7 @@ func TestCLIVolumeProbeAndEnrollmentBindExactEmptyTarget(t *testing.T) {
 func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 	id := storage.Hash([]byte("selection"))
 	other := storage.Hash([]byte("another selection"))
-	for _, command := range []string{"restore-replica", "verify-replica", "restore-external", "audit-external"} {
+	for _, command := range []string{"restore-replica", "verify-replica", "restore-external", "audit-external", "list-replica", "list-external"} {
 		cases := [][]string{
 			{"--input="},
 			{"--version="},
@@ -162,6 +163,9 @@ func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 		if command == "audit-external" {
 			cases = append(cases, []string{"--input", "selection"})
 		}
+		if command == "list-replica" || command == "list-external" {
+			cases = append(cases, []string{"--output", "/another"}, []string{"--archive-plan", "plan", "--archive-plan-sha256", id})
+		}
 		for _, selectors := range cases {
 			_, err := run(t.Context(), append([]string{command, "--output", "/unused"}, selectors...))
 			if code, status := failure(err); code != "INVALID_ARGUMENT" || status != 2 {
@@ -169,6 +173,31 @@ func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 			}
 		}
 	}
+}
+
+func readPrivateRecoveryList(t *testing.T, path, id string, count int, result any) generation.RecoveryList {
+	t.Helper()
+	raw, err := json.Marshal(result)
+	containerMust(t, err)
+	var summary map[string]json.RawMessage
+	containerMust(t, json.Unmarshal(raw, &summary))
+	if len(summary) != 3 || string(summary["generation"]) != `"`+id+`"` ||
+		string(summary["listed"]) != fmt.Sprint(count) || string(summary["metadataOnly"]) != "true" {
+		t.Fatal("expected only the generation, count and metadata-only flag in the public result")
+	}
+	info, err := os.Lstat(path)
+	containerMust(t, err)
+	if info.Mode() != 0600 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		t.Fatal("listing must be a private regular file owned by the caller")
+	}
+	raw, err = os.ReadFile(path)
+	containerMust(t, err)
+	var listing generation.RecoveryList
+	containerMust(t, json.Unmarshal(raw, &listing))
+	if listing.Format != "outpost-recovery-list-1" || listing.Generation != id || len(listing.Entries) != count {
+		t.Fatal("wrong recovery list format, generation or entry count")
+	}
+	return listing
 }
 
 func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
@@ -229,9 +258,9 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 		`{"versions":["` + stats.Version + `"],"versions":["` + stats.Version + `"]}`,
 	} {
 		must(os.WriteFile(invalid, []byte(body), 0600))
-		for _, command := range []string{"restore-replica", "verify-replica", "restore-external"} {
+		for _, command := range []string{"restore-replica", "verify-replica", "restore-external", "list-replica", "list-external"} {
 			target, path := "--store", replicaDir
-			if command == "restore-external" {
+			if command == "restore-external" || command == "list-external" {
 				target, path = "--bootstrap", filepath.Join(root, "unused-reader")
 			}
 			_, err := run(ctx, []string{command, "--key", ownerFile, "--trust", trustFile, target, path,
@@ -253,6 +282,55 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 			t.Fatal("combined selection changed", got, err)
 		}
 	}
+	private := filepath.Join(root, "owner-lists")
+	must(os.Mkdir(private, 0700))
+	list := func(generationID, output string, flags ...string) (any, error) {
+		args := []string{"list-replica", "--key", ownerFile, "--trust", trustFile, "--store", replicaDir,
+			"--generation", generationID, "--output", output}
+		return run(ctx, append(args, flags...))
+	}
+	full := filepath.Join(private, "all.json")
+	summary, e := list(id, full)
+	must(e)
+	listing := readPrivateRecoveryList(t, full, id, 1, summary)
+	entry := listing.Entries[0]
+	if listing.Epoch != trust.Epoch || listing.Sequence != 1 || listing.SnapshotUnix != 1 || listing.ParentCheckpoint != "" ||
+		entry.Kind != "file" || entry.File != stats.File || entry.Version != stats.Version || entry.Size != stats.SourceBytes ||
+		len(entry.Names) != 2 || !slices.Contains(entry.Names, "private/данные") || !slices.Contains(entry.Names, "outside-alias") {
+		t.Fatal("offline listing lost signed version metadata or a hardlink name")
+	}
+	filtered := filepath.Join(private, "selected.json")
+	summary, e = list(id, filtered, "--input", selectionFile)
+	must(e)
+	match := readPrivateRecoveryList(t, filtered, id, 1, summary).Entries[0]
+	if match.File != entry.File || match.Version != entry.Version || !slices.Equal(match.Names, []string{"private/данные"}) {
+		t.Fatal("directory filter lost the selected version or exposed another alias")
+	}
+	savedList, e := os.ReadFile(full)
+	must(e)
+	if _, e = list(id, full, "--input", selectionFile); e == nil {
+		t.Fatal("listing replaced an existing output")
+	}
+	after, e := os.ReadFile(full)
+	must(e)
+	if !bytes.Equal(savedList, after) {
+		t.Fatal("refusal changed the private list")
+	}
+	refuseList := func(generationID, path string) {
+		t.Helper()
+		if _, err := list(generationID, path); err == nil {
+			t.Fatal("unexpected listing success")
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("failed listing published private output", err)
+		}
+	}
+	public := filepath.Join(root, "public")
+	must(os.Mkdir(public, 0700))
+	must(os.Chmod(public, 0755))
+	refuseList(id, filepath.Join(public, "list.json"))
+	refuseList(id, filepath.Join(private, "absent", "list.json"))
+	refuseList(id, filepath.Join(replicaDir, "objects", "list.json"))
 	out := filepath.Join(root, "restore")
 	value, e := run(ctx, []string{"restore-replica", "--key", ownerFile, "--trust", trustFile, "--store", replicaDir, "--generation", id, "--input", selectionFile, "--output", out})
 	must(e)
@@ -306,7 +384,14 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	must(e)
 	catalog, e := generation.VerifyCatalog(catalogRaw, trust)
 	must(e)
+	// A genuine signed catalog stored under the wrong checkpoint is insufficient.
+	wrongID := storage.Hash([]byte("other generation"))
+	wrongPath := filepath.Join(replicaDir, "catalogs", wrongID)
+	must(os.WriteFile(wrongPath, catalogRaw, 0600))
+	refuseList(wrongID, filepath.Join(private, "unknown.json"))
+	must(os.Remove(wrongPath))
 	must(os.Remove(filepath.Join(replicaDir, "objects", catalog.Kits[0].Root.ID)))
+	refuseList(id, filepath.Join(private, "incomplete.json"))
 	verifyArgs[len(verifyArgs)-1] = filepath.Join(root, "failed-verification.json")
 	value, e = run(ctx, verifyArgs)
 	if !errors.Is(e, generation.ErrIncomplete) {

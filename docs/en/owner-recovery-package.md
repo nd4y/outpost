@@ -53,6 +53,38 @@ For a complete materialized replica, use the extracted keys, an explicit retaine
 
 For a separately exported file kit, use `restore-kit --key ... --store ... --version VERSION_ID --output ...`. Verify selected-file and complete-replica recovery separately. Both use the read-only recovery material.
 
+### Find a version by name
+
+Use a verified checkpoint kept separately from the replica. If `recovery-package-inspect` reports `checkpointPresent=true`, check the domain, repository, epoch and sequence before setting `GENERATION_ID` to `generation`. Otherwise obtain the ID from another trusted checkpoint. `verifiedUnix` records copy verification. `snapshotUnix` dates the source snapshot. Switch to a newer generation only after explicitly checking and selecting its checkpoint.
+
+Choose one command. Write a new **plaintext** file (0600) in an existing directory you own (0700). The directory and replica must be separate, with neither inside the other. Keep paths and contents out of shared logs. For online S3-compatible or WebDAV storage use a private reader profile without `archive`. Neither listing accepts `--archive-plan` or `--version`.
+
+```sh
+key=/owner/private/unpacked-001/recovery-owner.json
+trust=/owner/private/unpacked-001/trust.json
+/owner/tools/outpost list-replica --store /ciphertext/replica \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --output /owner/private/local-list.json
+
+/owner/tools/outpost list-external --bootstrap /owner/private/reader.json \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --output /owner/private/external-list.json
+```
+
+The CLI `result` contains only `generation`, `listed` and `metadataOnly=true`. No file payload is read. A listing cannot establish payload availability.
+
+In the private file check `format=outpost-recovery-list-1`, `generation`, `epoch`, `sequence`, `snapshotUnix` and any `parentCheckpoint`. Each item in `entries` has `file`, `version`, `names`, `kind` (`file`, `directory` or `symlink`) and `size`.
+
+Find the name in `names`. Hard links can give one version several names. To narrow either listing, add `--input SELECTION` with a private JSON file such as `{"directory":"reports"}`. For an exact restore, save `{"versions":["VERSION_ID"]}` in `/owner/private/selection.json` (0600), replacing the placeholder with the matching `version`. Include the same `directory` field to omit hard links outside that directory. Use the same generation and copy source.
+
+```sh
+/owner/tools/outpost restore-replica --store /ciphertext/replica \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --input /owner/private/selection.json --output /restore/selected
+```
+
+For the external copy use `restore-external --bootstrap /owner/private/reader.json` in place of `restore-replica --store /ciphertext/replica`. Always choose a new output directory and verify the restored data and attributes.
+
 ## Prepare a new key epoch
 
 On an offline owner host, enroll an owner-only volume with the SHA-256 of the raw Ed25519 authority public key as its scope. Create a private output parent on that volume. The private request `outpost-owner-epoch-request-1` contains the `volume` binding, the absolute `directory` of the parent, an opaque `operationId` and a `reason`. Use `initial` for a first epoch. For `scheduled-rotation`, `key-compromise` or `placement-change`, include `prior.path` and the independently retained `prior.sha256` of the previous recovery package with its verified checkpoint.

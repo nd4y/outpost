@@ -962,6 +962,16 @@ const requiredFlows = [
     "internal/upload/body_timeout_linux_test.go",
     "TestExternalPublicationReadbackTimeoutResumesBothProtocols",
   ],
+  [
+    ["REQ-36"],
+    "cmd/outpost/main_linux_test.go",
+    "TestCLIRestoresMaterializedReplicaWithoutIndexOrSource",
+  ],
+  [
+    ["REQ-36"],
+    "cmd/outpost/external_recovery_linux_test.go",
+    "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies",
+  ],
   [["REQ-39", "REQ-51"], "scripts/check-container.py", "test_current_clean_installation"],
   [
     ["REQ-39", "REQ-51"],

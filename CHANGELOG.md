@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Find a file version by its saved name in a trusted generation. `list-replica` and `list-external` write a private metadata list without reading file contents or printing names.
+
 - Prepare a worker from a verified local candidate. Confirm the filesystem and plan before building the image and creating the two directories. Recheck the data filesystem during enrollment.
 
 - Add bilingual `outpost-kit` help and a first backup guide with two separately restored file versions. Explain how to configure a receiver before worker installation and confirm data receipt.

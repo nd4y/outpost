@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,6 +55,8 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			var invalidWrite atomic.Bool
 			var raceArmed atomic.Bool
 			var temporaryFault atomic.Bool
+			var hidePayload, payloadRequested atomic.Bool
+			payloadParts := make(map[string]bool)
 			stageReady := make(chan struct{})
 			resume := make(chan struct{})
 			server := teststore.New(t, teststore.Options{Kind: protocol, Namespace: namespace, Logins: map[string]teststore.Login{
@@ -67,6 +70,11 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 				}
 				if actor == "fixture-reader" && temporaryFault.Load() {
 					w.WriteHeader(http.StatusServiceUnavailable)
+					return true
+				}
+				if actor == "fixture-reader" && hidePayload.Load() && payloadParts[key] {
+					payloadRequested.Store(true)
+					w.WriteHeader(http.StatusNotFound)
 					return true
 				}
 				if actor == "fixture-reader" && raceArmed.Load() {
@@ -135,6 +143,19 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 				must(backend.Publish(ctx, raw, trust))
 				previous = checkpoint
 				checkpoints, versions, payloads = append(checkpoints, checkpoint), append(versions, version.Version), append(payloads, data)
+			}
+			// Identify the physical payload parts independently of the listing.
+			// Leave catalog, envelope and descriptor parts readable.
+			for _, version := range []string{versions[0], versions[1], unrelated.Version} {
+				_, d, err := source.LoadVersion(version)
+				must(err)
+				for _, block := range d.Blocks {
+					blob, err := backend.Descriptor(ctx, generation.Object(block.Object))
+					must(err)
+					for _, part := range blob.Parts {
+						payloadParts["part-"+part.ID] = true
+					}
+				}
 			}
 			must(replica.Close())
 			must(source.Close())
@@ -243,6 +264,62 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 				}
 				return report
 			}
+			private := filepath.Join(root, "owner-lists")
+			must(os.Mkdir(private, 0700))
+			hidePayload.Store(true)
+			listed := make([]string, len(checkpoints))
+			for i, id := range checkpoints {
+				dest := filepath.Join(private, id+".json")
+				args := []string{"list-external", "--bootstrap", readerFile, "--key", ownerFile, "--trust", trustFile, "--generation", id, "--output", dest}
+				var summary any
+				if current == "" {
+					summary, err = run(ctx, args)
+					must(err)
+				} else {
+					cmd := exec.CommandContext(ctx, current, args...)
+					var stderr bytes.Buffer
+					cmd.Stderr = &stderr
+					raw, err := cmd.Output()
+					must(err)
+					var out struct {
+						Format string
+						Result json.RawMessage
+					}
+					must(json.Unmarshal(raw, &out))
+					if out.Format != "outpost-cli-1" || stderr.Len() != 0 || bytes.Contains(raw, []byte("private/")) ||
+						bytes.Contains(raw, []byte("outside-alias")) || bytes.Contains(raw, []byte("other/file")) || bytes.Contains(raw, []byte("synthetic-read-secret")) {
+						t.Fatal("invalid external listing envelope or private output")
+					}
+					summary = out.Result
+				}
+				view := readPrivateRecoveryList(t, dest, id, 2, summary)
+				if payloadRequested.Load() || view.Epoch != trust.Epoch || view.Sequence != uint64(i+1) || view.SnapshotUnix != int64(i+1) ||
+					(i == 0 && view.ParentCheckpoint != "") || (i == 1 && view.ParentCheckpoint != checkpoints[0]) {
+					t.Fatal("listing required payload or returned the wrong snapshot")
+				}
+				for _, entry := range view.Entries {
+					if slices.Contains(entry.Names, "private/данные") {
+						if listed[i] != "" || entry.Kind != "file" || entry.Size != int64(len(payloads[i])) ||
+							len(entry.Names) != 2 || !slices.Contains(entry.Names, "outside-alias") {
+							t.Fatal("external listing lost the selected file metadata")
+						}
+						listed[i] = entry.Version
+					} else if entry.File != unrelated.File || entry.Version != unrelated.Version || !slices.Equal(entry.Names, []string{"other/file"}) {
+						t.Fatal("external listing changed the other file")
+					}
+				}
+				if listed[i] != versions[i] {
+					t.Fatal("original name did not identify the selected version")
+				}
+			}
+			unreadable := filepath.Join(root, "missing-payload")
+			if _, code := invoke(checkpoints[1], unreadable, "--version", listed[1]); code != 4 || !payloadRequested.Load() {
+				t.Fatal("metadata-only result was mistaken for a readable version")
+			}
+			hidePayload.Store(false)
+			if _, err := os.Lstat(unreadable); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("missing payload published a recovery destination")
+			}
 			healthy := audit(checkpoints[1], "healthy", "VERIFIED_CIPHERTEXT", 0)
 			if healthy.ExpectedObjects == nil || *healthy.ExpectedObjects == 0 || healthy.VerifiedObjects != *healthy.ExpectedObjects || healthy.FailureStage != "" {
 				t.Fatal("complete audit lacked full closure", healthy)
@@ -350,7 +427,7 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			}
 			for i, id := range checkpoints {
 				dest := filepath.Join(root, "selected-"+id)
-				result, code = invoke(id, dest, "--version", versions[i])
+				result, code = invoke(id, dest, "--version", listed[i])
 				if code != 0 || !result.CheckpointMatch || result.Restored.Files != 1 || result.Generation != id {
 					t.Fatal("selected recovery needed unrelated object", code, result)
 				}
