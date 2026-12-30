@@ -1172,7 +1172,7 @@ const requiredFlows = [
     "test_branch_state_requires_current_reader",
   ],
   [
-    ["REQ-47", "REQ-50", "REQ-51"],
+    ["REQ-39", "REQ-47", "REQ-50", "REQ-51"],
     "scripts/check-downloaded-install.py",
     "test_downloaded_candidate_install",
   ],

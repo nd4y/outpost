@@ -165,6 +165,7 @@ def test_downloaded_candidate_install(args):
     subprocess.run([sys.executable, "-I", "-B", str(HERE / "check-container.py"),
                     "--root", str(root / "distribution"), "--manifest-sha256", checked["distributionManifestSHA256"],
                     "--candidate-bootstrap-sha256", script_digest,
+                    "--candidate-manifest-sha256", selection["manifestSHA256"],
                     "--previous-root", str(args.previous_root), "--previous-manifest-sha256", args.previous_manifest_sha256,
                     "--fixture-binary", str(args.fixture_binary), "--work", str(install)], check=True)
     raw, receipt = candidate.document(install / "receipt.json")
@@ -174,6 +175,7 @@ def test_downloaded_candidate_install(args):
     _, bootstrap = candidate.document(install / "bootstrap-status.json")
     proof = verify_installation(selection, checked, receipt, clean, branch, previous, bootstrap, reader_notes)
     proof["receiptSHA256"] = hashlib.sha256(raw).hexdigest()
+    print(f"PREPARED_WORKER_PASS revision={selected['commit']} arch={native}", flush=True)
     print("DOWNLOADED_CANDIDATE_PASS " + json.dumps(proof, sort_keys=True), flush=True)
 
 

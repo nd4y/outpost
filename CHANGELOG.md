@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prepare a worker from a verified local candidate. Confirm the filesystem and plan before building the image and creating the two directories. Recheck the data filesystem during enrollment.
+
 - Add bilingual `outpost-kit` help and a first backup guide with two separately restored file versions. Explain how to configure a receiver before worker installation and confirm data receipt.
 
 - Explain the purpose of Outpost and the first version check in English and Russian CLI help. Test recovery when the final descriptor part is one byte short and the signed kit envelope is intact.

@@ -151,6 +151,17 @@ class Suite:
             raise ValueError("new absolute work directory with an existing nonsymlink parent required")
         self.current = verifier.verify(args.root, args.manifest_sha256)
         self.bootstrap, self.bootstrap_origin = read_bootstrap(args.root, args.candidate_bootstrap_sha256)
+        if (args.candidate_manifest_sha256 is None) != (args.candidate_bootstrap_sha256 is None):
+            raise ValueError("candidate manifest and bootstrap pins must be supplied together")
+        if self.bootstrap_origin == "candidate":
+            with verifier.regular(args.root.parent / "candidate.json", 2 << 20) as stream:
+                raw = stream.read((2 << 20) + 1)
+            if len(raw) > 2 << 20 or hashlib.sha256(raw).hexdigest() != args.candidate_manifest_sha256:
+                raise ValueError("candidate manifest changed")
+            selected = json.loads(raw, object_pairs_hook=verifier.unique)
+            if (selected["format"] != "outpost-ci-candidate-2" or selected["distributionManifestSHA256"] != args.manifest_sha256
+                    or selected["files"]["install/bootstrap-worker.py"] != {"sha256": args.candidate_bootstrap_sha256, "bytes": len(self.bootstrap)}):
+                raise ValueError("candidate distribution or bootstrap differs from selection")
         self.previous = verifier.verify(args.previous_root, args.previous_manifest_sha256)
         with verifier.regular(args.root / "manifest.json", 2 << 20) as manifest:
             raw = manifest.read()
@@ -165,7 +176,8 @@ class Suite:
         self.results = []
         self.fixture = self.work / "fixtures" / "container-fixture-current"
         self.fixture.parent.mkdir(mode=0o700)
-        self.image = self.build_image(args.root, self.current, "current")
+        self.image = (prepare_candidate(self) if self.bootstrap_origin == "candidate"
+                      else self.build_image(args.root, self.current, "current"))
         self.old_image = self.build_image(args.previous_root, self.previous, "previous")
         helper = self.work / "helper"
         helper.mkdir(mode=0o700)
@@ -176,6 +188,9 @@ class Suite:
     def docker_build(self, root, name, extra=(), revision=None):
         output = command(["docker", "build", "--quiet", "--network=none", "--pull=false", "--platform", "linux/" + self.arch,
                           "--label", LABEL + "=" + self.token, *extra, str(root)], timeout=90).strip().splitlines()[-1]
+        return self.record_image(output, name, revision)
+
+    def record_image(self, output, name, revision):
         info = json.loads(command(["docker", "image", "inspect", output]))[0]
         assert info["Architecture"] == self.arch and info["Os"] == "linux"
         if revision is not None:
@@ -436,6 +451,77 @@ def read_bootstrap(root, expected):
     return script, origin
 
 
+def bootstrap_reply(s, args, reject, cwd=None):
+    # Approved preparation includes the bounded local image build and inspection.
+    timeout = 240 if "--prepare-candidate" in args and "--approve" in args else 100
+    p = subprocess.run([sys.executable, "-I", "-B", "-O", "-", *args], input=s.bootstrap,
+                       capture_output=True, timeout=timeout, cwd=cwd)
+    if reject:
+        if p.returncode != 1 or p.stdout or not p.stderr.startswith(b"Worker bootstrap failed."):
+            raise AssertionError("incorrect bootstrap refusal")
+        return
+    if p.returncode or p.stderr:
+        raise AssertionError("bootstrap failed during " + ("application" if "--approve" in args else "preview"))
+    return json.loads(p.stdout, object_pairs_hook=verifier.unique)
+
+
+def wrong_pin(value):
+    return ("0" if value[0] != "0" else "1") + value[1:]
+
+
+def prepare_candidate(s):
+    parent = s.work / "prepared-worker"
+    parent.mkdir(mode=0o700)
+    data, private = parent / "data", parent / "private"
+    digest, revision = s.args.candidate_manifest_sha256, s.current["revision"]
+    fd = os.open(parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        line, = [v for v in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines() if v.startswith("mnt_id:")]
+        identity = [st.st_dev, st.st_ino, int(line.split()[1])]
+    finally:
+        os.close(fd)
+    fsid = f"{os.statvfs(parent).f_fsid:016x}"
+    before = volume_snapshot(parent)
+
+    def invoke(*extra, pin=digest, volume=fsid, target=data, reject=False):
+        args = ["--prepare-candidate", pin, "--revision", revision, "--data", str(target),
+                "--private", str(private), "--data-fsid", volume, *extra]
+        reply = bootstrap_reply(s, args, reject, cwd=s.args.root.parent)
+        if (reject or not extra) and volume_snapshot(parent) != before:
+            raise AssertionError("preparation preview or refusal changed its destination")
+        return reply
+
+    preview = invoke()
+    plan = preview["planSHA256"]
+    expected = dict(format="outpost-worker-prepare-1", revision=revision, architecture=s.arch, identity=f"{s.uid}:{s.gid}",
+                    dataFSID=fsid, candidateSHA256=digest, dataParent=identity, privateParent=identity,
+                    prepared=False, initialized=False, started=False, image=None, planSHA256=plan)
+    if not re.fullmatch("[a-f0-9]{64}", plan) or json.dumps(preview, sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise AssertionError("unexpected worker preparation plan")
+    invoke(volume=wrong_pin(fsid), reject=True)
+    invoke(pin=wrong_pin(digest), reject=True)
+    invoke("--approve", wrong_pin(plan), reject=True)
+    invoke("--approve", plan, target=parent / "other", reject=True)
+    prepared = invoke("--approve", plan)
+    image = prepared["image"]
+    expected.update(prepared=True, image=image)
+    if (not re.fullmatch("sha256:[a-f0-9]{64}", image) or json.dumps(prepared, sort_keys=True) != json.dumps(expected, sort_keys=True)
+            or set(parent.iterdir()) != {data, private}):
+        raise AssertionError("preparation differed from the reviewed plan")
+    for leaf in (data, private):
+        info = leaf.lstat()
+        if info.st_mode != (stat.S_IFDIR | 0o700) or info.st_uid != s.uid or any(leaf.iterdir()):
+            raise AssertionError("expected an empty private worker directory")
+    before = volume_snapshot(parent)
+    invoke("--approve", plan, reject=True)
+    if s.record_image(image, "current", revision) != image:
+        raise AssertionError("prepared image identity changed")
+    verifier.verify(s.args.root, s.current["manifestSHA256"])
+    s.prepared_worker = parent, before, fsid
+    return image
+
+
 def exercise_worker_bootstrap(s):
     # Use a distinct synthetic volume. The registration profile carries only
     # the node's TLS material, a public trust anchor and the selected policy.
@@ -444,20 +530,24 @@ def exercise_worker_bootstrap(s):
     meta = prepare_empty_fixture(s, fixture)
     data, private = fixture / "data", fixture / "private"
     (private / "policy-next.json").rename(fixture / "unselected-policy.json")
+    fsid = None
+    if s.bootstrap_origin == "candidate":
+        files = {"ca.crt", "node.crt", "node.key", "bootstrap-template.json", "policy.json"}
+        fixture, prepared, fsid = s.prepared_worker
+        if {p.name for p in private.iterdir()} != files or volume_snapshot(fixture) != prepared:
+            raise AssertionError("unexpected worker profile inputs")
+        for name in files:
+            (private / name).rename(fixture / "private" / name)
+        data, private = fixture / "data", fixture / "private"
     revision = s.current["revision"]
 
-    def invoke(*extra, reject=False, image=s.image, selected=revision, target=data):
+    def invoke(*extra, reject=False, image=s.image, selected=revision, target=data, volume=fsid):
         # Execute exactly the bytes measured before building the images.
-        cmd = [sys.executable, "-I", "-B", "-O", "-", "--image", image, "--revision", selected,
-               "--node", meta["node"], "--private", str(private), "--data", str(target), *extra]
-        p = subprocess.run(cmd, input=s.bootstrap, capture_output=True, timeout=100)
+        binding = [] if volume is None else ["--data-fsid", volume]
+        output = bootstrap_reply(s, ["--image", image, "--revision", selected, "--node", meta["node"],
+                                     "--private", str(private), "--data", str(target), *binding, *extra], reject)
         if reject:
-            if p.returncode != 1 or p.stdout or not p.stderr.startswith(b"Worker bootstrap failed."):
-                raise AssertionError("incorrect bootstrap refusal")
             return
-        if p.returncode or p.stderr:
-            raise AssertionError("bootstrap failed during " + ("application" if extra else "preview"))
-        output = json.loads(p.stdout, object_pairs_hook=verifier.unique)
         if (set(output) != {"format", "image", "revision", "identity", "architecture", "node",
                             "configurationRevision", "dataIdentity", "privateIdentity", "planSHA256", "initialized", "started"}
                 or output["format"] != "outpost-worker-install-1" or output["image"] != image
@@ -472,12 +562,16 @@ def exercise_worker_bootstrap(s):
         return volume_snapshot(data), volume_snapshot(private)
 
     before = snapshot()
+    if fsid is not None:
+        # The filesystem selected during preparation must survive handoff.
+        invoke(volume=wrong_pin(fsid), reject=True)
+        if snapshot() != before:
+            raise AssertionError("filesystem mismatch changed a prepared volume")
     invoke(image="latest", reject=True)
     invoke(selected=s.previous["revision"], reject=True)
     preview = invoke()
     approved = preview["planSHA256"]
-    wrong = ("0" if approved[0] != "0" else "1") + approved[1:]
-    invoke("--approve", wrong, reject=True)
+    invoke("--approve", wrong_pin(approved), reject=True)
     other = fixture / "different-data"
     other.mkdir(mode=0o700)
     held = volume_snapshot(other)
@@ -792,6 +886,7 @@ def main():
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--previous-manifest-sha256", required=True)
     parser.add_argument("--candidate-bootstrap-sha256")
+    parser.add_argument("--candidate-manifest-sha256")
     args = parser.parse_args()
     suite = Suite(args)
     try:

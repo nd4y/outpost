@@ -88,9 +88,43 @@ Expect `OUTPOST_FIRST_FILE_OK versions=2 restored=2`. Open the files in `restore
 
 For independent recovery, retain the selected kit, the trusted version ID, a verified reader and a separately protected copy of `recovery.json`. Both key files can decrypt the data. Keep `owner.json` with the writer. Never send either key to a storage worker. On error, stop at the failing command and keep the test directory private. A retry in a fresh directory leaves the original attempt untouched. When finished, discard only that trial directory.
 
-## Build the local worker image
+## Prepare the worker image and directories
 
-Skip this step if you only need the local file exercise. For a worker, use the same verified extraction and a local Docker Engine on a Unix socket. Save the printed image ID for preview and installation. The runtime must enforce private cgroups, one CPU, 768 MiB of memory with no swap, 128 processes, a read-only root and a 64 MiB temporary filesystem.
+Skip the rest of this guide for a local file backup. For a worker, use the root of the verified `outpost-ci-candidate-2` extraction and a local Docker Engine on a Unix socket. The runtime must enforce private cgroups, one CPU, 768 MiB of memory with no swap, 128 processes, a read-only root and a 64 MiB temporary filesystem.
+
+### Identify the data disk
+
+Unlock and mount the intended ext4, XFS or Btrfs filesystem. Verify the physical disk and mount independently. Set `KNOWN_DATA_ROOT` to an existing directory on that trusted mount and record its filesystem ID once.
+
+```sh
+python3 -I -c 'import os,sys; print(format(os.statvfs(sys.argv[1]).f_fsid,"016x"))' "$KNOWN_DATA_ROOT"
+```
+
+Keep the 16 lowercase hex digits separately. Set `DATA_FSID` from that record. If the disk is missing, stop. Never substitute the ID of the filesystem now visible at the same path.
+
+Choose two **new absolute paths** outside the extraction. Set `OUTPOST_DATA` on the verified disk and `OUTPOST_PRIVATE` for the node's private files. Neither path may exist or contain the other. Both parent directories must already exist, belong to the operator and have mode `0700`. Use no symbolic links in either path.
+
+### Preview and approve preparation
+
+```sh
+python3 -I install/bootstrap-worker.py --prepare-candidate "$CANDIDATE_SHA256" \
+  --revision "$REVISION" --data "$OUTPOST_DATA" --private "$OUTPOST_PRIVATE" \
+  --data-fsid "$DATA_FSID"
+```
+
+The preview builds no image and creates no directories. Require `format=outpost-worker-prepare-1`, `prepared=false`, `initialized=false`, `started=false` and `image=null`. Review the candidate, revision, paths and expected mount. Only then copy the printed `planSHA256` into `REVIEWED_PREPARATION_SHA256` and repeat with the same inputs.
+
+```sh
+python3 -I install/bootstrap-worker.py --prepare-candidate "$CANDIDATE_SHA256" \
+  --revision "$REVISION" --data "$OUTPOST_DATA" --private "$OUTPOST_PRIVATE" \
+  --data-fsid "$DATA_FSID" --approve "$REVIEWED_PREPARATION_SHA256"
+```
+
+The script checks the plan again and builds locally from verified inputs only. The Dockerfile uses `FROM scratch`, with no pull, image tag or networked build steps. The script creates only the two requested empty directories with mode `0700`. Check for `prepared=true`, `initialized=false` and `started=false`. Set `OUTPOST_IMAGE` to the full `image` value including `sha256:`. Continue with [owner inputs](#prepare-owner-inputs). Volume enrollment requires a separate approval.
+
+### Manual alternative
+
+Use this route **instead of** the two preparation commands. Check the same disk and mount against the saved ID. Create both empty directories yourself with mode `0700` as the operator. Build from the same verified extraction and keep the printed image ID.
 
 ```sh
 set -eu
@@ -102,7 +136,7 @@ printf '%s\n' "$OUTPOST_IMAGE"
 
 ## Prepare owner inputs
 
-Confirm the intended disk is unlocked and mounted before creating directories. Outside the extraction, use two new, separate, non-nested absolute directories owned by the operator, mode `0700`, without links. Set `OUTPOST_DATA` to the empty data root on that disk and `OUTPOST_PRIVATE` to the private directory.
+Recheck the intended mount and confirm that both directories are empty. Leave `OUTPOST_DATA` empty until enrollment. Put the owner inputs in `OUTPOST_PRIVATE` only.
 
 Use exactly five nonempty regular files in the private directory, mode `0600`, owned by the operator, without links. Obtain them through the test owner's provisioning process.
 
@@ -132,18 +166,18 @@ The signed policy must list the receiver as a permitted holder, allow a direct `
 
 ## Preview and approve
 
-The installer checks isolation before mounting private inputs. Its one-shot containers have networking disabled.
+Use the `OUTPOST_IMAGE` from your chosen preparation method to enroll the volume. The installer checks isolation before mounting private inputs. Its one-shot containers have networking disabled.
 
 ```sh
 python3 -I install/bootstrap-worker.py --image "$OUTPOST_IMAGE" --revision "$REVISION" \
-  --node "$NODE_ID" --private "$OUTPOST_PRIVATE" --data "$OUTPOST_DATA"
+  --node "$NODE_ID" --private "$OUTPOST_PRIVATE" --data "$OUTPOST_DATA" --data-fsid "$DATA_FSID"
 ```
 
-Require `outpost-worker-install-1`, `initialized=false` and `started=false`. Check the image, revision, architecture, UID/GID, node, configuration revision and both directory identities against the selected paths and mounts. Only after approval, set `REVIEWED_PLAN_SHA256` to the **printed** `planSHA256`. Keep the same shell and inputs.
+Require `outpost-worker-install-1`, `initialized=false` and `started=false`. Check the image, revision, architecture, UID/GID, node, configuration revision and both directory identities against the selected paths and mounts. Only after approval, set `REVIEWED_PLAN_SHA256` to the **printed** `planSHA256`. Keep the same shell and inputs. Do not reuse the preparation digest for enrollment.
 
 ```sh
 python3 -I install/bootstrap-worker.py --image "$OUTPOST_IMAGE" --revision "$REVISION" \
-  --node "$NODE_ID" --private "$OUTPOST_PRIVATE" --data "$OUTPOST_DATA" \
+  --node "$NODE_ID" --private "$OUTPOST_PRIVATE" --data "$OUTPOST_DATA" --data-fsid "$DATA_FSID" \
   --approve "$REVIEWED_PLAN_SHA256"
 test -s "$OUTPOST_DATA/.outpost-volume-1"
 test -d "$OUTPOST_DATA/worker"
@@ -158,4 +192,6 @@ Require the same plan and identities with `initialized=true` and `started=false`
 
 ## Failure and rollback
 
-On error, preserve both directories and the reviewed plan for inspection. Never remove the marker or retry initialization on existing state. For upgrades, retain the previous image, profiles and a separate recoverable copy before any format change. If rollback is needed, use the matching reader and pre-upgrade copy in isolation. Verify restored bytes and attributes before resuming. For support, retain the candidate digest, revision, image ID and redacted outcome. Keep private files out of reports.
+If preparation fails, inspect the mount, local image and both paths manually. An image or a directory may remain. Do not retry over existing state. Keep the plan and resolve the failure before trying again with fresh paths.
+
+If enrollment fails, preserve both directories and the reviewed plan for inspection. Never remove the marker or retry initialization on existing state. For upgrades, retain the previous image, profiles and a separate recoverable copy before any format change. If rollback is needed, use the matching reader and pre-upgrade copy in isolation. Verify restored bytes and attributes before resuming. For support, retain the candidate digest, revision, image ID and redacted outcome. Keep private files out of reports.

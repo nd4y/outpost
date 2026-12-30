@@ -18,6 +18,8 @@ Keep both keys separate from the kit. A newly generated key cannot recover an ex
 
 ## Connect nodes
 
+The [preparation step](docs/en/worker-install.md#prepare-the-worker-image-and-directories) checks the selected data disk and previews a local build. Approve the plan to build the image from the verified download and create two empty directories.
+
 [Install a worker](docs/en/worker-install.md) with its own TLS identity and an owner-signed policy. Installation leaves it stopped. Configure [recipients and routes](docs/en/peer-transfer.md#trust-and-routes) and the [source agent](docs/en/source-agent.md) separately. A local restore checks the file kit only. [Full system acceptance](docs/en/roadmap.md) is still open.
 
 ## Planned workflows

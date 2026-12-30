@@ -2,6 +2,7 @@
 
 [Русский](../ru/release-notes.md)
 
+- For a new worker, use `--prepare-candidate` and the saved data filesystem ID. Review the preparation and enrollment plans separately. The installer leaves existing directories untouched during preparation.
 - Run `outpost-kit --help` for the first steps. The [first file backup](worker-install.md#first-file-backup) uses the packaged binary to back up and restore two file versions without a worker, Docker or a network. Choose the worker's receiving role before previewing its installation.
 
 Use the [first installation guide](worker-install.md) and `install/bootstrap-worker.py` from the same verified candidate. The installer leaves the worker stopped. The owner supplies the identity, trust anchor and signed policy separately.
