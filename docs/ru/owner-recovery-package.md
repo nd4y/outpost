@@ -85,6 +85,39 @@ trust=/owner/private/unpacked-001/trust.json
 
 Для внешней копии замените `restore-replica --store /ciphertext/replica` на `restore-external --bootstrap /owner/private/reader.json`. Каждый раз выбирайте новый выходной каталог и проверяйте восстановленные данные и атрибуты.
 
+### Сохранить одну версию для автономного восстановления
+
+Пока доступны каталог поколения и данные, запишите в `VERSION_ID` точное значение `version` из списка выше (64 шестнадцатеричные цифры, буквы в нижнем регистре). Используйте прежние `GENERATION_ID`, `key` и `trust`. В комплект войдёт одна версия со всеми именами, включая жёсткие ссылки. Экспорт не поддерживает `--input` и архивное хранение.
+
+Выберите **один** источник. Укажите новый каталог внутри отдельного приватного каталога владельца с правами 0700. Чтобы оставить дополнительный запас места сверх размера комплекта, добавьте `--min-free-bytes N` (по умолчанию 0).
+
+**Локальная реплика**
+
+```sh
+/owner/tools/outpost export-replica-kit --store /ciphertext/replica \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --version "$VERSION_ID" --output /kits/private/chosen
+```
+
+**S3-совместимое хранилище или WebDAV с сетевым доступом**
+
+```sh
+/owner/tools/outpost export-external-kit --bootstrap /owner/private/reader.json \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --version "$VERSION_ID" --output /kits/private/chosen
+```
+
+Программа копирует зашифрованные зависимости и проверяет содержимое по новой локальной копии. Затем она публикует каталог без перезаписи. Сверьте `generation`, `version` и `exported=true`. После прерывания может остаться приватный каталог `.outpost-kit-*`. Не используйте его для восстановления.
+
+Храните ключ восстановления отдельно от комплекта. С помощью доверенной программы и сохранённого ID версии проверьте комплект и восстановите данные в новый каталог. Источник, индекс, каталог поколения, другие реплики и управляющий узел не нужны.
+
+```sh
+/owner/tools/outpost verify-kit --store /kits/private/chosen \
+  --key "$key" --version "$VERSION_ID" &&
+/owner/tools/outpost restore-kit --store /kits/private/chosen \
+  --key "$key" --version "$VERSION_ID" --output /restore/from-kit
+```
+
 ## Подготовить новую эпоху ключей
 
 На автономном хосте владельца допустите приватный том с областью, равной SHA-256 исходных байтов публичного ключа полномочий Ed25519. Создайте на нём приватный родительский каталог для результата. Приватный запрос `outpost-owner-epoch-request-1` содержит привязку `volume`, абсолютный путь родителя `directory`, непрозрачный `operationId` и причину `reason`. Для первой эпохи укажите `initial`. Для `scheduled-rotation`, `key-compromise` или `placement-change` передайте `prior.path` и независимо сохранённый `prior.sha256` предыдущего комплекта с проверенной контрольной точкой.

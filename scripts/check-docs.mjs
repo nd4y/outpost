@@ -963,12 +963,12 @@ const requiredFlows = [
     "TestExternalPublicationReadbackTimeoutResumesBothProtocols",
   ],
   [
-    ["REQ-36"],
+    ["REQ-10", "REQ-36"],
     "cmd/outpost/main_linux_test.go",
     "TestCLIRestoresMaterializedReplicaWithoutIndexOrSource",
   ],
   [
-    ["REQ-36"],
+    ["REQ-10", "REQ-36"],
     "cmd/outpost/external_recovery_linux_test.go",
     "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies",
   ],

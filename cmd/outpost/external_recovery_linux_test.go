@@ -111,6 +111,7 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			unrelated, err := source.Backup(ctx, unrelatedPath, filekit.BackupOptions{Names: []string{"other/file"}})
 			must(err)
 			var previous, unrelatedRoot, requiredRoot string
+			var selectedKit generation.Kit
 			var checkpoints, versions []string
 			var payloads [][]byte
 			for seq := range 2 {
@@ -131,6 +132,7 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 						unrelatedRoot = kit.Root.ID
 					} else if kit.Version == version.Version {
 						requiredRoot = kit.Root.ID
+						selectedKit = kit
 					}
 				}
 				refs, err := generation.Dependencies(raw, trust)
@@ -266,32 +268,34 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			}
 			private := filepath.Join(root, "owner-lists")
 			must(os.Mkdir(private, 0700))
+			readOnly := func(args ...string) any {
+				t.Helper()
+				if current == "" {
+					value, err := run(ctx, args)
+					must(err)
+					return value
+				}
+				cmd := exec.CommandContext(ctx, current, args...)
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				raw, err := cmd.Output()
+				must(err)
+				var out struct {
+					Format string
+					Result json.RawMessage
+				}
+				must(json.Unmarshal(raw, &out))
+				if out.Format != "outpost-cli-1" || len(out.Result) == 0 || stderr.Len() != 0 || bytes.Contains(raw, []byte("private/")) ||
+					bytes.Contains(raw, []byte("outside-alias")) || bytes.Contains(raw, []byte("other/file")) || bytes.Contains(raw, []byte("synthetic-read-secret")) {
+					t.Fatal("invalid recovery envelope or private output")
+				}
+				return out.Result
+			}
 			hidePayload.Store(true)
 			listed := make([]string, len(checkpoints))
 			for i, id := range checkpoints {
 				dest := filepath.Join(private, id+".json")
-				args := []string{"list-external", "--bootstrap", readerFile, "--key", ownerFile, "--trust", trustFile, "--generation", id, "--output", dest}
-				var summary any
-				if current == "" {
-					summary, err = run(ctx, args)
-					must(err)
-				} else {
-					cmd := exec.CommandContext(ctx, current, args...)
-					var stderr bytes.Buffer
-					cmd.Stderr = &stderr
-					raw, err := cmd.Output()
-					must(err)
-					var out struct {
-						Format string
-						Result json.RawMessage
-					}
-					must(json.Unmarshal(raw, &out))
-					if out.Format != "outpost-cli-1" || stderr.Len() != 0 || bytes.Contains(raw, []byte("private/")) ||
-						bytes.Contains(raw, []byte("outside-alias")) || bytes.Contains(raw, []byte("other/file")) || bytes.Contains(raw, []byte("synthetic-read-secret")) {
-						t.Fatal("invalid external listing envelope or private output")
-					}
-					summary = out.Result
-				}
+				summary := readOnly("list-external", "--bootstrap", readerFile, "--key", ownerFile, "--trust", trustFile, "--generation", id, "--output", dest)
 				view := readPrivateRecoveryList(t, dest, id, 2, summary)
 				if payloadRequested.Load() || view.Epoch != trust.Epoch || view.Sequence != uint64(i+1) || view.SnapshotUnix != int64(i+1) ||
 					(i == 0 && view.ParentCheckpoint != "") || (i == 1 && view.ParentCheckpoint != checkpoints[0]) {
@@ -433,6 +437,11 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 				}
 				verify(dest, i)
 			}
+			// The selected kit must be exportable without the other file's root.
+			kit := filepath.Join(private, "kit")
+			export := []string{"export-external-kit", "--bootstrap", readerFile, "--key", ownerFile, "--trust", trustFile,
+				"--generation", checkpoints[1], "--version", listed[1], "--output"}
+			checkExportedKit(t, kit, checkpoints[1], selectedKit, readOnly(append(export, kit)...))
 			must(os.WriteFile(unrelatedDescriptor, descriptorBytes, 0600))
 			failed := filepath.Join(root, "unpublished")
 			if _, code = invoke(storage.Hash([]byte("unknown checkpoint")), failed); code != 4 {
@@ -458,6 +467,14 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			if _, code = invoke(checkpoints[1], failed, "--version", versions[1]); code != 4 {
 				t.Fatal("corrupt required part did not fail closed", code)
 			}
+			rejectedKit := filepath.Join(private, "corrupt")
+			_, exportErr := run(ctx, append(export, rejectedKit))
+			if reason, status := failure(exportErr); reason != "INCOMPLETE_OR_CORRUPT" || status != 4 {
+				t.Fatal("export did not identify a corrupt required part", reason, status)
+			}
+			if _, err := os.Lstat(rejectedKit); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("export published an incomplete kit")
+			}
 			must(os.WriteFile(part, original, 0600))
 			must(os.Remove(server.Path("blob-" + requiredRoot)))
 			if _, code = invoke(checkpoints[1], failed, "--version", versions[1]); code != 4 {
@@ -465,6 +482,17 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			}
 			if _, err = os.Lstat(failed); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("incomplete output was published", err)
+			}
+			// Restore with only the detached kit and recovery key, while the
+			// required cloud object is missing. No HTTP request is permitted.
+			detached := filepath.Join(private, "restored")
+			hidePayload.Store(true)
+			before = server.Snapshot().Requests
+			readOnly("restore-kit", "--store", kit, "--key", ownerFile, "--version", listed[1], "--output", detached)
+			hidePayload.Store(false)
+			verify(detached, 1)
+			if _, err := os.Lstat(filepath.Join(detached, "other")); !errors.Is(err, os.ErrNotExist) || server.Snapshot().Requests != before {
+				t.Fatal("detached recovery included another file or contacted cloud storage")
 			}
 			write("credential.json", map[string]any{"access": "fixture-reader", "secret": "synthetic-wrong-secret", "expiresUnix": time.Now().Add(time.Minute).Unix()})
 			denied := audit(checkpoints[0], "denied", "DENIED", 3)

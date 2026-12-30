@@ -23,69 +23,96 @@ type recoveryListSummary struct {
 	MetadataOnly bool   `json:"metadataOnly"`
 }
 
-func listRecovery(ctx context.Context, store, profileFile, expected, output string, trust generation.Trust, owner filekit.Owner, selection generation.RecoverySelection) (recoveryListSummary, error) {
-	var summary recoveryListSummary
+type recoveryKitSummary struct {
+	Generation string `json:"generation"`
+	Version    string `json:"version"`
+	Exported   bool   `json:"exported"`
+}
+
+// A nil export requests a private metadata listing. For an export the caller
+// must explicitly name exactly one version. Both operations share the same
+// pinned source, private output and no-replacement rules.
+func writeOwnerSelection(ctx context.Context, store, profileFile, expected, output string, trust generation.Trust, owner filekit.Owner, selection generation.RecoverySelection, export *filekit.ExportOptions) (any, error) {
 	if !storage.ID(expected) || owner.Domain != trust.Domain || (store == "") == (profileFile == "") {
-		return summary, errUsage
+		return nil, errUsage
+	}
+	if export != nil && (len(selection.Versions) != 1 || selection.Directory != "" || !storage.ID(selection.Versions[0])) {
+		return nil, errUsage
 	}
 	parent, name, err := openNewDestination(output)
 	if err != nil {
-		return summary, err
+		return nil, err
 	}
 	defer parent.Close()
 	dir, err := parent.Open(".")
 	if err != nil {
-		return summary, err
+		return nil, err
 	}
 	defer dir.Close()
 	var st unix.Stat_t
 	if err := unix.Fstat(int(dir.Fd()), &st); err != nil {
-		return summary, err
+		return nil, err
 	}
 	if st.Uid != uint32(os.Geteuid()) || st.Mode&07777 != 0700 {
-		return summary, os.ErrPermission
+		return nil, os.ErrPermission
 	}
 
-	var list generation.RecoveryList
+	var view generation.RecoveryView
 	if store != "" {
 		root, err := localfs.OpenRoot(store)
 		if err != nil {
-			return summary, err
+			return nil, err
 		}
 		defer root.Close()
 		if err = localfs.Disjoint(ctx, root, parent); err != nil {
-			return summary, err
+			return nil, err
 		}
-		list, err = generation.ListMaterialized(ctx, root, expected, trust, owner, selection)
+		view, err = generation.SelectMaterialized(ctx, root, expected, trust, owner, selection)
 		if err != nil {
-			return summary, err
+			return nil, err
 		}
 	} else {
 		profile, err := loadExternalReader(profileFile, trust)
 		if err != nil {
-			return summary, err
+			return nil, err
 		}
 		// Cold storage needs explicit planning and a separate retrieval window.
 		if profile.Archive != nil {
-			return summary, errUsage
+			return nil, errUsage
 		}
 		backend, err := profile.open(ctx)
 		if err != nil {
-			return summary, err
+			return nil, err
 		}
 		defer backend.Close()
 		raw, err := backend.Catalog(ctx, expected, trust)
 		if err != nil {
-			return summary, externalRecoveryError(err)
+			return nil, externalRecoveryError(err)
 		}
-		list, err = generation.ListCatalog(ctx, expected, raw, trust, owner, selection, backend.ReadBlob)
+		view, err = generation.SelectCatalog(ctx, expected, raw, trust, owner, selection, backend.ReadBlob)
 		if err != nil {
-			return summary, externalRecoveryError(err)
+			return nil, externalRecoveryError(err)
 		}
 	}
 
+	if export != nil {
+		if err = view.ExportKitAt(ctx, parent, name, *export); err != nil {
+			if profileFile != "" {
+				return nil, externalRecoveryError(err)
+			}
+			return nil, err
+		}
+		return recoveryKitSummary{Generation: expected, Version: selection.Versions[0], Exported: true}, nil
+	}
+	list, err := view.List(ctx)
+	if err != nil {
+		if profileFile != "" {
+			return nil, externalRecoveryError(err)
+		}
+		return nil, err
+	}
 	if err := publishRecoveryList(ctx, parent, dir, name, list); err != nil {
-		return summary, err
+		return nil, err
 	}
 	return recoveryListSummary{Generation: expected, Listed: len(list.Entries), MetadataOnly: true}, nil
 }

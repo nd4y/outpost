@@ -85,6 +85,39 @@ Find the name in `names`. Hard links can give one version several names. To narr
 
 For the external copy use `restore-external --bootstrap /owner/private/reader.json` in place of `restore-replica --store /ciphertext/replica`. Always choose a new output directory and verify the restored data and attributes.
 
+### Save one version for offline recovery
+
+While the catalog and data are available, set `VERSION_ID` to the exact `version` from the listing above (64 lowercase hex digits). Keep the same `GENERATION_ID`, `key` and `trust`. Export takes one version with all its names, including hard links. It accepts neither `--input` nor archive storage.
+
+Choose **one** source. Use a new directory under a separate private parent you own (0700). To reserve extra free space beyond the kit, add `--min-free-bytes N` (default 0).
+
+**Local replica**
+
+```sh
+/owner/tools/outpost export-replica-kit --store /ciphertext/replica \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --version "$VERSION_ID" --output /kits/private/chosen
+```
+
+**Online S3-compatible or WebDAV storage**
+
+```sh
+/owner/tools/outpost export-external-kit --bootstrap /owner/private/reader.json \
+  --key "$key" --trust "$trust" --generation "$GENERATION_ID" \
+  --version "$VERSION_ID" --output /kits/private/chosen
+```
+
+Export copies the encrypted dependencies and verifies the contents from the new local copy before publishing the directory without overwriting existing data. Check `generation`, `version` and `exported=true`. An interrupted export may leave a private `.outpost-kit-*` directory. Do not use it for recovery.
+
+Keep the recovery key separately from the kit. With the saved version ID and trusted reader, verify the kit and restore into a new directory. No source, index, catalog, other replica or control plane is needed.
+
+```sh
+/owner/tools/outpost verify-kit --store /kits/private/chosen \
+  --key "$key" --version "$VERSION_ID" &&
+/owner/tools/outpost restore-kit --store /kits/private/chosen \
+  --key "$key" --version "$VERSION_ID" --output /restore/from-kit
+```
+
 ## Prepare a new key epoch
 
 On an offline owner host, enroll an owner-only volume with the SHA-256 of the raw Ed25519 authority public key as its scope. Create a private output parent on that volume. The private request `outpost-owner-epoch-request-1` contains the `volume` binding, the absolute `directory` of the parent, an opaque `operationId` and a `reason`. Use `initial` for a first epoch. For `scheduled-rotation`, `key-compromise` or `placement-change`, include `prior.path` and the independently retained `prior.sha256` of the previous recovery package with its verified checkpoint.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Save an exact file version with `export-replica-kit` or `export-external-kit`. The owner can verify and restore the encrypted kit offline with the recovery key.
+
 - Find a file version by its saved name in a trusted generation. `list-replica` and `list-external` write a private metadata list without reading file contents or printing names.
 
 - Prepare a worker from a verified local candidate. Confirm the filesystem and plan before building the image and creating the two directories. Recheck the data filesystem during enrollment.
@@ -292,6 +294,8 @@ The repository contains development file-kit code and a native restic comparison
 # Изменения
 
 ## Не выпущено
+
+- Чтобы сохранить одну версию заранее, используйте `export-replica-kit` или `export-external-kit`. Для проверки и восстановления зашифрованного комплекта достаточно ключа восстановления и автономной программы.
 
 - Результаты Go-тестов связаны с матрицей требований. При проверке возврата отчёта интерфейса учитывается фактический ответ на задержанный запрос.
 

@@ -1,6 +1,7 @@
 package filekit
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -72,11 +73,57 @@ func (s *Store) ExportWithOptions(ctx context.Context, version, dest string, opt
 	if inside {
 		return ErrInvalid
 	}
-	name := filepath.Base(dest)
 	e, d, err := s.LoadVersionContext(ctx, version)
 	if err != nil {
 		return err
 	}
+	return s.exportKitAt(ctx, e, d, target, dest, options, false)
+}
+
+// ExportRecoveryKitAt copies one authenticated version from a read-only source
+// into a new directory under parent. The caller retains parent and must keep
+// the destination outside any local source. No source index is required.
+func ExportRecoveryKitAt(ctx context.Context, owner Owner, kit RecoveryKit, read ObjectReader, parent *os.Root, name string, options ExportOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if read == nil || parent == nil || !safeName(name) || path.Base(name) != name {
+		return ErrInvalid
+	}
+	material, err := owner.RecoveryMaterial()
+	if err != nil {
+		return err
+	}
+
+	// Only the encrypted descriptor parts are needed twice, first to discover
+	// the closure and then to copy it. verifyEnvelope bounds their total size.
+	// The reader may reuse its buffer on the next request.
+	parts := make(map[Object][]byte)
+	loading := true
+	readForExport := func(ctx context.Context, ref Object) ([]byte, error) {
+		if b, ok := parts[ref]; ok {
+			if !loading {
+				delete(parts, ref)
+			}
+			return b, nil
+		}
+		b, err := read(ctx, ref)
+		if loading && err == nil && len(b) == ref.Bytes {
+			parts[ref] = bytes.Clone(b)
+		}
+		return b, err
+	}
+	source := &Store{Owner: material, backend: readOnlyBackend{read: readForExport}}
+	e, d, err := source.loadEnvelope(ctx, kit.Root, kit.Version)
+	if err != nil {
+		return err
+	}
+	loading = false
+	return source.exportKitAt(ctx, e, d, parent, name, options, true)
+}
+
+func (s *Store) exportKitAt(ctx context.Context, e Envelope, d Descriptor, target *os.Root, dest string, options ExportOptions, verifyStage bool) error {
+	name := filepath.Base(dest)
 	refs, err := dependencies(e, d)
 	if err != nil {
 		return err
@@ -142,6 +189,14 @@ func (s *Store) ExportWithOptions(ctx context.Context, version, dest string, opt
 	}
 	if err = kit.syncDir("."); err != nil {
 		return err
+	}
+	if verifyStage {
+		if err = kit.authorize(); err != nil {
+			return err
+		}
+		if _, err = kit.VerifyKit(ctx, e.Version); err != nil {
+			return err
+		}
 	}
 	if err = s.checkpoint("export-before-publish"); err != nil {
 		return err

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,7 +146,8 @@ func TestCLIVolumeProbeAndEnrollmentBindExactEmptyTarget(t *testing.T) {
 func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 	id := storage.Hash([]byte("selection"))
 	other := storage.Hash([]byte("another selection"))
-	for _, command := range []string{"restore-replica", "verify-replica", "restore-external", "audit-external", "list-replica", "list-external"} {
+	for _, command := range []string{"restore-replica", "verify-replica", "restore-external", "audit-external", "list-replica", "list-external", "export-replica-kit", "export-external-kit"} {
+		base := []string{command, "--output", "/unused"}
 		cases := [][]string{
 			{"--input="},
 			{"--version="},
@@ -157,7 +159,16 @@ func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 			{"--input", "first", "--version", id},
 			{"--version", id, "--input", "second"},
 		}
-		if command != "restore-external" {
+		if command == "export-replica-kit" || command == "export-external-kit" {
+			source := "--store"
+			if command == "export-external-kit" {
+				source = "--bootstrap"
+			}
+			base = append(base, source, "/unused", "--generation", id, "--key", "/unused", "--trust", "/unused")
+			cases = append(cases, nil, []string{"--input", "selection"}, []string{"--version", "A" + id[1:]},
+				[]string{"--version", id, "--min-free-bytes", "-1"}, []string{"--version", id, "--min-free-bytes", "18446744073709551616"},
+				[]string{"--version", id, "--min-free-bytes", "1", "--min-free-bytes", "0"})
+		} else if command != "restore-external" {
 			cases = append(cases, []string{"--version", id})
 		}
 		if command == "audit-external" {
@@ -167,7 +178,7 @@ func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 			cases = append(cases, []string{"--output", "/another"}, []string{"--archive-plan", "plan", "--archive-plan-sha256", id})
 		}
 		for _, selectors := range cases {
-			_, err := run(t.Context(), append([]string{command, "--output", "/unused"}, selectors...))
+			_, err := run(t.Context(), append(base, selectors...))
 			if code, status := failure(err); code != "INVALID_ARGUMENT" || status != 2 {
 				t.Fatalf("%s accepted ambiguous selection %v: %v", command, selectors, err)
 			}
@@ -198,6 +209,42 @@ func readPrivateRecoveryList(t *testing.T, path, id string, count int, result an
 		t.Fatal("wrong recovery list format, generation or entry count")
 	}
 	return listing
+}
+
+func checkExportedKit(t *testing.T, path, id string, want generation.Kit, result any) {
+	t.Helper()
+	raw, err := json.Marshal(result)
+	containerMust(t, err)
+	var summary map[string]json.RawMessage
+	containerMust(t, json.Unmarshal(raw, &summary))
+	if len(summary) != 3 || string(summary["generation"]) != `"`+id+`"` ||
+		string(summary["version"]) != `"`+want.Version+`"` || string(summary["exported"]) != "true" {
+		t.Fatal("expected only the selected generation, version and export flag")
+	}
+	info, err := os.Lstat(path)
+	containerMust(t, err)
+	if !info.IsDir() || info.Mode().Perm() != 0700 {
+		t.Fatal("kit directory is not private")
+	}
+	objects, err := fs.Glob(os.DirFS(path), "objects/*/*")
+	containerMust(t, err)
+	if len(objects) != len(want.Objects) {
+		t.Fatal("kit includes a different set of dependencies")
+	}
+	check := func(name string, ref generation.Object) {
+		t.Helper()
+		info, err := os.Lstat(name)
+		containerMust(t, err)
+		data, err := os.ReadFile(name)
+		containerMust(t, err)
+		if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 || len(data) != ref.Bytes || storage.Hash(data) != ref.ID {
+			t.Fatal("kit does not contain an independent copy of the signed object")
+		}
+	}
+	check(filepath.Join(path, "kit.json"), want.Root)
+	for _, ref := range want.Objects {
+		check(filepath.Join(path, "objects", ref.ID[:2], ref.ID), ref)
+	}
 }
 
 func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
@@ -384,6 +431,38 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	must(e)
 	catalog, e := generation.VerifyCatalog(catalogRaw, trust)
 	must(e)
+	kit := filepath.Join(private, "kit")
+	export := func(version, dest string, extra ...string) (any, error) {
+		args := []string{"export-replica-kit", "--key", ownerFile, "--trust", trustFile, "--store", replicaDir,
+			"--generation", id, "--version", version, "--output", dest}
+		return run(ctx, append(args, extra...))
+	}
+	refuseExport := func(version, dest string, extra ...string) error {
+		t.Helper()
+		_, err := export(version, dest, extra...)
+		if _, statErr := os.Lstat(dest); err == nil || !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatal("invalid export did not fail before publication")
+		}
+		return err
+	}
+	if code, status := failure(refuseExport(entry.Version, kit, "--min-free-bytes", "18446744073709551615")); code != "CAPACITY_BLOCKED" || status != 6 {
+		t.Fatal("export did not enforce the requested free space reserve", code, status)
+	}
+	if !errors.Is(refuseExport(entry.Version, kit, "--input", selectionFile), errUsage) {
+		t.Fatal("export accepted a second selector")
+	}
+	refuseExport(storage.Hash([]byte("absent version")), kit)
+	refuseExport(entry.Version, filepath.Join(public, "kit"))
+	refuseExport(entry.Version, filepath.Join(replicaDir, "objects", "kit"))
+	value, e = export(entry.Version, kit, "--min-free-bytes", "1")
+	must(e)
+	checkExportedKit(t, kit, id, catalog.Kits[0], value)
+	if _, err := export(entry.Version, kit); !errors.Is(err, os.ErrExist) {
+		t.Fatal("existing kit was not protected", err)
+	}
+	if _, err := os.Lstat(filepath.Join(replicaDir, "state.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("kit export reinitialized a missing index")
+	}
 	// A genuine signed catalog stored under the wrong checkpoint is insufficient.
 	wrongID := storage.Hash([]byte("other generation"))
 	wrongPath := filepath.Join(replicaDir, "catalogs", wrongID)
@@ -392,6 +471,20 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	must(os.Remove(wrongPath))
 	must(os.Remove(filepath.Join(replicaDir, "objects", catalog.Kits[0].Root.ID)))
 	refuseList(id, filepath.Join(private, "incomplete.json"))
+	must(os.Rename(replicaDir, replicaDir+"-offline"))
+	detached := filepath.Join(private, "restored")
+	_, e = run(ctx, []string{"restore-kit", "--key", ownerFile, "--store", kit, "--version", entry.Version, "--output", detached})
+	must(e)
+	restored, e := os.ReadFile(filepath.Join(detached, "private/данные"))
+	must(e)
+	a, e := os.Stat(filepath.Join(detached, "private/данные"))
+	must(e)
+	b, e := os.Stat(filepath.Join(detached, "outside-alias"))
+	must(e)
+	if !bytes.Equal(restored, body) || !os.SameFile(a, b) {
+		t.Fatal("detached kit lost the original file or one of its names")
+	}
+	must(os.Rename(replicaDir+"-offline", replicaDir))
 	verifyArgs[len(verifyArgs)-1] = filepath.Join(root, "failed-verification.json")
 	value, e = run(ctx, verifyArgs)
 	if !errors.Is(e, generation.ErrIncomplete) {

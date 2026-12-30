@@ -1044,8 +1044,21 @@
       "id": "REQ-10",
       "workstream": "crypto",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/filekit", "internal/generation", "internal/storage"],
+      "implementation": [
+        "internal/filekit",
+        "internal/generation",
+        "internal/storage",
+        "cmd/outpost"
+      ],
       "checks": [
+        {
+          "path": "cmd/outpost/main_linux_test.go",
+          "name": "TestCLIRestoresMaterializedReplicaWithoutIndexOrSource"
+        },
+        {
+          "path": "cmd/outpost/external_recovery_linux_test.go",
+          "name": "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies"
+        },
         {
           "path": "cmd/outpost/detached_negative_linux_test.go",
           "name": "TestCLIDetachedKitRejectsDamageWithoutOutput"

@@ -16,7 +16,7 @@ Try `outpost-kit` with a test file on one Linux machine. You need no running ser
 
 Keep both keys separate from the kit. A newly generated key cannot recover an existing backup.
 
-If you have the recovery key and a trusted generation ID but have lost the file version ID, [find it by name](docs/en/owner-recovery-package.md#find-a-version-by-name) on a replica or in online storage. Keep the resulting list private.
+If you have the recovery key and a trusted generation ID but have lost the file version ID, [find it by name](docs/en/owner-recovery-package.md#find-a-version-by-name) on a replica or in online storage. Keep the resulting list private. [Save the selected version as an encrypted kit](docs/en/owner-recovery-package.md#save-one-version-for-offline-recovery) to restore it later without the replica, cloud storage or catalog.
 
 ## Connect nodes
 
