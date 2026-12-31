@@ -103,24 +103,47 @@ func TestExpiredDomainDiscoveryKeepsUnknownScopeDenied(t *testing.T) {
 	f := newFixture(t)
 	f.cfg.Nodes[1].Endpoint = "https://peer.invalid"
 	f.domain.OfflineUntilUnix = f.cfg.NotBefore + 1
-	_, rule := f.rules()
+	push, pull := f.rules()
+	push.Repair = true
 	w := f.nodes[1]
-	w.active = domainJobView(t, w, f.replicationConfig(t, 1, 1, rule))
+	// Deliberately admit the signed revision without opening a replica.
+	// An expired domain must not turn into a permanent queue denial.
+	w.active = domainJobView(t, w, f.replicationConfig(t, 1, 1, push, pull))
 	defer func() { w.active = nil }()
-	leaf := f.nodes[2].cert.Leaf
-	chains, err := leaf.Verify(x509.VerifyOptions{Roots: f.ca.pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
-	must(t, err)
-	request := func(domain string) int {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/"+domain+"/inventory", nil)
+	check := func(peer int, domain, resource, ruleID string, want int) {
+		t.Helper()
+		leaf := f.nodes[peer].cert.Leaf
+		chains, err := leaf.Verify(x509.VerifyOptions{Roots: f.ca.pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+		must(t, err)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/"+domain+"/"+resource, nil)
 		r.TLS = &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: chains}
-		r.Header.Set("Outpost-Replication", rule.ID(f.domain.Trust))
+		r.Header.Set("Outpost-Replication", ruleID)
 		r.Header.Set("Outpost-Required-Revision", "1")
 		out := httptest.NewRecorder()
-		w.serveInventory(out, r, domain)
-		return out.Code
+		if resource == "inventory" {
+			w.serveInventory(out, r, domain)
+		} else {
+			w.serveDiscovery(out, r, domain, true)
+		}
+		retry, body := "", "denied\n"
+		if want == http.StatusServiceUnavailable {
+			retry, body = "1", "inactive\n"
+		}
+		if out.Code != want || out.Header().Get("Retry-After") != retry || out.Body.String() != body {
+			t.Fatalf("%s to peer %d returned %d, want %d with the expected retry and no metadata", resource, peer, out.Code, want)
+		}
 	}
-	if request(rule.Domain) != http.StatusServiceUnavailable || request(storage.Hash([]byte("unknown"))) != http.StatusForbidden {
-		t.Fatal("inactive authorized inventory and unknown domain must remain distinct")
+	unknown := storage.Hash([]byte("unknown"))
+	for _, tc := range []struct {
+		peer     int
+		rule     control.Replication
+		resource string
+	}{{2, pull, "inventory"}, {0, push, "repair-needs"}} {
+		id := tc.rule.ID(f.domain.Trust)
+		check(tc.peer, tc.rule.Domain, tc.resource, id, http.StatusServiceUnavailable)
+		check(tc.peer, unknown, tc.resource, id, http.StatusForbidden)
+		check(tc.peer, tc.rule.Domain, tc.resource, unknown, http.StatusForbidden)
+		check(2-tc.peer, tc.rule.Domain, tc.resource, id, http.StatusForbidden)
 	}
 }
 

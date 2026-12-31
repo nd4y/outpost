@@ -24,7 +24,7 @@ Optional `repair: true` separately authorizes [detected-damage repair](integrity
 
 ## Resume after a peer pause
 
-An operator can pause the receiving side while a PUSH is queued, or the serving side of a PULL. A permitted peer with the exact operation receives HTTP 503 with `Retry-After: 1` during the pause. The same temporary response applies to authorized inventory and repair discovery during a domain hold. A peer outside the current rule or using an unrelated operation still receives 403. The worker sends no inventory, repair details or success receipt during a hold.
+An operator can pause the receiving side while a PUSH is queued, or the serving side of a PULL. A permitted peer with the exact operation receives HTTP 503 with `Retry-After: 1` during the pause. Authorized inventory and repair queries also receive this temporary response during a domain hold or when the signed domain window expires while the node policy remains current. This applies even before the local replica opens. Expiry requires a fresh signed configuration. A retry alone cannot extend the window. A peer outside the current rule or using an unrelated operation still receives 403. The worker sends no inventory, repair details or success receipt during a hold.
 
 Resume the paused side only. A queued transfer stays in `RETRY_WAIT` across a restart and retries with the same operation ID under the current policy. After each failed attempt the worker schedules 2, 4, 8, 16, then at most 32 seconds of backoff for PUSH and PULL. External upload backoff still reaches 64 seconds. These are scheduling delays. Connection time, discovery polling, available slots, active schedules and authority validity also affect actual start time.
 

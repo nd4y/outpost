@@ -28,7 +28,7 @@ With split coverage, a receiver checks its assigned blocks again before returnin
 
 When verifying a large replica, the worker [counts useful local reads toward the polling interval](docs/en/asymmetric-source.md). The receiver can also [reuse a decoded checkpoint](docs/en/source-ingress.md) after rereading the file and checking its exact contents.
 
-On a shared worker link, [a new capture can take priority](docs/en/asymmetric-source.md) over background replication in either direction. When an authorized peer resumes, the sender [retries the same job](docs/en/autonomous-replication.md#resume-after-a-peer-pause) without another command. The job list also shows confirmed reasons for blocked external uploads.
+On a shared worker link, [a new capture can take priority](docs/en/asymmetric-source.md) over background replication in either direction. When an authorized peer resumes, the sender [retries the same job](docs/en/autonomous-replication.md#resume-after-a-peer-pause) without another command. If a domain's access window expires, inventory and repair queries wait for a new signed configuration. The job list also shows confirmed reasons for blocked external uploads.
 
 [Check one generation](docs/en/management-ui.md#which-destinations-have-this-generation) to see which holders and external targets have a confirmed copy. A recent report alone does not establish that the node has caught up.
 

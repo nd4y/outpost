@@ -108,7 +108,6 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 			return
 		}
 	}
-	local := v.domains[domain]
 	allowed := false
 	for _, rule := range v.cfg.Replication {
 		direction := !repair && rule.Mode == "pull" && rule.From == w.node && rule.To == remote || repair && rule.Repair && rule.Mode == "push" && rule.To == w.node && rule.From == remote
@@ -117,7 +116,7 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 			break
 		}
 	}
-	if !allowed || local == nil {
+	if !allowed {
 		w.mu.Unlock()
 		http.Error(out, "denied", 403)
 		return
@@ -128,6 +127,14 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 		w.mu.Unlock()
 		out.Header().Set("Retry-After", "1")
 		http.Error(out, "inactive", http.StatusServiceUnavailable)
+		return
+	}
+	// A signed route with an expired domain remains retryable even if
+	// the local replica has not opened. Only active requests may use it.
+	local := v.domains[domain]
+	if local == nil {
+		w.mu.Unlock()
+		http.Error(out, "denied", http.StatusForbidden)
 		return
 	}
 	select {
