@@ -5933,7 +5933,7 @@
             "type": "string",
             "contentEncoding": "base64",
             "maxLength": 11184812,
-            "description": "Signed outpost-management-report-1 through report-6. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required."
+            "description": "Signed outpost-management-report-1 through report-7. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required. Version7 adds peerDiscoveryState. OBSERVED requires the signed peerDiscovery rows from PeerDiscoveryObservation. UNAVAILABLE omits the rows. The scoped view derives peer identity and direction from the matching active signed configuration."
           }
         },
         "required": ["document"]
@@ -5950,7 +5950,8 @@
               "outpost-management-report-view-3",
               "outpost-management-report-view-4",
               "outpost-management-report-view-5",
-              "outpost-management-report-view-6"
+              "outpost-management-report-view-6",
+              "outpost-management-report-view-7"
             ]
           },
           "node": {
@@ -6025,6 +6026,20 @@
               "$ref": "#/components/schemas/ExternalCopy"
             },
             "description": "Historical readbacks per upload operation. Each operation/generation must match an UPLOAD job. Multiple observations of one target are not distinct copies."
+          },
+          "peerDiscoveryState": {
+            "type": "string",
+            "enum": ["OBSERVED", "UNAVAILABLE"]
+          },
+          "peerDiscovery": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "uniqueItems": true,
+            "description": "Complete set for this domain and executor, sorted strictly by ruleId. Each checkedUnix is at most observedUnix. No delivery or completion claim.",
+            "items": {
+              "$ref": "#/components/schemas/PeerDiscoveryView"
+            }
           }
         },
         "required": [
@@ -6106,7 +6121,11 @@
             "if": {
               "properties": {
                 "format": {
-                  "enum": ["outpost-management-report-view-5", "outpost-management-report-view-6"]
+                  "enum": [
+                    "outpost-management-report-view-5",
+                    "outpost-management-report-view-6",
+                    "outpost-management-report-view-7"
+                  ]
                 }
               }
             },
@@ -6146,14 +6165,78 @@
               }
             },
             "else": {
-              "properties": {
-                "externalCopies": {
-                  "items": {
-                    "not": {
+              "if": {
+                "properties": {
+                  "format": {
+                    "const": "outpost-management-report-view-7"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "externalCopies": {
+                    "contains": {
                       "required": ["audit"]
+                    },
+                    "minContains": 0,
+                    "maxContains": 128
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "externalCopies": {
+                    "items": {
+                      "not": {
+                        "required": ["audit"]
+                      }
                     }
                   }
                 }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "outpost-management-report-view-7"
+                }
+              }
+            },
+            "then": {
+              "required": ["peerDiscoveryState"],
+              "properties": {
+                "configurationRevision": {
+                  "minimum": 1
+                }
+              },
+              "if": {
+                "properties": {
+                  "peerDiscoveryState": {
+                    "const": "OBSERVED"
+                  }
+                }
+              },
+              "then": {
+                "required": ["peerDiscovery"]
+              },
+              "else": {
+                "not": {
+                  "required": ["peerDiscovery"]
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["peerDiscoveryState"]
+                  },
+                  {
+                    "required": ["peerDiscovery"]
+                  }
+                ]
               }
             }
           }
@@ -8392,6 +8475,235 @@
           "authorization",
           "planOperationId",
           "steps"
+        ]
+      },
+      "PeerDiscoveryObservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ruleId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "phase": {
+            "type": "string",
+            "enum": ["PENDING", "DISCOVERED", "RETRY_WAIT", "BLOCKED"]
+          },
+          "generations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          },
+          "checkedUnix": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1099511627776
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "CANCELED",
+              "DEADLINE",
+              "POLICY_EXPIRED",
+              "RETRY_REQUIRED",
+              "CAPACITY_BLOCKED",
+              "POLICY_BLOCKED",
+              "CONFLICT",
+              "DATA_INCOMPLETE",
+              "UPGRADE_REQUIRED"
+            ]
+          }
+        },
+        "required": ["ruleId", "phase", "generations", "checkedUnix"],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "PENDING"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "checkedUnix": {
+                  "const": 0
+                },
+                "generations": {
+                  "const": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "checkedUnix": {
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "RETRY_WAIT"
+                }
+              }
+            },
+            "then": {
+              "required": ["errorCode"],
+              "properties": {
+                "errorCode": {
+                  "enum": ["CANCELED", "DEADLINE", "POLICY_EXPIRED", "RETRY_REQUIRED"]
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "phase": {
+                    "const": "BLOCKED"
+                  }
+                }
+              },
+              "then": {
+                "required": ["errorCode"],
+                "properties": {
+                  "errorCode": {
+                    "enum": [
+                      "CAPACITY_BLOCKED",
+                      "POLICY_BLOCKED",
+                      "CONFLICT",
+                      "DATA_INCOMPLETE",
+                      "UPGRADE_REQUIRED"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": ["errorCode"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PeerDiscoveryView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ruleId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "phase": {
+            "type": "string",
+            "enum": ["PENDING", "DISCOVERED", "RETRY_WAIT", "BLOCKED"]
+          },
+          "generations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          },
+          "checkedUnix": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1099511627776
+          },
+          "peer": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["push", "pull"]
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "CANCELED",
+              "DEADLINE",
+              "POLICY_EXPIRED",
+              "RETRY_REQUIRED",
+              "CAPACITY_BLOCKED",
+              "POLICY_BLOCKED",
+              "CONFLICT",
+              "DATA_INCOMPLETE",
+              "UPGRADE_REQUIRED"
+            ]
+          }
+        },
+        "required": ["ruleId", "phase", "generations", "checkedUnix", "peer", "mode"],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "PENDING"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "checkedUnix": {
+                  "const": 0
+                },
+                "generations": {
+                  "const": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "checkedUnix": {
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "RETRY_WAIT"
+                }
+              }
+            },
+            "then": {
+              "required": ["errorCode"],
+              "properties": {
+                "errorCode": {
+                  "enum": ["CANCELED", "DEADLINE", "POLICY_EXPIRED", "RETRY_REQUIRED"]
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "phase": {
+                    "const": "BLOCKED"
+                  }
+                }
+              },
+              "then": {
+                "required": ["errorCode"],
+                "properties": {
+                  "errorCode": {
+                    "enum": [
+                      "CAPACITY_BLOCKED",
+                      "POLICY_BLOCKED",
+                      "CONFLICT",
+                      "DATA_INCOMPLETE",
+                      "UPGRADE_REQUIRED"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": ["errorCode"]
+                }
+              }
+            }
+          }
         ]
       }
     }

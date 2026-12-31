@@ -353,6 +353,23 @@ Version5 [external-copy observations](external-copy-reporting.md) now carry orig
 
 Report6 and view6 carry the latest scoped scheduled audit alongside that historical receipt, with separate observation and expiry times.
 
+## Discovery before a transfer is queued
+
+`outpost-management-report-7` and `outpost-management-report-view-7` add `peerDiscoveryState` and `peerDiscovery`. Upgrade readers before senders. Versions 1-6 keep their original interpretation, including pending reports whose exact signed bytes must be replayed. A legacy report leaves peer discovery unknown. The existing 8 MiB signed limit, sequence, age checks and external-copy observations still apply. A v7 report can carry up to 128 scheduled external audits or none. Generation pages use `generations-2` for views 4-7, and command pages use `command-status-2` for views 3-7.
+
+Use v7 for a domain where this node executes at least one signed autonomous replication rule. A placement edge alone never starts a scan. Include every such rule in ascending `ruleId` order, at most 128, without duplicates or upload rules. Each identifier covers the rule and domain trust as in [peer transfer](peer-transfer.md). The signed row carries only `ruleId`, `phase`, `generations`, `checkedUnix` and the error code when applicable. `OBSERVED` requires a complete nonempty set. If the local journal is missing, invalid or from another revision, use `UNAVAILABLE` and omit the rows. Do not retry a network operation merely to populate a report.
+
+| Phase        | Meaning                                                          | Allowed error code                                                                      |
+| ------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `PENDING`    | No saved check. The count and time are zero.                     | Omitted                                                                                 |
+| `DISCOVERED` | The most recent check succeeded.                                 | Omitted                                                                                 |
+| `RETRY_WAIT` | A later discovery attempt is needed.                             | `CANCELED`, `DEADLINE`, `POLICY_EXPIRED`, `RETRY_REQUIRED`                              |
+| `BLOCKED`    | Check policy, capacity, conflicts, data or reader compatibility. | `CAPACITY_BLOCKED`, `POLICY_BLOCKED`, `CONFLICT`, `DATA_INCOMPLETE`, `UPGRADE_REQUIRED` |
+
+For all completed checks, keep the original positive Unix time no later than `observedUnix`. The count ranges from 0 to 256 and may reflect a list obtained before a later step failed. Equal results can retain their original timestamp. A recent report does not imply a recent route check.
+
+The registry checks the exact set against the signed configuration when its revision matches. It accepts a valid older report for delivery continuity without assigning old routes to a new policy. The authorized view derives `peer` and `mode` from the matching active policy and shows `UNAVAILABLE` without rows on a mismatch, expired authority or lack of a verifiable binding. A stale report matching the active policy only supplies history. For `push` this node sends to the peer. For `pull` this node requests generations from the peer. No addresses, private paths, raw errors or new peer requests are involved. A discovered generation does not establish a queued job, a complete copy or a restore.
+
 ## Never-admitted request refusal
 
 Owner-only POST `/api/v1/tenants/{tenant}/operations/{operation}/refusal-preview` verifies the retained original command or signed configuration. POST to the sibling `/refusal` confirms the separately identified resolution and atomically fences both IDs. This requires the admitted healthy registry journal copy;404 alone is not absence proof. Receipt reads and ordinary resolution retries support lost replies. See the [service contract](management-service.md#never-admitted-request-refusal) and [browser flow](management-ui.md#never-admitted-request-refusal).
