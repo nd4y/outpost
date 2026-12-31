@@ -40,6 +40,8 @@ On a shared worker link, [a new capture can take priority](docs/en/asymmetric-so
 
 For a new test domain, [create independent signing keys and the first receiver policy](docs/en/worker-install.md#first-signing-keys-and-receiver-policy). Then [enroll a source and restore a sample](docs/en/worker-install.md#prepare-the-first-source). If you use central management, [configure the service](docs/en/management-service.md#first-service-profile) and [register the node](docs/en/management-api.md#enroll-the-first-node) separately.
 
+[Management and source on one host](docs/en/worker-install.md#management-and-source-on-one-host) covers the separate registry, private browser gateway and backup agent.
+
 The [preparation step](docs/en/worker-install.md#prepare-the-worker-image-and-directories) checks the selected data disk and previews a local build. Approve the plan to build the image from the verified download and create two empty directories.
 
 [Install a worker](docs/en/worker-install.md) with its own TLS identity and an owner-signed policy. Installation leaves it stopped. Configure [recipients and routes](docs/en/peer-transfer.md#trust-and-routes) and the [source agent](docs/en/source-agent.md) separately. A local restore checks the file kit only. [Full system acceptance](docs/en/roadmap.md) is still open.

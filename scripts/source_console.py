@@ -65,6 +65,8 @@ def persist(path, value):
 
 
 class Console:
+    control = None
+
     def __init__(self, path, *, enrollment=None):
         conf = read(path)
         require(set(conf) == {"format", "port", "op", "revision", "profiles", "directory"})
@@ -177,6 +179,10 @@ class Console:
                     (action == "resume" and phase == "FAILED" and self.state["message"] == "RESUME"))
         agent = self.agents[selected]
         require(hashlib.sha256(private(self.paths[selected]).read_bytes()).digest() == self.profile_pins[selected])
+        if self.control and not self.control.refresh():
+            # Consume this confirmation. A later policy recovery needs a fresh review.
+            self.save()
+            return
         self.save(phase="RUNNING", selected=selected, message="")
         try:
             agent.validate()
@@ -198,6 +204,7 @@ class Console:
 
 class Enrollment:
     """Offer one authenticated installation inventory. No path comes from a form."""
+    control = None
 
     def __init__(self, args):
         from urllib.parse import urlsplit
@@ -262,6 +269,9 @@ class Enrollment:
 
     def submit(self, fields):
         label, target, mib = self.form(fields)
+        if self.control and not self.control.refresh():
+            self.secret = secrets.token_hex(32)
+            return self
         require(self.inventory() == self.inputs and time.time() < self.expiry)
         require(not self.dest.exists() and not self.dest.is_symlink())
         volume, tree, grant, _, public = self.inputs
@@ -301,10 +311,29 @@ class Enrollment:
         finally:
             os.close(parent)
         self.lock.close()
-        return Console(self.dest / "console.json")
+        app = Console(self.dest / "console.json")
+        app.control = self.control
+        return app
 
 
 def application(args):
+    app = local_application(args)
+    if getattr(args, "control_endpoint", None) is not None:
+        from source_control import PinnedControl
+        try:
+            if not args.config:
+                require(args.enroll == Path("/private"))
+            app.control = PinnedControl(args.control_endpoint, app.dir, persist)
+            if isinstance(app, Console):
+                for path in app.paths.values():
+                    app.control.bind(read(path))
+        except Exception:
+            app.lock.close()
+            raise
+    return app
+
+
+def local_application(args):
     if args.config:
         require(args.upgrade_from is None and not any((args.directory, args.op, args.revision, args.port)))
         return Console(args.config)
@@ -348,7 +377,11 @@ class Request(BaseHTTPRequestHandler):
         if self.headers.get_all("Host") != [app.host] or self.path not in ("/", "/?lang=ru", "/?lang=en"):
             return self.reply(404)
         page = render_setup if isinstance(app, Enrollment) else render
-        return self.reply(200, page(app.view(), app.token(), "en" if self.path.endswith("=en") else "ru"))
+        lang = "en" if self.path.endswith("=en") else "ru"
+        body = page(app.view(), app.token(), lang)
+        if app.control:
+            body = app.control.decorate(body, lang)
+        return self.reply(200, body)
 
     def do_POST(self):
         app = self.server.app
@@ -387,6 +420,8 @@ def main():
     parser.add_argument("--upgrade-from", metavar="COMMIT",
                         help="use --revision for this run with an existing enrollment pinned to COMMIT")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--control-endpoint", metavar="HTTPS_ORIGIN",
+                        help="compare the receiver policy with /policy.json over mutual TLS")
     os.umask(0o077)
     app = application(parser.parse_args())
     path = app.dir / "console.sock"

@@ -436,6 +436,21 @@ Review `source.json` locally. Compare the volume, tree, source, receiver, HTTPS 
 
 Continue with [Confirm receipt](#confirm-receipt).
 
+### Management and source on one host
+
+Run three services with distinct mounts. The [management service](management-service.md) owns the registry. Bind its TLS listener only to an internal container network. Give the web process a scoped owner **client** certificate, never the owner's signing key. Keep the source on the internal network and a separate network for egress to its receiver. Only the source gets read access to the snapshot. No host TCP port is required.
+
+For the optional private browser gateway, prepare separate owner-only directories (0700). Mount the socket directory writable. Mount the client directory (`ca.crt`, `client.crt`, `client.key`) and inbox read-only with files at 0600. Place both [signed enrollments](management-api.md#enroll-the-first-node) in `source.json` and `receiver.json`, plus the exact signed receiver configuration in `policy.json`. This first-use wizard supports revision 1, two trusted nodes, one domain and one source grant.
+
+```sh
+python3 -I -B scripts/management_socket.py --directory /socket --port 38766 \
+  --upstream https://control:9443 --private /client --inbox /inbox
+```
+
+Forward local loopback port 38766 over SSH to the host path for `/socket/management.sock`. Treat access to this tunnel as owner access. Use a private workstation and close the tunnel after use. Open `http://127.0.0.1:38766/setup?lang=en`, compare identities and hashes, then approve. If interrupted, retry the same documents. Each completed operation retains its own receipt. Check both nodes at `/`. Remove the optional inbox and flag after setup.
+
+Set the management profile's `relays` map to allow the source ID to read only its receiver's configuration within the admitted scope. Add `--control-endpoint https://control:9443` to the source console command after publication. The agent checks the signed policy against its local pin on page load and before a confirmed action. An outage preserves local operation unless a mismatch or rejection is already known. Resolve a mismatch by reviewing the signed policy and deployment together. This does not schedule backups or apply changed documents automatically.
+
 ### Local source console
 
 Use Linux, Python 3.11+ and the trusted source checkout matching the verified CLI. Run either command below from the checkout root. Use one console process per job, one direct receiver and no scheduler. Leave `source-init` to the setup button. The operator owns the writable console directory (`0700`) outside the backup tree. Use absolute paths without symlinks.
