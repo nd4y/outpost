@@ -523,6 +523,61 @@ async function checkFocusContrast(page, action, locale, control, row) {
   );
   focusContrast.push({ locale, control, row, minimum });
 }
+// The application consumes a no-store response stream. Keep a copy of that
+// same response before the reader starts, even if DevTools evicts the body.
+async function readReply(view, url, method, status, action, checkPost) {
+  const probe = await view.evaluateHandle(
+    ({ url, method, status }) => {
+      const original = window.fetch;
+      const copies = [];
+      window.fetch = function (input, init) {
+        const result = original.call(this, input, init);
+        const target = input instanceof Request ? input.url : new URL(input, location.href).href;
+        const verb = init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (target === url && verb === method) {
+          copies.push(result.then((reply) => reply.clone()).catch(() => null));
+        }
+        return result;
+      };
+      return {
+        restore() {
+          window.fetch = original;
+        },
+        async read() {
+          if (copies.length !== 1) throw new Error("expected one API reply");
+          const reply = await copies[0];
+          if (
+            !reply ||
+            reply.url !== url ||
+            reply.redirected ||
+            reply.status !== status ||
+            reply.headers.get("content-type") !== "application/json"
+          )
+            throw new Error("unexpected API reply");
+          const bytes = await reply.arrayBuffer();
+          if (!bytes.byteLength || bytes.byteLength > 12 * 1024 * 1024)
+            throw new Error("unexpected API reply size");
+          return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        },
+      };
+    },
+    { url, method, status },
+  );
+  try {
+    const [response] = await Promise.all([
+      view.waitForResponse((item) => item.url() === url && item.request().method() === method),
+      action(),
+    ]);
+    assert.equal(response.status(), status);
+    assert.equal(await response.finished(), null);
+    if (method === "POST") checkPost(response.request());
+    return await probe.evaluate((item) => item.read());
+  } finally {
+    await probe.evaluate((item) => item.restore());
+    await probe.dispose();
+  }
+}
+
 let activeCase = "fixture";
 async function test(name, fn) {
   activeCase = name;
@@ -2161,7 +2216,7 @@ try {
     const placement = JSON.parse(signed.toString("utf8")).domains.find(
       (d) => d.placement.domain === meta.domain,
     ).placement;
-    const details = "/configuration/preview?routeDomain=" + meta.domain;
+    const details = `${meta.url}/api/v1/tenants/${meta.tenant}/nodes/${meta.node}/configuration/preview?routeDomain=${meta.domain}`;
     const box = page.locator("#config-changes");
     const rows = box.locator("section tbody tr");
     const previewButton = page.locator("#config-form").getByRole("button", {
@@ -2169,11 +2224,14 @@ try {
       exact: true,
     });
     await page.locator("#config-file").setInputFiles(meta.routeConfig);
-    const arrived = page.waitForResponse((response) => response.url().endsWith(details));
-    await previewButton.click();
-    const response = await arrived;
-    assert.equal(response.status(), 200);
-    const permissions = await response.json();
+    const permissions = await readReply(
+      page,
+      details,
+      "POST",
+      200,
+      () => previewButton.click(),
+      (request) => assert(request.postDataJSON().document === signed.toString("base64")),
+    );
     assert.equal(permissions.candidateDigest, createHash("sha256").update(signed).digest("hex"));
     await contains(page, "#config-changes", "Where data may go");
     assert.equal(await rows.count(), 2);
@@ -2216,7 +2274,7 @@ try {
     const choice = box.getByRole("combobox", { name: "Domain with changed routes", exact: true });
     await choice.waitFor({ timeout: 5000 });
     assert.equal(await choice.inputValue(), meta.domain);
-    const second = new URL(response.url());
+    const second = new URL(details);
     second.searchParams.set("routeDomain", meta.otherDomain);
     await page.route(
       second.href,
@@ -2306,7 +2364,7 @@ try {
           return count;
         },
       };
-    }, response.url());
+    }, details);
     let reads;
     try {
       await page.keyboard.press("ArrowUp");
@@ -3874,61 +3932,6 @@ try {
     const release = Promise.withResolvers();
     const sent = [];
     let actor, first;
-    // The application consumes a no-store response stream. Keep a copy of that
-    // same response before the reader starts, even if DevTools evicts the body.
-    const readReply = async (view, url, method, status, action) => {
-      const probe = await view.evaluateHandle(
-        ({ url, method, status }) => {
-          const original = window.fetch;
-          const copies = [];
-          window.fetch = function (input, init) {
-            const result = original.call(this, input, init);
-            const target =
-              input instanceof Request ? input.url : new URL(input, location.href).href;
-            const verb = init?.method ?? (input instanceof Request ? input.method : "GET");
-            if (target === url && verb === method) {
-              copies.push(result.then((reply) => reply.clone()).catch(() => null));
-            }
-            return result;
-          };
-          return {
-            restore() {
-              window.fetch = original;
-            },
-            async read() {
-              if (copies.length !== 1) throw new Error("expected one operator reply");
-              const reply = await copies[0];
-              if (
-                !reply ||
-                reply.url !== url ||
-                reply.redirected ||
-                reply.status !== status ||
-                reply.headers.get("content-type") !== "application/json"
-              )
-                throw new Error("unexpected operator reply");
-              const bytes = await reply.arrayBuffer();
-              if (!bytes.byteLength || bytes.byteLength > 12 * 1024 * 1024)
-                throw new Error("unexpected operator reply size");
-              return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-            },
-          };
-        },
-        { url, method, status },
-      );
-      try {
-        const [response] = await Promise.all([
-          view.waitForResponse((item) => item.url() === url && item.request().method() === method),
-          action(),
-        ]);
-        assert.equal(response.status(), status);
-        assert.equal(await response.finished(), null);
-        if (method === "POST") assert.equal(response.request().postData(), sent[0]);
-        return await probe.evaluate((item) => item.read());
-      } finally {
-        await probe.evaluate((item) => item.restore());
-        await probe.dispose();
-      }
-    };
     const open = async () => {
       const view = await shared.newPage();
       observePage(view);
@@ -3967,11 +3970,18 @@ try {
       // The first tab holds the dispatch lock until its response is lost.
       // Confirm in the second tab while it must still wait for that lock.
       await Promise.all([a.waitForRequest(commands), a.locator("#send-command").click()]);
-      const second = await readReply(b, commands, "POST", 202, async () => {
-        await b.locator("#send-command").click();
-        assert(await b.locator("#send-command").isDisabled());
-        release.resolve();
-      });
+      const second = await readReply(
+        b,
+        commands,
+        "POST",
+        202,
+        async () => {
+          await b.locator("#send-command").click();
+          assert(await b.locator("#send-command").isDisabled());
+          release.resolve();
+        },
+        (request) => assert.equal(request.postData(), sent[0]),
+      );
       await contains(a, "#notice", "Reply unavailable");
       await contains(b, "#notice", "Receipt received");
       assert.equal(sent.length, 2);
