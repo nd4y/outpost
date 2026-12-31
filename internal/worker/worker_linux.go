@@ -913,13 +913,19 @@ func (w *Worker) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if !allowed || d == nil || d.handler == nil || v.paused(parts[2], r.Header.Get("Outpost-Operation")) {
+	if !allowed || d == nil || d.handler == nil {
 		w.mu.Unlock()
 		http.Error(out, "denied", 403)
 		return
 	}
-	if !v.cfg.DomainActive(parts[2], time.Now()) {
+	// Only an authorized peer may learn that this operation is temporarily
+	// unavailable. A policy denial would permanently block its durable queue.
+	if !v.cfg.DomainActive(parts[2], time.Now()) || v.paused(parts[2], r.Header.Get("Outpost-Operation")) {
 		w.mu.Unlock()
+		if !currentPeer(r.TLS, remote) || !w.certificateCurrent() {
+			http.Error(out, "denied", http.StatusForbidden)
+			return
+		}
 		out.Header().Set("Retry-After", "1")
 		http.Error(out, "inactive", http.StatusServiceUnavailable)
 		return

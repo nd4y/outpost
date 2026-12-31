@@ -184,7 +184,7 @@ func (g *Registry) serveCoverage(w http.ResponseWriter, r *http.Request, intent 
 	if partition {
 		max = maxSessionDocument
 	}
-	raw, err := readPacedBody(ctx, w, r, max, g.options.Limits.Bodies.Receive)
+	raw, err := readPacedBody(ctx, w, r, max, g.options.Limits.Bodies.Receive, g.session)
 	if err != nil {
 		fail(w, err)
 		return

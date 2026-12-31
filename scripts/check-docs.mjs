@@ -600,6 +600,37 @@ const requiredFlows = [
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
   [
+    ["REQ-05"],
+    "internal/storage/body_priority_test.go",
+    "TestHTTPBodyBudgetIngressResponseSharesSchedule",
+  ],
+  [
+    ["REQ-05"],
+    "internal/storage/body_priority_test.go",
+    "TestHTTPBodyBudgetIngressResponseCancellation",
+  ],
+  [
+    ["REQ-05"],
+    "internal/ingress/capture_priority_linux_test.go",
+    "TestAdmittedCaptureBodyPrecedesWaitingReplication",
+  ],
+  [
+    ["REQ-05"],
+    "internal/ingress/capture_priority_linux_test.go",
+    "TestCaptureReceivePriorityRequiresCurrentSlot",
+  ],
+  [["REQ-26"], "internal/worker/peer_resume_linux_test.go", "TestPeerJobRetryDelay"],
+  [
+    ["REQ-18", "REQ-19", "REQ-26", "REQ-40"],
+    "internal/worker/peer_resume_linux_test.go",
+    "TestWorkerPeerPushResumesAfterReceiverPause",
+  ],
+  [
+    ["REQ-25", "REQ-40"],
+    "internal/worker/discovery_pause_linux_test.go",
+    "TestWorkerDiscoveryPauseRetainsOnlyAuthorizedRoutes",
+  ],
+  [
     ["REQ-19", "REQ-23", "REQ-37", "REQ-45"],
     "internal/worker/retry_linux_test.go",
     "TestWorkerUploadBlockedCauseFollowsCurrentAttempt",

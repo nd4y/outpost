@@ -79,14 +79,33 @@ func fail(w http.ResponseWriter, e error) {
 	http.Error(w, http.StatusText(status), status)
 }
 func readBody(w http.ResponseWriter, r *http.Request, max int) ([]byte, error) {
-	return readPacedBody(r.Context(), w, r, max, nil)
+	return readPacedBody(r.Context(), w, r, max, nil, nil)
 }
 
-func readPacedBody(ctx context.Context, w http.ResponseWriter, r *http.Request, max int, budget *storage.HTTPBodyBudget) ([]byte, error) {
+// Only authenticated capture routes pass their admitted session. Check the
+// slot without holding its lock while waiting for bandwidth or network I/O.
+// The operation still checks its full authority again before committing.
+func (s *Session) activeCapture() bool {
+	// A busy session retains ordinary pacing. A long-running commit
+	// must not block cancellation of the incoming read.
+	if !s.mu.TryLock() {
+		return false
+	}
+	defer s.mu.Unlock()
+	now := time.Now().Unix()
+	return !s.inspection && !s.poisoned && !s.state.slotClosed() && !s.state.Complete && !s.state.Acknowledged &&
+		now >= s.state.LastObserved && now >= s.intent.NotBefore && now < s.intent.ExpiresUnix
+}
+
+func readPacedBody(ctx context.Context, w http.ResponseWriter, r *http.Request, max int, budget *storage.HTTPBodyBudget, admitted *Session) ([]byte, error) {
 	if r.ContentLength > int64(max) || r.Header.Get("Content-Encoding") != "" {
 		return nil, ErrProtocol
 	}
-	b, e := io.ReadAll(budget.PaceResponse(ctx, http.MaxBytesReader(w, r.Body, int64(max))))
+	pace := budget.PaceResponse
+	if budget != nil && admitted != nil && admitted.activeCapture() {
+		pace = budget.PaceIngressResponse
+	}
+	b, e := io.ReadAll(pace(ctx, http.MaxBytesReader(w, r.Body, int64(max))))
 	if e != nil {
 		if ctxErr := ctx.Err(); budget != nil && ctxErr != nil {
 			return nil, ctxErr
@@ -187,7 +206,7 @@ func newServer(s *Session, cert tls.Certificate, roots *x509.CertPool, limits pe
 			return
 		}
 		if resource == "catalog" && r.Method == http.MethodPut {
-			raw, e := readPacedBody(ctx, w, r, generation.MaxCatalog, limits.Bodies.Receive)
+			raw, e := readPacedBody(ctx, w, r, generation.MaxCatalog, limits.Bodies.Receive, s)
 			if e != nil {
 				fail(w, e)
 				return
@@ -254,7 +273,7 @@ func newServer(s *Session, cert tls.Certificate, roots *x509.CertPool, limits pe
 		}
 		switch r.Method {
 		case http.MethodPut:
-			b, e := readPacedBody(ctx, w, r, generation.MaxObject, limits.Bodies.Receive)
+			b, e := readPacedBody(ctx, w, r, generation.MaxObject, limits.Bodies.Receive, s)
 			if e != nil {
 				fail(w, e)
 				return
@@ -542,7 +561,13 @@ func (c *Client) requestObserved(ctx context.Context, method, resource string, r
 	}
 	var reader io.Reader = response.Body
 	if paceDownload {
-		reader = c.bodyBudgets.Receive.PaceResponse(bounded, reader)
+		pace := c.bodyBudgets.Receive.PaceResponse
+		// Only the local staging fetcher sets stagingReader. Its route, grant
+		// and authenticated peer have been checked before reading the body.
+		if c.stagingReader && response.StatusCode == http.StatusOK {
+			pace = c.bodyBudgets.Receive.PaceIngressResponse
+		}
+		reader = pace(bounded, reader)
 	}
 	body, e := io.ReadAll(io.LimitReader(reader, int64(max)+1))
 	c.ReadbackBytes.Add(int64(len(body)))

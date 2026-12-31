@@ -117,19 +117,17 @@ func (w *Worker) serveDiscovery(out http.ResponseWriter, r *http.Request, domain
 			break
 		}
 	}
-	if !allowed {
+	if !allowed || local == nil {
 		w.mu.Unlock()
 		http.Error(out, "denied", 403)
 		return
 	}
-	if !v.cfg.DomainActive(domain, time.Now()) {
+	// Only a currently authorized direction can observe a temporary hold.
+	// Keep both inventory and repair discovery retryable on the other end.
+	if !v.cfg.DomainActive(domain, time.Now()) || v.paused(domain, "") {
 		w.mu.Unlock()
-		http.Error(out, "inactive", 503)
-		return
-	}
-	if local == nil || v.paused(domain, "") {
-		w.mu.Unlock()
-		http.Error(out, "denied", 403)
+		out.Header().Set("Retry-After", "1")
+		http.Error(out, "inactive", http.StatusServiceUnavailable)
 		return
 	}
 	select {

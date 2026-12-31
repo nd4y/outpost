@@ -48,6 +48,16 @@ func (w *Worker) beginJob(v *view, j control.Job) (uint64, error) {
 	return attempt, nil
 }
 
+func jobRetryDelay(kind string, attempts uint64) time.Duration {
+	maxShift := uint64(6)
+	if kind == "push" || kind == "pull" {
+		// Leave room for scheduling and the peer handshake within the
+		// one-minute reconnect budget, even after a prolonged outage.
+		maxShift = 5
+	}
+	return time.Second << min(attempts, maxShift)
+}
+
 func (w *Worker) jobs(v *view) error {
 	windows := uploadWindows(v.cfg.Jobs)
 	results := make(chan result, v.cfg.Limits.Parallel)
@@ -137,7 +147,8 @@ func (w *Worker) jobs(v *view) error {
 			if !ok || j.Binding != binding(r.job) {
 				return ErrDenied
 			}
-			j.UpdatedUnix = time.Now().Unix()
+			now := time.Now()
+			j.UpdatedUnix = now.Unix()
 			j.ErrorCode = errorCode(r.err)
 			if r.err == nil {
 				j.Phase = "COMPLETE"
@@ -152,11 +163,7 @@ func (w *Worker) jobs(v *view) error {
 				j.NextMillis = 0
 			} else {
 				j.Phase = "RETRY_WAIT"
-				shift := j.Attempts
-				if shift > 6 {
-					shift = 6
-				}
-				j.NextMillis = time.Now().Add(time.Duration(1<<shift) * time.Second).UnixMilli()
+				j.NextMillis = now.Add(jobRetryDelay(j.Job.Kind, j.Attempts)).UnixMilli()
 			}
 			s.Jobs[r.job.Operation] = j
 			return nil

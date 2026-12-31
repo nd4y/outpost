@@ -717,6 +717,22 @@
         {
           "path": "internal/storage/body_budget_test.go",
           "name": "TestHTTPBodyBudgetPrioritizesReadyIngress"
+        },
+        {
+          "path": "internal/storage/body_priority_test.go",
+          "name": "TestHTTPBodyBudgetIngressResponseSharesSchedule"
+        },
+        {
+          "path": "internal/storage/body_priority_test.go",
+          "name": "TestHTTPBodyBudgetIngressResponseCancellation"
+        },
+        {
+          "path": "internal/ingress/capture_priority_linux_test.go",
+          "name": "TestAdmittedCaptureBodyPrecedesWaitingReplication"
+        },
+        {
+          "path": "internal/ingress/capture_priority_linux_test.go",
+          "name": "TestCaptureReceivePriorityRequiresCurrentSlot"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -1951,6 +1967,10 @@
         {
           "path": "internal/worker/peer_cleanup_linux_test.go",
           "name": "TestWorkerPullRetriesOnlyPendingLeaseAfterRestart"
+        },
+        {
+          "path": "internal/worker/peer_resume_linux_test.go",
+          "name": "TestWorkerPeerPushResumesAfterReceiverPause"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -3006,6 +3026,10 @@
         {
           "path": "internal/worker/retry_linux_test.go",
           "name": "TestWorkerUploadBlockedCauseFollowsCurrentAttempt"
+        },
+        {
+          "path": "internal/worker/peer_resume_linux_test.go",
+          "name": "TestWorkerPeerPushResumesAfterReceiverPause"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -4340,6 +4364,10 @@
         {
           "path": "internal/ingress/coverage_base_linux_test.go",
           "name": "TestIngressCoverageRequiresIntactPinnedBase"
+        },
+        {
+          "path": "internal/worker/discovery_pause_linux_test.go",
+          "name": "TestWorkerDiscoveryPauseRetainsOnlyAuthorizedRoutes"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
@@ -4395,6 +4423,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "authenticated coverage retains original report age and unknown space"
+        },
+        {
+          "path": "internal/worker/peer_resume_linux_test.go",
+          "name": "TestPeerJobRetryDelay"
+        },
+        {
+          "path": "internal/worker/peer_resume_linux_test.go",
+          "name": "TestWorkerPeerPushResumesAfterReceiverPause"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -7632,6 +7668,14 @@
         {
           "path": "internal/worker/peer_cleanup_linux_test.go",
           "name": "TestWorkerPullRetriesOnlyPendingLeaseAfterRestart"
+        },
+        {
+          "path": "internal/worker/peer_resume_linux_test.go",
+          "name": "TestWorkerPeerPushResumesAfterReceiverPause"
+        },
+        {
+          "path": "internal/worker/discovery_pause_linux_test.go",
+          "name": "TestWorkerDiscoveryPauseRetainsOnlyAuthorizedRoutes"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],

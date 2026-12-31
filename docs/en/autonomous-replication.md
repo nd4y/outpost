@@ -22,6 +22,16 @@ Short checks cover two-generation catch-up through an intermediate, independent 
 
 Optional `repair: true` separately authorizes [detected-damage repair](integrity-repair.md). Pull receivers inspect their local needs; push senders use `GET /v1/DOMAIN/repair-needs` under the exact current rule. Its bounded `outpost-repair-needs-1` response binds domain, repository, epoch and rule, and lists generation, sequence and an opaque damage token. Derived repair operations bind that token as well as the rule and generation. They preserve previous transfer receipts. Removing repair permission withdraws these jobs; ordinary replication alone cannot request repair metadata or replace damaged objects.
 
+## Resume after a peer pause
+
+An operator can pause the receiving side while a PUSH is queued, or the serving side of a PULL. A permitted peer with the exact operation receives HTTP 503 with `Retry-After: 1` during the pause. The same temporary response applies to authorized inventory and repair discovery during a domain hold. A peer outside the current rule or using an unrelated operation still receives 403. The worker sends no inventory, repair details or success receipt during a hold.
+
+Resume the paused side only. A queued transfer stays in `RETRY_WAIT` across a restart and retries with the same operation ID under the current policy. After each failed attempt the worker schedules 2, 4, 8, 16, then at most 32 seconds of backoff for PUSH and PULL. External upload backoff still reaches 64 seconds. These are scheduling delays. Connection time, discovery polling, available slots, active schedules and authority validity also affect actual start time.
+
+A job already recorded as `BLOCKED` by an older worker may represent a genuine policy refusal. Check the current authorization and the recorded reason before explicitly retrying it. Upgrading does not clear a hold or replay blocked work.
+
+`TestWorkerPeerPushResumesAfterReceiverPause` checks the first delayed retry, reopens the sender and verifies the complete receipt. In an isolated test directory set `OUTPOST_PEER_RETRY_6=1` to wait through six real failed attempts. The result line `OUTPOST_PEER_PUSH_RESUME` reports the attempt numbers and nanoseconds from issuing resume to the first catalog PUT.
+
 ## Restart during a transfer with the control plane offline
 
 `TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally` stops the worker just before publication. After reopening, the worker must still have the signed configuration, queue entry and source pin. A valid certificate for a different node at the same address must fail before any HTTP request. The job waits to retry and keeps its pin.

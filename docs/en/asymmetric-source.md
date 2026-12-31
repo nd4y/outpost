@@ -24,6 +24,12 @@ A worker can still be sending the previous generation to C when B requests stage
 
 During disk reads or a blocked socket write, background traffic may use the link. Cancellation releases waiting transfers. This scheduler cannot reclaim bytes already granted or buffered by the network. The comparison below pauses C during capture. The concurrent case is checked separately by `TestHTTPBodyBudgetPrioritizesReadyIngress`.
 
+### Sharing the receive budget
+
+A receiver may be downloading the previous generation when a new capture arrives. Under a shared receive limit, an authenticated capture PUT for objects, catalogs, coverage or partition data can take the next allowance ahead of waiting background PUSH or PULL traffic. The same applies to a successful read from an authorized staging peer. Each grant is at most 32 KiB. No request header sets the priority. Ordinary replication and later relay delivery retain their existing priority.
+
+The receiver checks its capture slot before starting a body. If the slot is busy, closed, complete or outside its time window, there is no priority boost. Authorization is still checked before any data is committed. A granted allowance stays charged even on cancellation. The limit covers HTTP body reads and cannot reclaim bytes already buffered by the network. A priority grant by itself never permits snapshot release.
+
 ## Reusing a block for early release
 
 A block can disappear after the source has checked it. Before saving a coverage receipt, the receiver checks its assigned files. For blocks from a previous generation it also checks the session pin, catalog membership, file lengths and the recorded health of that complete generation under one replica lock. It repeats the check after saving and on each retry. Once publication has finished, the pin on the new generation takes over.

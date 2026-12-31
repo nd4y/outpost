@@ -167,10 +167,21 @@ func (b *HTTPBodyBudget) PaceRequest(req *http.Request) {
 // PaceResponse throttles reads from a body before consumption. The caller
 // retains responsibility for limiting its length and closing it.
 func (b *HTTPBodyBudget) PaceResponse(ctx context.Context, body io.Reader) io.Reader {
+	return b.paceResponse(ctx, body, false)
+}
+
+// PaceIngressResponse gives an admitted capture body the next available
+// allowance ahead of ordinary reads. It shares the same rate and read quantum.
+// As with PaceResponse, the caller limits and closes the body.
+func (b *HTTPBodyBudget) PaceIngressResponse(ctx context.Context, body io.Reader) io.Reader {
+	return b.paceResponse(ctx, body, true)
+}
+
+func (b *HTTPBodyBudget) paceResponse(ctx context.Context, body io.Reader, ingress bool) io.Reader {
 	if b == nil || body == http.NoBody {
 		return body
 	}
-	return &pacedReader{ctx: ctx, source: body, budget: b, remaining: -1}
+	return &pacedReader{ctx: ctx, source: body, budget: b, ingress: ingress, remaining: -1}
 }
 
 // WriteBody paces one already verified outbound body without changing framing.
