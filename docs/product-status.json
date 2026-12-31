@@ -529,6 +529,14 @@
           "name": "TestSourceParallelIngressForwardsBeforeSealAndRecoversBoth"
         },
         {
+          "path": "internal/sourceagent/parallel_check_linux_test.go",
+          "name": "TestParallelCheckWaitsForBothReceivers"
+        },
+        {
+          "path": "internal/sourceagent/parallel_receipt_linux_test.go",
+          "name": "TestParallelIngressRetainsPrimaryReceiptWhileCompanionPublishes"
+        },
+        {
           "path": "internal/sourceagent/parallel_linux_test.go",
           "name": "TestParallelIngressRenewsBothAuthoritiesAtomically"
         },

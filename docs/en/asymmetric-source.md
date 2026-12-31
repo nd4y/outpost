@@ -10,6 +10,14 @@ This opt-in test covers the asymmetric variant of [AT-01](specification.md#22-ac
 
 The library reference fixes every initial object PUT at A with one outstanding write. In complete-copy mode B pulls the actual accepted ciphertext through the same staged-delivery method used by the paired sink. In split mode the ordinary coverage protocol imports the exact deterministic partition. The reference promotes the pair's real Begin, Coverage, CoverageBindings, FinishStep and AcknowledgeStep methods unchanged. It neither fabricates receipts nor edits coordinator state. The paired comparison uses the unwrapped production `parallelSink` with its ordinary two-write window and measured distribution. Both compositions use the same capture engine and authenticated clients. After completion the normal agent exports the real checkpoint and advances lineage. This is a capture-library comparison; ordinary CLI routing and process isolation have separate tests.
 
+## Waiting for the second receiver
+
+When the source reuses a block under the two-full-copy policy, it asks A and B about that block at the same time. Both must confirm its size and identity. A failure at either receiver prevents reuse. The source still checks a replacement route in order so it can copy missing objects from the holder that accepted them. With split coverage the source checks the assigned holder.
+
+A and B can reach the end of catalog verification on different requests. Once A has returned its final receipt and the source has compared the published catalog byte for byte, the open session keeps that receipt while B reports progress. Only B gets further catalog requests. A different catalog cannot use the saved receipt. A restart loses this in-memory result and the source checks A again. The release threshold, durable checkpoint and cleanup acknowledgements stay the same.
+
+`TestParallelCheckWaitsForBothReceivers` checks overlapping requests and error handling. `TestParallelIngressRetainsPrimaryReceiptWhileCompanionPublishes` checks request counts and the generation binding while B finishes.
+
 ## Measurements and refusal controls
 
 The fixture matches every required transfer before the source catalog becomes durable. It pairs the initial PUT with a complete staged GET and a successful synchronous import for the same capture, object, direction and size. An error body, partial response or queue acknowledgement cannot prove delivery. Split coverage needs no transfer when the first receiver already owns the assigned part. `ASYMMETRIC_PRESEAL` reports how many transfers the fixture verified.

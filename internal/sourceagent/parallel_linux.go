@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"sync/atomic"
 	"time"
 
 	"github.com/nd4y/outpost/internal/capture"
@@ -90,6 +91,13 @@ type companionReceipt struct {
 	Signature []byte          `json:"signature,omitempty"`
 }
 
+// primaryPublication is local to one open pair. Losing it requires a new
+// readback of the primary catalog, never a weaker release threshold.
+type primaryPublication struct {
+	progress generation.BatchResult
+	receipt  ingress.Receipt
+}
+
 // parallelSink preserves the primary receipt and existing release protocol.
 // Its second holder is required, so accepted objects and the final catalog can
 // be verified on both independently before release.
@@ -107,6 +115,7 @@ type parallelSink struct {
 	recoverRoute            bool
 	replaying               bool
 	distribution            ingressDistribution
+	waitingForCompanion     atomic.Pointer[primaryPublication]
 }
 
 func (a *Agent) companionIntent(i ingress.Intent, authority []byte) (ingress.Intent, []byte, error) {
@@ -252,12 +261,26 @@ func (s *parallelSink) Check(ctx context.Context, ref filekit.Object) error {
 		return err
 	}
 	primary, other := s.Client, s.companion
+	if !s.recoverRoute {
+		// The two required holders check the same immutable object. Keep
+		// primary error precedence and join the companion before returning.
+		checkCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- other.Check(checkCtx, ref) }()
+		if err := primary.Check(ctx, ref); err != nil {
+			cancel()
+			<-done
+			return err
+		}
+		return <-done
+	}
 	err := primary.Check(ctx, ref)
-	if err != nil && (!s.recoverRoute || !errors.Is(err, os.ErrNotExist)) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	otherErr := other.Check(ctx, ref)
-	if err == nil && s.recoverRoute && errors.Is(otherErr, os.ErrNotExist) {
+	if err == nil && errors.Is(otherErr, os.ErrNotExist) {
 		return s.relayAcceptedStaged(ctx, other, primary, ref)
 	}
 	if errors.Is(err, os.ErrNotExist) && otherErr == nil {
@@ -447,7 +470,15 @@ func retryablePublication(e error) bool {
 }
 
 func (s *parallelSink) finishStep(ctx context.Context, catalog []byte) (generation.BatchResult, *ingress.Receipt, error) {
-	_, e := s.loadReceipt(storage.Hash(catalog))
+	if err := ctx.Err(); err != nil {
+		return generation.BatchResult{}, nil, err
+	}
+	id := storage.Hash(catalog)
+	ready := s.waitingForCompanion.Load()
+	if ready != nil && (ready.receipt.Generation != id || s.Client.IntentID() != s.primaryBinding || !s.Client.ValidReceipt(ready.receipt)) {
+		return generation.BatchResult{}, nil, ErrInvalid
+	}
+	_, e := s.loadReceipt(id)
 	if e == nil {
 		return s.Client.FinishStep(ctx, catalog)
 	}
@@ -463,14 +494,28 @@ func (s *parallelSink) finishStep(ctx context.Context, catalog []byte) (generati
 		_, receipt, err := s.companion.FinishStep(ctx, catalog)
 		done <- companionResult{receipt, err}
 	}()
-	progress, primary, e := s.Client.FinishStep(ctx, catalog)
+	var progress generation.BatchResult
+	var primary *ingress.Receipt
+	if ready == nil {
+		progress, primary, e = s.Client.FinishStep(ctx, catalog)
+	} else {
+		// The primary already returned a complete receipt and the client
+		// compared the published bytes. Only the companion has work left.
+		saved := ready.receipt
+		progress, primary, e = ready.progress, &saved, nil
+		progress.ReadBytes, progress.WrittenBytes = 0, 0
+	}
 	other := <-done
 	if other.err != nil || other.receipt == nil {
+		if ready == nil && e == nil && primary != nil {
+			s.waitingForCompanion.Store(&primaryPublication{progress, *primary})
+		}
 		return progress, nil, errors.Join(e, other.err)
 	}
 	if err := s.saveCompanionReceipt(*other.receipt); err != nil {
 		return progress, nil, errors.Join(e, err)
 	}
+	s.waitingForCompanion.Store(nil)
 	return progress, primary, e
 }
 

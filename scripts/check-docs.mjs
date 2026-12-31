@@ -583,6 +583,16 @@ const requiredFlows = [
     "TestReplicaSIGKILLMissingDependencyBlocksPublication",
   ],
   [
+    ["REQ-05"],
+    "internal/sourceagent/parallel_check_linux_test.go",
+    "TestParallelCheckWaitsForBothReceivers",
+  ],
+  [
+    ["REQ-05"],
+    "internal/sourceagent/parallel_receipt_linux_test.go",
+    "TestParallelIngressRetainsPrimaryReceiptWhileCompanionPublishes",
+  ],
+  [
     ["REQ-05", "REQ-25"],
     "internal/sourceagent/parallel_linux_test.go",
     "TestSourcePairedReusesCompanionAfterInterruptedForwarding",
