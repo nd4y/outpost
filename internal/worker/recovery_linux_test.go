@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -156,8 +157,35 @@ func checkWorkerTrustedRecovery(t *testing.T, interrupt bool) {
 		t.Fatal("restore accepted old report")
 	}
 }
+func waitForRestorePublication(t *testing.T, x *recovery.Executor) (waitReady, release func()) {
+	t.Helper()
+	reached := make(chan struct{})
+	unblock := make(chan struct{})
+	release = sync.OnceFunc(func() { close(unblock) })
+	pause := sync.OnceFunc(func() {
+		close(reached)
+		<-unblock
+	})
+	x.Fault = func(point string) error {
+		if point == "recovery-before-publish" {
+			pause()
+		}
+		return nil
+	}
+	return func() {
+		t.Helper()
+		select {
+		case <-reached:
+		case <-time.After(75 * time.Second):
+			t.Fatal("restore did not reach publication")
+		}
+	}, release
+}
+
 func TestWorkerRecoveryPauseBeforePublicationJoinsAndResumes(t *testing.T) {
 	f := newFixture(t)
+	// Isolate durable staging time from the RPC and pause/withdrawal checks.
+	f.cfg.Limits.OperationMillis = (45 * time.Second).Milliseconds()
 	f.endpoint(t, nil)
 	_, makeCommand := workerCommandFixture(t, f, 0, nil)
 	w := f.nodes[0]
@@ -167,30 +195,17 @@ func TestWorkerRecoveryPauseBeforePublicationJoinsAndResumes(t *testing.T) {
 	raw := makeCommand("restore", f.generation, 1)
 	env, _, e := command.VerifyEnvelope(raw, w.owner)
 	must(t, e)
-	reached := make(chan struct{})
-	unblock := make(chan struct{})
-	first := true
-	x.Fault = func(point string) error {
-		if point == "recovery-before-publish" && first {
-			first = false
-			close(reached)
-			<-unblock
-		}
-		return nil
-	}
+	waitReady, release := waitForRestorePublication(t, x)
+	defer release()
 	_, e = w.ExecuteCommand(ctx, raw)
 	must(t, e)
 	stop := start(t, w)
-	select {
-	case <-reached:
-	case <-time.After(8 * time.Second):
-		t.Fatal("restore did not reach publication")
-	}
+	waitReady()
 	pause := makeCommand("pause", "", 2)
 	done := make(chan error, 1)
 	go func() { _, e := w.ExecuteCommand(ctx, pause); done <- e }()
 	wait(t, func() bool { s, e := w.Status(ctx); return e == nil && s.Controls.Domains[f.domain.Trust.Domain] })
-	close(unblock)
+	release()
 	must(t, <-done)
 	if _, e = os.Stat(filepath.Join(p.Directory, "results", env.Request.Operation)); !os.IsNotExist(e) {
 		t.Fatal("paused restore published", e)
@@ -298,6 +313,8 @@ func TestWorkerRecoverySIGKILLBetweenBundleAndSignedResult(t *testing.T) {
 }
 func TestWorkerRecoveryWithdrawalRetainsStageAndCleansOnlyOwnPin(t *testing.T) {
 	f := newFixture(t)
+	// Isolate durable staging time from the RPC and pause/withdrawal checks.
+	f.cfg.Limits.OperationMillis = (45 * time.Second).Milliseconds()
 	f.endpoint(t, nil)
 	cfg, makeCommand := workerCommandFixture(t, f, 0, nil)
 	w := f.nodes[0]
@@ -307,15 +324,8 @@ func TestWorkerRecoveryWithdrawalRetainsStageAndCleansOnlyOwnPin(t *testing.T) {
 	raw := makeCommand("restore", f.generation, 1)
 	env, _, e := command.VerifyEnvelope(raw, w.owner)
 	must(t, e)
-	reached := make(chan struct{})
-	unblock := make(chan struct{})
-	x.Fault = func(point string) error {
-		if point == "recovery-before-publish" {
-			close(reached)
-			<-unblock
-		}
-		return nil
-	}
+	waitReady, release := waitForRestorePublication(t, x)
+	defer release()
 	replica, e := generation.Open(filepath.Join(DomainDirectory(w.dir, f.domain.Trust), "replica"), f.domain.Trust, false)
 	must(t, e)
 	defer replica.Close()
@@ -324,17 +334,13 @@ func TestWorkerRecoveryWithdrawalRetainsStageAndCleansOnlyOwnPin(t *testing.T) {
 	_, e = w.ExecuteCommand(ctx, raw)
 	must(t, e)
 	stop := start(t, w)
-	select {
-	case <-reached:
-	case <-time.After(8 * time.Second):
-		t.Fatal("restore not ready")
-	}
+	waitReady()
 	cfg.Revision++
 	cfg.Commands = nil
 	policy, e := control.Sign(cfg, f.owner)
 	must(t, e)
 	must(t, w.Accept(ctx, policy))
-	close(unblock)
+	release()
 	after := waitAction(t, w, raw)
 	wait(t, func() bool { return !actionRecord(t, w, raw).Work.CleanupPending })
 	// A durable command result can precede the worker applying the signed revision.

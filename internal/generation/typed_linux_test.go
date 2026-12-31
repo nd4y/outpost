@@ -17,7 +17,10 @@ func TestTypedGenerationKeepsStandaloneRecoveryAfterSourceLoss(t *testing.T) {
 	source := filepath.Join(base, "tree")
 	ok(t, os.Mkdir(source, 0700))
 	ok(t, os.Mkdir(filepath.Join(source, "folder"), 0750))
+	// Set the source permissions explicitly, independently of the caller's umask.
+	ok(t, os.Chmod(filepath.Join(source, "folder"), 0750))
 	ok(t, os.WriteFile(filepath.Join(source, "folder", "file"), []byte("retained content"), 0640))
+	ok(t, os.Chmod(filepath.Join(source, "folder", "file"), 0640))
 	ok(t, os.Symlink("/absent/outside-target", filepath.Join(source, "link")))
 	root, e := os.OpenRoot(source)
 	ok(t, e)
@@ -60,9 +63,14 @@ func TestTypedGenerationKeepsStandaloneRecoveryAfterSourceLoss(t *testing.T) {
 			st, e := os.Lstat(name)
 			ok(t, e)
 			if !st.IsDir() || st.Mode().Perm() != 0750 {
-				t.Fatal("directory lost")
+				t.Fatalf("restored directory mode: %v", st.Mode())
 			}
 		case 1:
+			st, e := os.Lstat(name)
+			ok(t, e)
+			if !st.Mode().IsRegular() || st.Mode().Perm() != 0640 {
+				t.Fatalf("restored regular file mode: %v", st.Mode())
+			}
 			b, e := os.ReadFile(name)
 			ok(t, e)
 			if string(b) != "retained content" {
