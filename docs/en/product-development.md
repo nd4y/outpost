@@ -6,6 +6,8 @@ Outpost is in development. The [completion map](../product-status.json) covers e
 
 ## Configuration and placement
 
+[First enrollment](worker-install.md#first-signing-keys-and-receiver-policy) connects the offline owner to the receiver and [source](worker-install.md#prepare-the-first-source). `TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory` uses the selected CLI to create both signing pairs, enroll the owner volume, issue and inspect the first epoch, sign the policy, enroll the source volume and probe the tree. The test removes the owner and source material before four independent restores. Provisioning certificates and checking [service enrollment](management-api.md#enroll-the-first-node) are separate operations.
+
 Source path rules and labels stay on the trusted source. Selection defaults to deny, matching exclusions override allow priorities, and incompatible equal-priority rules are rejected. Hardlink aliases must all belong to the same permitted domain before capture. The source scanner must supply the complete alias set; the selector alone is not a filesystem scanner.
 
 Each domain has explicit holders, transit nodes, data-flow edges and per-node external-target grants. A push edge is dialed by its sender; a pull edge is dialed by its recipient. This permits an outbound-only node to receive through an authorized intermediate. Node category or possession of a copy grants no additional route or cloud upload permission. Placement preview lists changed recipients and routes; data-volume estimation is still part of source planning.

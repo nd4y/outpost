@@ -10,7 +10,54 @@ Linux-процесс управления обслуживает [API опера
 
 Внешний профиль также содержит положительную `revision`, явные IP/порт `listen`, HTTPS `origin`, действующие `principals`, необязательные ограниченные `relays`, дисковый бюджет `limits`, `concurrency` (1-8), `timeoutMillis` (100-10000), `reportMaxAgeSeconds` (1-86400) и `reconcileSeconds` (1-3600). Участники имеют непрозрачные ID, роли и точные области арендатора/домена. Это приватные локальные настройки, а не удаленно переданные задания. Обычные воркеры резервного копирования не получают права владельца управления.
 
-Зарегистрируйте пустой том существующими командами `volume-probe` и `volume-enroll`, указав удостоверение публичного ключа сертификата сервиса как scope. Выберите новый подкаталог исполнения на этом томе и выполните:
+### Первый профиль управления
+
+На нужном разблокированном и смонтированном диске выделите отдельный пустой [том сервиса](runtime-volume.md). Выполняйте команды от имени сервиса. Подготовьте вне этого тома приватный каталог `/private` с правами 0700, файлы в нём храните с правами 0600. Пути, бюджеты в байтах и локальный адрес приведены для примера. Используйте согласованные владельцем размещение, сертификаты и адреса. Адрес 127.0.0.1 доступен только в том же сетевом пространстве имён. Сертификат сервиса должен покрывать адрес из `origin`. Укажите `origin` без пути и завершающей косой черты.
+
+В `SERVICE_ID` запишите SHA-256 от представления DER SubjectPublicKeyInfo (SPKI) конечного сертификата сервиса в шестнадцатеричном виде с буквами в нижнем регистре. Аналогично определите `OWNER_CLIENT_ID` по **клиентскому** сертификату владельца. Закрытый ключ подписи конфигурации владельца оставьте вне сервиса.
+
+```sh
+outpost volume-probe --store /srv/outpost/management --output /private/probe.json
+outpost volume-enroll --store /srv/outpost/management --input /private/probe.json \
+  --node "$SERVICE_ID" --epoch 1 --output /private/binding.json
+```
+
+Подготовьте `/private/management.json`. Замените весь пустой объект `volume` содержимым `/private/binding.json`. Подкаталог `runtime` создаст сама программа. Вместо заполнителей в верхнем регистре укажите два идентификатора сертификатов, открытый ключ подписи владельца (32 исходных байта в base64) и согласованные ID арендатора и домена (по 64 шестнадцатеричные цифры с буквами в нижнем регистре).
+
+```json
+{
+  "format": "outpost-management-service-1",
+  "revision": 1,
+  "local": {
+    "format": "outpost-bootstrap-2",
+    "volume": {},
+    "directory": "/srv/outpost/management/runtime",
+    "node": "SERVICE_ID",
+    "ownerPublicKey": "OWNER_SIGNING_PUBLIC_KEY_BASE64",
+    "certificateFile": "/private/service.crt",
+    "privateKeyFile": "/private/service.key",
+    "caFile": "/private/ca.crt"
+  },
+  "listen": "127.0.0.1:9443",
+  "origin": "https://127.0.0.1:9443",
+  "principals": [
+    {
+      "actor": "OWNER_CLIENT_ID",
+      "roles": ["owner"],
+      "scopes": [{ "tenant": "TENANT_ID", "domain": "DOMAIN_ID" }]
+    }
+  ],
+  "limits": { "capacity": 134217728, "reserve": 16777216, "spool": 33554432, "telemetry": 1048576 },
+  "concurrency": 2,
+  "timeoutMillis": 5000,
+  "reportMaxAgeSeconds": 300,
+  "reconcileSeconds": 30
+}
+```
+
+Если нужна вторая подписанная копия журнала, до инициализации добавьте `"registryJournalCopy": true` во внешний профиль. См. [восстановление реестра](management-snapshots.md).
+
+Выполните команды по порядку. Сверьте `result.service`, `result.profileRevision` и `result.profileDigest` в ответах инициализации и проверки состояния. Запустите процесс на переднем плане только при совпадении ожидаемого ID сервиса и профиля. Затем в отдельном клиенте владельца [проверьте сеанс и зарегистрируйте первую ноду](management-api.md#регистрация-первой-ноды).
 
 ```sh
 outpost management-init --input /private/management.json

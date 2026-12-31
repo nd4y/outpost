@@ -134,6 +134,108 @@ OUTPOST_IMAGE=$(docker image inspect --format '{{.Id}}' "$image")
 printf '%s\n' "$OUTPOST_IMAGE"
 ```
 
+## Первые ключи подписи и политика приёмника
+
+Пример рассчитан на новый изолированный стенд с одним доверенным источником, одним доверенным приёмником и маленьким синтетическим файлом. Для существующей установки используйте её утверждённые ключи, эпоху и политику. Если для данных нужны дополнительные копии, снимок или другое место хранения, остановитесь. Пример разрешает только прямую передачу `push`, без облака и посредников.
+
+### Создание двух пар ключей
+
+На автономной машине владельца откройте отдельную оболочку в корне проверенного комплекта. Задайте `ARCH`, как описано выше. Используйте абсолютные пути без символьных ссылок. Подготовьте отдельные приватные каталоги `OWNER_ROOT` и `PLANNER_ROOT` с режимом `0700` от имени текущего пользователя и пустой каталог `OWNER_VOLUME` на выбранном смонтированном диске. Планировщику нужен собственный ключ даже без облачной цели. В рабочей установке каждая роль создаёт свою пару в своём защищённом окружении.
+
+```sh
+set -eu
+umask 077
+op="$PWD/distribution/linux_$ARCH/outpost"
+kit="$PWD/distribution/linux_$ARCH/outpost-kit"
+"$op" signing-keygen --role owner --output "$OWNER_ROOT/owner"
+"$op" signing-keygen --role planner --output "$PLANNER_ROOT/planner"
+"$op" volume-probe --store "$OWNER_VOLUME" --output "$OWNER_ROOT/probe.json"
+```
+
+Для `OWNER_SCOPE` возьмите `result.publicKeySHA256` из ответа для роли **owner**. Это SHA-256 исходных 32 байт открытого ключа. Отдельно сохраните роль и отпечаток каждой пары. Файлы `private.json` и `public.json` имеют режим `0600`. Роль указывается при создании пары и в ответе команды. В самих файлах метки роли нет. Для каждой роли нужна отдельная пара. В `PLANNER_PUBLIC` укажите путь к проверенному `public.json` планировщика. Закрытые ключи обеих ролей храните вне источников, воркеров и общих хранилищ.
+
+Перед регистрацией сверьте наблюдение с ожидаемой файловой системой, точкой монтирования и каталогом. Используйте только новые пути. После ошибки проверьте, остались ли закрытый промежуточный каталог или готовая пара. До выяснения результата не повторяйте создание.
+
+```sh
+"$op" volume-enroll --store "$OWNER_VOLUME" --input "$OWNER_ROOT/probe.json" \
+  --node "$OWNER_SCOPE" --epoch 1 --output "$OWNER_ROOT/volume.json"
+mkdir -m 700 -- "$OWNER_VOLUME/epochs"
+epoch="$OWNER_VOLUME/epochs/initial"
+python3 -I - "$OWNER_ROOT" "$OWNER_VOLUME/epochs" <<'PY'
+import json, pathlib, secrets, sys
+root = pathlib.Path(sys.argv[1])
+request = dict(format="outpost-owner-epoch-request-1", reason="initial",
+               operationId=secrets.token_hex(32), directory=sys.argv[2],
+               volume=json.loads((root / "volume.json").read_bytes()))
+with (root / "epoch-request.json").open("x") as f:
+    json.dump(request, f)
+PY
+"$op" owner-epoch-create --input "$OWNER_ROOT/epoch-request.json" \
+  --key "$OWNER_ROOT/owner/private.json" --output "$epoch"
+"$op" owner-epoch-inspect --input "$epoch/preparation.json" --trust "$OWNER_ROOT/owner/public.json"
+"$kit" recovery-key --owner "$epoch/data-owner.json" --dest "$OWNER_ROOT/recovery.json"
+```
+
+Сверьте состояние `PREPARED`, операцию из `epoch-request.json`, совпадение `actor` с `OWNER_SCOPE`, `reason=initial` и эпоху 1. Для независимого восстановления отдельно сохраните и защитите `recovery.json` и `trust.json`. Ключ восстановления позволяет расшифровать данные. Оставьте `maintenance-key.json` на автономной машине. Не передавайте никому весь каталог эпохи.
+
+### Разрешение прямой передачи
+
+Вычислите разные `SOURCE_ID` и `NODE_ID` источника и приёмника как SHA-256 от представления DER SubjectPublicKeyInfo их конечных сертификатов. Запишите их строчными шестнадцатеричными цифрами. Задайте согласованные идентификаторы арендатора и профиля `TENANT_ID` и `PROFILE_ID` по 64 таких цифры. Сохраните домен и репозиторий из `trust.json`. Задайте согласованные начало и конец допуска `START_UNIX` и `END_UNIX` в секундах Unix с запасом на проверку. В `ENDPOINT` укажите доступный с источника адрес HTTPS приёмника без пути и завершающей косой черты. Сверьте его с сертификатом. Маршрут согласуйте отдельно.
+
+```sh
+python3 -I - "$OWNER_ROOT" "$epoch" "$SOURCE_ID" "$NODE_ID" "$TENANT_ID" \
+  "$PROFILE_ID" "$START_UNIX" "$END_UNIX" <<'PY'
+import json, pathlib, sys
+root, epoch = map(pathlib.Path, sys.argv[1:3])
+source, node, tenant, profile, start, end = sys.argv[3:]
+grant = dict(format="outpost-ingress-authority-1", revision=1, tenant=tenant,
+             source=source, ingress=node, profile=profile, notBefore=int(start),
+             expiresUnix=int(end), trust=json.loads((epoch / "trust.json").read_bytes()),
+             maxBytes=67108864, maxObjects=128)
+with (root / "grant-request.json").open("x") as f:
+    json.dump(grant, f)
+PY
+```
+
+Проверьте `grant-request.json` перед подписью. Лимиты допуска в этом примере составляют 64 МиБ и 128 объектов. Приёмнику задан бюджет 128 МиБ. Для реальной нагрузки определите лимиты отдельно.
+
+```sh
+"$op" source-authority-sign --key "$OWNER_ROOT/owner/private.json" \
+  --input "$OWNER_ROOT/grant-request.json" --output "$OWNER_ROOT/authority.json"
+python3 -I - "$OWNER_ROOT" "$PLANNER_PUBLIC" "$ENDPOINT" <<'PY'
+import json, pathlib, sys
+root, public = map(pathlib.Path, sys.argv[1:3])
+raw = (root / "authority.json").read_bytes()
+grant = json.loads(raw)
+source, node, trust = grant["source"], grant["ingress"], grant["trust"]
+placement = dict(domain=trust["domain"], allowedClasses=["trusted"], holders=[node],
+                 transit=[source], edges=[{"from": source, "to": node, "mode": "push"}])
+policy = dict(format="outpost-control-1", node=node, revision=1, ingress=[grant],
+              notBefore=grant["notBefore"], expiresUnix=grant["expiresUnix"],
+              nodes=[{"id": source, "class": "trusted"},
+                     {"id": node, "class": "trusted", "endpoint": sys.argv[3]}],
+              domains=[dict(trust=trust, planner=json.loads(public.read_bytes())["publicKey"],
+                            placement=placement)],
+              limits=dict(parallel=1, attemptMillis=30000, pollSeconds=30,
+                          capacityBytes=134217728, reserveBytes=26843546,
+                          spoolBytes=16777216, telemetryBytes=1048576))
+body = json.dumps(policy, separators=(",", ":")).encode()
+if raw not in body:
+    raise SystemExit("signed authority changed")
+with (root / "policy-request.json").open("xb") as f:
+    f.write(body)
+PY
+```
+
+Перед подписью проверьте в `policy-request.json` идентификаторы нод, домен, ключи доверия, сроки, адрес HTTPS, открытый ключ планировщика, лимиты и единственное ребро `push`. Встроенный допуск должен побайтово совпадать с подписанным документом.
+
+```sh
+"$op" config-sign --key "$OWNER_ROOT/owner/private.json" \
+  --input "$OWNER_ROOT/policy-request.json" --output "$OWNER_ROOT/policy.json"
+```
+
+Передайте приёмнику только его подписанный `policy.json`, открытый ключ владельца для шаблона и собственные материалы TLS. Источник подготовьте отдельно по инструкции ниже. Все приватные файлы храните вне распакованного комплекта.
+
 ## Подготовка данных владельца
 
 Ещё раз проверьте, что смонтирован ожидаемый диск и оба каталога пусты. Оставьте `OUTPOST_DATA` пустым до регистрации. Поместите файлы владельца только в `OUTPOST_PRIVATE`.
@@ -186,9 +288,160 @@ test -s "$OUTPOST_PRIVATE/worker.json"
 
 Проверьте совпадение плана и идентификаторов, а также `initialized=true` и `started=false`. У worker появилась привязка тома с эпохой 1, политика сохранена локально. При отдельном разрешённом запуске подключите закрытый каталог только для чтения и подтвердите `ACTIVE` для нужного узла и ревизии конфигурации. Регистрация узла в центре в эту процедуру не входит.
 
+## Запуск и проверка одного воркера
+
+Продолжайте **только с отдельного разрешения** на запуск воркера и создание его частной сети Docker. Откройте новую оболочку в корне проверенной распаковки с теми же UID/GID, что при регистрации. Нужен Docker Compose v2 с поддержкой `COMPOSE_DISABLE_ENV_FILE`. Задайте проверенные значения `OUTPOST_IMAGE`, `OUTPOST_DATA`, `OUTPOST_PRIVATE`, `DATA_FSID`, `REVISION` и `NODE_ID`. Сверьте оба каталога и точку монтирования с квитанцией регистрации. Укажите ниже тот же доверенный локальный сокет Docker, что при регистрации. Остановитесь при любом расхождении или если том уже занят другим воркером.
+
+Новый проект не публикует порты. Адрес обратной связи доступен только в том же сетевом пространстве имён. Для связи с другой нодой по HTTPS нужны разрешённый маршрут, подходящий сертификат и подписанная политика. Другие ноды автоматически к этой сети не подключаются.
+
+```sh
+set -eu
+socket=unix:///var/run/docker.sock
+project=outpost-$(python3 -I -c 'import uuid; print(uuid.uuid4().hex)')
+outpost_docker() {
+  env -i PATH="$PATH" HOME="$HOME" COMPOSE_DISABLE_ENV_FILE=1 \
+    OUTPOST_UID="$(id -u)" OUTPOST_GID="$(id -g)" OUTPOST_IMAGE="$OUTPOST_IMAGE" \
+    OUTPOST_DATA="$OUTPOST_DATA" OUTPOST_PRIVATE="$OUTPOST_PRIVATE" \
+    docker --host "$socket" "$@"
+}
+outpost_compose() {
+  outpost_docker compose -p "$project" -f "$PWD/distribution/compose.yaml" "$@"
+}
+readonly socket project
+label="label=com.docker.compose.project=$project"
+existing=$(outpost_docker container ls -aq --filter "$label")
+networks=$(outpost_docker network ls -q --filter "$label")
+test -z "$existing$networks"
+observed=$(python3 -I -c 'import os,sys; print(format(os.statvfs(sys.argv[1]).f_fsid,"016x"))' "$OUTPOST_DATA")
+test "$observed" = "$DATA_FSID"
+test -s "$OUTPOST_DATA/.outpost-volume-1"
+test -s "$OUTPOST_PRIVATE/worker.json"
+outpost_compose create --no-build --no-recreate --pull never worker
+worker_id=$(outpost_compose ps --all --quiet --no-trunc worker)
+readonly worker_id
+info='{{.Image}} {{.State.Status}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}'
+test "$(outpost_docker container inspect -f "$info" "$worker_id")" = "$OUTPOST_IMAGE created $project worker"
+printf '%s %s\n' "$project" "$worker_id"
+trap 'outpost_docker stop --time 30 "$worker_id"' EXIT
+outpost_docker start "$worker_id"
+outpost_status() {
+  outpost_docker exec "$worker_id" /outpost worker-status --require-isolation --bootstrap /run/outpost/worker.json
+}
+outpost_status
+```
+
+Оставьте оболочку открытой. В течение 45 секунд повторяйте только `outpost_status`. Сверьте `revision` с `REVISION`, `result.node` с `NODE_ID`, а `result.configurationRevision` с одобренной ревизией политики. Дождитесь `result.phase=ACTIVE`. При расхождении, ошибке или истечении срока сразу перейдите к остановке.
+
+### Обновление политики при необходимости
+
+Если владелец предоставил новую подписанную политику, поместите её на хосте в `$OUTPOST_PRIVATE/policy-next.json` с тем же владельцем и правами `0600`. Оставьте каталог в контейнере доступным только для чтения.
+
+```sh
+outpost_docker exec "$worker_id" /outpost config-apply --require-isolation \
+  --bootstrap /run/outpost/worker.json --input /run/outpost/policy-next.json
+outpost_status
+```
+
+Дождитесь `result.configurationAccepted=true`, затем повторите проверку статуса для новой ревизии. Для автоматического получения политики по разрешённому маршруту HTTPS можно вместо этого указать в шаблоне до регистрации оба поля `controlEndpoint` и `controlIdentity`.
+
+### Остановка этого воркера
+
+Остановите воркер сразу после разрешённых проверок, включая проверку приёма ниже, если она согласована. Используйте только выведенный идентификатор контейнера. Если сначала штатно выйти из оболочки, обработчик выхода попытается остановить воркер.
+
+```sh
+outpost_docker stop --time 30 "$worker_id"
+trap - EXIT
+outpost_docker container inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$worker_id"
+```
+
+Ожидаемый результат `exited 0 false`. При расхождении сохраните остановленный контейнер и результаты проверки для разбора. Не очищайте проект целиком.
+
+## Подготовка первого источника
+
+Откройте отдельную оболочку на доверенном источнике в корне проверенного комплекта. Задайте `ARCH` для проверенной архитектуры источника, как указано выше. Держите приёмник включённым только во время согласованной проверки. Заранее обеспечьте доступ от источника к прослушиваемому адресу по разрешённому маршруту. Если стенд не обеспечивает такую связь, остановитесь и согласуйте маршрут с владельцем. Не открывайте порт для обхода ограничения.
+
+Используйте абсолютные пути без ссылок и завершающей косой черты. В приватный каталог `PRIVATE` с правами `0700` поместите собственные сертификат и ключ Ed25519 источника `source.crt`, `source.key`, доверенный `ca.crt`, открытый ключ владельца `public.json`, подписанный `authority.json` и **только** `data-owner.json` и `writer-key.json` из каталога эпохи. Нужны защищённая передача и режим `0600`. По независимым данным сверьте отпечаток открытого ключа, область и срок допуска, документ доверия. У источника есть ключ расшифрования.
+
+Задайте `SOURCE_VOLUME` как отдельный пустой каталог на нужном смонтированном диске. В другой каталог `TREE` поместите только небольшой неизменяемый файл `sample.txt`. Отдельно сохраните эталонную копию и её атрибуты. Оставьте настройки, ключи, программы, результаты проверок и состояние вне `TREE`. Правило ниже включает всё дерево. Оно предусматривает одну копию, согласованность `best-effort` и лимиты 128 записей и 16 МиБ. Снимок приложения при этом не создаётся.
+
+Возьмите утверждённые владельцем `SOURCE_ID`, `NODE_ID`, `PROFILE_ID`, `ENDPOINT` и `DOMAIN_ID` из предыдущих шагов. Назначьте дереву отдельный постоянный `ORIGIN_ID` из 64 строчных шестнадцатеричных цифр. Для `volume-enroll` параметр `--node` обозначает идентификатор сертификата источника, для `source-probe` - идентификатор происхождения дерева.
+
+```sh
+set -eu
+umask 077
+op="$PWD/distribution/linux_$ARCH/outpost"
+"$op" volume-probe --store "$SOURCE_VOLUME" --output "$PRIVATE/probe.json"
+"$op" source-probe --store "$TREE" --node "$ORIGIN_ID" --output "$PRIVATE/tree.json"
+```
+
+Проверьте оба результата и фактические точки монтирования. Диск состояния и дерево источника должны оставаться на месте. У источника будет собственный каталог состояния. Адрес службы управления, входящий порт и доступ к облаку ему не нужны.
+
+```sh
+"$op" volume-enroll --store "$SOURCE_VOLUME" --input "$PRIVATE/probe.json" \
+  --node "$SOURCE_ID" --epoch 1 --output "$PRIVATE/volume.json"
+SOURCE_PROFILE="$PRIVATE/source.json"
+python3 -I - "$PRIVATE" "$SOURCE_VOLUME" "$TREE" "$ORIGIN_ID" "$SOURCE_ID" \
+  "$NODE_ID" "$PROFILE_ID" "$DOMAIN_ID" "$ENDPOINT" <<'PY'
+import json, pathlib, sys
+root, volume, tree, origin, source, node, profile, domain, endpoint = sys.argv[1:]
+p = pathlib.Path(root)
+def read(name):
+    return json.loads((p / name).read_bytes())
+binding, view, grant = read("volume.json"), read("tree.json"), read("authority.json")
+if (binding["scope"], binding["root"], binding["epoch"]) != (source, volume, 1):
+    raise SystemExit("different state volume")
+if (view["origin"], view["path"]) != (origin, tree):
+    raise SystemExit("different source")
+if (grant["source"], grant["ingress"], grant["profile"], grant["trust"]["domain"]) != (
+    source, node, profile, domain
+):
+    raise SystemExit("different grant")
+local = dict(format="outpost-bootstrap-2", volume=binding, directory=volume + "/runtime",
+             node=source, ownerPublicKey=read("public.json")["publicKey"],
+             certificateFile=str(p / "source.crt"), privateKeyFile=str(p / "source.key"),
+             caFile=str(p / "ca.crt"), credentialFiles={})
+selection = dict(rules=[dict(prefix=".", domain=domain)], domains={domain: True}, entryLimit=128)
+capture = dict(id=profile, origin=origin, consistency="best-effort", selection=selection,
+               maxSourceBytes=16777216, minimumCopies=1, copyTargets=[node])
+bootstrap = dict(format="outpost-source-agent-1", local=local, profile=capture, tree=view,
+                 dataKeyFile=str(p / "data-owner.json"), writerKeyFile=str(p / "writer-key.json"),
+                 authorityFile=str(p / "authority.json"), endpoint=endpoint,
+                 limits=dict(capacity=67108864, reserve=13421773, spool=16777216, telemetry=1048576))
+with (p / "source.json").open("x") as f:
+    json.dump(bootstrap, f)
+PY
+```
+
+Проверьте `source.json` локально. Сверьте том, дерево, источник, приёмник, адрес HTTPS, допуск и бюджет с утверждённым профилем. `source-init` нужен только при первой установке. `source-next` резервирует новую операцию. При ошибке `source-run` проверьте `source-status` с тем же профилем. Повторите `source-run` только после устранения причины и при `result.pending.action=RESUME`. При `RECONCILE_RECEIVER` или `RETIRE_UNSTARTED` сначала выполните указанную процедуру владельца. Не создавайте вторую операцию.
+
+```sh
+"$op" source-init --bootstrap "$SOURCE_PROFILE"
+"$op" source-next --bootstrap "$SOURCE_PROFILE"
+"$op" source-run --bootstrap "$SOURCE_PROFILE"
+"$op" source-status --bootstrap "$SOURCE_PROFILE"
+```
+
 ### Проверка приёма
 
-`ACTIVE` показывает локальное состояние воркера. После отдельно согласованного запуска проверьте приём на небольшом разрешённом наборе зарегистрированного источника. Выполните `source-next`, `source-run`, `source-status` и `source-checkpoint` с параметром `--bootstrap "$SOURCE_PROFILE"`. Для `source-checkpoint` задайте новый абсолютный путь в закрытом каталоге через `--output "$CHECKPOINT"`. Сверьте завершённую операцию, поколение и нужного получателя с квитанцией `ciphertext-readback`. Восстановите выбранный файл и сравните его с оригиналом. Если квитанции нет, перед повтором незавершённой операции проверьте адрес приёма, сертификат, маршрут и полномочия.
+На новом источнике требуются `result.phase=COMPLETE`, `result.sequence=1` и непустой `result.generation`. Сохраните идентификаторы операции и поколения и запишите закрытую контрольную точку.
+
+```sh
+"$op" source-checkpoint --bootstrap "$SOURCE_PROFILE" --output "$PRIVATE/checkpoint.json"
+```
+
+Сверьте `operation`, `generation`, `profile`, `domain`, `repository` и `epoch` с полученным статусом и отдельно сохранёнными данными доверия. Проверьте совпадение `receipt.ingress` с `NODE_ID`, операции и поколения в квитанции. В `copies` нужна запись для этого приёмника и поколения с `verification=ciphertext-readback`. Запуск воркера сам по себе сохранность копии не подтверждает. Сохраните контрольную точку за пределами источника.
+
+### Восстановление при отключённом источнике
+
+Остановите тестовый воркер по инструкции выше. Из `$OUTPOST_DATA/worker/domains/<domain>/<repository>/<epoch>/replica` скопируйте каталоги `catalogs` и `objects` отдельно в `REPLICA` и откройте копию только для чтения. На изолированной машине восстановления задайте в `op` абсолютный путь к проверенному исполняемому файлу `outpost` для этой архитектуры, `RECOVERY` с путём к ключу восстановления без права подписи, `TRUST` с путём к сохранённому `trust.json`, `GENERATION` из контрольной точки и абсолютный путь нового каталога `RESTORED`. Укажите эталон в `ORIGINAL`.
+
+```sh
+"$op" restore-replica --key "$RECOVERY" --trust "$TRUST" --store "$REPLICA" \
+  --generation "$GENERATION" --output "$RESTORED"
+cmp -- "$ORIGINAL" "$RESTORED/sample.txt"
+```
+
+Сравните также атрибуты файлов. При любом расхождении сохраните доказательства и предыдущую рабочую копию. Остановите проверку и устраните причину, прежде чем полагаться на новую копию или продолжать передачу.
 
 ## Сбой и откат
 

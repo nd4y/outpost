@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +34,7 @@ import (
 	"github.com/nd4y/outpost/internal/ingress"
 	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/policy"
+	"github.com/nd4y/outpost/internal/recoverybundle"
 	"github.com/nd4y/outpost/internal/source"
 	"github.com/nd4y/outpost/internal/sourceagent"
 	"github.com/nd4y/outpost/internal/storage"
@@ -173,22 +176,111 @@ func TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory(t *testing.T)
 	address := listener.Addr().String()
 	containerMust(t, listener.Close())
 	endpoint := "https://" + address
-	ownerPub, ownerKey := containerKey(t)
-	ownerPath := write("owner-signing.json", map[string]any{"privateKey": ownerKey})
-	dataOwner, err := filekit.NewOwner()
+	signingPublic := func(role, dir string) ed25519.PublicKey {
+		t.Helper()
+		out := run(true, "signing-keygen", "--role", role, "--output", dir)
+		var receipt struct {
+			Result struct{ Role, PublicKeySHA256 string }
+		}
+		containerMust(t, json.Unmarshal(out, &receipt))
+		raw, err := worker.ReadPrivate(filepath.Join(dir, "public.json"), 4096)
+		containerMust(t, err)
+		var key struct {
+			PublicKey ed25519.PublicKey `json:"publicKey"`
+		}
+		containerMust(t, worker.DecodeInput(raw, &key, 4096))
+		if receipt.Result.Role != role || len(key.PublicKey) != ed25519.PublicKeySize ||
+			receipt.Result.PublicKeySHA256 != storage.Hash(key.PublicKey) || bytes.Contains(out, []byte(`"privateKey"`)) {
+			t.Fatal("invalid signing key receipt", role)
+		}
+		private, err := os.Lstat(filepath.Join(dir, "private.json"))
+		containerMust(t, err)
+		if private.Mode() != 0600 || private.Size() == 0 || private.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+			t.Fatal("invalid private signing key file", role)
+		}
+		return key.PublicKey
+	}
+	ownerDir, plannerDir := filepath.Join(base, "owner-signing"), filepath.Join(base, "planner-signing")
+	ownerPub := signingPublic("owner", ownerDir)
+	ownerPath := filepath.Join(ownerDir, "private.json")
+	planner := signingPublic("planner", plannerDir)
+	if bytes.Equal(ownerPub, planner) {
+		t.Fatal("owner and planner must have distinct signing keys")
+	}
+	readBinding := func(path string, binding any) {
+		t.Helper()
+		raw, err := worker.ReadPrivate(path, 65536)
+		containerMust(t, err)
+		containerMust(t, worker.DecodeInput(raw, binding, 65536))
+		containerMust(t, os.Remove(path))
+	}
+	enroll := func(dir, scope string) volume.Binding {
+		t.Helper()
+		probe, enrolled := dir+"-probe.json", dir+"-binding.json"
+		run(true, "volume-probe", "--store", dir, "--output", probe)
+		run(true, "volume-enroll", "--store", dir, "--input", probe, "--node", scope, "--epoch", "1", "--output", enrolled)
+		containerMust(t, os.Remove(probe))
+		var binding volume.Binding
+		readBinding(enrolled, &binding)
+		if binding.Format != volume.Format || binding.Root != dir || binding.Scope != scope || binding.Epoch != 1 {
+			t.Fatal("selected CLI enrolled a different volume")
+		}
+		return binding
+	}
+	ownerVolume := filepath.Join(base, "owner-volume")
+	containerMust(t, os.Mkdir(ownerVolume, 0700))
+	ownerID := storage.Hash(ownerPub)
+	ownerBinding := enroll(ownerVolume, ownerID)
+	parent := filepath.Join(ownerVolume, "epochs")
+	containerMust(t, os.Mkdir(parent, 0700))
+	request := recoverybundle.EpochProfile{Format: recoverybundle.EpochProfileFormat, Volume: ownerBinding, Directory: parent,
+		Operation: storage.Hash([]byte("cli-flow-initial-epoch")), Reason: "initial"}
+	requestPath, epoch := filepath.Join(parent, "request.json"), filepath.Join(parent, "first")
+	containerJSON(t, requestPath, request)
+	var created, inspected struct {
+		Result recoverybundle.EpochPreparation
+	}
+	containerMust(t, json.Unmarshal(run(true, "owner-epoch-create", "--input", requestPath, "--key", ownerPath, "--output", epoch), &created))
+	containerMust(t, json.Unmarshal(run(true, "owner-epoch-inspect", "--input", filepath.Join(epoch, "preparation.json"),
+		"--trust", filepath.Join(ownerDir, "public.json")), &inspected))
+	receipt := inspected.Result
+	if !reflect.DeepEqual(created.Result, receipt) || receipt.Format != recoverybundle.EpochPreparationFormat || receipt.State != "PREPARED" ||
+		receipt.Operation != request.Operation || receipt.Actor != ownerID || receipt.Reason != "initial" || receipt.Prior != nil || receipt.Trust.Epoch != 1 {
+		t.Fatal("owner epoch preparation and inspected receipt disagree")
+	}
+	// Only the data owner and writer keys are provisioned to the source.
+	// The maintenance key never leaves the owner volume.
+	artifact := func(name string) []byte {
+		t.Helper()
+		raw, err := worker.ReadPrivate(filepath.Join(epoch, name), recoverybundle.MaxEpochDocument)
+		containerMust(t, err)
+		return raw
+	}
+	maintenance, err := os.Lstat(filepath.Join(epoch, "maintenance-key.json"))
 	containerMust(t, err)
-	dataPath := filepath.Join(base, "data-owner.json")
-	containerMust(t, filekit.WriteOwner(dataPath, dataOwner))
-	recoveryOwner := dataOwner
-	recoveryOwner.SigningKey = nil
+	if maintenance.Mode() != 0600 || maintenance.Size() == 0 {
+		t.Fatal("missing private maintenance key")
+	}
+	trustRaw := artifact("trust.json")
+	var trust generation.Trust
+	containerMust(t, worker.DecodeInput(trustRaw, &trust, recoverybundle.MaxEpochDocument))
+	if !reflect.DeepEqual(trust, receipt.Trust) {
+		t.Fatal("recovery trust differs from the signed preparation")
+	}
+	trustPath := writeBytes("recovery-trust.json", trustRaw)
+	dataPath := writeBytes("data-owner.json", artifact("data-owner.json"))
+	writerPath := writeBytes("writer.json", artifact("writer-key.json"))
+	dataOwner, err := filekit.ReadOwner(dataPath)
+	containerMust(t, err)
+	recoveryOwner, err := dataOwner.RecoveryMaterial()
+	clear(dataOwner.SigningKey)
+	clear(dataOwner.Master)
+	containerMust(t, err)
+	if recoveryOwner.Domain != trust.Domain || len(recoveryOwner.SigningKey) != 0 {
+		t.Fatal("unexpected recovery key domain or signing authority")
+	}
 	recoveryPath := filepath.Join(base, "recovery-owner.json")
 	containerMust(t, filekit.WriteOwner(recoveryPath, recoveryOwner))
-	writerPub, writerKey := containerKey(t)
-	maintenance, _ := containerKey(t)
-	planner, _ := containerKey(t)
-	trust := generation.Trust{Domain: dataOwner.Domain, Repository: storage.Hash([]byte("actual-cli-flow")), Epoch: 1, Writer: writerPub, Maintenance: maintenance}
-	trustPath := write("recovery-trust.json", trust)
-	writerPath := write("writer.json", map[string]any{"privateKey": writerKey})
 	grant := ingress.Authority{Format: ingress.AuthorityFormat, Tenant: storage.Hash([]byte("cli-flow-tenant")), Profile: storage.Hash([]byte("cli-flow-profile")), Source: src.id, Ingress: a.id, Revision: 1, NotBefore: now.Unix() - 10, ExpiresUnix: now.Add(time.Hour).Unix(), Trust: trust, MaxBytes: 64 << 20, MaxObjects: 128}
 	unsigned := write("authority-input.json", grant)
 	authorityPath := filepath.Join(base, "authority.json")
@@ -199,10 +291,15 @@ func TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory(t *testing.T)
 		t.Helper()
 		dir := filepath.Join(base, name+"-volume")
 		containerMust(t, os.Mkdir(dir, 0700))
-		probe, e := volume.Probe(t.Context(), dir)
-		containerMust(t, e)
-		binding, e := volume.Enroll(t.Context(), dir, probe, node.id, 1)
-		containerMust(t, e)
+		var binding volume.Binding
+		if node.id == src.id {
+			binding = enroll(dir, src.id)
+		} else {
+			probe, e := volume.Probe(t.Context(), dir)
+			containerMust(t, e)
+			binding, e = volume.Enroll(t.Context(), dir, probe, node.id, 1)
+			containerMust(t, e)
+		}
 		return worker.Bootstrap{Format: worker.BootstrapFormat, Volume: binding, Directory: filepath.Join(dir, "runtime"), Node: node.id, Owner: ownerPub, CertificateFile: node.certPath, PrivateKeyFile: node.keyPath, CAFile: caPath}
 	}
 	aLocal, bLocal, sourceLocal := local("a", a), local("b", b), local("source", src)
@@ -222,8 +319,13 @@ func TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory(t *testing.T)
 	mtime := time.Unix(1730000000, 123456789)
 	containerMust(t, os.Chtimes(input, mtime, mtime))
 	origin := storage.Hash([]byte("cli-flow-origin"))
-	view, err := capture.ProbeTree(t.Context(), tree, origin)
-	containerMust(t, err)
+	treeBinding := filepath.Join(base, "source-tree-binding.json")
+	run(true, "source-probe", "--store", tree, "--node", origin, "--output", treeBinding)
+	var view capture.TreeBinding
+	readBinding(treeBinding, &view)
+	if view.Format != capture.TreeFormat || view.Path != tree || view.Origin != origin {
+		t.Fatal("selected CLI probed a different source tree")
+	}
 	sourceBootstrap := sourceagent.Bootstrap{Format: sourceagent.Format, Local: sourceLocal, Profile: capture.Profile{ID: grant.Profile, Origin: origin, Consistency: "best-effort", Selection: source.Selection{Rules: []policy.Rule{{Prefix: ".", Domain: trust.Domain}}, Domains: map[string]bool{trust.Domain: true}, EntryLimit: 128}, MaxSourceBytes: 16 << 20, MinimumCopies: 1, CopyTargets: []string{a.id}}, Tree: view, DataKeyFile: dataPath, WriterKeyFile: writerPath, AuthorityFile: authorityPath, Endpoint: endpoint, Limits: diskbudget.Limits{Capacity: 64 << 20, Reserve: 8 << 20, Spool: 16 << 20, Telemetry: 1 << 20}}
 	sourcePath := write("source-bootstrap.json", sourceBootstrap)
 	rule := control.Replication{Domain: trust.Domain, From: a.id, To: b.id, Mode: "pull", Epoch: 1, PeerRevision: 1}
@@ -317,7 +419,8 @@ func TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory(t *testing.T)
 		t.Fatal("actual source/receiver processes did not retain successive generations")
 	}
 	cp.Close()
-	for _, path := range []string{tree, sourceLocal.Volume.Root, sourcePath, dataPath, writerPath, ownerPath, authorityPath, src.keyPath} {
+	sourceMaterial := []string{tree, sourceLocal.Volume.Root, sourcePath, dataPath, writerPath, ownerDir, plannerDir, ownerVolume, authorityPath, src.keyPath}
+	for _, path := range sourceMaterial {
 		containerMust(t, os.RemoveAll(path))
 	}
 	if bLocal.Listen != "" || domain.Placement.HasEdge(src.id, b.id, "push") {
@@ -342,7 +445,7 @@ func TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory(t *testing.T)
 		}
 	}
 	follower.Stop(t)
-	for _, path := range []string{tree, sourceLocal.Volume.Root, dataPath, writerPath, ownerPath, authorityPath, src.keyPath} {
+	for _, path := range sourceMaterial {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Fatal("source/runtime/operational secret still present before offline recovery")
 		}

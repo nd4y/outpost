@@ -134,6 +134,108 @@ OUTPOST_IMAGE=$(docker image inspect --format '{{.Id}}' "$image")
 printf '%s\n' "$OUTPOST_IMAGE"
 ```
 
+## First signing keys and receiver policy
+
+Use this path only for a new, isolated test with one trusted source, one trusted receiver and a tiny synthetic file. For an existing installation, use its approved keys, epoch and policy. Stop if the policy requires more copies, a snapshot or another destination. This example grants a direct push and no cloud or relay access.
+
+### Create the two signing identities
+
+Work offline as the owner in a fresh shell in the verified extraction. Set `ARCH` as above. Use absolute paths without symbolic links. Prepare separate private directories (`0700`, owned by this user) for `OWNER_ROOT` and `PLANNER_ROOT` and a separate empty `OWNER_VOLUME` directory on the intended mounted disk. The planner needs an independent key even without a cloud target. In a real deployment generate each pair in the custody of its own role.
+
+```sh
+set -eu
+umask 077
+op="$PWD/distribution/linux_$ARCH/outpost"
+kit="$PWD/distribution/linux_$ARCH/outpost-kit"
+"$op" signing-keygen --role owner --output "$OWNER_ROOT/owner"
+"$op" signing-keygen --role planner --output "$PLANNER_ROOT/planner"
+"$op" volume-probe --store "$OWNER_VOLUME" --output "$OWNER_ROOT/probe.json"
+```
+
+Use `result.publicKeySHA256` from the **owner** response as `OWNER_SCOPE`. It is the SHA-256 of the raw 32-byte public key. Preserve the role and fingerprint of each pair independently. `private.json` and `public.json` are separate `0600` files. The role identifies this generation request. The key files contain no role tag. Never supply the same pair for both roles. Set `PLANNER_PUBLIC` to the verified planner `public.json` only. Keep both private files away from sources, workers and shared storage.
+
+Compare the probe with the expected filesystem, mount and directory before enrolling. Use fresh paths only. A failed operation may have created a private staging directory or published a complete result. Check both before any retry.
+
+```sh
+"$op" volume-enroll --store "$OWNER_VOLUME" --input "$OWNER_ROOT/probe.json" \
+  --node "$OWNER_SCOPE" --epoch 1 --output "$OWNER_ROOT/volume.json"
+mkdir -m 700 -- "$OWNER_VOLUME/epochs"
+epoch="$OWNER_VOLUME/epochs/initial"
+python3 -I - "$OWNER_ROOT" "$OWNER_VOLUME/epochs" <<'PY'
+import json, pathlib, secrets, sys
+root = pathlib.Path(sys.argv[1])
+request = dict(format="outpost-owner-epoch-request-1", reason="initial",
+               operationId=secrets.token_hex(32), directory=sys.argv[2],
+               volume=json.loads((root / "volume.json").read_bytes()))
+with (root / "epoch-request.json").open("x") as f:
+    json.dump(request, f)
+PY
+"$op" owner-epoch-create --input "$OWNER_ROOT/epoch-request.json" \
+  --key "$OWNER_ROOT/owner/private.json" --output "$epoch"
+"$op" owner-epoch-inspect --input "$epoch/preparation.json" --trust "$OWNER_ROOT/owner/public.json"
+"$kit" recovery-key --owner "$epoch/data-owner.json" --dest "$OWNER_ROOT/recovery.json"
+```
+
+Require `PREPARED`, the same operation as in `epoch-request.json`, `actor` equal to `OWNER_SCOPE`, `reason=initial` and epoch 1. Securely retain `recovery.json` and `trust.json` for independent recovery. The recovery key can decrypt the data. Keep `maintenance-key.json` offline. Never distribute the epoch directory as a unit.
+
+### Authorize one direct transfer
+
+Obtain distinct source and receiver identities (`SOURCE_ID`, `NODE_ID`) from the SHA-256 of each leaf certificate’s DER SubjectPublicKeyInfo, in lowercase hex. Use the approved tenant and profile IDs (`TENANT_ID`, `PROFILE_ID`, 64 lowercase hex characters each). Preserve the domain and repository from `trust.json`. Set `START_UNIX` and `END_UNIX` to an approved validity window in Unix seconds covering the exercise. Set `ENDPOINT` to the reachable HTTPS origin of the receiver without a path or trailing slash. Check the certificate name. Plan the route separately.
+
+```sh
+python3 -I - "$OWNER_ROOT" "$epoch" "$SOURCE_ID" "$NODE_ID" "$TENANT_ID" \
+  "$PROFILE_ID" "$START_UNIX" "$END_UNIX" <<'PY'
+import json, pathlib, sys
+root, epoch = map(pathlib.Path, sys.argv[1:3])
+source, node, tenant, profile, start, end = sys.argv[3:]
+grant = dict(format="outpost-ingress-authority-1", revision=1, tenant=tenant,
+             source=source, ingress=node, profile=profile, notBefore=int(start),
+             expiresUnix=int(end), trust=json.loads((epoch / "trust.json").read_bytes()),
+             maxBytes=67108864, maxObjects=128)
+with (root / "grant-request.json").open("x") as f:
+    json.dump(grant, f)
+PY
+```
+
+Review `grant-request.json` before signing. It limits this ingress to 64 MiB and 128 objects. The receiver uses a 128 MiB capacity budget for this small example. Set budgets separately for real workloads.
+
+```sh
+"$op" source-authority-sign --key "$OWNER_ROOT/owner/private.json" \
+  --input "$OWNER_ROOT/grant-request.json" --output "$OWNER_ROOT/authority.json"
+python3 -I - "$OWNER_ROOT" "$PLANNER_PUBLIC" "$ENDPOINT" <<'PY'
+import json, pathlib, sys
+root, public = map(pathlib.Path, sys.argv[1:3])
+raw = (root / "authority.json").read_bytes()
+grant = json.loads(raw)
+source, node, trust = grant["source"], grant["ingress"], grant["trust"]
+placement = dict(domain=trust["domain"], allowedClasses=["trusted"], holders=[node],
+                 transit=[source], edges=[{"from": source, "to": node, "mode": "push"}])
+policy = dict(format="outpost-control-1", node=node, revision=1, ingress=[grant],
+              notBefore=grant["notBefore"], expiresUnix=grant["expiresUnix"],
+              nodes=[{"id": source, "class": "trusted"},
+                     {"id": node, "class": "trusted", "endpoint": sys.argv[3]}],
+              domains=[dict(trust=trust, planner=json.loads(public.read_bytes())["publicKey"],
+                            placement=placement)],
+              limits=dict(parallel=1, attemptMillis=30000, pollSeconds=30,
+                          capacityBytes=134217728, reserveBytes=26843546,
+                          spoolBytes=16777216, telemetryBytes=1048576))
+body = json.dumps(policy, separators=(",", ":")).encode()
+if raw not in body:
+    raise SystemExit("signed authority changed")
+with (root / "policy-request.json").open("xb") as f:
+    f.write(body)
+PY
+```
+
+Inspect `policy-request.json` before signing. Confirm the node identities, domain, trust, time window, HTTPS origin, planner public key, limits, and the sole `push` edge. The embedded grant must remain byte-identical to the signed document.
+
+```sh
+"$op" config-sign --key "$OWNER_ROOT/owner/private.json" \
+  --input "$OWNER_ROOT/policy-request.json" --output "$OWNER_ROOT/policy.json"
+```
+
+Give the receiver only its signed `policy.json`, the owner public key for its template and its own TLS material. Provision the source separately as described below. Keep all private files outside the candidate directory.
+
 ## Prepare owner inputs
 
 Recheck the intended mount and confirm that both directories are empty. Leave `OUTPOST_DATA` empty until enrollment. Put the owner inputs in `OUTPOST_PRIVATE` only.
@@ -186,9 +288,160 @@ test -s "$OUTPOST_PRIVATE/worker.json"
 
 Require the same plan and identities with `initialized=true` and `started=false`. The worker now has an epoch 1 volume binding and cached policy. A separate authorized start must mount the private directory read-only and confirm `ACTIVE` with the expected node and configuration revision. This procedure does not register a node centrally.
 
+## Start and check one worker
+
+Proceed **only with separate approval** for the worker and its private Docker bridge. Use a fresh shell in the verified extraction, the enrollment UID/GID and Docker Compose v2 with `COMPOSE_DISABLE_ENV_FILE` support. Restore the reviewed values of `OUTPOST_IMAGE`, `OUTPOST_DATA`, `OUTPOST_PRIVATE`, `DATA_FSID`, `REVISION` and `NODE_ID`. Match both directories and the mount to the enrollment receipt. Use the same trusted local socket as enrollment. Adjust the socket line below if needed. Stop if anything differs or another worker uses this volume.
+
+The new project publishes no ports. Loopback reaches only the same network namespace. An HTTPS peer needs an approved reachable route, a matching certificate and a signed policy. No other node joins this bridge automatically.
+
+```sh
+set -eu
+socket=unix:///var/run/docker.sock
+project=outpost-$(python3 -I -c 'import uuid; print(uuid.uuid4().hex)')
+outpost_docker() {
+  env -i PATH="$PATH" HOME="$HOME" COMPOSE_DISABLE_ENV_FILE=1 \
+    OUTPOST_UID="$(id -u)" OUTPOST_GID="$(id -g)" OUTPOST_IMAGE="$OUTPOST_IMAGE" \
+    OUTPOST_DATA="$OUTPOST_DATA" OUTPOST_PRIVATE="$OUTPOST_PRIVATE" \
+    docker --host "$socket" "$@"
+}
+outpost_compose() {
+  outpost_docker compose -p "$project" -f "$PWD/distribution/compose.yaml" "$@"
+}
+readonly socket project
+label="label=com.docker.compose.project=$project"
+existing=$(outpost_docker container ls -aq --filter "$label")
+networks=$(outpost_docker network ls -q --filter "$label")
+test -z "$existing$networks"
+observed=$(python3 -I -c 'import os,sys; print(format(os.statvfs(sys.argv[1]).f_fsid,"016x"))' "$OUTPOST_DATA")
+test "$observed" = "$DATA_FSID"
+test -s "$OUTPOST_DATA/.outpost-volume-1"
+test -s "$OUTPOST_PRIVATE/worker.json"
+outpost_compose create --no-build --no-recreate --pull never worker
+worker_id=$(outpost_compose ps --all --quiet --no-trunc worker)
+readonly worker_id
+info='{{.Image}} {{.State.Status}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}'
+test "$(outpost_docker container inspect -f "$info" "$worker_id")" = "$OUTPOST_IMAGE created $project worker"
+printf '%s %s\n' "$project" "$worker_id"
+trap 'outpost_docker stop --time 30 "$worker_id"' EXIT
+outpost_docker start "$worker_id"
+outpost_status() {
+  outpost_docker exec "$worker_id" /outpost worker-status --require-isolation --bootstrap /run/outpost/worker.json
+}
+outpost_status
+```
+
+Keep this shell open. Repeat only `outpost_status` for up to 45 seconds. Require `revision` equal to `REVISION`, `result.node` equal to `NODE_ID`, `result.phase` equal to `ACTIVE` and `result.configurationRevision` equal to the approved policy revision. On mismatch, error or timeout, go directly to the stop step.
+
+### Optional policy update
+
+If the owner supplies a newer signed policy, place it on the host as `$OUTPOST_PRIVATE/policy-next.json` with the same ownership and mode `0600`. Keep the container mount read-only.
+
+```sh
+outpost_docker exec "$worker_id" /outpost config-apply --require-isolation \
+  --bootstrap /run/outpost/worker.json --input /run/outpost/policy-next.json
+outpost_status
+```
+
+Require `result.configurationAccepted=true`, then repeat the status check for the new revision. Alternatively, configure both `controlEndpoint` and `controlIdentity` in the template before enrollment for automatic polling over an approved HTTPS route.
+
+### Stop this worker
+
+Stop immediately after the authorized checks, including any receipt check below. Use the printed container ID only. The exit trap is a fallback for normal shell exit.
+
+```sh
+outpost_docker stop --time 30 "$worker_id"
+trap - EXIT
+outpost_docker container inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$worker_id"
+```
+
+Expect `exited 0 false`. Keep the stopped container and its evidence if the result differs. Do not run project-wide cleanup.
+
+## Prepare the first source
+
+Use a separate shell on the trusted source in its verified extraction. Set `ARCH` to the verified source architecture as above. Keep the receiver running only during the approved exercise. A separately managed route must already reach the listener. If the source cannot reach the example bridge, stop and arrange connectivity with the owner. Never publish a port as a shortcut.
+
+Use absolute paths with no links or trailing slash. `PRIVATE` is a private directory (`0700`) containing the source’s own Ed25519 `source.crt`, `source.key`, the trusted `ca.crt`, the owner’s `public.json`, the signed `authority.json` and **only** `data-owner.json` and `writer-key.json` from the epoch. Require `0600` and a trusted handoff. Compare the public key fingerprint, scope, validity and trust document independently. The source holds decryption material.
+
+Set `SOURCE_VOLUME` to a separate empty directory on the intended mounted disk. Set `TREE` to a different directory containing only a small, unchanging `sample.txt`. Keep an independent reference copy and its attributes. All configuration, keys, binaries, probes and state must be outside `TREE`. The rule below includes the entire tree. It uses `best-effort` consistency with one copy, up to 128 entries and 16 MiB. It provides no application snapshot.
+
+Use the owner-approved `SOURCE_ID`, `NODE_ID`, `PROFILE_ID`, `ENDPOINT` and `DOMAIN_ID` from the preceding steps. Assign a separate stable 64-character lowercase hex `ORIGIN_ID` to this tree. For `volume-enroll`, `--node` identifies the source certificate. For `source-probe` it identifies the tree origin.
+
+```sh
+set -eu
+umask 077
+op="$PWD/distribution/linux_$ARCH/outpost"
+"$op" volume-probe --store "$SOURCE_VOLUME" --output "$PRIVATE/probe.json"
+"$op" source-probe --store "$TREE" --node "$ORIGIN_ID" --output "$PRIVATE/tree.json"
+```
+
+Check both probes and the actual mounts before proceeding. The state disk and source tree must remain in place. The source gets its own runtime directory. No control endpoint, listener or cloud credential is needed.
+
+```sh
+"$op" volume-enroll --store "$SOURCE_VOLUME" --input "$PRIVATE/probe.json" \
+  --node "$SOURCE_ID" --epoch 1 --output "$PRIVATE/volume.json"
+SOURCE_PROFILE="$PRIVATE/source.json"
+python3 -I - "$PRIVATE" "$SOURCE_VOLUME" "$TREE" "$ORIGIN_ID" "$SOURCE_ID" \
+  "$NODE_ID" "$PROFILE_ID" "$DOMAIN_ID" "$ENDPOINT" <<'PY'
+import json, pathlib, sys
+root, volume, tree, origin, source, node, profile, domain, endpoint = sys.argv[1:]
+p = pathlib.Path(root)
+def read(name):
+    return json.loads((p / name).read_bytes())
+binding, view, grant = read("volume.json"), read("tree.json"), read("authority.json")
+if (binding["scope"], binding["root"], binding["epoch"]) != (source, volume, 1):
+    raise SystemExit("different state volume")
+if (view["origin"], view["path"]) != (origin, tree):
+    raise SystemExit("different source")
+if (grant["source"], grant["ingress"], grant["profile"], grant["trust"]["domain"]) != (
+    source, node, profile, domain
+):
+    raise SystemExit("different grant")
+local = dict(format="outpost-bootstrap-2", volume=binding, directory=volume + "/runtime",
+             node=source, ownerPublicKey=read("public.json")["publicKey"],
+             certificateFile=str(p / "source.crt"), privateKeyFile=str(p / "source.key"),
+             caFile=str(p / "ca.crt"), credentialFiles={})
+selection = dict(rules=[dict(prefix=".", domain=domain)], domains={domain: True}, entryLimit=128)
+capture = dict(id=profile, origin=origin, consistency="best-effort", selection=selection,
+               maxSourceBytes=16777216, minimumCopies=1, copyTargets=[node])
+bootstrap = dict(format="outpost-source-agent-1", local=local, profile=capture, tree=view,
+                 dataKeyFile=str(p / "data-owner.json"), writerKeyFile=str(p / "writer-key.json"),
+                 authorityFile=str(p / "authority.json"), endpoint=endpoint,
+                 limits=dict(capacity=67108864, reserve=13421773, spool=16777216, telemetry=1048576))
+with (p / "source.json").open("x") as f:
+    json.dump(bootstrap, f)
+PY
+```
+
+Review `source.json` locally. Compare the volume, tree, source, receiver, HTTPS origin, grant and budget with the approved profile. `source-init` is for the first installation only. `source-next` reserves a new operation. If `source-run` fails, inspect `source-status` on the same profile. Retry that operation with `source-run` only after correcting the cause and seeing `result.pending.action=RESUME`. For `RECONCILE_RECEIVER` or `RETIRE_UNSTARTED`, follow the indicated owner procedure before taking further action. Do not start a second operation.
+
+```sh
+"$op" source-init --bootstrap "$SOURCE_PROFILE"
+"$op" source-next --bootstrap "$SOURCE_PROFILE"
+"$op" source-run --bootstrap "$SOURCE_PROFILE"
+"$op" source-status --bootstrap "$SOURCE_PROFILE"
+```
+
 ### Confirm receipt
 
-`ACTIVE` reports local worker state. To check reception after a separately approved start, use a small authorized sample on the enrolled source. Run `source-next`, `source-run`, `source-status` and `source-checkpoint` with `--bootstrap "$SOURCE_PROFILE"`. Supply a new private absolute path to `source-checkpoint` with `--output "$CHECKPOINT"`. Match the completed operation, generation and intended receiver against its `ciphertext-readback` receipt. Finish by restoring the selected file and comparing it with the original. If the receipt is missing, check the listener, certificate, route and authority before retrying the pending operation.
+Require `result.phase=COMPLETE`, `result.sequence=1` and a nonempty `result.generation` on this fresh source. Save the operation and generation and create the private checkpoint.
+
+```sh
+"$op" source-checkpoint --bootstrap "$SOURCE_PROFILE" --output "$PRIVATE/checkpoint.json"
+```
+
+Match `operation`, `generation`, `profile`, `domain`, `repository` and `epoch` against the status and the independently held trust data. Require `receipt.ingress` equal to `NODE_ID`, matching operation and generation in the receipt, and a `copies` entry for that target and generation with `verification=ciphertext-readback`. A running worker alone proves no copy. Keep the checkpoint off the source.
+
+### Restore without a running source
+
+Stop the test worker as above. Make a separate read-only copy of `catalogs` and `objects` from `$OUTPOST_DATA/worker/domains/<domain>/<repository>/<epoch>/replica` into `REPLICA`. On an isolated recovery host set `op` to the absolute path of the verified native `outpost` binary, `RECOVERY` pointing to the read-only recovery key, `TRUST` to the saved `trust.json`, `GENERATION` from the checkpoint and a new absolute `RESTORED` directory path. Set `ORIGINAL` to the reference copy.
+
+```sh
+"$op" restore-replica --key "$RECOVERY" --trust "$TRUST" --store "$REPLICA" \
+  --generation "$GENERATION" --output "$RESTORED"
+cmp -- "$ORIGINAL" "$RESTORED/sample.txt"
+```
+
+Compare file attributes as well as contents. If any check fails, keep the evidence and the last usable copy. Stop this exercise. Resolve the cause before trusting the new copy or resuming transfers.
 
 ## Failure and rollback
 

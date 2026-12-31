@@ -20,9 +20,78 @@ For this development API, upgrade strict clients and workers before enabling the
 
 TLS 1.3 with verified client certificates is mandatory. Principals are certificate public-key identities, explicitly assigned tenant/domain scopes and roles by private owner configuration. Roles are owner, operator, viewer, recovery and node. A trusted storage node is not automatically an owner or recovery principal. Node identities can report/fetch only their enrolled scope. Unknown or revoked identities fail closed. A relay requires an explicit per-recipient grant and cannot alter signed documents.
 
-Enrollment carries an owner signature, monotonic revision, tenant, node identity, approved domain/repository epochs and capability declarations. Capability statements are not acceptance evidence. The service never generates or returns a node private key, storage password or owner recovery kit. Configuration publication still requires the existing owner signature. Operator commands cannot add a route, target, credential, decrypt permission or maintenance authority.
+Enrollment binds the tenant, node identity and trust class to approved domain/repository epochs, a validity window and an increasing revision under the owner's signature. Omit `capabilities` from enrollment. The domain policy view derives command capabilities from signed grants in the configuration's `commands` and the caller's roles. The service never generates or returns a node private key, storage password or owner recovery kit. Configuration publication still requires the owner's signature. Operator commands cannot add a route, target, credential, decrypt permission or maintenance authority.
 
 Every request and response is bounded. Lists use a revision-bound cursor and bounded page size. Unknown query parameters, encoded path aliases, duplicate critical fields and unsupported formats are rejected. Error bodies use stable codes and opaque operation IDs, without filesystem paths or provider responses. Requests for another tenant/domain are indistinguishable from unavailable objects. Browsers use the same authenticated origin; mutations require an exact Origin match and a non-simple request header. No wildcard CORS, ambient cookie credential or third-party script is used.
+
+## Enroll the first node
+
+After [starting the management service](management-service.md#first-service-profile), use the owner's mTLS client. Set `ORIGIN` to the approved HTTPS origin without a trailing slash and `TENANT_ID` and `WORKER_ID` to the intended IDs. Use private files (0600) under a private parent (0700). The paths below are local to each role.
+
+```sh
+outpost_owner_request() {
+  curl -q --fail --silent --show-error --tlsv1.3 --proto '=https' \
+    --cacert /private/ca.crt --cert /private/owner-client.crt \
+    --key /private/owner-client.key "$@"
+}
+outpost_owner_request "$ORIGIN/api/v1/session"
+outpost_owner_request "$ORIGIN/api/v1/tenants/$TENANT_ID/nodes?limit=32"
+```
+
+Check the session actor, `owner` role and exact tenant/domain scope. Continue only for a new node. An empty list in this scope cannot rule out enrollment elsewhere.
+
+This example enrolls a separate `untrusted` node. To publish the first direct-transfer policy through this service, enroll **both** the trusted source and the trusted receiver individually with the approved class, domain, repository and epoch matching that policy. Verify each identity and its authorization first. A local `config-apply` does not require central enrollment.
+
+On the owner's signing machine, prepare `/private/enrollment.json`. Replace the placeholders. Set **both expired example timestamps** to the approved start and expiry in Unix seconds. Confirm the class, repository and writer epoch. IDs are 64 lowercase hex digits. `publicKey` is the worker's raw 32-byte Ed25519 public key in base64. `node` is the SHA-256 of that key's DER SPKI, matching the worker certificate.
+
+```json
+{
+  "format": "outpost-management-enrollment-1",
+  "tenant": "TENANT_ID",
+  "node": "WORKER_ID",
+  "publicKey": "WORKER_PUBLIC_KEY_BASE64",
+  "class": "untrusted",
+  "revision": 1,
+  "notBefore": 1700000000,
+  "expiresUnix": 1700003600,
+  "domains": [{ "domain": "DOMAIN_ID", "repository": "REPOSITORY_ID", "epoch": 1 }],
+  "revoked": false
+}
+```
+
+Sign with the configuration authority matching the service's `local.ownerPublicKey`. The private signing file contains `privateKey` (base64 of the 64-byte Ed25519 private key). Keep it on the signing machine.
+
+```sh
+outpost management-enrollment-sign --key /private/owner.json \
+  --input /private/enrollment.json --output /private/signed-enrollment.json
+```
+
+Transfer only the signed document to the owner client. Compare its SHA-256 with the signer's `result.digest`. Wrap the exact file bytes once, preserving the request for retries.
+
+```sh
+umask 077
+python3 -I - <<'PY'
+import base64, json, secrets
+from pathlib import Path
+raw = Path("/private/signed-enrollment.json").read_bytes()
+request = {"operationId": secrets.token_hex(32), "reason": "INITIAL_ENROLLMENT",
+           "document": base64.b64encode(raw).decode("ascii"), "expectedRevision": 0}
+with Path("/private/enroll-request.json").open("x", encoding="utf-8") as f:
+    json.dump(request, f)
+PY
+```
+
+Check the operation ID, scope and destination before sending. Use the same client shell as above.
+
+```sh
+outpost_owner_request --request PUT --header 'Content-Type: application/json' \
+  --header 'X-Outpost-Request: 1' --header "Origin: $ORIGIN" \
+  --data-binary @/private/enroll-request.json \
+  "$ORIGIN/api/v1/tenants/$TENANT_ID/nodes/$WORKER_ID/enrollment"
+outpost_owner_request "$ORIGIN/api/v1/tenants/$TENANT_ID/nodes?limit=32"
+```
+
+Require `state=COMPLETE`, the saved `operationId` and a `resultDigest` equal to the signer's digest. Check the node, domain and `enrollmentRevision=1` in the list. With a lost reply, read `GET /api/v1/tenants/{tenant}/operations/{operation}` before retrying the identical request. If the admission was wrong, use the [revocation operation](../management.openapi.json) with a new operation ID, `reason=REVOKE`, `revoked=true`, a higher signed revision and the current `expectedRevision`. Enrollment alone does not publish a configuration or prove a backup.
 
 ## Durable changes
 

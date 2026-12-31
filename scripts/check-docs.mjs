@@ -972,6 +972,21 @@ const requiredFlows = [
     "cmd/outpost/external_recovery_linux_test.go",
     "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies",
   ],
+  [
+    ["REQ-07"],
+    "cmd/outpost/signing_key_linux_test.go",
+    "TestCLISigningKeygenIndependentRolesAndNoOverwrite",
+  ],
+  [
+    ["REQ-07"],
+    "cmd/outpost/signing_key_linux_test.go",
+    "TestCLISigningKeygenRejectsAmbiguousArgumentsAndUnsafeParents",
+  ],
+  [
+    ["REQ-07", "REQ-52"],
+    "cmd/outpost/cli_flow_linux_test.go",
+    "TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory",
+  ],
   [["REQ-39", "REQ-51"], "scripts/check-container.py", "test_current_clean_installation"],
   [
     ["REQ-39", "REQ-51"],

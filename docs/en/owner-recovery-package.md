@@ -120,6 +120,8 @@ Keep the recovery key separately from the kit. With the saved version ID and tru
 
 ## Prepare a new key epoch
 
+For the first installation, [create the owner and planner pairs separately](worker-install.md#first-signing-keys-and-receiver-policy) with `outpost signing-keygen`. Use the owner response’s `publicKeySHA256` for the volume scope. Keep the two signing authorities separate from the recovery key and the TLS identities.
+
 On an offline owner host, enroll an owner-only volume with the SHA-256 of the raw Ed25519 authority public key as its scope. Create a private output parent on that volume. The private request `outpost-owner-epoch-request-1` contains the `volume` binding, the absolute `directory` of the parent, an opaque `operationId` and a `reason`. Use `initial` for a first epoch. For `scheduled-rotation`, `key-compromise` or `placement-change`, include `prior.path` and the independently retained `prior.sha256` of the previous recovery package with its verified checkpoint.
 
 Run `owner-epoch-create --input PRIVATE_REQUEST --key OWNER_AUTHORITY --output NEW_PRIVATE_DIRECTORY`. The authority file contains `privateKey`. The command publishes a new independent data domain and repository, separate data, writer and maintenance keys, `trust.json` and an owner-signed `preparation.json`. The receipt records the old checkpoint and age, operation and actor. The private files are written with mode 0600. Keep the maintenance key on the owner's host and provision only the keys each authorized component needs.

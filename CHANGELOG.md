@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Create separate owner and planner signing keys offline with `outpost signing-keygen`. The two installation guides now cover the first domain, signed receiver policy, source enrollment and independent restore.
+
 - Save an exact file version with `export-replica-kit` or `export-external-kit`. The owner can verify and restore the encrypted kit offline with the recovery key.
 
 - Find a file version by its saved name in a trusted generation. `list-replica` and `list-external` write a private metadata list without reading file contents or printing names.

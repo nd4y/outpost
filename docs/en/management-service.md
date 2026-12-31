@@ -10,7 +10,54 @@ Prepare a private `outpost-management-service-1` JSON profile, readable only by 
 
 The outer profile also contains a positive `revision`, explicit IP/port `listen`, HTTPS `origin`, current `principals`, optional scoped `relays`, disk-budget `limits`, `concurrency` (1-8), `timeoutMillis` (100-10000), `reportMaxAgeSeconds` (1-86400) and `reconcileSeconds` (1-3600). Principals have opaque actor IDs, roles and exact tenant/domain scopes. These values are private local enrollment, never remotely supplied jobs. Ordinary backup workers do not become management owners.
 
-Enroll the empty volume with the existing `volume-probe` and `volume-enroll` commands, using the service's certificate public-key identity as scope. Choose a new runtime subdirectory beneath it, then run:
+### First service profile
+
+Use a separate empty [runtime volume](runtime-volume.md) on the intended unlocked mount. Run under the service account. Keep the existing private directory `/private` (0700) outside that volume and its files at 0600. The paths, byte budgets and loopback listener below are examples. Use the owner's approved placement, certificates and addresses. Loopback reaches only the same network namespace. The server certificate must cover the host in `origin`, which has no path or trailing slash.
+
+Set `SERVICE_ID` to the lowercase SHA-256 hex of the service leaf certificate's DER SubjectPublicKeyInfo (SPKI). Use the same calculation on the owner's **client** certificate for `OWNER_CLIENT_ID`. Keep the owner's configuration signing key off the service.
+
+```sh
+outpost volume-probe --store /srv/outpost/management --output /private/probe.json
+outpost volume-enroll --store /srv/outpost/management --input /private/probe.json \
+  --node "$SERVICE_ID" --epoch 1 --output /private/binding.json
+```
+
+Prepare `/private/management.json`. Replace the entire empty `volume` object with the JSON from `/private/binding.json`. Leave `runtime` for initialization to create. Replace the uppercase placeholders with the two certificate identities, the base64-encoded raw 32-byte owner signing public key and the approved 64-digit lowercase hex tenant and domain IDs.
+
+```json
+{
+  "format": "outpost-management-service-1",
+  "revision": 1,
+  "local": {
+    "format": "outpost-bootstrap-2",
+    "volume": {},
+    "directory": "/srv/outpost/management/runtime",
+    "node": "SERVICE_ID",
+    "ownerPublicKey": "OWNER_SIGNING_PUBLIC_KEY_BASE64",
+    "certificateFile": "/private/service.crt",
+    "privateKeyFile": "/private/service.key",
+    "caFile": "/private/ca.crt"
+  },
+  "listen": "127.0.0.1:9443",
+  "origin": "https://127.0.0.1:9443",
+  "principals": [
+    {
+      "actor": "OWNER_CLIENT_ID",
+      "roles": ["owner"],
+      "scopes": [{ "tenant": "TENANT_ID", "domain": "DOMAIN_ID" }]
+    }
+  ],
+  "limits": { "capacity": 134217728, "reserve": 16777216, "spool": 33554432, "telemetry": 1048576 },
+  "concurrency": 2,
+  "timeoutMillis": 5000,
+  "reportMaxAgeSeconds": 300,
+  "reconcileSeconds": 30
+}
+```
+
+For a second signed journal copy, add `"registryJournalCopy": true` to the outer profile before initialization. See [registry recovery](management-snapshots.md).
+
+Run the following commands in order. Compare `result.service`, `result.profileRevision` and `result.profileDigest` from initialization and status. Start the foreground process only with the intended service ID and matching profile. From a separate owner client, [check the session and enroll the first node](management-api.md#enroll-the-first-node).
 
 ```sh
 outpost management-init --input /private/management.json

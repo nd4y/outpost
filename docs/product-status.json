@@ -740,7 +740,8 @@
         "internal/generation",
         "internal/storage",
         "internal/recoverybundle",
-        "internal/worker"
+        "internal/worker",
+        "cmd/outpost"
       ],
       "checks": [
         {
@@ -774,6 +775,14 @@
         {
           "path": "internal/worker/namespace_credentials_linux_test.go",
           "name": "TestBootstrapSameEndpointSeparatesNamespaceCredentials"
+        },
+        {
+          "path": "cmd/outpost/signing_key_linux_test.go",
+          "name": "TestCLISigningKeygenIndependentRolesAndNoOverwrite"
+        },
+        {
+          "path": "cmd/outpost/signing_key_linux_test.go",
+          "name": "TestCLISigningKeygenRejectsAmbiguousArgumentsAndUnsafeParents"
         }
       ],
       "acceptance": ["AT-01", "AT-06", "AT-20", "AT-21", "AT-27"],
@@ -11577,6 +11586,10 @@
         {
           "path": "packaging/monitoring/rules.test.yml",
           "name": "Local RPO excludes duplicate series and cannot join different collectors"
+        },
+        {
+          "path": "cmd/outpost/cli_flow_linux_test.go",
+          "name": "TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory"
         }
       ],
       "acceptance": ["AT-26", "AT-35"],
