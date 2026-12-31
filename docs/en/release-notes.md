@@ -33,11 +33,17 @@ Run `outpost`, `outpost help` or `outpost --help` for the same JSON response. `r
 
 ## Formats this candidate can read
 
-Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 21 fields with the identical JSON in both editions of these notes.
+Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 22 fields with the identical JSON in both editions of these notes.
 
 Each `Read` array lists formats the corresponding reader accepts subject to its normal validation. A single identifier names a base format or profile. For example, `worker` identifies version 2 while `workerRead` includes versions 1 through 4. An older reader may reject data written by this candidate.
 
+`managementReportRead` lists signed node report formats 1 through 7 in order. Upgrade the management service and offline snapshot readers first. Verify their lists with `outpost version` before upgrading workers that produce reports. A worker can start writing version 7 when it executes a peer discovery rule.
+
+Before rollback, check that the earlier readers support the reports in worker queues, the management registry and retained snapshots. Acknowledging a pending report can leave a copy in the registry. If compatibility is unknown or a newer format is present that the earlier build cannot read, keep a compatible reader. Preserve the queue, sequence and original signed bytes for retry.
+
 `replicaStateRead` covers index versions 2 through 6. A legacy `state.json` with embedded catalogs and format `outpost-generation-1` requires explicit migration before opening the replica. The same identifier remains valid for a standalone catalog. No support periods or retirement dates have been set for older formats.
+
+For a paired check on Linux, set `OUTPOST_PREVIOUS_CLI` and `OUTPOST_CURRENT_CLI` to absolute paths of verified executables with distinct full build revisions. Use a reader through v6 and a reader through v7, respectively. Run `go test ./internal/worker -run '^TestWorkerReportUpgradeActualCLI$' -count=1 -v -timeout=5m` on an isolated test volume. The test loses a receipt after admission, reopens the prior queue, verifies the identical receipt and checks that the old executable refuses the v7 queue without changing it. Without both paths the ordinary suite skips the paired case. A skipped case provides no upgrade evidence.
 
 <!-- outpost-reader-contract-1 -->
 
@@ -51,6 +57,15 @@ Each `Read` array lists formats the corresponding reader accepts subject to its 
   "fileKitRead": ["outpost-filekit-1", "outpost-filekit-2"],
   "generation": "outpost-generation-1",
   "ingressRegistryRead": ["outpost-ingress-registry-1", "outpost-ingress-registry-2"],
+  "managementReportRead": [
+    "outpost-management-report-1",
+    "outpost-management-report-2",
+    "outpost-management-report-3",
+    "outpost-management-report-4",
+    "outpost-management-report-5",
+    "outpost-management-report-6",
+    "outpost-management-report-7"
+  ],
   "managementService": "outpost-management-service-1",
   "managementSnapshot": "outpost-management-snapshot-1",
   "ownerRecoveryPackage": "outpost-owner-recovery-1",

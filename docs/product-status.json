@@ -8554,7 +8554,9 @@
         "internal/generation",
         "internal/peer",
         "internal/ingress",
-        "internal/capture"
+        "internal/capture",
+        "cmd/outpost/main_linux.go",
+        "scripts/check-downloaded-install.py"
       ],
       "checks": [
         {
@@ -8868,6 +8870,18 @@
         {
           "path": "cmd/outpost/prior_holder_linux_test.go",
           "name": "TestPriorOfflineHolderCatchesUpWithSelectedCLI"
+        },
+        {
+          "path": "internal/worker/report_upgrade_linux_test.go",
+          "name": "TestWorkerReportUpgradeActualCLI"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_rejects_incompatible_report_readers_even_when_both_notes_agree"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_receipt_requires_both_selected_images_and_the_full_native_sequence"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
@@ -12765,7 +12779,8 @@
         ".github/workflows/distribution.yml",
         "scripts/testdata/registry/predecessor_linux_test.go",
         "scripts/check-downloaded-install.py",
-        "scripts/test_downloaded_install.py"
+        "scripts/test_downloaded_install.py",
+        "cmd/outpost/main_linux.go"
       ],
       "checks": [
         {
@@ -12923,6 +12938,18 @@
         {
           "path": "cmd/outpost/preindex_resume_linux_test.go",
           "name": "TestSelectedCLIResumesHistoricalMigration"
+        },
+        {
+          "path": "internal/worker/report_upgrade_linux_test.go",
+          "name": "TestWorkerReportUpgradeActualCLI"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_rejects_incompatible_report_readers_even_when_both_notes_agree"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_selected_notes_match_each_other_and_the_manifest"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -12952,7 +12979,8 @@
         "scripts/check-downloaded-install.py",
         "scripts/test_downloaded_install.py",
         ".github/workflows/distribution.yml",
-        "scripts/bootstrap-worker.py"
+        "scripts/bootstrap-worker.py",
+        "cmd/outpost/main_linux.go"
       ],
       "checks": [
         {
@@ -13098,6 +13126,22 @@
         {
           "path": "cmd/outpost/preindex_resume_linux_test.go",
           "name": "TestSelectedCLIResumesHistoricalMigration"
+        },
+        {
+          "path": "internal/worker/report_upgrade_linux_test.go",
+          "name": "TestWorkerReportUpgradeActualCLI"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_rejects_incompatible_report_readers_even_when_both_notes_agree"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_selected_notes_match_each_other_and_the_manifest"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_receipt_requires_both_selected_images_and_the_full_native_sequence"
         }
       ],
       "acceptance": ["AT-34"],

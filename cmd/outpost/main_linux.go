@@ -251,9 +251,38 @@ func run(ctx context.Context, args []string) (any, error) {
 		if len(args) != 1 {
 			return nil, errUsage
 		}
-		return map[string]any{"revision": revision, "cli": "outpost-cli-1", "worker": worker.Format, "workerRead": []string{worker.LegacyFormat, worker.Format, worker.ScheduledFormat, worker.RecoveryFormat}, "managementService": managementservice.Format, "managementSnapshot": management.SnapshotFormat, "ownerRecoveryPackage": recoverybundle.Format, "processIsolation": isolation.Format, "recovery": recovery.ProfileFormat, "bootstrap": worker.BootstrapFormat, "config": control.Format, "configRead": []string{control.Format, control.SettlementConfigFormat}, "sourceSettlement": ingress.SettlementFormat, "sourceReceiptRecovery": ingress.ReceiptRecoveryFormat, "sourcePrepared": sourceagent.PreparedAgentFormat, "preparedExport": capture.PreparedExportFormat, "ingressRegistryRead": []string{ingress.RegistryFormat, ingress.RenewedRegistryFormat}, "generation": generation.Format, "fileKit": filekit.Format, "fileKitRead": []string{filekit.Format, filekit.TypedFormat}, "replicaState": generation.StateFormat, "replicaStateRead": []string{
-			generation.StateFormat, generation.MaintenanceStateFormat, generation.IntegrityStateFormat, generation.CatalogStateFormat, generation.BranchStateFormat,
-		}}, nil
+		return map[string]any{
+			"revision":   revision,
+			"cli":        "outpost-cli-1",
+			"worker":     worker.Format,
+			"workerRead": []string{worker.LegacyFormat, worker.Format, worker.ScheduledFormat, worker.RecoveryFormat},
+			"managementReportRead": []string{
+				management.ReportFormat, management.CommandReportFormat, management.RecoveryReportFormat,
+				management.CatalogReportFormat, management.ExternalReportFormat, management.ExternalAuditReportFormat,
+				management.PeerDiscoveryReportFormat,
+			},
+			"managementService":     managementservice.Format,
+			"managementSnapshot":    management.SnapshotFormat,
+			"ownerRecoveryPackage":  recoverybundle.Format,
+			"processIsolation":      isolation.Format,
+			"recovery":              recovery.ProfileFormat,
+			"bootstrap":             worker.BootstrapFormat,
+			"config":                control.Format,
+			"configRead":            []string{control.Format, control.SettlementConfigFormat},
+			"sourceSettlement":      ingress.SettlementFormat,
+			"sourceReceiptRecovery": ingress.ReceiptRecoveryFormat,
+			"sourcePrepared":        sourceagent.PreparedAgentFormat,
+			"preparedExport":        capture.PreparedExportFormat,
+			"ingressRegistryRead":   []string{ingress.RegistryFormat, ingress.RenewedRegistryFormat},
+			"generation":            generation.Format,
+			"fileKit":               filekit.Format,
+			"fileKitRead":           []string{filekit.Format, filekit.TypedFormat},
+			"replicaState":          generation.StateFormat,
+			"replicaStateRead": []string{
+				generation.StateFormat, generation.MaintenanceStateFormat, generation.IntegrityStateFormat,
+				generation.CatalogStateFormat, generation.BranchStateFormat,
+			},
+		}, nil
 	}
 	if args[0] == "signing-keygen" {
 		return generateSigningKey(ctx, args[1:])

@@ -21,10 +21,21 @@ spec.loader.exec_module(checks)
 COMMIT = "a" * 40
 ARCHIVE = b"synthetic archive bytes\x00\xff"
 MEMBER = "outpost-candidate-amd64.tar.gz"
+REPORT_READERS = [f"outpost-management-report-{i}" for i in range(1, 8)]
 
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def incompatible_report_contracts(formats):
+    yield {key: value for key, value in formats.items() if key != "managementReportRead"}
+    for readers in (
+        REPORT_READERS[:-1], REPORT_READERS[1:], REPORT_READERS[::-1],
+        REPORT_READERS[:-1] + [REPORT_READERS[-2]], REPORT_READERS + ["outpost-management-report-8"],
+        REPORT_READERS[-1], None,
+    ):
+        yield dict(formats, managementReportRead=readers)
 
 
 class DownloadedInstallTests(unittest.TestCase):
@@ -207,9 +218,10 @@ class DownloadedInstallTests(unittest.TestCase):
         selection, _ = self.package()
         root, entries, select = self.selected_notes(selection)
         formats, digests = select()
-        self.assertEqual(len(formats), 21)
+        self.assertEqual(len(formats), 22)
         self.assertEqual(set(digests), checks.candidate.NOTES)
         self.assertEqual(formats["workerRead"], [f"outpost-worker-{i}" for i in range(1, 5)])
+        self.assertEqual(formats["managementReportRead"], REPORT_READERS)
         opening = checks.BEGIN + "\n```json\n"
         closing = "\n```\n" + checks.END
         body = json.dumps(formats)
@@ -246,6 +258,18 @@ class DownloadedInstallTests(unittest.TestCase):
         self.assertEqual(select(), (formats, digests))
         with self.assertRaises(ValueError):
             checks.selected_reader_notes(root, dict(selection, manifestSHA256="f" * 64))
+
+    def test_rejects_incompatible_report_readers_even_when_both_notes_agree(self):
+        selection, _ = self.package()
+        root, entries, select = self.selected_notes(selection)
+        formats, _ = select()
+        for bad in incompatible_report_contracts(formats):
+            block = (checks.BEGIN + "\n```json\n" + json.dumps(bad) + "\n```\n" + checks.END).encode()
+            for name in checks.candidate.NOTES:
+                (root / name).write_bytes(block)
+                entries[name] = dict(sha256=sha256(block), bytes=len(block))
+            with self.subTest(readers=bad.get("managementReportRead")), self.assertRaises(ValueError):
+                select()
 
     def test_receipt_requires_both_selected_images_and_the_full_native_sequence(self):
         selection, _ = self.package()
@@ -300,7 +324,8 @@ class DownloadedInstallTests(unittest.TestCase):
         self.assertEqual(proof["readerFormats"], dict(contractSHA256=sha256(canonical), notesSHA256=digests))
         for bad in (None, {}, formats, dict(supported, revision="b" * 40), dict(supported, extra="unknown"),
                     dict(supported, cli="outpost-cli-2"), dict(supported, workerRead=["outpost-worker-1"]),
-                    dict(supported, configRead=formats["configRead"][::-1])):
+                    dict(supported, configRead=formats["configRead"][::-1]),
+                    *incompatible_report_contracts(supported)):
             with self.subTest(supported=bad), self.assertRaises(ValueError):
                 verify(dict(receipt, checks=rows[:-2] + [dict(rows[-2], readerContract=bad), rows[-1]]))
         self.assertEqual(proof["priorKit"], prior)

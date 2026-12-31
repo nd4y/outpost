@@ -44,7 +44,8 @@ jobs:
       - name: Check runtime identity validation
         run: |
           python3 scripts/test_container_versions.py
-          python3 scripts/test_downloaded_install.py
+          python3 -B scripts/test_downloaded_install.py
+          python3 -B -O scripts/test_downloaded_install.py
           python3 -B scripts/test_source_console.py
           python3 -B scripts/test_source_control.py
           python3 -B -O scripts/test_source_control.py

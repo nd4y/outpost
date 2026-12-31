@@ -53,6 +53,26 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-41", "REQ-50", "REQ-51"],
+    "internal/worker/report_upgrade_linux_test.go",
+    "TestWorkerReportUpgradeActualCLI",
+  ],
+  [
+    ["REQ-41", "REQ-50", "REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_rejects_incompatible_report_readers_even_when_both_notes_agree",
+  ],
+  [
+    ["REQ-50", "REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_selected_notes_match_each_other_and_the_manifest",
+  ],
+  [
+    ["REQ-41", "REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_receipt_requires_both_selected_images_and_the_full_native_sequence",
+  ],
+  [
     ["REQ-37", "REQ-45", "REQ-48"],
     "internal/management/peer_discovery_linux_test.go",
     "TestPeerDiscoveryObservationPhases",
@@ -2355,6 +2375,7 @@ for (const item of product.requirements) {
       [
         "scripts/test_vm_evidence.py",
         "scripts/test_guest_storage.py",
+        "scripts/test_downloaded_install.py",
         "scripts/test_guest_evidence.py",
         "scripts/test_monitoring_delivery.py",
         "scripts/test_sbom.py",
@@ -2371,6 +2392,8 @@ for (const item of product.requirements) {
       const suite = {
         "scripts/test_vm_evidence.py":
           /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u,
+        "scripts/test_downloaded_install.py":
+          /^class DownloadedInstallTests\(unittest\.TestCase\):/u,
         "scripts/test_guest_storage.py": /^class GuestStorageTests\(unittest\.TestCase\):/u,
         "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
         "scripts/test_report_setup.py": /^class ReportSetupTests\(unittest\.TestCase\):/u,
@@ -2409,6 +2432,7 @@ for (const item of product.requirements) {
       const requiredFlags = [
         "scripts/test_source_dispatch.py",
         "scripts/test_source_control.py",
+        "scripts/test_downloaded_install.py",
         "scripts/test_vm_evidence.py",
         "scripts/test_source_schedule_agent.py",
         "scripts/test_source_schedule_ui.py",
