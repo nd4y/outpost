@@ -125,7 +125,7 @@ class Request(BaseHTTPRequestHandler):
     def send_error(self, code, message=None, explain=None):
         self.reply(code)
 
-    def validate(self, setup):
+    def validate(self, setup, landing=False):
         headers = self.headers
         require(self.requestline == f"{self.command} {self.path} {self.request_version}"
                 and self.request_version in ("HTTP/1.0", "HTTP/1.1") and len(self.path) <= 2048)
@@ -136,7 +136,7 @@ class Request(BaseHTTPRequestHandler):
         length = headers.get_all("Content-Length")
         local = ["http://" + self.server.host]
         if self.command == "GET":
-            require(origin in (None, local) and site in (None, ["none"], ["same-origin"]))
+            require(origin in (None, local) and (landing or site in (None, ["none"], ["same-origin"])))
             require(length in (None, ["0"]))
             return b""
         require(origin == local)
@@ -157,6 +157,20 @@ class Request(BaseHTTPRequestHandler):
         setup = self.server.inbox is not None and self.path in SETUP and self.command in ("GET", "POST")
         if not (setup or self.command == "GET" and self.path in ASSETS or API.fullmatch(self.path)):
             return self.reply(404)
+        # Extension-initiated top-level navigation can arrive as cross-site.
+        # Serve only a static link here. Never forward the original request.
+        if (self.command == "GET" and (setup or self.path == "/")
+                and self.headers.get_all("Sec-Fetch-Site") in (["cross-site"], ["same-site"])
+                and self.headers.get_all("Sec-Fetch-Mode") == ["navigate"]
+                and self.headers.get_all("Sec-Fetch-Dest") == ["document"]
+                and not self.headers.get_all("Origin")):
+            try:
+                self.validate(setup, landing=True)
+            except ValueError:
+                return self.reply(403)
+            page = ('<!doctype html><meta charset="utf-8"><title>Outpost</title>'
+                    '<h1>Outpost</h1><a href="' + self.path + '">Открыть панель / Open dashboard</a>')
+            return self.reply(200, page.encode(), HTML, DENY_CSP)
         try:
             body = self.validate(setup)
         except ValueError:

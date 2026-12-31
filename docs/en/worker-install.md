@@ -447,7 +447,7 @@ python3 -I -B scripts/management_socket.py --directory /socket --port 38766 \
   --upstream https://control:9443 --private /client --inbox /inbox
 ```
 
-Forward local loopback port 38766 over SSH to the host path for `/socket/management.sock`. Treat access to this tunnel as owner access. Use a private workstation and close the tunnel after use. Open `http://127.0.0.1:38766/setup?lang=en`, compare identities and hashes, then approve. If interrupted, retry the same documents. Each completed operation retains its own receipt. Check both nodes at `/`. Remove the optional inbox and flag after setup.
+Forward local loopback port 38766 over SSH to the host path for `/socket/management.sock`. Treat access to this tunnel as owner access. Use a private workstation and close the tunnel after use. Open `http://127.0.0.1:38766/setup?lang=en`, follow **Open dashboard** if prompted, compare identities and hashes, then approve. If interrupted, retry the same documents. Each completed operation retains its own receipt. Check both nodes at `/`. Remove the optional inbox and flag after setup.
 
 Set the management profile's `relays` map to allow the source ID to read only its receiver's configuration within the admitted scope. Add `--control-endpoint https://control:9443` to the source console command after publication. The agent checks the signed policy against its local pin on page load and before a confirmed action. An outage preserves local operation unless a mismatch or rejection is already known. Resolve a mismatch by reviewing the signed policy and deployment together. This does not schedule backups or apply changed documents automatically.
 

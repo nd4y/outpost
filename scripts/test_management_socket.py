@@ -42,6 +42,22 @@ class Requests(unittest.TestCase):
                 response.begin()
                 return response.status, response.headers, response.read()
 
+    def test_external_navigation_only_gets_a_static_link(self):
+        self.app.inbox = Path("/inbox")
+        for site in ("same-site", "cross-site"):
+            headers = ["Sec-Fetch-Site: " + site, "Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document"]
+            for path in ("/", "/setup?lang=ru"):
+                status, response, data = self.send(path, headers=headers)
+                self.assertEqual(status, 200)
+                self.assertIn(('href="' + path + '"').encode(), data)
+                self.assertNotIn(b"token", data)
+                self.assertIn("form-action 'none'", response["Content-Security-Policy"])
+            for path in ("/api/v1/session", "/ui/app.js"):
+                self.assertEqual(self.send(path, headers=headers)[0], 403)
+            self.assertEqual(self.send("/", headers=headers + ["Origin: null"])[0], 403)
+            self.assertEqual(self.send("/", headers=headers, host="example.org")[0], 403)
+        self.forward.assert_not_called()
+
     def test_native_routes_and_safe_headers(self):
         self.assertEqual(set(adapter.ASSETS), {"/", "/ui/app.js", "/ui/app.css", "/ui/journal.js"})
         for path, media in adapter.ASSETS.items():
