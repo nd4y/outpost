@@ -416,7 +416,11 @@ with (p / "source.json").open("x") as f:
 PY
 ```
 
-Review `source.json` locally. Compare the volume, tree, source, receiver, HTTPS origin, grant and budget with the approved profile. `source-init` is for the first installation only. `source-next` reserves a new operation. If `source-run` fails, inspect `source-status` on the same profile. Retry that operation with `source-run` only after correcting the cause and seeing `result.pending.action=RESUME`. For `RECONCILE_RECEIVER` or `RETIRE_UNSTARTED`, follow the indicated owner procedure before taking further action. Do not start a second operation.
+Review `source.json` locally. Compare the volume, tree, source, receiver, HTTPS origin, grant and budget with the approved profile. Choose one way to start. For the [local source console](#local-source-console), skip the CLI block below. The setup button runs `source-init`.
+
+### Start from the CLI
+
+`source-init` is for the first installation only. `source-next` reserves a new operation. If `source-run` fails, inspect `source-status` on the same profile. Retry that operation with `source-run` only after correcting the cause and seeing `result.pending.action=RESUME`. For `RECONCILE_RECEIVER` or `RETIRE_UNSTARTED`, follow the indicated owner procedure before taking further action. Do not start a second operation.
 
 ```sh
 "$op" source-init --bootstrap "$SOURCE_PROFILE"
@@ -424,6 +428,46 @@ Review `source.json` locally. Compare the volume, tree, source, receiver, HTTPS 
 "$op" source-run --bootstrap "$SOURCE_PROFILE"
 "$op" source-status --bootstrap "$SOURCE_PROFILE"
 ```
+
+Continue with [Confirm receipt](#confirm-receipt).
+
+### Local source console
+
+The trusted operator prepares the grants and `source.json` above once, stopping before `source-init`. Use one direct receiver per profile and one console process per job. Do not run a scheduler or a second controller for the same job.
+
+On the Linux source, use Python 3.11+ and a trusted checkout of the selected commit. Keep `source_console.py`, `source_console_agent.py` and `source_console_ui.py` together in `scripts/`. As the operator, create the state directory outside the backup tree with mode `0700` and both configuration files with mode `0600`. In `/absolute/console.json`, use absolute paths without symlinks. Set `op` to the verified executable and `revision` to its commit from `outpost version` in 40 lowercase hex digits.
+
+```json
+{
+  "format": "outpost-source-console-1",
+  "op": "/opt/outpost/outpost",
+  "directory": "/var/lib/outpost/console",
+  "port": 18765,
+  "revision": "<40 hex commit>",
+  "profiles": [
+    {
+      "id": "documents",
+      "label": "Documents",
+      "target": "Trusted receiver",
+      "bootstrap": "/private/source.json"
+    }
+  ]
+}
+```
+
+Start the console from the checkout root.
+
+```sh
+python3 -I scripts/source_console.py --config /absolute/console.json
+```
+
+The console listens only on `console.sock` inside `directory` with mode `0600`. On your own workstation, set `SOURCE_SSH` to the operator's SSH destination on the source. Forward the socket to loopback, adjusting the remote path to match the configuration.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:/var/lib/outpost/console/console.sock "$SOURCE_SSH"
+```
+
+Open `http://127.0.0.1:18765/?lang=en`. Select the approved source and receiver, confirm setup once and confirm each manual run separately. Continue an interrupted operation only when the action is `RESUME`. An uncertain outcome blocks another run. Check `source-status` with the same profile and ask the owner to reconcile the operation. [Verify the receipt](#confirm-receipt) and [restore a file](#restore-without-a-running-source) separately.
 
 ### Confirm receipt
 

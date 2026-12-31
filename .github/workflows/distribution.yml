@@ -45,6 +45,7 @@ jobs:
         run: |
           python3 scripts/test_container_versions.py
           python3 scripts/test_downloaded_install.py
+          python3 -B scripts/test_source_console.py
           go test -count=1 -mod=readonly ./scripts/testdata/btrfs-user
           go vet -mod=readonly ./scripts/testdata/btrfs-user
           python3 -B scripts/test_guest_storage.py

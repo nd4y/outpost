@@ -6172,7 +6172,11 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "scripts/source_console.py",
+        "scripts/source_console_ui.py",
+        "scripts/source_console_agent.py",
+        "scripts/test_source_console.py"
       ],
       "checks": [
         {
@@ -6630,6 +6634,34 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "localized table names and keyboard access at 200 percent text"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_only_selected_profile_runs_and_each_capture_needs_fresh_confirmation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_changed_bootstrap_cannot_reuse_a_reviewed_profile"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_reopening_never_resumes_without_confirmation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_resume_rejects_same_sequence_with_different_generation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_resume_rejects_unexpected_next_sequence"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_unconfirmed_completion_does_not_create_history_on_restart"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_http_renders_escaped_choices_and_only_accepts_same_origin_current_form"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -11178,7 +11210,11 @@
         "scripts/package-browser-evidence.py",
         "scripts/browser/check.mjs",
         "internal/management/ui/app.js",
-        "internal/filekit"
+        "internal/filekit",
+        "scripts/source_console.py",
+        "scripts/source_console_ui.py",
+        "scripts/source_console_agent.py",
+        "scripts/test_source_console.py"
       ],
       "checks": [
         {
@@ -11552,6 +11588,14 @@
         {
           "path": "internal/filekit/cancel_publication_linux_test.go",
           "name": "TestRestoreCancellationBeforePublication"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_only_selected_profile_runs_and_each_capture_needs_fresh_confirmation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_http_renders_escaped_choices_and_only_accepts_same_origin_current_form"
         }
       ],
       "acceptance": ["AT-31"],

@@ -600,6 +600,37 @@ const requiredFlows = [
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
   [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_console.py",
+    "test_only_selected_profile_runs_and_each_capture_needs_fresh_confirmation",
+  ],
+  [
+    ["REQ-37"],
+    "scripts/test_source_console.py",
+    "test_changed_bootstrap_cannot_reuse_a_reviewed_profile",
+  ],
+  [
+    ["REQ-37"],
+    "scripts/test_source_console.py",
+    "test_reopening_never_resumes_without_confirmation",
+  ],
+  [
+    ["REQ-37"],
+    "scripts/test_source_console.py",
+    "test_resume_rejects_same_sequence_with_different_generation",
+  ],
+  [["REQ-37"], "scripts/test_source_console.py", "test_resume_rejects_unexpected_next_sequence"],
+  [
+    ["REQ-37"],
+    "scripts/test_source_console.py",
+    "test_unconfirmed_completion_does_not_create_history_on_restart",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_console.py",
+    "test_http_renders_escaped_choices_and_only_accepts_same_origin_current_form",
+  ],
+  [
     ["REQ-36", "REQ-49"],
     "internal/filekit/cancel_publication_linux_test.go",
     "TestRestoreCancellationBeforePublication",
@@ -1575,6 +1606,7 @@ for (const item of product.requirements) {
         "scripts/test_guest_evidence.py",
         "scripts/test_monitoring_delivery.py",
         "scripts/test_sbom.py",
+        "scripts/test_source_console.py",
       ].includes(check.path)
     ) {
       const suite = {
@@ -1582,6 +1614,7 @@ for (const item of product.requirements) {
           /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u,
         "scripts/test_guest_storage.py": /^class GuestStorageTests\(unittest\.TestCase\):/u,
         "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_console.py": /^class SourceConsoleTests\(unittest\.TestCase\):/u,
         "scripts/test_sbom.py": /^class SBOMInventoryTests\(unittest\.TestCase\):/u,
         "scripts/test_monitoring_delivery.py":
           /^class MonitoringDeliveryTests\(unittest\.TestCase\):/u,

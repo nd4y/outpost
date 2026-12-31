@@ -22,6 +22,8 @@ If you interrupt a [restore](docs/en/owner-recovery-package.md#cancel-a-file-res
 
 ## Connect nodes
 
+Use the [local source console](docs/en/worker-install.md#local-source-console) over SSH to select an approved source and receiver. Confirm setup once and each backup separately. The console runs no schedule. Check the receipt and test recovery separately.
+
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.
 
 With [two full copies](docs/en/asymmetric-source.md#waiting-for-the-second-receiver), the source checks reused blocks on both receivers in parallel. Once the first receiver has confirmed the catalog, the source waits for the second without resending the catalog to the first in the same session.
