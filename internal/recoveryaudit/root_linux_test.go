@@ -1,4 +1,4 @@
-package main
+package recoveryaudit
 
 import (
 	"context"
@@ -17,14 +17,14 @@ func TestRecoveryAuditRootRejectsOverlapBeforeWrites(t *testing.T) {
 	store := filepath.Join(base, "store")
 	output := filepath.Join(base, "output")
 	for _, path := range []string{audit, child, store, output} {
-		containerMust(t, os.Mkdir(path, 0700))
+		must(t, os.Mkdir(path, 0700))
 	}
 	file := filepath.Join(child, "file")
-	containerMust(t, os.WriteFile(file, []byte("prior"), 0600))
+	must(t, os.WriteFile(file, []byte("prior"), 0600))
 	link := filepath.Join(base, "link")
-	containerMust(t, os.Symlink(audit, link))
+	must(t, os.Symlink(audit, link))
 	alias := filepath.Join(base, "alias")
-	containerMust(t, os.Link(file, alias))
+	must(t, os.Link(file, alias))
 	missing := filepath.Join(base, "missing")
 	for _, tc := range []struct{ name, dir, source, dest string }{
 		{"same source", audit, audit, output},
@@ -71,9 +71,9 @@ func TestRecoveryAuditRootAllowsSiblingAndPinsHandle(t *testing.T) {
 	output := filepath.Join(base, "output")
 	file := filepath.Join(base, "file")
 	for _, path := range []string{store, output} {
-		containerMust(t, os.Mkdir(path, 0700))
+		must(t, os.Mkdir(path, 0700))
 	}
-	containerMust(t, os.WriteFile(file, []byte("prior"), 0600))
+	must(t, os.WriteFile(file, []byte("prior"), 0600))
 	for _, tc := range []struct{ name, source, dest string }{
 		{"directory", store, output},
 		{"file", store, file},
@@ -82,16 +82,16 @@ func TestRecoveryAuditRootAllowsSiblingAndPinsHandle(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			audit := filepath.Join(base, "audit-"+tc.name)
-			containerMust(t, os.Mkdir(audit, 0700))
+			must(t, os.Mkdir(audit, 0700))
 			s, err := openRecoveryAudit(t.Context(), audit, tc.source, tc.dest)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.Close()
 			held := audit + "-held"
-			containerMust(t, os.Rename(audit, held))
-			containerMust(t, os.Mkdir(audit, 0700))
-			containerMust(t, s.WithLock(t.Context(), func() error {
+			must(t, os.Rename(audit, held))
+			must(t, os.Mkdir(audit, 0700))
+			must(t, s.WithLock(t.Context(), func() error {
 				return s.Write("event.json", []byte("{}"))
 			}))
 			if b, err := os.ReadFile(filepath.Join(held, "event.json")); err != nil || string(b) != "{}" {
@@ -107,15 +107,22 @@ func TestRecoveryAuditRootAllowsSiblingAndPinsHandle(t *testing.T) {
 func TestRecoveryAuditRootRequiresPrivateDirectory(t *testing.T) {
 	base := teststore.Root(t)
 	audit := filepath.Join(base, "audit")
-	containerMust(t, os.Mkdir(audit, 0700))
+	must(t, os.Mkdir(audit, 0700))
 	output := filepath.Join(base, "output")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := openRecoveryAudit(ctx, audit, "", output); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled open: %v", err)
 	}
-	containerMust(t, os.Chmod(audit, 0755))
+	must(t, os.Chmod(audit, 0755))
 	if _, err := openRecoveryAudit(t.Context(), audit, "", output); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("public audit directory: %v", err)
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

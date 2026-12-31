@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nd4y/outpost/internal/recoveryaudit"
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/teststore"
 )
@@ -25,11 +26,11 @@ func TestRecoveryAuditAdmissionCancelAndInterruptedReplay(t *testing.T) {
 		containerMust(t, a.configure("restore-external", op, target, "", ""))
 		return a
 	}
-	record := func(op string) recoveryAuditRecord {
+	record := func(op string) recoveryaudit.Record {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(dir, op+".json"))
 		containerMust(t, err)
-		var entry recoveryAuditRecord
+		var entry recoveryaudit.Record
 		containerMust(t, json.Unmarshal(data, &entry))
 		return entry
 	}

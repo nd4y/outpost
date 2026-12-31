@@ -66,9 +66,18 @@ Append the following three arguments together to `restore-kit`, `restore-replica
   --audit-dir /owner/restore-audit --operation "$OPERATION_ID" --reason RECOVERY_DRILL
 ```
 
+The independent `outpost-kit` reader accepts the same three arguments. Use `restore` for a detached kit or `restore-store` for a version in the original file store. Both use the trusted version ID, a recovery key and a new destination. A shared journal rejects a duplicate operation ID across both tools. For a second drill, choose a new ID and a separate output directory.
+
+```sh
+/owner/tools/outpost-kit restore --store /ciphertext/kit \
+  --owner /owner/private/unpacked-001/recovery-owner.json \
+  --version "$VERSION_ID" --dest /restore/drill-kit \
+  --audit-dir /owner/restore-audit --operation "$SECOND_OPERATION_ID" --reason RECOVERY_DRILL
+```
+
 Other reasons are `OPERATOR_REQUEST` and `INCIDENT_RESPONSE`. Partial, repeated or invalid arguments are refused. Without these three flags, the standalone reader retains its previous behavior and produces no local audit record. Use all three whenever an audit is required.
 
-Before loading the key or fetching any objects, Outpost persists `<operationId>.json` with `result=ADMITTED`. If admission fails, recovery does not start. A used ID in that directory cannot be replayed, even for a different destination. The journal stores the effective process UID (`actorUID`), command, reason, operation ID, opaque version or generation ID, scope (`KIT`, `WHOLE` or `SELECTED`) and Unix times in seconds. A shared account identifies only that account. The record omits names, paths, selection contents, credentials and raw error text. It is local evidence under the operator's control.
+Before loading the key or fetching any objects, Outpost persists `<operationId>.json` with `result=ADMITTED`. If admission fails, recovery does not start. A used ID in that directory cannot be replayed, even for a different destination. The journal stores the effective process UID (`actorUID`), command, reason, operation ID, opaque version or generation ID, scope (`KIT` for a detached kit, `STORE` for a file-store version, `WHOLE` or `SELECTED` for a generation) and Unix times in seconds. A shared account identifies only that account. The record omits names, paths, selection contents, credentials and raw error text. It is local evidence under the operator's control.
 
 A completed attempt replaces the admission with `COMPLETE` or `FAILED`. Failures include a bounded `failureCode`. An interrupted operation may remain `ADMITTED`. If the final entry cannot be confirmed, the CLI returns `AUDIT_UNCONFIRMED` (exit 7) even when output already exists. In either case inspect the destination, confirm the expected version and verify its data and attributes before deciding whether to try again. Preserve the original record. A new attempt requires a new ID and a new destination.
 

@@ -59,7 +59,7 @@ func run(ctx context.Context, args []string) (any, error) {
 					Steps: []string{
 						"Use backup with --owner, --store, --source and --name. Save the file and version IDs.",
 						"To reuse a version with --previous, pass its file ID with --file.",
-						"Use export with --version. For restore, use the kit, saved key and trusted version ID.",
+						"Use export with --version. For restore, use the kit, saved key and trusted version ID. To log restore or restore-store, pass --audit-dir, --operation and --reason together.",
 					},
 					KeyStorage: "Keep owner and recovery keys separate from the kit. A new key cannot restore an existing backup.",
 					Guide:      "Follow notes/en/worker-install.md in the downloaded candidate to save and restore two versions.",
@@ -70,7 +70,7 @@ func run(ctx context.Context, args []string) (any, error) {
 					Steps: []string{
 						"Выполните backup с --owner, --store, --source и --name. Сохраните ID файла и версии.",
 						"При указании версии через --previous передайте её ID файла через --file.",
-						"Выгрузите версию через export с --version. Для restore нужны комплект, сохранённый ключ и проверенный ID версии.",
+						"Выгрузите версию через export с --version. Для restore нужны комплект, сохранённый ключ и проверенный ID версии. Чтобы записать restore или restore-store в журнал, укажите вместе --audit-dir, --operation и --reason.",
 					},
 					KeyStorage: "Храните ключи владельца и восстановления отдельно от комплекта. Новый ключ не откроет прежнюю копию.",
 					Guide:      "Сохраните и восстановите две версии по инструкции notes/ru/worker-install.md из скачанного архива.",
@@ -103,11 +103,26 @@ func run(ctx context.Context, args []string) (any, error) {
 	if args[0] == "repack" || args[0] == "export" {
 		fs.Uint64Var(&minFree, "min-free-bytes", 0, "free space to preserve during admission")
 	}
+	restoring := args[0] == "restore" || args[0] == "restore-store"
+	var audit kitAuditFlags
+	if restoring {
+		audit.bind(fs)
+	}
 	if err := fs.Parse(args[1:]); err != nil {
+		if restoring {
+			if err != flag.ErrHelp {
+				return nil, filekit.ErrInvalid
+			}
+			fs.SetOutput(os.Stderr)
+			fs.Usage()
+		}
 		return nil, err
 	}
 	if fs.NArg() != 0 || invalidVersion {
 		return nil, filekit.ErrInvalid
+	}
+	if restoring {
+		return audit.restore(ctx, args[0], *key, *store, version, *dest)
 	}
 	if args[0] == "keygen" {
 		o, e := filekit.NewOwner()
@@ -145,21 +160,6 @@ func run(ctx context.Context, args []string) (any, error) {
 	case "export":
 		err = s.ExportWithOptions(ctx, version, *dest, filekit.ExportOptions{MinFreeBytes: minFree})
 		return s.Stats, err
-	case "restore", "restore-store":
-		var d filekit.Descriptor
-		if args[0] == "restore" {
-			d, err = s.Restore(ctx, version, *dest)
-		} else {
-			d, err = s.RestoreVersion(ctx, version, *dest)
-		}
-		if err != nil {
-			return nil, err
-		}
-		return struct {
-			IO      filekit.Stats `json:"io"`
-			Size    int64         `json:"size"`
-			Aliases int           `json:"aliases"`
-		}{s.Stats, d.Size, len(d.Names)}, nil
 	case "repack":
 		return s.RepackWithOptions(ctx, filekit.RepackOptions{MinFreeBytes: minFree})
 	case "retire":
@@ -215,7 +215,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := execute(ctx, os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		code := kitExitCode(err)
+		if code == 7 {
+			fmt.Fprintln(os.Stderr, kitFailureCode(err))
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
 	}
 }

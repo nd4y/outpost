@@ -8465,7 +8465,9 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "cmd/outpost-kit",
+        "internal/recoveryaudit"
       ],
       "checks": [
         {
@@ -8797,15 +8799,15 @@
           "name": "TestCLIRecoveryAuditWholeAndSelectedReplica"
         },
         {
-          "path": "cmd/outpost/recovery_audit_root_linux_test.go",
+          "path": "internal/recoveryaudit/root_linux_test.go",
           "name": "TestRecoveryAuditRootRejectsOverlapBeforeWrites"
         },
         {
-          "path": "cmd/outpost/recovery_audit_root_linux_test.go",
+          "path": "internal/recoveryaudit/root_linux_test.go",
           "name": "TestRecoveryAuditRootAllowsSiblingAndPinsHandle"
         },
         {
-          "path": "cmd/outpost/recovery_audit_root_linux_test.go",
+          "path": "internal/recoveryaudit/root_linux_test.go",
           "name": "TestRecoveryAuditRootRequiresPrivateDirectory"
         },
         {
@@ -8815,6 +8817,30 @@
         {
           "path": "cmd/outpost/recovery_audit_linux_test.go",
           "name": "TestRecoveryAuditRefusesMissingOrAlteredRecord"
+        },
+        {
+          "path": "cmd/outpost-kit/audit_linux_test.go",
+          "name": "TestKitRestoreAuditKeepsRecoveryContract"
+        },
+        {
+          "path": "cmd/outpost-kit/audit_linux_test.go",
+          "name": "TestKitRestoreAuditBeforeOwnerAndReplay"
+        },
+        {
+          "path": "cmd/outpost-kit/audit_linux_test.go",
+          "name": "TestKitRestoreAuditRequiresCompleteFlags"
+        },
+        {
+          "path": "cmd/outpost-kit/audit_linux_test.go",
+          "name": "TestKitRestoreAuditDisjointBeforeEffects"
+        },
+        {
+          "path": "cmd/outpost-kit/audit_linux_test.go",
+          "name": "TestKitRestoreAuditExitCodes"
+        },
+        {
+          "path": "internal/recoveryaudit/journal_linux_test.go",
+          "name": "TestJournalAdmitsOnlyDefinedRecoveryRecords"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],

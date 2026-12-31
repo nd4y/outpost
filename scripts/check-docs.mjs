@@ -599,6 +599,16 @@ const requiredFlows = [
     "TestPreparedExportBindsBtrfsMethodToSnapshotOrigin",
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
+  [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditKeepsRecoveryContract"],
+  [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditBeforeOwnerAndReplay"],
+  [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditRequiresCompleteFlags"],
+  [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditDisjointBeforeEffects"],
+  [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditExitCodes"],
+  [
+    ["REQ-43"],
+    "internal/recoveryaudit/journal_linux_test.go",
+    "TestJournalAdmitsOnlyDefinedRecoveryRecords",
+  ],
   [
     ["REQ-05"],
     "internal/storage/body_priority_test.go",
@@ -1004,17 +1014,17 @@ const requiredFlows = [
   ],
   [
     ["REQ-43"],
-    "cmd/outpost/recovery_audit_root_linux_test.go",
+    "internal/recoveryaudit/root_linux_test.go",
     "TestRecoveryAuditRootRejectsOverlapBeforeWrites",
   ],
   [
     ["REQ-43"],
-    "cmd/outpost/recovery_audit_root_linux_test.go",
+    "internal/recoveryaudit/root_linux_test.go",
     "TestRecoveryAuditRootAllowsSiblingAndPinsHandle",
   ],
   [
     ["REQ-43"],
-    "cmd/outpost/recovery_audit_root_linux_test.go",
+    "internal/recoveryaudit/root_linux_test.go",
     "TestRecoveryAuditRootRequiresPrivateDirectory",
   ],
   [
