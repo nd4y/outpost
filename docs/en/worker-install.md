@@ -364,6 +364,8 @@ Use absolute paths with no links or trailing slash. `PRIVATE` is a private direc
 
 Set `SOURCE_VOLUME` to a separate empty directory on the intended mounted disk. Set `TREE` to a different directory containing only a small, unchanging `sample.txt`. Keep an independent reference copy and its attributes. All configuration, keys, binaries, probes and state must be outside `TREE`. The rule below includes the entire tree. It uses `best-effort` consistency with one copy, up to 128 entries and 16 MiB. It provides no application snapshot.
 
+Both `TREE` and `SOURCE_VOLUME` must be on ext4, XFS or Btrfs with a nonzero filesystem ID (FSID). Check each path in the environment where the source runs. A directory on `tmpfs` or a container's writable OverlayFS layer fails the probe even when the other path is on a supported disk.
+
 Use the owner-approved `SOURCE_ID`, `NODE_ID`, `PROFILE_ID`, `ENDPOINT` and `DOMAIN_ID` from the preceding steps. Assign a separate stable 64-character lowercase hex `ORIGIN_ID` to this tree. For `volume-enroll`, `--node` identifies the source certificate. For `source-probe` it identifies the tree origin.
 
 ```sh
@@ -434,6 +436,8 @@ Match `operation`, `generation`, `profile`, `domain`, `repository` and `epoch` a
 ### Restore without a running source
 
 Stop the test worker as above. Make a separate read-only copy of `catalogs` and `objects` from `$OUTPOST_DATA/worker/domains/<domain>/<repository>/<epoch>/replica` into `REPLICA`. On an isolated recovery host set `op` to the absolute path of the verified native `outpost` binary, `RECOVERY` pointing to the read-only recovery key, `TRUST` to the saved `trust.json`, `GENERATION` from the checkpoint and a new absolute `RESTORED` directory path. Set `ORIGINAL` to the reference copy.
+
+Use absolute paths for `RECOVERY`, `TRUST` and `REPLICA`. On the recovery host, only the file owner may have access to the recovery key and `trust.json`. Use mode `0400` or `0600` for each. The command rejects `0644` even for `trust.json`. Create the parent of `RESTORED` and check that you can write there. Leave `RESTORED` itself absent.
 
 ```sh
 "$op" restore-replica --key "$RECOVERY" --trust "$TRUST" --store "$REPLICA" \
