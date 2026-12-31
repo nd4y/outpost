@@ -111,15 +111,74 @@ def _install_checkpoint(directory, export, destination):
 
 
 def validate_schedule_config(config):
-    require(type(config) is dict and set(config) == {
-        "format", "revision", "enabled", "intervalSeconds", "retrySeconds", "attemptSeconds", "startUnix"})
+    local = {"format", "revision", "enabled", "intervalSeconds", "retrySeconds", "attemptSeconds", "startUnix"}
+    assignment = {"assignmentService", "assignmentPolicy", "assignmentDigest", "assignmentRevision",
+                  "assignmentAppliedUnix", "assignmentUntilUnix"}
+    require(type(config) is dict and set(config) in (local, local | assignment))
     require(config["format"] == "outpost-source-schedule-1" and type(config["enabled"]) is bool)
     integer(config["revision"], 1, (1 << 53) - 1)
     require(integer(config["intervalSeconds"], 900, 31536000) % 60 == 0)
     integer(config["retrySeconds"], 60, 60)
     integer(config["attemptSeconds"], 600, 600)
     integer(config["startUnix"], 1, 1 << 40)
+    if "assignmentService" in config:
+        for name in ("assignmentService", "assignmentPolicy", "assignmentDigest"):
+            identifier(config[name])
+        integer(config["assignmentRevision"], 1, (1 << 53) - 1)
+        applied = integer(config["assignmentAppliedUnix"], 1, 1 << 40)
+        integer(config["assignmentUntilUnix"], applied + 1, 1 << 40)
+        require(config["startUnix"] == applied + config["intervalSeconds"] and config["revision"] > 1)
     return config
+
+
+def assignment_bytes(document):
+    require(type(document) is str and 4 <= len(document) <= 10924)
+    raw = base64.b64decode(document, validate=True)
+    require(0 < len(raw) <= 8192 and base64.b64encode(raw).decode() == document)
+    return raw
+
+
+def assignment_metadata(document, service, policy):
+    """Bound untrusted input before persisting a pending operation. Only Go can install it."""
+    raw = assignment_bytes(document)
+    value = decode(raw)
+    require(set(value) == {"format", "service", "publicKey", "tenant", "node", "domain", "source",
+                           "profile", "configurationDigest", "operationId", "actor", "revision",
+                           "enabled", "intervalMinutes", "issuedUnix", "expiresUnix", "signature"})
+    require(value["format"] == "outpost-source-assignment-1" and value["service"] == identifier(service)
+            and value["configurationDigest"] == identifier(policy) and type(value["enabled"]) is bool)
+    for name in ("tenant", "node", "domain", "source", "profile", "operationId", "actor"):
+        identifier(value[name])
+    integer(value["revision"], 1, (1 << 53) - 1)
+    integer(value["intervalMinutes"], 15, 525600)
+    integer(value["expiresUnix"], integer(value["issuedUnix"], 1, 1 << 40) + 1, 1 << 40)
+    binary(value["publicKey"], 32)
+    binary(value["signature"], 64)
+    return value, hashlib.sha256(raw).hexdigest()
+
+
+def check_assignment(config, order, digest):
+    require(config["assignmentService"] == order["service"]
+            and config["assignmentPolicy"] == order["configurationDigest"]
+            and config["assignmentDigest"] == digest and config["assignmentRevision"] == order["revision"]
+            and config["enabled"] == order["enabled"] and config["intervalSeconds"] == order["intervalMinutes"] * 60
+            and order["issuedUnix"] <= config["assignmentAppliedUnix"] < order["expiresUnix"]
+            and config["assignmentUntilUnix"] == order["expiresUnix"])
+
+
+def check_installation(document, config, order=None):
+    value = decode(assignment_bytes(document))
+    keys = ("tenant", "node", "domain", "source", "profile", "operationId")
+    require(set(value) == {"format", *keys, "revision", "orderDigest", "localRevision", "appliedUnix", "signature"})
+    for key in keys:
+        identifier(value[key])
+        require(order is None or value[key] == order[key])
+    binary(value["signature"], 64)
+    require(value["format"] == "outpost-source-assignment-receipt-1"
+            and value["orderDigest"] == config["assignmentDigest"]
+            and integer(value["revision"]) == config["assignmentRevision"]
+            and integer(value["localRevision"]) == config["revision"]
+            and integer(value["appliedUnix"]) == config["assignmentAppliedUnix"])
 
 
 def schedule_result(status, profile):
@@ -418,13 +477,16 @@ class Agent:
     def schedule_status(self) -> dict | None:
         return self._schedule_status(*self._schedule_scope())
 
-    def _schedule_input(self, command, document, grant, config):
+    def _schedule_command(self, command, document):
         with tempfile.NamedTemporaryFile(dir=self.checkpoints, mode="wb") as stream:
             os.fchmod(stream.fileno(), 0o600)
             stream.write(json.dumps(document, separators=(",", ":"), allow_nan=False).encode())
             stream.flush()
             self._schedule_scope()
-            result = schedule_result(self._call(command, "--input", Path(stream.name)), grant["profile"])
+            return self._call(command, "--input", Path(stream.name))
+
+    def _schedule_input(self, command, document, grant, config):
+        result = schedule_result(self._schedule_command(command, document), grant["profile"])
         require(result["config"] == config)
         current = self._schedule_status(*self._schedule_scope())
         require(current is not None and current["config"] == config)
@@ -453,6 +515,53 @@ class Agent:
         if current is None or config["enabled"]:
             self._schedule_state(grant)
         return self._schedule_input("source-schedule-set", config, grant, config)
+
+    def _assignment_input(self, document, expected, service, minimum_minutes):
+        # The receiver policy path comes exclusively from the local deployment.
+        from source_control import POLICY, LIMIT
+        grant, _ = self._schedule_scope()
+        path = absolute(POLICY)
+        policy = hashlib.sha256(read(path, LIMIT)).hexdigest()
+        order, digest = assignment_metadata(document, service, policy)
+        require(order["tenant"] == grant["tenant"] and order["source"] == grant["source"]
+                and order["profile"] == grant["profile"] and order["node"] == grant["ingress"]
+                and order["domain"] == grant["trust"]["domain"]
+                and order["intervalMinutes"] >= integer(minimum_minutes, 15, 525600)
+                and order["issuedUnix"] <= time.time() < order["expiresUnix"])
+        request = dict(format="outpost-source-assignment-input-1", service=service,
+                       configurationFile=str(path), minimumMinutes=minimum_minutes,
+                       document=document, expected=validate_schedule_config(expected))
+        return request, order, digest, grant, path
+
+    @guarded
+    def review_assignment(self, document, expected, service, minimum_minutes):
+        request, order, digest, _, _ = self._assignment_input(document, expected, service, minimum_minutes)
+        require(not expected["enabled"])
+        reply = self._schedule_command("source-schedule-review", request)
+        require(set(reply) == {"format", "orderDigest", "configurationDigest", "revision"}
+                and reply["format"] == "outpost-source-assignment-review-1"
+                and reply["orderDigest"] == digest and integer(reply["revision"]) == order["revision"]
+                and reply["configurationDigest"] == order["configurationDigest"]
+                and self._schedule_status(*self._schedule_scope())["config"] == expected)
+        return reply["revision"]
+
+    @guarded
+    def apply_assignment(self, document, expected, service, minimum_minutes):
+        from source_control import LIMIT
+        request, order, digest, grant, path = self._assignment_input(document, expected, service, minimum_minutes)
+        reply = self._schedule_command("source-schedule-assignment", request)
+        require(set(reply) == {"format", "status", "receipt"}
+                and reply["format"] == "outpost-source-assignment-result-1")
+        result = schedule_result(reply["status"], grant["profile"])
+        applied = result["config"]
+        check_assignment(applied, order, digest)
+        require(applied["revision"] == expected["revision"] + 1)
+        check_installation(reply["receipt"], applied, order)
+        current = self._schedule_status(*self._schedule_scope())
+        require(current is not None and current["config"] == applied
+                and all(current[k] >= result[k] for k in ("updatedUnix", "attempts", "lastSequence"))
+                and hashlib.sha256(read(path, LIMIT)).hexdigest() == order["configurationDigest"])
+        return current, reply["receipt"]
 
     def _schedule_state(self, grant):
         state = self._status(grant)

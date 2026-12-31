@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nd4y/outpost/internal/ingress"
 	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
 )
@@ -48,7 +49,17 @@ func (a *Agent) RunSchedulePass(ctx context.Context, expected SchedulePass) (Sch
 	}
 	defer lease.Close()
 	// A running source-loop owns the scheduler lease for its whole lifetime.
-	wait, cancel := context.WithTimeout(ctx, time.Duration(expected.Config.AttemptSeconds)*time.Second)
+	now := time.Now()
+	deadline := now.Add(time.Duration(expected.Config.AttemptSeconds) * time.Second)
+	if expected.Config.managed() {
+		if a.grant.Revision != a.anchor.Revision || now.Unix() < expected.Config.AssignmentAppliedUnix || now.Unix() >= expected.Config.AssignmentUntilUnix {
+			return out, ingress.ErrDenied
+		}
+		if until := time.Unix(expected.Config.AssignmentUntilUnix, 0); until.Before(deadline) {
+			deadline = until
+		}
+	}
+	wait, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	err = lease.WithLock(wait, func() error {
 		return a.lease.WithLock(wait, func() error {

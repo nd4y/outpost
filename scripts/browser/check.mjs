@@ -362,6 +362,385 @@ async function checkReportPull(page, meta, domainURL) {
     await page.locator("#language").selectOption("en");
   }
 }
+async function checkSourceSchedule(view, meta, domainURL) {
+  const url = domainURL + "/source-schedule";
+  const otherURL = `${meta.url}/api/v1/tenants/${meta.tenant}/nodes/${meta.node}/domains/${meta.otherDomain}/source-schedule`;
+  assert.notEqual(otherURL, url);
+  const policyURL = domainURL + "/policy";
+  const writes = [],
+    requests = [];
+  let status = null;
+  const pending = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const panel = view.locator("#source-schedule");
+  const mode = view.locator("#schedule-mode");
+  const minutes = view.locator("#schedule-minutes");
+  const confirm = view.locator("#schedule-confirm");
+  const send = view.locator("#schedule-send");
+  const reload = view.locator("#schedule-refresh");
+  const refresh = view.locator("#refresh");
+  const lang = view.locator("#language");
+  const result = (text) => contains(view, "#schedule-status", text);
+  await view.route(/\/source-schedule(?:[/?]|$)/, async (route) => {
+    const request = route.request();
+    requests.push([request.url(), request.method()]);
+    // Both fixture domains have a visible direct grant. The full policy has
+    // two grants, so the real service has no single-source schedule for either.
+    if (
+      request.method() === "GET" &&
+      (request.url() === otherURL || (request.url() === url && requests.length === 1))
+    )
+      return route.continue();
+    if (request.url() !== url || !["GET", "POST"].includes(request.method()))
+      return route.abort("blockedbyclient");
+    if (request.method() === "GET")
+      return route.fulfill(status ? { json: status } : { status: 404, json: unavailableError });
+    const body = request.postDataJSON();
+    writes.push({ body, headers: await request.allHeaders() });
+    const issuedUnix = Math.floor(Date.now() / 1000);
+    status = {
+      ...status,
+      revision: status.revision + 1,
+      operationId: body.operationId,
+      enabled: body.enabled,
+      intervalMinutes: body.intervalMinutes,
+      orderDigest: String(writes.length).repeat(64),
+      issuedUnix,
+      phase: "PENDING",
+    };
+    delete status.localRevision;
+    delete status.appliedUnix;
+    if (writes.length === 1) {
+      pending.resolve();
+      await release.promise;
+      return route.fulfill({ json: status });
+    }
+    // Drop the reply after installation. The page may only read back the status.
+    status = { ...status, phase: "APPLIED", localRevision: 9, appliedUnix: issuedUnix };
+    return route.abort("timedout");
+  });
+  try {
+    await view.goto(meta.url);
+    await lang.selectOption("en");
+    const [initial, direct] = await Promise.all([
+      view.waitForResponse(url),
+      readReply(view, policyURL, "GET", 200, () => selectScope(view, meta)),
+    ]);
+    assert.equal(initial.status(), 404);
+    assert.equal(await initial.finished(), null);
+    await panel.waitFor({ state: "hidden" });
+    assert.deepEqual(requests, [[url, "GET"]]);
+    assert.equal(direct.tenant, meta.tenant);
+    assert.equal(direct.node, meta.node);
+    assert.equal(direct.domain, meta.domain);
+    assert.equal(direct.sources.length, 1);
+    const [grant] = direct.sources;
+    const { node: source, profile } = grant;
+    assert.equal(grant.state, "ACTIVE");
+    assert.equal(grant.ingress, meta.node);
+    assert.notEqual(source, meta.node);
+    assert(
+      direct.placement.edges.some(
+        (edge) => edge.from === source && edge.to === meta.node && edge.mode === "push",
+      ),
+    );
+    let policy = direct;
+    await view.route(policyURL, (route) => route.fulfill({ json: policy }));
+    for (const sources of [
+      [],
+      [{ ...grant, ingress: source }],
+      [{ ...grant, state: "INACTIVE" }],
+    ]) {
+      policy = { ...direct, sources };
+      const count = requests.length;
+      await Promise.all([view.waitForResponse(domainURL + "/report"), refresh.click()]);
+      await contains(view, "#notice", "View loaded");
+      assert(await panel.isHidden());
+      assert.equal(requests.length, count);
+    }
+    policy = direct;
+    const [missing] = await Promise.all([view.waitForResponse(url), refresh.click()]);
+    assert.equal(missing.status(), 404);
+    await panel.waitFor({ state: "hidden" });
+    await contains(view, "#report-state", "STALE");
+    status = {
+      format: "outpost-source-schedule-status-1",
+      tenant: meta.tenant,
+      node: meta.node,
+      domain: meta.domain,
+      source,
+      profile,
+      service: "c".repeat(64),
+      configurationDigest: direct.configurationDigest,
+      expiresUnix: grant.expiresUnix,
+      revision: 0,
+      phase: "NONE",
+      enabled: false,
+      intervalMinutes: 0,
+    };
+    await refresh.click();
+    await result("No schedule assigned");
+    await contains(view, "#schedule-details", source);
+    await contains(view, "#schedule-help", "offline source");
+    assert.equal(await minutes.inputValue(), "1440");
+    assert(!(await confirm.isChecked()));
+    assert.deepEqual(writes, []);
+    for (const field of [mode, minutes, confirm, send, reload])
+      assert(await field.evaluate((el) => el.getBoundingClientRect().height >= 44));
+    await mode.selectOption("enable");
+    for (const value of ["14", "15.5", "525601"]) {
+      await minutes.fill(value);
+      assert(!(await minutes.evaluate((el) => el.checkValidity())));
+    }
+    await minutes.fill("15");
+    await confirm.check();
+    await minutes.fill("90");
+    assert(!(await confirm.isChecked()));
+    assert(!(await view.locator("#schedule-form").evaluate((el) => el.checkValidity())));
+    await confirm.check();
+    // A changed grant can retain the previous revision even without an order.
+    status = { ...status, revision: 3 };
+    await send.press("Enter");
+    await result("schedule or policy changed");
+    assert.equal(await mode.inputValue(), "");
+    assert.equal(await minutes.inputValue(), "1440");
+    assert(!(await confirm.isChecked()));
+    assert.equal(writes.length, 0);
+    await reload.click();
+    await result("No schedule assigned");
+    await mode.selectOption("enable");
+    await minutes.fill("15");
+    await confirm.check();
+    await send.press("Enter");
+    await sessionDeadline(pending.promise);
+    assert(await send.isDisabled());
+    await send.evaluate((button) => button.click());
+    const beforeSwitch = requests.length;
+    const [other] = await Promise.all([
+      view.waitForResponse(otherURL),
+      view.locator("#domain").selectOption(meta.otherDomain),
+    ]);
+    assert.equal(other.request().method(), "GET");
+    assert.equal(other.status(), 404);
+    assert.equal(await other.finished(), null);
+    await panel.waitFor({ state: "hidden" });
+    assert.deepEqual(requests.slice(beforeSwitch), [[otherURL, "GET"]]);
+    await contains(view, "#report-state", "No signed report");
+    assert(await panel.isHidden());
+    const posted = view.waitForResponse(
+      (response) => response.url() === url && response.request().method() === "POST",
+    );
+    release.resolve();
+    await (await posted).finished();
+    assert(await panel.isHidden());
+    assert.equal(await view.locator("#schedule-details").textContent(), "");
+    await view.locator("#domain").selectOption(meta.domain);
+    await result("Waiting for the source");
+    assert.equal(await minutes.inputValue(), "15");
+    assert(!(await confirm.isChecked()));
+    const observed = await view.locator("#report-age").innerText();
+    status = { ...status, phase: "APPLIED", localRevision: 8, appliedUnix: status.issuedUnix };
+    await reload.click();
+    await result("confirmed schedule installation");
+    assert.equal(await view.locator("#report-age").innerText(), observed);
+    await lang.selectOption("ru");
+    await result("Источник подтвердил установку расписания");
+    await contains(view, "#schedule-help", "Без связи");
+    await mode.selectOption("pause");
+    await minutes.fill("525600");
+    await confirm.check();
+    const count = requests.length;
+    await send.click();
+    await contains(view, "#schedule-details", "525600");
+    await result("Источник подтвердил установку расписания");
+    assert.deepEqual(requests.slice(count), [
+      [url, "GET"],
+      [url, "POST"],
+      [url, "GET"],
+    ]);
+    assert.equal(writes.length, 2);
+    assert.notEqual(writes[0].body.operationId, writes[1].body.operationId);
+    for (const [index, { headers, body }] of writes.entries()) {
+      assert.equal(headers["content-type"], "application/json");
+      assert.equal(headers["x-outpost-request"], "1");
+      assert.equal(headers.origin, meta.url);
+      assert.match(body.operationId, /^[0-9a-f]{64}$/);
+      assert.deepEqual(body, {
+        format: "outpost-source-schedule-control-1",
+        operationId: body.operationId,
+        expectedRevision: 3 + index,
+        source,
+        profile,
+        configurationDigest: direct.configurationDigest,
+        enabled: index === 0,
+        intervalMinutes: index === 0 ? 15 : 525600,
+      });
+    }
+    await lang.selectOption("en");
+    status = { ...status, domain: meta.otherDomain };
+    await reload.click();
+    await result("request or response is invalid");
+    assert(await view.locator("#schedule-form").isHidden());
+    await contains(view, "#report-state", "STALE");
+    assert.deepEqual(
+      requests.filter(([target]) => target !== url),
+      [[otherURL, "GET"]],
+    );
+    assert(requests.every(([, method]) => ["GET", "POST"].includes(method)));
+    assert.equal(writes.length, 2);
+  } finally {
+    release.resolve();
+    await lang.selectOption("en");
+  }
+}
+async function checkSourceScheduleExpiry(view, meta, domainURL) {
+  const url = domainURL + "/source-schedule";
+  const pullURL = domainURL + "/report-pull";
+  const scope = { tenant: meta.tenant, node: meta.node, domain: meta.domain };
+  const writes = [],
+    reads = [];
+  const mode = view.locator("#schedule-mode");
+  const minutes = view.locator("#schedule-minutes");
+  const confirm = view.locator("#schedule-confirm");
+  const collect = view.locator("#pull-collect");
+  const refresh = view.locator("#refresh");
+  const language = view.locator("#language");
+  const checkOtherControls = async () => {
+    await contains(view, "#notice", "View loaded");
+    assert.notEqual(await view.locator("#notice").getAttribute("data-level"), "error");
+    await contains(view, "#report-state", "STALE");
+    await collect.waitFor();
+    assert(await collect.isEnabled());
+    assert(await view.locator("#kind").isEnabled());
+    await view.locator("#kind").selectOption("maintenance");
+    assert(await view.locator("#command-form button[type=submit]").isEnabled());
+    await checkConfigAccess(view, false);
+  };
+  await view.clock.install();
+  await view.route(pullURL, async (route) => {
+    const request = route.request();
+    if (request.method() !== "GET")
+      writes.push([request.url(), request.method(), request.postDataJSON()]);
+    return route.fulfill({
+      json: {
+        format: "outpost-report-pull-status-1",
+        ...scope,
+        enabled: false,
+        intervalSeconds: 120,
+        phase: writes.length ? "DELIVERED" : "IDLE",
+        revision: 1 + writes.length,
+        lastAttemptUnix: 0,
+        lastSuccessUnix: 0,
+        errorCode: "",
+      },
+    });
+  });
+  await view.goto(meta.url);
+  await language.selectOption("en");
+  const [unavailable, policy] = await Promise.all([
+    view.waitForResponse(url),
+    readReply(view, domainURL + "/policy", "GET", 200, () => selectScope(view, meta)),
+  ]);
+  assert.equal(unavailable.status(), 404);
+  assert.equal(await unavailable.finished(), null);
+  assert(await view.locator("#source-schedule").isHidden());
+  await checkOtherControls();
+  const now = Math.floor((await view.evaluate(() => Date.now())) / 1000);
+  const [grant] = policy.sources;
+  assert(Math.min(grant.expiresUnix, policy.offlineUntilUnix) > now + 181);
+  let status = {
+    format: "outpost-source-schedule-status-1",
+    ...scope,
+    source: grant.node,
+    profile: grant.profile,
+    configurationDigest: policy.configurationDigest,
+    service: "3".repeat(64),
+    expiresUnix: now + 180,
+    revision: 4,
+    phase: "APPLIED",
+    enabled: true,
+    intervalMinutes: 45,
+    operationId: "4".repeat(64),
+    orderDigest: "5".repeat(64),
+    issuedUnix: now - 60,
+    appliedUnix: now - 30,
+    localRevision: 7,
+  };
+  await view.route(url, (route) => {
+    const request = route.request();
+    if (request.method() !== "GET") {
+      writes.push([request.url(), request.method()]);
+      return route.abort("blockedbyclient");
+    }
+    reads.push(request.url());
+    return route.fulfill({ json: status });
+  });
+  const reload = async (control) => {
+    await Promise.all([view.waitForResponse(url), control.click()]);
+    await contains(view, "#schedule-status", "confirmed schedule installation");
+    await collect.waitFor();
+  };
+  const choose = async () => {
+    await mode.selectOption("pause");
+    await minutes.fill("123");
+    await confirm.check();
+  };
+  const reset = async () => {
+    assert.equal(await mode.inputValue(), "");
+    assert.equal(await minutes.inputValue(), "45");
+    assert(!(await confirm.isChecked()));
+  };
+  await reload(refresh);
+  await choose();
+  await reload(collect);
+  assert.equal(await mode.inputValue(), "pause");
+  assert.equal(await minutes.inputValue(), "123");
+  assert(!(await confirm.isChecked()));
+  await confirm.check();
+  await view.locator("#domain").selectOption(meta.otherDomain);
+  await contains(view, "#report-state", "No signed report");
+  assert.equal(await mode.inputValue(), "");
+  assert(!(await confirm.isChecked()));
+  await view.locator("#domain").selectOption(meta.domain);
+  await contains(view, "#schedule-status", "confirmed schedule installation");
+  await reset();
+  await choose();
+  status = { ...status, service: "6".repeat(64) };
+  await reload(refresh);
+  await reset();
+  await choose();
+  status = { ...status, revision: 5, operationId: "7".repeat(64), orderDigest: "8".repeat(64) };
+  await reload(refresh);
+  await reset();
+  await choose();
+  await view.locator("#schedule-send").focus();
+  const observed = await view.locator("#report-age").innerText();
+  await view.clock.fastForward(181000);
+  await contains(view, "#schedule-status", "Schedule authorization has expired");
+  assert.equal(await view.evaluate(() => document.activeElement.id), "schedule-status");
+  assert(await view.locator("#schedule-form").isHidden());
+  assert(await view.locator("#schedule-send").isDisabled());
+  assert(!(await confirm.isChecked()));
+  assert.equal(await view.locator("#report-age").innerText(), observed);
+  await checkOtherControls();
+  await language.selectOption("ru");
+  await contains(view, "#schedule-status", "срок управления расписанием истёк");
+  await contains(view, "#schedule-status", "не подтверждает создание копии");
+  await language.selectOption("en");
+  await contains(view, "#schedule-status", "Schedule authorization has expired");
+  assert.equal(reads.length, 5);
+  assert.deepEqual(writes, [
+    [
+      pullURL,
+      "POST",
+      {
+        format: "outpost-report-pull-control-1",
+        action: "collect",
+        expectedRevision: 1,
+      },
+    ],
+  ]);
+}
 async function sessionDeadline(pending) {
   let timer;
   try {
@@ -991,6 +1370,7 @@ try {
         view.on("request", (req) => {
           if (req.method() !== "GET") writes.push(req.method());
           if (req.url().endsWith("/report-pull")) writes.push("owner-only report control");
+          if (req.url().includes("/source-schedule")) writes.push("owner-only source schedule");
         });
         const principal = await readStartupSession(view, meta.url);
         assert.deepEqual(principal.roles, [role]);
@@ -1103,6 +1483,25 @@ try {
       }
     }
     assert.equal(actors.size, 2);
+  });
+  await test("owner source schedule checks direct grants, stale scope and lost replies", async () => {
+    const view = await owner.newPage();
+    observePage(view);
+    try {
+      await checkSourceSchedule(view, meta, domainURL);
+    } finally {
+      await view.close();
+    }
+  });
+  await test("source schedule expiry and drafts stay separate from domain controls", async () => {
+    const isolated = await context("owner");
+    try {
+      const view = await isolated.newPage();
+      observePage(view);
+      await checkSourceScheduleExpiry(view, meta, domainURL);
+    } finally {
+      await isolated.close();
+    }
   });
   await test("authenticated coverage retains original report age and unknown space", async () => {
     await page.goto(meta.url);

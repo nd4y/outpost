@@ -135,6 +135,53 @@
       <section id="placement" aria-labelledby="placement-title">
         <h2 id="placement-title" data-i18n="placement">Placement</h2>
         <p id="policy-state"></p>
+        <section id="source-schedule" aria-labelledby="schedule-title" hidden>
+          <h3 id="schedule-title" data-i18n="scheduleTitle">Source backup schedule</h3>
+          <p id="schedule-status" role="status" aria-atomic="true"></p>
+          <div id="schedule-details"></div>
+          <p id="schedule-help" data-i18n="scheduleHelp">
+            The source owner must approve this service and a minimum interval locally. The first
+            backup waits one interval after activation. An offline source may keep running until it
+            receives the pause. Installation alone does not confirm a backup.
+          </p>
+          <form id="schedule-form" aria-labelledby="schedule-title" autocomplete="off">
+            <div class="fields">
+              <label for="schedule-mode">
+                <span data-i18n="scheduleMode">Requested action</span>
+                <select id="schedule-mode" required>
+                  <option value="" data-i18n="choose">Choose</option>
+                  <option value="enable" data-i18n="scheduleEnable">Enable backups</option>
+                  <option value="pause" data-i18n="schedulePause">Pause backups</option>
+                </select>
+              </label>
+              <label for="schedule-minutes">
+                <span data-i18n="scheduleMinutes">Interval in minutes (15-525600)</span>
+                <input
+                  id="schedule-minutes"
+                  type="number"
+                  min="15"
+                  max="525600"
+                  step="1"
+                  inputmode="numeric"
+                  required
+                />
+              </label>
+            </div>
+            <label for="schedule-confirm" class="schedule-confirm">
+              <input
+                id="schedule-confirm"
+                type="checkbox"
+                required
+                aria-describedby="schedule-help"
+              />
+              <span id="schedule-confirm-text"></span>
+            </label>
+            <button type="submit" id="schedule-send" data-i18n="scheduleSend">Send schedule</button>
+          </form>
+          <button type="button" id="schedule-refresh" data-i18n="scheduleRefresh">
+            Refresh schedule
+          </button>
+        </section>
         <div id="policy-details"></div>
       </section>
       <section id="commands" aria-labelledby="commands-title">

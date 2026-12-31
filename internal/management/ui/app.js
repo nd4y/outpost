@@ -22,6 +22,32 @@ const words = {
     moreNodes: "More nodes",
     coverage: "Copies",
     pullHeading: "Report collection",
+    scheduleTitle: "Source backup schedule",
+    scheduleHelp:
+      "The source owner must approve this service and a minimum interval locally. The first backup waits one interval after activation. An offline source may keep running until it receives the pause. Installation alone does not confirm a backup.",
+    scheduleMode: "Requested action",
+    scheduleEnable: "Enable scheduled backups",
+    schedulePause: "Pause scheduled backups",
+    scheduleMinutes: "Interval in minutes (15-525600)",
+    scheduleInterval: "Interval in minutes",
+    scheduleConfirm: "I confirm the selected action and interval.",
+    scheduleSend: "Send schedule",
+    scheduleRefresh: "Refresh schedule",
+    scheduleNone: "No schedule assigned for the current policy.",
+    schedulePending: "Waiting for the source to confirm installation.",
+    scheduleApplied: "The source confirmed schedule installation.",
+    scheduleService: "Service ID for local approval",
+    scheduleIssued: "Issued",
+    scheduleInstalled: "Installed",
+    scheduleLocal: "Local revision",
+    scheduleUnknown:
+      "Request outcome unknown. Refresh the schedule and check the operation ID before any new request.",
+    scheduleChanged:
+      "The schedule or policy changed. Refresh the selected domain and review the new settings.",
+    scheduleExpired:
+      "Schedule authorization has expired on this device’s clock. Refresh the selected domain. A past installation does not confirm a backup.",
+    scheduleChecking: "Checking whether the request was accepted…",
+    scheduleLastRequest: "Submitted operation ID",
     pullHelp: "Requesting a report does not start a backup or change the observation time.",
     pullCollect: "Request report",
     pullEnable: "Enable automatic collection",
@@ -370,6 +396,32 @@ const words = {
     moreNodes: "Ещё ноды",
     coverage: "Копии",
     pullHeading: "Получение отчётов",
+    scheduleTitle: "Расписание резервного копирования на источнике",
+    scheduleHelp:
+      "Владелец источника должен разрешить этот сервис и задать минимальный интервал на самом источнике. Первое копирование начнётся через один интервал. Без связи источник может продолжать работу, пока не получит запрос на паузу. Подтверждение установки расписания не означает, что копия создана.",
+    scheduleMode: "Что сделать",
+    scheduleEnable: "Включить копирование по расписанию",
+    schedulePause: "Приостановить копирование по расписанию",
+    scheduleMinutes: "Интервал в минутах (15-525600)",
+    scheduleInterval: "Интервал в минутах",
+    scheduleConfirm: "Подтверждаю выбранное действие и интервал.",
+    scheduleSend: "Отправить расписание",
+    scheduleRefresh: "Обновить расписание",
+    scheduleNone: "Для действующей политики расписание не назначено.",
+    schedulePending: "Ожидается подтверждение установки расписания от источника.",
+    scheduleApplied: "Источник подтвердил установку расписания.",
+    scheduleService: "Идентификатор сервиса для согласования на источнике",
+    scheduleIssued: "Время выдачи",
+    scheduleInstalled: "Время установки",
+    scheduleLocal: "Локальная ревизия",
+    scheduleUnknown:
+      "Результат запроса неизвестен. Обновите расписание и сверьте идентификатор операции перед новым запросом.",
+    scheduleChanged:
+      "Расписание или политика изменились. Обновите выбранный домен и проверьте новые параметры.",
+    scheduleExpired:
+      "По часам устройства срок управления расписанием истёк. Обновите выбранный домен. Прежняя установка расписания не подтверждает создание копии.",
+    scheduleChecking: "Проверяем, принят ли запрос…",
+    scheduleLastRequest: "Идентификатор отправленного запроса",
     pullHelp: "Запрос отчёта не запускает резервное копирование и не меняет время наблюдения.",
     pullCollect: "Запросить отчёт",
     pullEnable: "Включить автоматическое получение",
@@ -810,6 +862,7 @@ const state = {
   report: null,
   reportIssue: null,
   pull: null,
+  schedule: null,
   coverage: null,
   retrieved: 0,
   epoch: 0,
@@ -909,7 +962,10 @@ async function currentAuthority(record, signal) {
   }
   renderOperations();
   if (!recordAllowed(record)) throw new Error("DENIED");
-  if (["config", "report-pull"].includes(record.type) && !session.roles.includes("owner"))
+  if (
+    ["config", "report-pull", "source-schedule"].includes(record.type) &&
+    !session.roles.includes("owner")
+  )
     throw new Error("DENIED");
   if (record.type === "command") {
     const roles = ["restore"].includes(record.body.kind)
@@ -1025,6 +1081,7 @@ async function api(path, options = {}) {
       headers: options.body ? { "Content-Type": "application/json", "X-Outpost-Request": "1" } : {},
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
+    if (options.optional && response.status === 404) return null;
     if (!response.headers.get("content-type")?.startsWith("application/json"))
       throw new Error("INVALID");
     const reader = response.body.getReader();
@@ -1184,6 +1241,7 @@ function resetView() {
   state.report = null;
   state.reportIssue = null;
   state.pull = null;
+  state.schedule = null;
   state.retrieved = 0;
   state.resolution = null;
   $("resolution-review").hidden = true;
@@ -1461,6 +1519,380 @@ async function controlReportPull(choice) {
   if (action === "collect") await loadDomain(pull);
   else renderReportPull();
 }
+const scheduleWrites = new Map();
+const schedulePhases = {
+  NONE: "scheduleNone",
+  PENDING: "schedulePending",
+  APPLIED: "scheduleApplied",
+};
+const scheduleFields = new Set([
+  "format",
+  "tenant",
+  "node",
+  "domain",
+  "source",
+  "profile",
+  "service",
+  "configurationDigest",
+  "expiresUnix",
+  "revision",
+  "phase",
+  "enabled",
+  "intervalMinutes",
+  "operationId",
+  "orderDigest",
+  "issuedUnix",
+  "appliedUnix",
+  "localRevision",
+]);
+const scheduleTime = (n) => Number.isSafeInteger(n) && n > 0 && n <= 2 ** 40;
+const scheduleInterval = (n) => Number.isInteger(n) && n >= 15 && n <= 525600;
+function scheduleGrant(s, includeExpired = false) {
+  const p = state.policy;
+  if (
+    state.loading ||
+    !p ||
+    !ownsReports(s) ||
+    !samePullScope(p, s) ||
+    p.configurationState !== "ACTIVE" ||
+    !coverageID(p.configurationDigest) ||
+    p.transferState !== "ACTIVE" ||
+    state.deadlineReached ||
+    !(domainDeadline(p) * 1000 > Date.now())
+  )
+    return null;
+  // The endpoint identifies the receiver, not an arbitrary source chosen by the browser.
+  const [g] = p.sources;
+  if (
+    p.sources.length !== 1 ||
+    g?.ingress !== s.node ||
+    g.state !== "ACTIVE" ||
+    !p.nodes.some((n) => n.id === s.node && n.class === "trusted") ||
+    !p.placement.edges?.some((e) => e.from === g.node && e.to === s.node && e.mode === "push")
+  )
+    return null;
+  return coverageID(g.node) &&
+    g.node !== s.node &&
+    coverageID(g.profile) &&
+    scheduleTime(g.expiresUnix) &&
+    (includeExpired || g.expiresUnix * 1000 > Date.now())
+    ? g
+    : null;
+}
+function checkedSchedule(result, s, grant, policy) {
+  if (
+    result?.format !== "outpost-source-schedule-status-1" ||
+    Object.keys(result).some((key) => !scheduleFields.has(key)) ||
+    !samePullScope(result, s) ||
+    result.source !== grant.node ||
+    result.profile !== grant.profile ||
+    result.configurationDigest !== policy.configurationDigest ||
+    !coverageID(result.service) ||
+    !scheduleTime(result.expiresUnix) ||
+    result.expiresUnix > Math.min(grant.expiresUnix, domainDeadline(policy)) ||
+    !Number.isSafeInteger(result.revision) ||
+    typeof result.enabled !== "boolean" ||
+    typeof result.phase !== "string" ||
+    !Object.hasOwn(schedulePhases, result.phase)
+  )
+    throw new Error("INVALID");
+  if (result.phase === "NONE") {
+    // A changed grant invalidates the order but retains its revision fence.
+    if (
+      result.revision < 0 ||
+      result.enabled ||
+      result.intervalMinutes !== 0 ||
+      ["operationId", "orderDigest", "issuedUnix", "appliedUnix", "localRevision"].some(
+        (key) => key in result,
+      )
+    )
+      throw new Error("INVALID");
+  } else {
+    if (
+      result.revision < 1 ||
+      !scheduleInterval(result.intervalMinutes) ||
+      !coverageID(result.operationId) ||
+      !coverageID(result.orderDigest) ||
+      !scheduleTime(result.issuedUnix) ||
+      result.issuedUnix >= result.expiresUnix
+    )
+      throw new Error("INVALID");
+    if (result.phase === "APPLIED") {
+      if (
+        !Number.isSafeInteger(result.localRevision) ||
+        result.localRevision < 1 ||
+        !scheduleTime(result.appliedUnix) ||
+        result.appliedUnix < result.issuedUnix ||
+        result.appliedUnix >= result.expiresUnix
+      )
+        throw new Error("INVALID");
+    } else if ("appliedUnix" in result || "localRevision" in result) throw new Error("INVALID");
+  }
+  return result;
+}
+function scheduleDraft(s) {
+  const view = state.schedule;
+  if (
+    !view?.status ||
+    view.busy ||
+    view.error ||
+    view.expired ||
+    view.grant !== scheduleGrant(s) ||
+    view.status.expiresUnix * 1000 <= Date.now()
+  )
+    return null;
+  return {
+    actor: state.session.actor,
+    status: view.status,
+    mode: $("schedule-mode").value,
+    minutes: $("schedule-minutes").value,
+  };
+}
+function resetScheduleForm(status, draft = null) {
+  // Keep only unsent choices after a report refresh with the same authority
+  // and order. A receipt can arrive in the meantime. Never carry consent over.
+  const keep =
+    draft &&
+    draft.actor === state.session?.actor &&
+    [
+      "tenant",
+      "node",
+      "domain",
+      "source",
+      "profile",
+      "service",
+      "configurationDigest",
+      "expiresUnix",
+      "revision",
+      "operationId",
+      "orderDigest",
+      "intervalMinutes",
+      "enabled",
+    ].every((key) => draft.status[key] === status[key]);
+  $("schedule-mode").value = keep ? draft.mode : "";
+  $("schedule-minutes").value = keep ? draft.minutes : String(status?.intervalMinutes || 1440);
+  $("schedule-confirm").checked = false;
+}
+let scheduleTimer;
+function checkScheduleDeadline() {
+  clearTimeout(scheduleTimer);
+  const view = state.schedule;
+  if (!view?.status || view.expired) return;
+  const remaining = view.status.expiresUnix * 1000 - Date.now();
+  if (remaining > 0) {
+    scheduleTimer = setTimeout(checkScheduleDeadline, Math.min(remaining, 60000));
+    return;
+  }
+  // Earlier enrollment deadlines affect this panel alone. A clock rollback
+  // cannot unlock the form without a fresh status from the service.
+  view.expired = true;
+  renderSchedule();
+}
+document.addEventListener("visibilitychange", checkScheduleDeadline);
+window.addEventListener("pageshow", checkScheduleDeadline);
+function renderSchedule() {
+  clearTimeout(scheduleTimer);
+  const view = state.schedule;
+  const panel = $("source-schedule");
+  const details = $("schedule-details");
+  const message = $("schedule-status");
+  const p = view?.status;
+  const active =
+    view &&
+    view.policy === state.policy &&
+    view.grant === scheduleGrant(scope(), true) &&
+    !(view.busy === "loading" && view.initial);
+  panel.hidden = !active;
+  details.replaceChildren();
+  message.textContent = "";
+  if (!active) {
+    resetScheduleForm(null);
+    return;
+  }
+  if ((p?.expiresUnix ?? view.grant.expiresUnix) * 1000 <= Date.now()) view.expired = true;
+  const issue = view.expired ? "scheduleExpired" : view.error;
+  const focusExpired = view.expired && $("schedule-form").contains(document.activeElement);
+  if (issue) resetScheduleForm(null);
+  const blocked = Boolean(view.busy || issue || !p);
+  $("schedule-form").hidden = !p || Boolean(view.expired);
+  for (const id of ["schedule-mode", "schedule-minutes", "schedule-confirm"])
+    $(id).disabled = blocked;
+  $("schedule-send").setAttribute("aria-disabled", String(blocked));
+  $("schedule-refresh").setAttribute("aria-disabled", String(Boolean(view.busy || view.expired)));
+  $("schedule-confirm-text").textContent = tr("scheduleConfirm");
+  message.dataset.level = issue ? "error" : "info";
+  message.textContent = tr(issue || view.busy || schedulePhases[p?.phase] || "pullInvalid");
+  if (focusExpired) {
+    message.tabIndex = -1;
+    message.focus();
+  }
+  if (!p) return;
+  const rows = [
+    ["source", p.source],
+    ["profile", p.profile],
+    ["scheduleService", p.service],
+    ["revision", p.revision],
+    ["expires", date(p.expiresUnix)],
+  ];
+  if (p.phase !== "NONE") {
+    rows.push(
+      ["scheduleMode", tr(p.enabled ? "scheduleEnable" : "schedulePause")],
+      ["scheduleInterval", p.intervalMinutes],
+      ["operationId", p.operationId],
+      ["scheduleIssued", date(p.issuedUnix)],
+    );
+    if (p.phase === "APPLIED")
+      rows.push(["scheduleInstalled", date(p.appliedUnix)], ["scheduleLocal", p.localRevision]);
+  }
+  if (view.operation && view.operation !== p.operationId)
+    rows.push(["scheduleLastRequest", view.operation]);
+  pairs(details, rows);
+  checkScheduleDeadline();
+}
+function scheduleError(e) {
+  if (e.message === "CONFLICT") return "scheduleChanged";
+  if (e.message === "OFFLINE") return "offline";
+  if (e.message === "STORAGE") return "storageError";
+  return Object.hasOwn(pullErrors, e.message) ? pullErrors[e.message] : "pullInvalid";
+}
+async function loadSourceSchedule(draft = null) {
+  const s = scope(),
+    grant = scheduleGrant(s);
+  if (!grant || state.schedule?.busy || state.schedule?.expired) return;
+  const signal = state.abort.signal;
+  const key = scopeKey();
+  const view = { grant, policy: state.policy, busy: "loading", initial: !state.schedule };
+  state.schedule = view;
+  resetScheduleForm(null);
+  renderSchedule();
+  const current = () =>
+    !signal.aborted &&
+    state.schedule === view &&
+    key === scopeKey() &&
+    view.policy === state.policy &&
+    grant === scheduleGrant(s);
+  try {
+    if (scheduleWrites.has(key)) await scheduleWrites.get(key);
+    if (!current()) return;
+    const data = await api(`${domainPath(s)}/source-schedule`, { signal, optional: true });
+    if (!current()) return;
+    if (!data) {
+      state.schedule = null;
+      return;
+    }
+    view.status = checkedSchedule(data, s, grant, view.policy);
+    resetScheduleForm(view.status, draft);
+  } catch (e) {
+    if (current()) view.error = scheduleError(e);
+  } finally {
+    view.busy = null;
+    if (!signal.aborted) renderSchedule();
+  }
+}
+async function sendSourceSchedule() {
+  const view = state.schedule,
+    s = scope(),
+    key = scopeKey();
+  const p = view?.status;
+  const mode = $("schedule-mode").value,
+    minutes = Number($("schedule-minutes").value);
+  if (
+    !p ||
+    view.busy ||
+    view.error ||
+    view.expired ||
+    !["enable", "pause"].includes(mode) ||
+    !scheduleInterval(minutes) ||
+    !$("schedule-confirm").checked
+  )
+    return;
+  const signal = state.abort.signal;
+  const source = journal;
+  const current = () =>
+    !signal.aborted &&
+    state.schedule === view &&
+    !view.expired &&
+    key === scopeKey() &&
+    view.policy === state.policy &&
+    view.grant === scheduleGrant(s) &&
+    currentJournal(source);
+  if (!current() || p.expiresUnix * 1000 <= Date.now()) return renderSchedule();
+  const body = {
+    format: "outpost-source-schedule-control-1",
+    operationId: newID(),
+    expectedRevision: p.revision,
+    source: p.source,
+    profile: p.profile,
+    configurationDigest: p.configurationDigest,
+    enabled: mode === "enable",
+    intervalMinutes: minutes,
+  };
+  const url = `${domainPath(s)}/source-schedule`;
+  const check = (r) => checkedSchedule(r, s, view.grant, view.policy);
+  view.busy = "pullPending";
+  $("schedule-confirm").checked = false;
+  renderSchedule();
+  const send = async () => {
+    try {
+      // Share the actor's dispatch lock. Schedule receipts live on the schedule
+      // resource, never in the command/configuration receipt journal.
+      journalSnapshot();
+      await source.dispatch(async () => {
+        if (!current()) return;
+        await currentAuthority(
+          { type: "source-schedule", tenant: s.tenant, accessDomains: [s.domain] },
+          signal,
+        );
+        if (!current()) return;
+        const latest = check(await api(url, { signal }));
+        if (!current()) return;
+        if (
+          latest.service !== p.service ||
+          latest.revision !== p.revision ||
+          latest.expiresUnix !== p.expiresUnix ||
+          latest.orderDigest !== p.orderDigest ||
+          p.expiresUnix * 1000 <= Date.now()
+        )
+          throw new Error("CONFLICT");
+        view.operation = body.operationId;
+        let result;
+        try {
+          result = await api(url, { method: "POST", body });
+        } catch (e) {
+          if (!current()) return;
+          if (!["OFFLINE", "UNAVAILABLE"].includes(e.message)) throw e;
+          view.busy = "scheduleChecking";
+          renderSchedule();
+          // A lost response is ambiguous. Read the current order once, never replay the write.
+          view.error = "scheduleUnknown";
+          result = await api(url, { signal });
+        }
+        if (!current()) return;
+        const saved = check(result);
+        if (
+          saved.service !== p.service ||
+          saved.operationId !== body.operationId ||
+          saved.expiresUnix !== p.expiresUnix ||
+          saved.revision !== p.revision + 1 ||
+          saved.enabled !== body.enabled ||
+          saved.intervalMinutes !== minutes
+        )
+          throw new Error("INVALID");
+        view.status = saved;
+        view.error = null;
+        resetScheduleForm(saved);
+      });
+    } catch (e) {
+      if (current()) view.error ||= scheduleError(e);
+    }
+  };
+  const write = send();
+  scheduleWrites.set(key, write);
+  await write;
+  scheduleWrites.delete(key);
+  view.busy = null;
+  if (!signal.aborted) renderSchedule();
+}
 async function loadDomain(pull = null) {
   if (!ID.test($("node").value) || !ID.test($("domain").value)) {
     notice("selectScope");
@@ -1468,11 +1900,14 @@ async function loadDomain(pull = null) {
   }
   const s = scope(),
     key = scopeKey();
+  const draft = scheduleDraft(s);
   const epoch = ++state.epoch;
   invalidateCommand();
   invalidateConfigPreview();
   state.loading = true;
   state.pull = pull;
+  state.schedule = null;
+  renderSchedule();
   renderReportPull();
   clearCoverage();
   renderCoverage();
@@ -1561,6 +1996,7 @@ async function loadDomain(pull = null) {
   if (error) showError(error);
   else notice("loaded");
   if (!pull && ownsReports(s)) void loadReportPull(s, signal);
+  if (scheduleGrant(s)) void loadSourceSchedule(draft);
 }
 let domainTimer;
 function checkDomainDeadline() {
@@ -1576,6 +2012,7 @@ function checkDomainDeadline() {
   if (!warning.textContent) warning.textContent = tr("deadlineReached");
   if (state.deadlineReached) return;
   state.deadlineReached = true;
+  renderSchedule();
   const moveFocus = document.activeElement?.closest(
     "#command-fields, #command-review, #generations tbody",
   );
@@ -1589,6 +2026,7 @@ function checkDomainDeadline() {
 document.addEventListener("visibilitychange", checkDomainDeadline);
 function renderPolicy() {
   clearTimeout(domainTimer);
+  renderSchedule();
   renderCoverage();
   const p = state.policy,
     box = $("policy-details");
@@ -3586,6 +4024,13 @@ on("refresh", "click", () =>
 on("nodes-more", "click", () => loadNodes(true));
 on("pull-collect", "click", () => controlReportPull("collect"));
 on("pull-toggle", "click", () => controlReportPull("toggle"));
+on("schedule-refresh", "click", loadSourceSchedule);
+on("schedule-form", "submit", sendSourceSchedule);
+for (const id of ["schedule-mode", "schedule-minutes"]) {
+  $(id).addEventListener("input", () => {
+    $("schedule-confirm").checked = false;
+  });
+}
 $("coverage-generation").addEventListener("input", clearCoverage);
 on("generation-coverage", "submit", checkCopies);
 on("kind", "change", () => {

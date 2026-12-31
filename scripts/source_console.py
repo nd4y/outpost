@@ -68,7 +68,11 @@ class Console:
     control = None
     scheduler = None
 
-    def __init__(self, path, *, enrollment=None, scheduling=False):
+    schedule_authority = None
+
+    def __init__(self, path, *, enrollment=None, scheduling=False, schedule_authority=None):
+        require(schedule_authority is None or scheduling and re.fullmatch("[0-9a-f]{64}", schedule_authority))
+        self.schedule_authority = schedule_authority
         self.scheduling = scheduling
         conf = read(path)
         require(set(conf) == {"format", "port", "op", "revision", "profiles", "directory"})
@@ -99,7 +103,7 @@ class Console:
         owned = None
         if saved is not None and "schedulePlan" in saved:
             from source_console_schedule import owner
-            owned = owner(saved, self.scheduling)
+            owned = owner(saved, self.scheduling, self.schedule_authority)
         self.key = secrets.token_bytes(32)
         self.profiles = []
         self.agents = {}
@@ -185,7 +189,7 @@ class Console:
         expected = {"action", "confirm", "lang", "token"}
         if action == "configure":
             expected.add("profile")
-        elif action in ("schedule-create", "schedule-enable"):
+        elif action in ("schedule-create", "schedule-enable", "schedule-delegate"):
             expected.add("intervalMinutes")
             if action == "schedule-enable" and "startNow" in fields:
                 require(fields["startNow"] == "yes")
@@ -193,7 +197,8 @@ class Console:
         require(set(fields) == expected and fields["confirm"] == "yes" and fields["lang"] in ("ru", "en"))
         require(hmac.compare_digest(self.token(), fields["token"]))
         phase = self.state["phase"]
-        if action in ("schedule-create", "schedule-enable", "schedule-pause"):
+        if action in ("schedule-create", "schedule-enable", "schedule-pause",
+                      "schedule-delegate", "schedule-hold", "schedule-release"):
             require(self.scheduler is not None)
             return self.scheduler.act(fields)
         require(not self.scheduler or not self.scheduler.owned)
@@ -338,13 +343,21 @@ class Enrollment:
         finally:
             os.close(parent)
         self.lock.close()
-        app = Console(self.dest / "console.json", scheduling=getattr(self.args, "schedule_console", False))
+        app = Console(self.dest / "console.json", **schedule_options(self.args))
         app.control = self.control
         return app
 
 
+def schedule_options(args):
+    opts = dict(scheduling=getattr(args, "schedule_console", False),
+                schedule_authority=getattr(args, "schedule_authority", None))
+    require(opts["schedule_authority"] is None or opts["scheduling"]
+            and re.fullmatch("[0-9a-f]{64}", opts["schedule_authority"]))
+    return opts
+
+
 def application(args):
-    require(not getattr(args, "schedule_console", False) or getattr(args, "control_endpoint", None))
+    require(not schedule_options(args)["scheduling"] or getattr(args, "control_endpoint", None))
     app = local_application(args)
     if getattr(args, "control_endpoint", None) is not None:
         from source_control import PinnedControl
@@ -364,7 +377,7 @@ def application(args):
 def local_application(args):
     if args.config:
         require(args.upgrade_from is None and not any((args.directory, args.op, args.revision, args.port)))
-        return Console(args.config, scheduling=getattr(args, "schedule_console", False))
+        return Console(args.config, **schedule_options(args))
     require(args.directory and args.op and args.revision and args.port and 1024 <= args.port <= 65535)
     require(re.fullmatch("[0-9a-f]{40}", args.revision) and args.op.resolve() == args.op)
     private(args.directory, True)
@@ -372,7 +385,7 @@ def local_application(args):
     path = args.directory / "enrollment"
     if path.exists() or path.is_symlink():
         saved = private(path, True) / "console.json"
-        return Console(saved, enrollment=args, scheduling=getattr(args, "schedule_console", False))
+        return Console(saved, enrollment=args, **schedule_options(args))
     require(args.upgrade_from is None)
     return Enrollment(args)
 
@@ -454,6 +467,8 @@ def main():
     parser.add_argument("--port", type=int)
     parser.add_argument("--schedule-console", action="store_true",
                         help="offer the private schedule editor for a control-bound source")
+    parser.add_argument("--schedule-authority", metavar="SERVICE_SPKI_SHA256",
+                        help="offer local opt-in to schedules signed by this pinned control service")
     parser.add_argument("--control-endpoint", metavar="HTTPS_ORIGIN",
                         help="compare the receiver policy with /policy.json over mutual TLS")
     os.umask(0o077)

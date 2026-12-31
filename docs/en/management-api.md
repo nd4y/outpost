@@ -351,6 +351,8 @@ For a local retention preview use a new operation ID. A closed retirement, an ex
 
 ## Source schedule assignment
 
+The owner and source consoles implement this [opt-in workflow](source-scheduling.md#scheduling-from-the-management-service). An installation receipt records an event. Consult the source for any subsequent local hold and consult the catalog before claiming coverage.
+
 This is the version 1 contract for one previously approved direct source in a receiver policy. Its [four management operations](../management.openapi.json) use `/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule`. The path names the receiver. The source opens the connection to the management service. All requests use mutual TLS. Writes require `X-Outpost-Request: 1` and the existing origin checks.
 
 - **Owner.** GET returns `NONE`, `PENDING` or `APPLIED` for the active grant. POST carries a random operation ID, expected revision (initially zero), policy digest, source, profile, desired enabled state and interval in whole minutes from 15 to 525600. A matching replay of the current operation returns its status. A different body under the same ID or an obsolete revision conflicts. An assignment cannot specify paths, recipients, keys, shell commands or storage accounts.

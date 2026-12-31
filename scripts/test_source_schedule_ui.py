@@ -13,6 +13,15 @@ from source_control import PinnedControl
 
 
 TOKEN = 'token" & <sample>'
+SERVICE = "abc12345" * 8
+
+
+def delegation(**changes):
+    status = dict(authority=SERVICE, delegated=True, hold=False, minimumMinutes=60,
+                  assignmentRevision=7, assignmentUntilUnix=1704067200,
+                  acknowledged=True, offline=False, blocked=False)
+    status.update(changes)
+    return status
 
 
 def page(lang, phase=None, source="READY", **changes):
@@ -54,7 +63,9 @@ class ScheduleUITests(unittest.TestCase):
         form = forms.forms[forms.actions().index(action)]
         self.assertEqual(form["attrs"]["method"], "post")
         self.assertEqual(form["attrs"]["action"], "/action")
-        self.assertEqual(form["attrs"]["aria-labelledby"], "schedule")
+        heading = "delegate" if action == "schedule-delegate" else "schedule"
+        self.assertEqual(form["attrs"]["aria-labelledby"], heading)
+        self.assertIn(f'id="{heading}"', html)
         fields = {item["name"]: item for item in form["inputs"]}
         expected = ["token", "lang", "action", "confirm"]
         if start_now:
@@ -79,7 +90,7 @@ class ScheduleUITests(unittest.TestCase):
         self.assertIn(f'id="{confirm["aria-describedby"]}"', html)
         self.assertEqual(len(form["buttons"]), 1)
         self.assertEqual(form["buttons"][0]["type"], "submit")
-        self.assertEqual("data-schedule-pause" in form["buttons"][0], action == "schedule-pause")
+        self.assertEqual("data-schedule-pause" in form["buttons"][0], action in ("schedule-pause", "schedule-hold"))
 
     def test_manual_without_schedule_module(self):
         for lang in ("ru", "en"):
@@ -167,6 +178,93 @@ class ScheduleUITests(unittest.TestCase):
             self.assertIn("&lt;script&gt;", html)
             self.assertNotIn("<script>", html)
             self.assertNotIn("/private/hidden", html)
+
+    def test_delegate_is_separate_opt_in_with_local_minimum_and_pinned_service(self):
+        for lang, label, scope in (("ru", "Минимальный интервал на источнике", "только для этого профиля"),
+                                   ("en", "Local minimum interval", "for this profile only")):
+            html = page(lang, "ABSENT", authority=SERVICE, delegated=False)
+            self.assertCountEqual(Forms(html).actions(), ["capture", "schedule-create", "schedule-delegate"])
+            self.check_form(html, lang, "schedule-create", 1440)
+            self.check_form(html, lang, "schedule-delegate", 1440)
+            self.assertIn(label, html)
+            self.assertIn(scope, html)
+            self.assertLess(html.index(SERVICE), html.index('aria-describedby="delegate-effect"'))
+            self.assertLess(html.index(scope), html.index('aria-describedby="delegate-effect"'))
+            self.assertNotIn('name="startNow"', html)
+            for name in ("minutes", "range", "effect"):
+                for prefix in ("schedule", "delegate"):
+                    self.assertEqual(html.count(f'id="{prefix}-{name}"'), 1)
+            custom = page(lang, "ABSENT", authority=SERVICE, intervalMinutes=120, minimumMinutes=15)
+            self.check_form(custom, lang, "schedule-create", 120)
+            self.check_form(custom, lang, "schedule-delegate", 15)
+
+    def test_delegation_requires_authority_and_absent_local_schedule(self):
+        for lang in ("ru", "en"):
+            for phase in ("ABSENT", "PAUSED", "READY", "RUNNING", "RETRY_WAIT", "BLOCKED"):
+                extras = delegation()
+                del extras["authority"]
+                self.assertEqual(page(lang, phase, **extras), page(lang, phase))
+                if phase != "ABSENT":
+                    self.assertEqual(page(lang, phase, authority=SERVICE, delegated=False), page(lang, phase))
+            for invalid in ("", "A" * 64, "f" * 63, '<script>alert(1)</script>'):
+                html = page(lang, "ABSENT", authority=invalid)
+                self.assertNotIn("schedule-delegate", html)
+                self.assertNotIn("<script>", html)
+
+    def test_delegated_schedule_has_one_local_hold_or_release_action(self):
+        for lang in ("ru", "en"):
+            for phase in ("ABSENT", "PAUSED", "READY", "RUNNING", "RETRY_WAIT", "BLOCKED"):
+                for held in (True, False):
+                    with self.subTest(lang=lang, phase=phase, held=held):
+                        html = page(lang, phase, "FAILED" if phase == "PAUSED" else "READY",
+                                    **delegation(hold=held, blocked=phase == "BLOCKED"))
+                        action = "schedule-release" if held else "schedule-hold"
+                        self.assertEqual(Forms(html).actions(), [action])
+                        self.check_form(html, lang, action)
+                        self.assertIn(SERVICE, html)
+                        self.assertIn("<dd>60</dd>", html)
+                        self.assertIn("<dd>7</dd>", html)
+                        self.assertIn("2024-01-01 00:00:00 UTC", html)
+                        if held:
+                            self.assertIn("новую редакцию" if lang == "ru" else "new schedule", html)
+                            self.assertIn("не запустит копирование" if lang == "ru" else "does not start a backup", html)
+                        else:
+                            self.assertIn("после перезапуска" if lang == "ru" else "across restarts", html)
+
+    def test_delegation_offline_and_receipt_do_not_claim_a_backup(self):
+        for lang, received, waiting, absent, offline, explanation in (
+                ("ru", "Центр принял квитанцию установки", "Приём квитанции пока не подтверждён",
+                 "Назначения пока нет", "Связи с центром нет", "Создание копии проверяется отдельно"),
+                ("en", "Service acknowledged installation", "Receipt not yet acknowledged",
+                 "No assignment yet", "The service is offline", "Check backup creation separately")):
+            html = page(lang, "READY", **delegation())
+            self.assertIn(received, html)
+            self.assertIn(explanation, html)
+            self.assertNotIn(offline, html)
+            self.assertNotIn("Приём резервной копии подтверждён" if lang == "ru" else "confirmed receipt of the backup", html)
+            html = page(lang, "PAUSED", **delegation(offline=True, acknowledged=False))
+            self.assertIn(offline, html)
+            self.assertIn(waiting, html)
+            self.assertNotIn(received, html)
+            self.assertIn('role="alert"', html)
+            self.assertEqual(Forms(html).actions(), ["schedule-hold"])
+            html = page(lang, "ABSENT", **delegation(assignmentRevision=0, assignmentUntilUnix=0, acknowledged=False))
+            self.assertIn(absent, html)
+            self.assertNotIn("1970-", html)
+            self.assertNotIn(waiting, html)
+
+    def test_policy_mismatch_preserves_local_hold_and_escapes_service_id(self):
+        control = SimpleNamespace(refresh=lambda: False, revision=3, status="changed")
+        for lang in ("ru", "en"):
+            for held in (True, False):
+                html = page(lang, "BLOCKED", **delegation(hold=held, blocked=True, authority="<script>"))
+                self.assertIn("&lt;script&gt;", html)
+                self.assertNotIn("<script>", html)
+                form, = Forms(PinnedControl.decorate(control, html, lang)).forms
+                self.assertEqual("disabled" in form["buttons"][0], held)
+            html = page(lang, "ABSENT", authority=SERVICE)
+            for form in Forms(PinnedControl.decorate(control, html, lang)).forms:
+                self.assertIn("disabled", form["buttons"][0])
 
     def test_policy_mismatch_disables_all_but_pause(self):
         control = SimpleNamespace(refresh=lambda: False, revision=3, status="changed")

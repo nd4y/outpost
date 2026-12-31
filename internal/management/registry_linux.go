@@ -76,6 +76,7 @@ type registryState struct {
 	UnseenRefusals     map[string]unseenRefusal       `json:"unseenRefusals,omitempty"`
 	RefusalPredecessor *registryPredecessor           `json:"refusalPredecessor,omitempty"`
 	JournalCopy        bool                           `json:"journalCopy,omitempty"`
+	SourceAssignments  map[string]sourceAssignment    `json:"sourceAssignments,omitempty"`
 	Signature          []byte                         `json:"signature,omitempty"`
 }
 type domainFence struct {
@@ -312,6 +313,9 @@ func validateRegistry(raw []byte, owner, signer ed25519.PublicKey) (registryStat
 		return s, e
 	}
 	if e := r.validateCommandState(s); e != nil {
+		return s, e
+	}
+	if e := validateSourceAssignments(s); e != nil {
 		return s, e
 	}
 	if e := r.validateResolutions(s); e != nil {
@@ -615,6 +619,13 @@ func (r *Registry) Audit(ctx context.Context, p Principal, tenant string, after 
 			}
 		}
 		if p.Role("owner") {
+			for _, assignment := range s.SourceAssignments {
+				for _, a := range assignment.auditEvents() {
+					if a.Tenant == tenant && a.Sequence > after && p.Allows(tenant, a.Domain) {
+						out = append(out, a)
+					}
+				}
+			}
 			for _, step := range s.RetentionSteps {
 				a := step.audit()
 				if a.Tenant == tenant && a.Sequence > after && p.Allows(tenant, a.Domain) {

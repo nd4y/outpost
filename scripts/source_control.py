@@ -1,6 +1,8 @@
-"""Read-only comparison with an operator-pinned receiver configuration."""
+"""Pinned receiver policy and outbound transport for source assignments."""
+import base64
 from html import escape
 import http.client
+import json
 from pathlib import Path
 import re
 import ssl
@@ -13,6 +15,16 @@ from source_console_agent import absolute, decode, identifier, integer, private,
 PRIVATE = Path("/private")
 POLICY = Path("/policy.json")
 LIMIT = 1 << 20  # Same limit as the local console inventory.
+DOCUMENT_LIMIT = 8192
+
+
+def schedule_document(value):
+    # The Go verifier checks the signed bytes. Preserve their exact standard
+    # base64 representation across the transport boundary.
+    require(type(value) is str and 4 <= len(value) <= 10924)
+    raw = base64.b64decode(value, validate=True)
+    require(0 < len(raw) <= DOCUMENT_LIMIT and base64.b64encode(raw).decode("ascii") == value)
+    return value
 
 
 def origin(value):
@@ -80,6 +92,79 @@ class PinnedControl:
             return "rejected"
         finally:
             client.close()
+
+    def _schedule_pin(self):
+        # A local read failure must never be treated as a network outage.
+        try:
+            require(not self.blocked and read(absolute(POLICY), LIMIT) == self.pin
+                    and read(absolute(PRIVATE / "authority.json"), 16 << 10) == self.authority)
+            grant = decode(self.authority)
+            tenant = identifier(grant["tenant"])
+            domain = identifier(grant["trust"]["domain"])
+            require(self.start <= time.time() < self.end)
+            return f"/api/v1/tenants/{tenant}/nodes/{self.receiver}/domains/{domain}/source-schedule"
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            raise ValueError("invalid source schedule policy") from None
+
+    def _schedule_exchange(self, method, suffix, limit, body=None):
+        path = self._schedule_pin() + suffix
+        headers = {"Accept": "application/json"}
+        if body is not None:
+            headers.update({"Content-Type": "application/json", "X-Outpost-Request": "1"})
+        try:
+            client = http.client.HTTPSConnection(self.host, self.port, context=self.tls, timeout=3)
+            try:
+                client.request(method, path, body=body, headers=headers)
+                with client.getresponse() as reply:
+                    if reply.status in (502, 503, 504):
+                        return None
+                    require(reply.status == 200 and reply.getheader("Content-Type") == "application/json"
+                            and reply.getheader("Content-Encoding") is None)
+                    length = reply.length
+                    declared = reply.getheader("Content-Length")
+                    transfer = reply.getheader("Transfer-Encoding")
+                    require(transfer is None or transfer == "chunked" and declared is None and length is None)
+                    if declared is not None:
+                        require(re.fullmatch("[1-9][0-9]{0,4}", declared) and int(declared) == length)
+                    if length is not None:
+                        integer(length, 1, limit)
+                    raw = reply.read(limit + 1)
+                    require(0 < len(raw) <= limit and (length is None or length == len(raw)))
+                    return decode(raw)
+            finally:
+                client.close()
+        except (ssl.SSLError, ValueError, RecursionError):
+            raise ValueError("invalid source schedule response") from None
+        except OSError:
+            return None
+        except http.client.HTTPException:
+            raise ValueError("invalid source schedule transport") from None
+        finally:
+            # Recheck the window and both local documents even on timeout.
+            self._schedule_pin()
+
+    def assignment(self) -> str | None:
+        envelope = self._schedule_exchange("GET", "/assignment", 16 << 10)
+        if envelope is None:
+            return None
+        require(set(envelope) == {"format", "document"}
+                and envelope["format"] == "outpost-source-assignment-delivery-1")
+        document = envelope["document"]
+        return "" if document == "" else schedule_document(document)
+
+    def acknowledge(self, document: str) -> dict | None:
+        body = json.dumps({"format": "outpost-source-assignment-ack-1", "document": schedule_document(document)},
+                          separators=(",", ":")).encode("ascii")
+        envelope = self._schedule_exchange("PUT", "/receipt", 4096, body)
+        if envelope is None:
+            return None
+        require(set(envelope) == {"format", "orderDigest", "revision", "localRevision"}
+                and envelope["format"] == "outpost-source-assignment-acknowledged-1"
+                and type(envelope["orderDigest"]) is str)
+        identifier(envelope["orderDigest"])
+        for field in ("revision", "localRevision"):
+            integer(envelope[field], 1, (1 << 53) - 1)
+        return envelope
 
     def refresh(self):
         try:

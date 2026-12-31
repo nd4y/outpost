@@ -14,16 +14,18 @@ from source_console_agent import identifier, integer, require, validate_schedule
 
 
 FORMAT = "outpost-console-schedule-1"
-ACTIONS = ("schedule-create", "schedule-enable", "schedule-pause")
+ACTIONS = ("schedule-create", "schedule-enable", "schedule-pause",
+           "schedule-delegate", "schedule-hold", "schedule-release")
 
 
-def owner(state, allowed):
+def owner(state, allowed, authority=None):
     """Recognize only this console's explicit, local schedule transaction."""
     if "schedulePlan" not in state:
         return None
     record = state["schedulePlan"]
+    keys = {"format", "selected", "plan", "policy", "current", "desired", "inFlight"}
     require(allowed and state["phase"] in ("READY", "COMPLETE")
-            and set(record) == {"format", "selected", "plan", "policy", "current", "desired", "inFlight"}
+            and set(record) in (keys, keys | {"dispatch"})
             and record["format"] == FORMAT and record["selected"] == state["selected"]
             and record["plan"] == state["plan"])
     if record["inFlight"] is not None:
@@ -45,6 +47,11 @@ def owner(state, allowed):
             require(desired["revision"] == 1 and not desired["enabled"] and not record["inFlight"])
         else:
             require(desired["revision"] == current["revision"] + 1 and desired["enabled"] != current["enabled"])
+    if "dispatch" in record:
+        from source_dispatch import validate
+        validate(record, authority)
+    else:
+        require(all("assignmentDigest" not in v for v in (current, desired) if v))
     return record["selected"]
 
 
@@ -60,6 +67,10 @@ def run_pass(agent, config, head, reconcile, pass_id):
 class ConsoleSchedule:
     def __init__(self, app):
         self.app = app
+        self.dispatch = None
+        if getattr(app, "schedule_authority", None):
+            from source_dispatch import Dispatch
+            self.dispatch = Dispatch(self)
         self.job = None
         self.status = self.head = None
         self.check_at = 0.0
@@ -68,6 +79,10 @@ class ConsoleSchedule:
     @property
     def owned(self):
         return "schedulePlan" in self.app.state
+
+    @property
+    def delegated(self):
+        return self.owned and "dispatch" in self.record
 
     @property
     def agent(self):
@@ -86,8 +101,12 @@ class ConsoleSchedule:
         return hashlib.sha256(control.pin).hexdigest()
 
     def _match(self):
-        require(owner(self.app.state, True) in self.app.agents and self.agent.schedule_owned)
-        require(self.record["plan"] == self.app.plan and self.record["policy"] == self._policy())
+        selected = owner(self.app.state, True, getattr(self.app, "schedule_authority", None))
+        require(selected in self.app.agents and self.agent.schedule_owned)
+        # A reviewed local hold can only stop the existing profile. It must
+        # stay operable after a policy mismatch, including after a restart.
+        stopping = self.delegated and self.record["dispatch"]["hold"]
+        require(self.record["plan"] == self.app.plan and (stopping or self.record["policy"] == self._policy()))
         self.agent.validate()
 
     def _apply(self):
@@ -144,7 +163,7 @@ class ConsoleSchedule:
         self.head = head
         return False
 
-    def _create(self, minutes):
+    def _create(self, minutes, delegated=False):
         state = self.app.state
         require(not self.owned and state["phase"] in ("READY", "COMPLETE") and self.app.control is not None)
         agent = self.agent
@@ -160,6 +179,9 @@ class ConsoleSchedule:
                     and self.head["phase"] == ("COMPLETE" if state["sequence"] else "IDLE"))
             record = dict(format=FORMAT, plan=self.app.plan, selected=state["selected"], policy=self._policy(),
                           current=None, desired=config, inFlight=None)
+            if delegated:
+                from source_dispatch import initial
+                record["dispatch"] = initial(self.app.schedule_authority, minutes)
             self.app.save(schedulePlan=record)
         finally:
             agent.schedule_owned = self.owned
@@ -175,11 +197,21 @@ class ConsoleSchedule:
     def act(self, fields):
         action = fields["action"]
         require(action in ACTIONS)
+        if action in ("schedule-hold", "schedule-release"):
+            require(self.delegated and self.dispatch is not None)
+            self.check_at = 0.0
+            if action == "schedule-hold":
+                self.dispatch.hold()
+            else:
+                self.dispatch.release()
+            self.error = ""
+            return
+        require(not self.delegated and (action != "schedule-delegate" or self.dispatch is not None))
         if action != "schedule-pause":
             require(re.fullmatch(r"[1-9][0-9]{0,5}", fields["intervalMinutes"]))
             minutes = integer(int(fields["intervalMinutes"]), 15, 525600)
-        if action == "schedule-create":
-            self._create(minutes)
+        if action in ("schedule-create", "schedule-delegate"):
+            self._create(minutes, delegated=action == "schedule-delegate")
         else:
             require(self.owned and self.record["desired"] is None)
             status = self._apply()
@@ -212,13 +244,18 @@ class ConsoleSchedule:
             phase = "RUNNING"
         elif self.error == "CHECK_SOURCE":
             phase = "BLOCKED"
+        extra = {}
+        if self.dispatch:
+            extra["authority"] = self.app.schedule_authority
+            if self.delegated:
+                extra.update(self.dispatch.view())
         return dict(phase=phase, enabled=config.get("enabled", False), revision=config.get("revision", 0),
                     intervalMinutes=config.get("intervalSeconds", 86400) // 60,
                     nextUnix=status.get("nextUnix", 0), retryUnix=status.get("retryUnix", 0),
                     lastCompletedUnix=status.get("lastCompletedUnix", 0), attempts=status.get("attempts", 0),
                     errorCode=self.error or status.get("errorCode", ""),
                     pending=bool(self.head and self.head["operation"]),
-                    reconciling=bool(self.head and self.head["sequence"] > status.get("lastSequence", 0)))
+                    reconciling=bool(self.head and self.head["sequence"] > status.get("lastSequence", 0)), **extra)
 
     def tick(self):
         if not self.owned:
@@ -226,6 +263,15 @@ class ConsoleSchedule:
         finishing = self.job is not None
         if finishing:
             if self.job.is_alive():
+                # Keep the short control path responsive to a signed pause.
+                # Never read the source head while a child owns its lease.
+                if self.delegated and time.monotonic() >= self.check_at:
+                    self.check_at = time.monotonic() + 30
+                    try:
+                        self.dispatch.poll()
+                        self.error = ""
+                    except Exception:
+                        self.error = "CHECK_SOURCE"
                 return
             self.job.join()
             self.job = None
@@ -234,7 +280,7 @@ class ConsoleSchedule:
         self.check_at = time.monotonic() + 30
         try:
             prior = self.status
-            status = self._apply()
+            status = self.dispatch.poll() if self.delegated else self._apply()
             config = status["config"]
             # Avoid exporting the same checkpoint every polling cycle. Read
             # it at startup, at admission, and after the child has exited.
@@ -261,6 +307,8 @@ class ConsoleSchedule:
             if not self.app.control.refresh():
                 self.error = "AUTHORITY_UNAVAILABLE"
                 return
+            if self.delegated:
+                self.dispatch.admit()
             if not self.record["inFlight"]:
                 self._save(inFlight=secrets.token_hex(32))
             task = threading.Thread(target=run_pass,

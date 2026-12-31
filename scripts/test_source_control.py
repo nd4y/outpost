@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise the optional receiver policy check without network or credentials."""
+"""Exercise receiver policy and schedule transport without network or credentials."""
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -22,7 +23,8 @@ class SourceControlTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.receiver = "a" * 64
-        grant = dict(ingress=self.receiver, trust=dict(domain="d" * 64, epoch=1),
+        self.tenant = "b" * 64
+        grant = dict(tenant=self.tenant, ingress=self.receiver, trust=dict(domain="d" * 64, epoch=1),
                      notBefore=1, expiresUnix=int(time.time()) + 600)
         self.raw = json.dumps(dict(node=self.receiver, ingress=[grant], revision=42,
                                    domains=[dict(trust=grant["trust"])],
@@ -168,6 +170,151 @@ class SourceControlTests(unittest.TestCase):
                 self.open_control()
         self.policy.write_bytes(json.dumps(dict(doc, domains=[dict(original, offlineUntilUnix=0)])).encode())
         self.assertEqual(self.open_control().end, doc["expiresUnix"])
+
+    def test_schedule_assignment_and_ack_use_exact_relay_scope_and_tls(self):
+        path = f"/api/v1/tenants/{self.tenant}/nodes/{self.receiver}/domains/{'d' * 64}/source-schedule"
+        document = base64.b64encode(b"opaque signed order").decode()
+        self.reply.read.return_value = json.dumps(dict(format="outpost-source-assignment-delivery-1",
+                                                       document=document)).encode()
+        self.reply.length = len(self.reply.read.return_value)
+        self.reply.getheader.side_effect = {"Content-Type": "application/json",
+                                            "Content-Length": str(self.reply.length)}.get
+        self.assertEqual(self.config.assignment(), document)
+        self.connect.assert_called_once_with("control", 9443, context=self.config.tls, timeout=3)
+        self.client.request.assert_called_once_with("GET", path + "/assignment", body=None,
+                                                    headers={"Accept": "application/json"})
+        self.reply.read.assert_called_once_with((16 << 10) + 1)
+        self.reply.getheader.side_effect = {"Content-Type": "application/json", "Transfer-Encoding": "chunked"}.get
+        self.reply.length = None
+        self.reply.read.return_value = b'{"format":"outpost-source-assignment-delivery-1","document":""}'
+        self.assertEqual(self.config.assignment(), "")
+        receipt = base64.b64encode(b"opaque signed receipt").decode()
+        answer = dict(format="outpost-source-assignment-acknowledged-1", orderDigest="a" * 64,
+                      revision=1, localRevision=(1 << 53) - 1)
+        self.reply.read.return_value = json.dumps(answer).encode()
+        self.assertEqual(self.config.acknowledge(receipt), answer)
+        self.client.request.assert_called_with(
+            "PUT", path + "/receipt",
+            body=b'{"format":"outpost-source-assignment-ack-1","document":"' + receipt.encode() + b'"}',
+            headers={"Accept": "application/json", "Content-Type": "application/json", "X-Outpost-Request": "1"})
+        self.reply.read.assert_called_with(4097)
+        self.assertEqual(self.client.close.call_count, 3)
+        self.assertFalse(self.config.marker.exists())
+
+    def test_schedule_offline_is_distinct_from_rejection_and_tls_errors(self):
+        for action in (self.config.assignment, lambda: self.config.acknowledge("e30=")):
+            for status in (502, 503, 504):
+                self.reply.status = status
+                self.assertIsNone(action())
+            for status in (201, 204, 301, 307, 400, 403, 404, 409, 429, 500):
+                self.reply.status = status
+                with self.subTest(status=status), self.assertRaises(ValueError):
+                    action()
+            for reason in (TimeoutError, ConnectionRefusedError, OSError):
+                self.client.request.side_effect = reason
+                self.assertIsNone(action())
+            for reason in (ssl.SSLCertVerificationError, ssl.SSLError, control.http.client.BadStatusLine("bad")):
+                self.client.request.side_effect = reason
+                with self.subTest(reason=reason), self.assertRaises(ValueError):
+                    action()
+            self.client.request.side_effect = None
+        self.reply.read.assert_not_called()
+        self.assertEqual(self.client.close.call_count, self.connect.call_count)
+        self.assertFalse(self.config.marker.exists())
+        self.reply.status = 200
+        self.assertTrue(self.config.refresh())
+
+    def test_schedule_rechecks_local_authority_and_deadline_even_after_timeout(self):
+        deadline = self.config.end
+        for action in (self.config.assignment, lambda: self.config.acknowledge("e30=")):
+            for outcome in (None, TimeoutError):
+                self.client.request.side_effect = outcome
+                self.reply.read.return_value = b'{}'
+                before = self.connect.call_count
+                with mock.patch.object(control.time, "time", return_value=deadline), self.assertRaises(ValueError):
+                    action()
+                self.assertEqual(self.connect.call_count, before)
+                with mock.patch.object(control.time, "time", side_effect=[deadline - 1, deadline]), self.assertRaises(ValueError):
+                    action()
+                self.assertEqual(self.connect.call_count, before + 1)
+            for path in (self.policy, self.root / "authority.json"):
+                saved = path.read_bytes()
+
+                def change_while_waiting(*args, **kwargs):
+                    path.write_bytes(saved + b"\n")
+                    raise TimeoutError
+
+                self.client.request.side_effect = change_while_waiting
+                with self.assertRaises(ValueError):
+                    action()
+                path.unlink()
+                before = self.connect.call_count
+                with self.assertRaises(ValueError):
+                    action()
+                self.assertEqual(self.connect.call_count, before)
+                path.write_bytes(saved)
+                path.chmod(0o600)
+            self.client.request.side_effect = None
+        self.config.blocked = True
+        before = self.connect.call_count
+        with self.assertRaises(ValueError):
+            self.config.assignment()
+        self.assertEqual(self.connect.call_count, before)
+
+    def test_schedule_rejects_noncanonical_base64_and_bad_envelopes(self):
+        delivery = {"format": "outpost-source-assignment-delivery-1", "document": "e30="}
+        for bad in (None, 42, False, [], "!", "e30", "e30=\n", "e31=", "-_8=", "é",
+                    base64.b64encode(bytes(8193)).decode()):
+            before = self.connect.call_count
+            with self.subTest(bad=type(bad)), self.assertRaises(ValueError):
+                self.config.acknowledge(bad)
+            self.assertEqual(self.connect.call_count, before)
+            self.reply.read.return_value = json.dumps(dict(delivery, document=bad)).encode()
+            with self.assertRaises(ValueError):
+                self.config.assignment()
+        with self.assertRaises(ValueError):
+            self.config.acknowledge("")
+        for env in (dict(delivery, extra=1), dict(delivery, format="wrong"), {"format": delivery["format"]}):
+            self.reply.read.return_value = json.dumps(env).encode()
+            with self.assertRaises(ValueError):
+                self.config.assignment()
+        ack = dict(format="outpost-source-assignment-acknowledged-1", orderDigest="f" * 64,
+                   revision=1, localRevision=9)
+        for change in (dict(orderDigest="F" * 64), dict(orderDigest=None), dict(localRevision=True),
+                       dict(revision=1 << 53), dict(localRevision=0), dict(revision=1.0), dict(extra=1),
+                       dict(format="outpost-source-assignment-ack-1")):
+            self.reply.read.return_value = json.dumps(dict(ack, **change)).encode()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.config.acknowledge("e30=")
+        self.reply.read.return_value = b'{"format":"outpost-source-assignment-delivery-1","document":"","document":""}'
+        with self.assertRaises(ValueError):
+            self.config.assignment()
+
+    def test_schedule_limits_framing_body_and_encoding(self):
+        for action, limit in ((self.config.assignment, 16 << 10), (lambda: self.config.acknowledge("e30="), 4096)):
+            for headers in ({"Content-Type": "text/plain"}, {"Content-Encoding": "gzip"},
+                            {"Content-Length": "-1"}, {"Transfer-Encoding": "gzip"},
+                            {"Transfer-Encoding": "chunked", "Content-Length": "3"}):
+                self.reply.getheader.side_effect = {"Content-Type": "application/json", **headers}.get
+                with self.assertRaises(ValueError):
+                    action()
+            self.reply.getheader.side_effect = {"Content-Type": "application/json"}.get
+            self.reply.length = limit + 1
+            before = self.reply.read.call_count
+            with self.assertRaises(ValueError):
+                action()
+            self.assertEqual(self.reply.read.call_count, before)
+            self.reply.length = None
+            for body in (b"\xff", b"", b"[]" + b" " * limit, b"{}{}"):
+                self.reply.read.return_value = body
+                with self.assertRaises(ValueError):
+                    action()
+                self.reply.read.assert_called_with(limit + 1)
+            self.reply.length = 99
+            self.reply.read.return_value = b'{"format":"outpost-source-assignment-delivery-1","document":""}'
+            with self.assertRaises(ValueError):
+                action()
+            self.reply.length = None
 
     def test_endpoint_is_https_origin_only(self):
         for value in ("http://control", "https://user@control", "https://control/other",

@@ -1,0 +1,294 @@
+package sourceagent
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/json"
+	"path/filepath"
+	"time"
+
+	"github.com/nd4y/outpost/internal/control"
+	"github.com/nd4y/outpost/internal/ingress"
+	"github.com/nd4y/outpost/internal/sourceorder"
+	"github.com/nd4y/outpost/internal/storage"
+	"github.com/nd4y/outpost/internal/worker"
+)
+
+const AssignmentInputFormat = "outpost-source-assignment-input-1"
+const AssignmentReviewFormat = "outpost-source-assignment-review-1"
+const AssignmentResultFormat = "outpost-source-assignment-result-1"
+const MaxAssignmentInput = 16384
+const maxAssignmentRevision = 1<<53 - 1
+
+type AssignmentInput struct {
+	Format            string   `json:"format"`
+	Service           string   `json:"service"`
+	ConfigurationFile string   `json:"configurationFile"`
+	MinimumMinutes    int64    `json:"minimumMinutes"`
+	Document          []byte   `json:"document"`
+	Expected          Schedule `json:"expected"`
+}
+
+type AssignmentReview struct {
+	Format              string `json:"format"`
+	OrderDigest         string `json:"orderDigest"`
+	Revision            uint64 `json:"revision"`
+	ConfigurationDigest string `json:"configurationDigest"`
+}
+
+type AssignmentResult struct {
+	Format  string         `json:"format"`
+	Status  ScheduleStatus `json:"status"`
+	Receipt []byte         `json:"receipt"`
+}
+
+func (s Schedule) managed() bool { return s.AssignmentService != "" }
+
+func (s Schedule) validAssignment() bool {
+	if !s.managed() {
+		return s.AssignmentPolicy == "" && s.AssignmentDigest == "" && s.AssignmentRevision == 0 &&
+			s.AssignmentAppliedUnix == 0 && s.AssignmentUntilUnix == 0
+	}
+	return storage.ID(s.AssignmentService) && storage.ID(s.AssignmentPolicy) && storage.ID(s.AssignmentDigest) &&
+		s.Revision > 1 && s.Revision <= maxAssignmentRevision && s.AssignmentRevision > 0 && s.AssignmentRevision <= maxAssignmentRevision &&
+		s.AssignmentAppliedUnix > 0 && s.AssignmentAppliedUnix < s.AssignmentUntilUnix && s.AssignmentUntilUnix <= 1<<40 &&
+		s.StartUnix == s.AssignmentAppliedUnix+s.IntervalSeconds && s.IntervalSeconds >= 900 && s.IntervalSeconds <= 525600*60 &&
+		s.IntervalSeconds%60 == 0 && s.RetrySeconds == 60 && s.AttemptSeconds == 600 &&
+		s.RelayAuthorityFile == "" && s.RelayAuthoritySHA256 == ""
+}
+
+func (in AssignmentInput) valid() bool {
+	return in.Format == AssignmentInputFormat && storage.ID(in.Service) && filepath.IsAbs(in.ConfigurationFile) &&
+		filepath.Clean(in.ConfigurationFile) == in.ConfigurationFile && len(in.ConfigurationFile) <= 4096 &&
+		in.MinimumMinutes >= 15 && in.MinimumMinutes <= 525600 && len(in.Document) > 0 && len(in.Document) <= sourceorder.MaxDocument &&
+		in.Expected.valid() && in.Expected.Revision <= maxAssignmentRevision && in.Expected.RelayAuthorityFile == ""
+}
+
+// Match the local envelope's field set exactly, including nested schedule
+// fields. Ordinary JSON order and whitespace are permitted. Case aliases,
+// duplicate properties and omitted zero-valued required fields are not.
+func assignmentFields(raw, canonical []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(canonical, &fields) != nil {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	first, err := d.Token()
+	if err != nil || first != json.Delim('{') {
+		return false
+	}
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		expected, known := fields[name]
+		var value json.RawMessage
+		if err != nil || !ok || !known || d.Decode(&value) != nil || bytes.Equal(value, []byte("null")) {
+			return false
+		}
+		if name == "expected" && !assignmentFields(value, expected) || name == "document" && !bytes.Equal(value, expected) {
+			return false
+		}
+		delete(fields, name)
+	}
+	return len(fields) == 0
+}
+
+func DecodeAssignmentInput(raw []byte) (AssignmentInput, error) {
+	var in AssignmentInput
+	if worker.DecodeInput(raw, &in, MaxAssignmentInput) != nil || !in.valid() {
+		return AssignmentInput{}, ErrInvalid
+	}
+	normalized, err := json.Marshal(in)
+	if err != nil || !assignmentFields(raw, normalized) {
+		return AssignmentInput{}, ErrInvalid
+	}
+	return in, nil
+}
+
+func (a *Agent) assignmentPolicy(in AssignmentInput, order sourceorder.Order) (control.Config, error) {
+	g := a.grant
+	if order.Service != in.Service || order.Node != g.Ingress || order.Source != a.b.Local.Node || order.Source != g.Source ||
+		order.Profile != a.b.Profile.ID || order.Profile != g.Profile || order.Tenant != g.Tenant || order.Domain != g.Trust.Domain ||
+		order.IntervalMinutes < in.MinimumMinutes || order.IntervalMinutes > 525600 ||
+		g.Revision != a.anchor.Revision || a.b.Companion != nil || a.b.Reserve != nil || a.b.Profile.MinimumCopies != 1 ||
+		len(a.b.Profile.CopyTargets) != 1 || a.b.Profile.CopyTargets[0] != g.Ingress {
+		return control.Config{}, ingress.ErrDenied
+	}
+	raw, err := worker.ReadPrivate(in.ConfigurationFile, control.MaxConfig)
+	if err != nil {
+		return control.Config{}, err
+	}
+	if storage.Hash(raw) != order.ConfigurationDigest {
+		return control.Config{}, ingress.ErrDenied
+	}
+	cfg, err := control.Verify(raw, a.b.Local.Owner, g.Ingress)
+	if err != nil {
+		return control.Config{}, err
+	}
+	source, sourceOK := cfg.NodeByID(g.Source)
+	node, nodeOK := cfg.NodeByID(g.Ingress)
+	domain, domainOK := cfg.DomainByID(order.Domain)
+	if !sourceOK || !nodeOK || !domainOK || source.Class != "trusted" || node.Class != "trusted" ||
+		node.Endpoint != a.b.Endpoint || !domain.Placement.HasEdge(g.Source, g.Ingress, "push") ||
+		order.IssuedUnix < max(g.NotBefore, cfg.NotBefore) || order.ExpiresUnix > min(g.ExpiresUnix, cfg.DomainDeadlineUnix(order.Domain)) {
+		return control.Config{}, ingress.ErrDenied
+	}
+	// Match the single direct grant pinned by both the console and registry.
+	if len(cfg.Ingress) != 1 || !bytes.Equal(cfg.Ingress[0], a.authority) {
+		return control.Config{}, ingress.ErrDenied
+	}
+	return cfg, nil
+}
+
+func assignmentSchedule(order sourceorder.Order, digest string, revision uint64, applied int64) Schedule {
+	return Schedule{
+		Format: ScheduleFormat, Revision: revision, Enabled: order.Enabled, IntervalSeconds: order.IntervalMinutes * 60,
+		RetrySeconds: 60, AttemptSeconds: 600, StartUnix: applied + order.IntervalMinutes*60,
+		AssignmentService: order.Service, AssignmentPolicy: order.ConfigurationDigest, AssignmentDigest: digest,
+		AssignmentRevision: order.Revision, AssignmentAppliedUnix: applied, AssignmentUntilUnix: order.ExpiresUnix,
+	}
+}
+
+// Both operations require the same current authority and revision chain.
+// Only the apply callback signs a receipt or changes the schedule.
+func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput, use func(scheduleState, sourceorder.Order, string, int64, ed25519.PrivateKey) error) error {
+	if !in.valid() {
+		return ErrInvalid
+	}
+	a := c.agent
+	order, err := sourceorder.VerifyOrder(in.Document, in.Service)
+	if err != nil {
+		return err
+	}
+	cfg, err := a.assignmentPolicy(in, order)
+	if err != nil {
+		return err
+	}
+	key, ok := a.cert.PrivateKey.(ed25519.PrivateKey)
+	if !ok || len(key) != ed25519.PrivateKeySize || len(a.cert.Certificate) == 0 {
+		return ingress.ErrDenied
+	}
+	leaf, err := x509.ParseCertificate(a.cert.Certificate[0])
+	if err != nil || !key.Public().(ed25519.PublicKey).Equal(leaf.PublicKey) {
+		return ingress.ErrDenied
+	}
+	digest := storage.Hash(in.Document)
+	return a.store.WithLock(ctx, func() error {
+		if err := a.guard(ctx); err != nil {
+			return err
+		}
+		s, err := a.loadSchedule()
+		if err != nil {
+			return err
+		}
+		head, err := a.load()
+		if err != nil {
+			return err
+		}
+		if len(head.WriterFence) != 0 {
+			return ErrWriterFenced
+		}
+		now := time.Now()
+		if now.Unix() < order.IssuedUnix || now.Unix() >= order.ExpiresUnix || cfg.Active(now) != nil ||
+			!cfg.DomainActive(order.Domain, now) || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+			return ingress.ErrDenied
+		}
+		current := s.Config
+		if !current.managed() && (current.Enabled || s.Phase != "PAUSED") || current.managed() &&
+			(current.AssignmentService != order.Service || current.AssignmentPolicy != order.ConfigurationDigest) {
+			return ingress.ErrDenied
+		}
+		if current.AssignmentDigest == digest {
+			installed := assignmentSchedule(order, digest, current.Revision, current.AssignmentAppliedUnix)
+			// A local emergency pause changes only the local revision and
+			// enabled bit. It may be reviewed but never replayed to resume.
+			if !current.Enabled {
+				installed.Enabled = false
+			}
+			if current != installed || s.AssignmentOperation != order.OperationID {
+				return ingress.ErrConflict
+			}
+		} else if current != in.Expected || current.Revision >= maxAssignmentRevision ||
+			order.Revision <= current.AssignmentRevision || s.AssignmentOperation == order.OperationID {
+			return ingress.ErrConflict
+		}
+		return use(s, order, digest, now.Unix(), key)
+	})
+}
+
+// ReviewAssignment establishes the signed remote revision visible when the
+// owner releases a local hold. It never installs or acknowledges that order.
+func (c *ScheduleControl) ReviewAssignment(ctx context.Context, in AssignmentInput) (AssignmentReview, error) {
+	var review AssignmentReview
+	err := c.withAssignment(ctx, in, func(s scheduleState, order sourceorder.Order, digest string, _ int64, _ ed25519.PrivateKey) error {
+		if s.Config != in.Expected {
+			return ingress.ErrConflict
+		}
+		if s.Config.Enabled || s.Phase != "PAUSED" {
+			return ingress.ErrDenied
+		}
+		review = AssignmentReview{Format: AssignmentReviewFormat, OrderDigest: digest, Revision: order.Revision, ConfigurationDigest: order.ConfigurationDigest}
+		return nil
+	})
+	return review, err
+}
+
+// ApplyAssignment only uses the short control lock. The execution lease can
+// remain held by a capture while its owner installs a new revision or pause.
+func (c *ScheduleControl) ApplyAssignment(ctx context.Context, in AssignmentInput) (AssignmentResult, error) {
+	var result AssignmentResult
+	a := c.agent
+	raw, err := json.Marshal(in.Expected)
+	if err != nil {
+		return result, err
+	}
+	previous := storage.Hash(raw)
+	err = c.withAssignment(ctx, in, func(s scheduleState, order sourceorder.Order, digest string, now int64, key ed25519.PrivateKey) error {
+		current := s.Config
+		replay := current.AssignmentDigest == digest
+		if replay {
+			if current.Enabled != order.Enabled || current != in.Expected && s.AssignmentPrevious != previous {
+				return ingress.ErrConflict
+			}
+		} else {
+			next := assignmentSchedule(order, digest, current.Revision+1, now)
+			if !next.valid() {
+				return ErrInvalid
+			}
+			s.AssignmentPrevious = previous
+			s.AssignmentOperation = order.OperationID
+			s.configure(next, now)
+		}
+		receipt, err := sourceorder.SignReceipt(sourceorder.Receipt{
+			Tenant: order.Tenant, Node: order.Node, Domain: order.Domain, Source: order.Source, Profile: order.Profile,
+			OperationID: order.OperationID, Revision: order.Revision, OrderDigest: digest,
+			LocalRevision: s.Config.Revision, AppliedUnix: s.Config.AssignmentAppliedUnix,
+		}, key)
+		if err != nil {
+			return err
+		}
+		if !replay {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if time.Now().Unix() >= order.ExpiresUnix {
+				return ingress.ErrDenied
+			}
+			if err := a.saveSchedule(s); err != nil {
+				return err
+			}
+			if err := a.point("source-assignment-durable"); err != nil {
+				return err
+			}
+			s, err = a.loadSchedule()
+			if err != nil {
+				return err
+			}
+		}
+		result = AssignmentResult{Format: AssignmentResultFormat, Status: s.ScheduleStatus, Receipt: receipt}
+		return nil
+	})
+	return result, err
+}

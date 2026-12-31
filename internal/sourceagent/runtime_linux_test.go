@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -232,6 +233,9 @@ func newFixtureWithOptions(t *testing.T, seconds int64, extra *tls.Certificate, 
 	must(t, e)
 	now := time.Now()
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(certificateLifetime), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	// The loopback fixture also serves OpenSSL clients. Give the issuer a
+	// distinct name so a leaf with an empty subject isn't treated as self-issued.
+	ca.Subject = pkix.Name{CommonName: "Outpost synthetic fixture CA"}
 	der, e := x509.CreateCertificate(rand.Reader, ca, ca, pub, caKey)
 	must(t, e)
 	roots := x509.NewCertPool()

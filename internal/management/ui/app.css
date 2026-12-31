@@ -98,7 +98,8 @@ button:hover {
   background: #064568;
 }
 button:disabled,
-#report-pull button[aria-disabled="true"] {
+#report-pull button[aria-disabled="true"],
+#source-schedule button[aria-disabled="true"] {
   background: #e5ebef;
   color: #465765;
   cursor: default;
@@ -178,16 +179,35 @@ legend {
 #refresh {
   scroll-margin-block: 8px;
 }
-#report-pull {
+#report-pull,
+#source-schedule {
   padding: 1rem;
   background: #f3f6f8;
   border-radius: 0.4rem;
   overflow-wrap: anywhere;
 }
-#report-pull :is(h3, p, .actions) {
+#report-pull :is(h3, p, .actions),
+#source-schedule :is(h3, p, form) {
   margin: 0.5rem 0;
 }
-#pull-status[data-level="error"] {
+#source-schedule .schedule-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  cursor: pointer;
+  min-height: 44px;
+}
+#schedule-confirm {
+  flex: none;
+  width: 1.4rem;
+  accent-color: #075985;
+}
+#source-schedule button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#pull-status[data-level="error"],
+#schedule-status[data-level="error"] {
   color: #962819;
   font-weight: 600;
 }

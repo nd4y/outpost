@@ -1759,7 +1759,12 @@
         "internal/worker",
         "internal/peer",
         "internal/observation",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/sourceorder",
+        "internal/management/source_schedule_linux.go",
+        "internal/sourceagent/assignment_linux.go",
+        "scripts/source_control.py",
+        "scripts/source_dispatch.py"
       ],
       "checks": [
         {
@@ -1809,10 +1814,70 @@
         {
           "path": "internal/worker/offline_domains_linux_test.go",
           "name": "TestWorkerOfflineDomainExpiryKeepsQueuedPushAndIndependentRestore"
+        },
+        {
+          "path": "internal/sourceorder/order_test.go",
+          "name": "TestSourceOrderWireAndDomainSeparation"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleDurableReplayAuditAndSnapshot"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleReissuedEnrollmentAndPolicyInvalidateOrder"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleDeadlineRejectsLateDeliveryAndAck"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceSchedulePendingEnrollmentAndWriterFenceBlockAccess"
+        },
+        {
+          "path": "internal/management/source_schedule_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPDirectAssignmentAndReceipt"
+        },
+        {
+          "path": "internal/management/source_schedule_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPRequiresRelayExactActorAndOwner"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentRequiresPauseAndPreservesLocalStop"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentRejectsChangedAuthorityScopeAndDeadline"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentReviewPausedOrderAndSuccessorWithoutMutation"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_process_linux_test.go",
+          "name": "TestSourceAssignmentDispatchConsoleProcess"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_assignment_and_ack_use_exact_relay_scope_and_tls"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_explicit_opt_in_and_pin_are_required_even_after_restart"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_conflict_and_local_minimum_block_cached_work_until_corrected"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_release_cannot_record_an_unverified_revision"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "Installation, long-outage and complete process-level acceptance."
+      "remaining": "A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. Multi-profile dispatch, service rotation and reviewed migration after a policy change need separate coverage. Installation, long-outage and complete process-level acceptance."
     },
     {
       "id": "REQ-18",
@@ -1832,7 +1897,9 @@
         "internal/management/domain_policy_linux.go",
         "internal/worker/deadline_linux.go",
         "docs/management.openapi.json",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "internal/sourceagent/assignment_linux.go",
+        "scripts/source_dispatch.py"
       ],
       "checks": [
         {
@@ -2026,6 +2093,46 @@
         {
           "path": "internal/worker/peer_resume_linux_test.go",
           "name": "TestWorkerPeerPushResumesAfterReceiverPause"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleReissuedEnrollmentAndPolicyInvalidateOrder"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleDeadlineRejectsLateDeliveryAndAck"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentRejectsChangedAuthorityScopeAndDeadline"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentExpiredPassAndLoopLeaveScheduleUntouched"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_offline_is_distinct_from_rejection_and_tls_errors"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_rechecks_local_authority_and_deadline_even_after_timeout"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_conflict_and_local_minimum_block_cached_work_until_corrected"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_offline_execution_stops_at_exact_expiration"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_missing_order_and_receipt_conflict_cannot_be_cleared_by_outage"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_emergency_stop_survives_local_policy_drift_but_release_is_refused"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2047,7 +2154,10 @@
         "internal/peer",
         "internal/observation",
         "cmd/outpost",
-        "internal/upload"
+        "internal/upload",
+        "internal/management/source_schedule_linux.go",
+        "internal/sourceagent/assignment_linux.go",
+        "scripts/source_dispatch.py"
       ],
       "checks": [
         {
@@ -3213,6 +3323,62 @@
         {
           "path": "internal/worker/peer_resume_linux_test.go",
           "name": "TestWorkerPeerPushResumesAfterReceiverPause"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleDurableReplayAuditAndSnapshot"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleConflictingRevisionAndDelayedReceipt"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleHistoryChecksSignaturesAndBound"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentDurableReceiptReplayWhileCaptureLeaseHeld"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentReconcileKeepsReplacementStart"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentClockRollbackPreservesSignedSchedule"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentMetadataIsAllOrNothing"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_process_linux_test.go",
+          "name": "TestSourceAssignmentDispatchConsoleProcess"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_delivery_lost_after_commit_replays_identical_receipt"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_interrupted_before_install_refetches_and_newer_order_supersedes"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_survives_unknown_install_and_release_waits_past_seen_revision"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_missing_order_and_receipt_conflict_cannot_be_cleared_by_outage"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_remote_pause_during_active_pass_uses_only_short_control_path"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_release_cannot_record_an_unverified_revision"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -3515,6 +3681,10 @@
         {
           "path": "scripts/check-container.py",
           "name": "test_branch_state_requires_current_reader"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceSchedulePendingEnrollmentAndWriterFenceBlockAccess"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18", "AT-20", "AT-21"],
@@ -6389,7 +6559,10 @@
         "scripts/source_console_agent.py",
         "scripts/test_source_console.py",
         "scripts/report_setup.py",
-        "scripts/management_socket.py"
+        "scripts/management_socket.py",
+        "internal/management/source_schedule_http_linux.go",
+        "internal/management/ui/app.js",
+        "scripts/source_dispatch.py"
       ],
       "checks": [
         {
@@ -6967,10 +7140,90 @@
         {
           "path": "internal/managementservice/report_pull_linux_test.go",
           "name": "TestReportPullBrokenJournalLeavesOnlyTheReportChannelOffline"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleDurableReplayAuditAndSnapshot"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleConflictingRevisionAndDelayedReceipt"
+        },
+        {
+          "path": "internal/management/source_schedule_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPDirectAssignmentAndReceipt"
+        },
+        {
+          "path": "internal/management/source_schedule_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPRequiresRelayExactActorAndOwner"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentDurableReceiptReplayWhileCaptureLeaseHeld"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentRequiresPauseAndPreservesLocalStop"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentReviewPausedOrderAndSuccessorWithoutMutation"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_process_linux_test.go",
+          "name": "TestSourceAssignmentDispatchConsoleProcess"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_explicit_opt_in_and_pin_are_required_even_after_restart"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_ordinary_local_profile_never_polls_or_accepts_dispatch"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_survives_unknown_install_and_release_waits_past_seen_revision"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_remote_pause_during_active_pass_uses_only_short_control_path"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegate_is_separate_opt_in_with_local_minimum_and_pinned_service"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegation_requires_authority_and_absent_local_schedule"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegated_schedule_has_one_local_hold_or_release_action"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegation_offline_and_receipt_do_not_claim_a_backup"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_mismatch_preserves_local_hold_and_escapes_service_id"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner source schedule checks direct grants, stale scope and lost replies"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "source schedule expiry and drafts stay separate from domain controls"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_emergency_stop_survives_local_policy_drift_but_release_is_refused"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. Central dispatch and fleet-wide scheduling remain outside this workflow. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -9847,7 +10100,9 @@
         "scripts/build-release.py",
         "scripts/verify-release.py",
         "scripts/report_setup.py",
-        "scripts/management_socket.py"
+        "scripts/management_socket.py",
+        "internal/sourceorder",
+        "internal/management/source_schedule_http_linux.go"
       ],
       "checks": [
         {
@@ -10349,6 +10604,30 @@
         {
           "path": "scripts/test_report_setup.py",
           "name": "test_live_owner_scope_and_policy_are_rechecked_before_creation"
+        },
+        {
+          "path": "internal/sourceorder/order_test.go",
+          "name": "TestSourceOrderWireAndDomainSeparation"
+        },
+        {
+          "path": "internal/management/source_schedule_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPDirectAssignmentAndReceipt"
+        },
+        {
+          "path": "internal/management/source_schedule_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPRejectsMissingNullDuplicateAndUnknownFields"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_process_linux_test.go",
+          "name": "TestSourceAssignmentDispatchConsoleProcess"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_assignment_and_ack_use_exact_relay_scope_and_tls"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_rejects_noncanonical_base64_and_bad_envelopes"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -10512,7 +10791,10 @@
         ".github/workflows/distribution.yml",
         "scripts/testdata/registry/predecessor_linux_test.go",
         "internal/peer",
-        "internal/worker"
+        "internal/worker",
+        "internal/sourceorder",
+        "internal/management/source_schedule_http_linux.go",
+        "scripts/source_control.py"
       ],
       "checks": [
         {
@@ -11566,6 +11848,50 @@
         {
           "path": "internal/peer/cleanup_linux_test.go",
           "name": "TestRetryCleanupPull"
+        },
+        {
+          "path": "internal/sourceorder/order_test.go",
+          "name": "TestSourceOrderWireAndDomainSeparation"
+        },
+        {
+          "path": "internal/management/source_schedule_linux_test.go",
+          "name": "TestSourceScheduleHistoryChecksSignaturesAndBound"
+        },
+        {
+          "path": "internal/management/source_schedule_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPRejectsMissingNullDuplicateAndUnknownFields"
+        },
+        {
+          "path": "internal/sourceagent/assignment_linux_test.go",
+          "name": "TestSourceAssignmentMetadataIsAllOrNothing"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourceAssignmentRequiresPrivateInputsOnly"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourceAssignmentReviewRequiresPrivateInputsOnly"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourceAssignmentRejectsAmbiguousInputBeforeOpeningRuntime"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourceAssignmentReviewRejectsAmbiguousInputBeforeOpeningRuntime"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_rejects_noncanonical_base64_and_bad_envelopes"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_limits_framing_body_and_encoding"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_assignment_metadata_is_an_atomic_group"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -11597,7 +11923,8 @@
         "scripts/source_console.py",
         "scripts/source_console_ui.py",
         "scripts/source_console_agent.py",
-        "scripts/test_source_console.py"
+        "scripts/test_source_console.py",
+        "scripts/source_dispatch.py"
       ],
       "checks": [
         {
@@ -12039,10 +12366,34 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_setup_escapes_tree_and_includes_form_fields"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegate_is_separate_opt_in_with_local_minimum_and_pinned_service"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegated_schedule_has_one_local_hold_or_release_action"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegation_offline_and_receipt_do_not_claim_a_backup"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_mismatch_preserves_local_hold_and_escapes_service_id"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner source schedule checks direct grants, stale scope and lost replies"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "source schedule expiry and drafts stay separate from domain controls"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

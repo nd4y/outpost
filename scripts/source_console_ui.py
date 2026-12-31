@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from html import escape
+import re
 
 
 STYLE = """
@@ -60,6 +61,8 @@ code { font: .9rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere }
 .history, .schedule { margin-top: 1rem }
 .schedule .grid { align-items: start; gap: 1.5rem }
 .schedule form { min-width: 0 }
+.schedule h3 { margin: 0; font-size: 1.05rem }
+.schedule .choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)) }
 .schedule .field { max-width: 14rem }
 .schedule .hint { margin-top: .35rem; font-size: .95rem }
 ol { padding: 0; list-style: none }
@@ -139,12 +142,49 @@ def _schedule_time(seconds, tr):
     return f'<time datetime="{stamp:%Y-%m-%dT%H:%M:%SZ}">{stamp:%Y-%m-%d %H:%M:%S} UTC</time>'
 
 
-def _schedule_form(schedule, token, lang, tr):
+def _schedule_form(schedule, token, lang, tr, *, delegate=False):
     phase = schedule["phase"]
     interval = ""
     start_now = ""
     warning = ""
-    if phase == "ABSENT":
+    prefix = "delegate" if delegate else "schedule"
+    heading = ""
+    if delegate:
+        action = "schedule-delegate"
+        heading = f"""
+    <h3 id="delegate">{tr("Управление из центра", "Management service")}</h3>
+    <p>{tr("Сверьте идентификатор сервиса с панелью управления.",
+           "Match this service ID to the one in the dashboard.")}
+      <code class="generation">{_text(schedule["authority"])}</code></p>"""
+        detail = tr("Сервис сможет включать и приостанавливать копирование только для этого профиля. "
+                    "Он не сможет сократить интервал ниже вашего минимума, изменить каталог, приёмник, "
+                    "ключи или хранилище либо выполнять команды. Ручной запуск станет недоступен. "
+                    "Первое копирование начнётся через один интервал после включения.",
+                    "This service may enable or pause backups for this profile only. "
+                    "It cannot shorten the interval below your minimum, change the folder, receiver, "
+                    "keys or storage, or run commands. Manual start will be unavailable. "
+                    "The first backup waits one interval after activation.")
+        confirm = tr("Разрешаю указанному сервису управлять расписанием с этим минимальным интервалом.",
+                     "I allow this service to manage the schedule with this minimum interval.")
+        submit = tr("Разрешить управление расписанием", "Allow schedule management")
+    elif _delegated(schedule):
+        if schedule["hold"]:
+            action = "schedule-release"
+            detail = tr("Локальная блокировка включена. После её снятия источник будет ждать новую редакцию "
+                        "расписания из центра. Снятие блокировки само по себе не запустит копирование.",
+                        "The local hold is active. After release, the source will wait for a new schedule "
+                        "revision from the service. Releasing the hold does not start a backup.")
+            confirm = tr("Подтверждаю снятие локальной блокировки.", "I confirm releasing the local hold.")
+            submit = tr("Снять локальную блокировку", "Release local hold")
+        else:
+            action = "schedule-hold"
+            detail = tr("Локальная блокировка приостанавливает копирование на источнике. "
+                        "Она сохранится после перезапуска и при получении нового расписания.",
+                        "A local hold pauses backups on this source. It stays in effect across restarts "
+                        "and new schedules from the service.")
+            confirm = tr("Подтверждаю локальную блокировку копирования.", "I confirm placing a local hold on backups.")
+            submit = tr("Заблокировать копирование на источнике", "Place local hold")
+    elif phase == "ABSENT":
         action = "schedule-create"
         detail = tr("Расписание будет выключено. Включите его отдельно, когда будете готовы. "
                     "После создания расписания ручной запуск станет недоступен.",
@@ -184,29 +224,68 @@ def _schedule_form(schedule, token, lang, tr):
         confirm = tr("Подтверждаю приостановку расписания.", "I confirm pausing the schedule.")
         submit = tr("Приостановить расписание", "Pause schedule")
     # A policy mismatch blocks start buttons but must leave pause available.
-    pause = ' data-schedule-pause' if action == "schedule-pause" else ""
-    if action != "schedule-pause":
-        minutes = schedule.get("intervalMinutes") or 1440
+    pause = ' data-schedule-pause' if action in ("schedule-pause", "schedule-hold") else ""
+    if action in ("schedule-create", "schedule-enable", "schedule-delegate"):
+        minutes = schedule.get("minimumMinutes" if delegate else "intervalMinutes") or 1440
+        label = (tr("Минимальный интервал на источнике в минутах", "Local minimum interval in minutes")
+                 if delegate else tr("Интервал в минутах", "Interval in minutes"))
         interval = f"""
-    <label for="schedule-minutes">{tr("Интервал в минутах", "Interval in minutes")}</label>
-    <input class="field" id="schedule-minutes" name="intervalMinutes" type="number" inputmode="numeric"
-           min="15" max="525600" step="1" value="{_text(minutes)}" aria-describedby="schedule-range" required>
-    <p class="hint" id="schedule-range">{tr("Целое число от 15 до 525600. В сутках 1440 минут.",
+    <label for="{prefix}-minutes">{label}</label>
+    <input class="field" id="{prefix}-minutes" name="intervalMinutes" type="number" inputmode="numeric"
+           min="15" max="525600" step="1" value="{_text(minutes)}" aria-describedby="{prefix}-range" required>
+    <p class="hint" id="{prefix}-range">{tr("Целое число от 15 до 525600. В сутках 1440 минут.",
                                           "Enter a whole number from 15 to 525600. One day is 1440 minutes.")}</p>"""
     return f"""
-  <form method="post" action="/action" aria-labelledby="schedule" autocomplete="off">
+  <form method="post" action="/action" aria-labelledby="{prefix}" autocomplete="off">
+    {heading}
     <input type="hidden" name="token" value="{_text(token)}">
     <input type="hidden" name="lang" value="{lang}">
     <input type="hidden" name="action" value="{action}">
-    <p id="schedule-effect"{warning}>{detail}</p>
+    <p id="{prefix}-effect"{warning}>{detail}</p>
     {interval}
     {start_now}
     <label class="confirm">
-      <input type="checkbox" name="confirm" value="yes" aria-describedby="schedule-effect" required>
+      <input type="checkbox" name="confirm" value="yes" aria-describedby="{prefix}-effect" required>
       {confirm}
     </label>
     <button type="submit"{pause}>{submit}</button>
   </form>"""
+
+
+def _delegated(schedule):
+    return bool(schedule.get("authority") and schedule.get("delegated"))
+
+
+def _delegation_status(schedule, stats, tr):
+    revision = schedule["assignmentRevision"]
+    if not revision:
+        receipt = tr("Назначения пока нет", "No assignment yet")
+    elif schedule["acknowledged"]:
+        receipt = tr("Центр принял квитанцию установки", "Service acknowledged installation")
+    else:
+        receipt = tr("Приём квитанции пока не подтверждён", "Receipt not yet acknowledged")
+    stats.extend([
+        (tr("Управление расписанием", "Schedule management"), tr("Из центра", "Management service")),
+        (tr("Идентификатор сервиса", "Service ID"), f'<code>{_text(schedule["authority"])}</code>'),
+        (tr("Минимальный интервал на источнике в минутах", "Local minimum interval in minutes"),
+         _text(schedule["minimumMinutes"])),
+        (tr("Редакция из центра", "Assigned revision"), _text(revision) if revision else tr("Пока нет", "None yet")),
+        (tr("Назначение действует до", "Assignment expires"), _schedule_time(schedule["assignmentUntilUnix"], tr)),
+        (tr("Квитанция установки", "Installation receipt"), receipt),
+    ])
+    notes = []
+    if schedule["offline"]:
+        notes.append(tr("Связи с центром нет. Прежнее расписание может действовать до истечения срока назначения. "
+                        "Запрос на паузу из центра может задержаться до восстановления связи.",
+                        "The service is offline. The previous schedule may run until the assignment expires. "
+                        "A pause from the service may be delayed until reconnection."))
+    if schedule["blocked"] or schedule["phase"] == "BLOCKED":
+        notes.append(tr("Сверьте политику, расписание и состояние источника перед продолжением.",
+                        "Check the policy, schedule and source status before continuing."))
+    warning = f'<p class="notice" role="alert">{" ".join(notes)}</p>' if notes else ""
+    meaning = tr("Квитанция подтверждает только установку расписания. Создание копии проверяется отдельно.",
+                 "The receipt confirms schedule installation only. Check backup creation separately.")
+    return f'{warning}<p>{meaning}</p>'
 
 
 def _schedule_card(schedule, token, lang, tr):
@@ -219,19 +298,25 @@ def _schedule_card(schedule, token, lang, tr):
         "BLOCKED": tr("Заблокировано", "Blocked"),
     }
     phase = schedule["phase"]
+    delegated = _delegated(schedule)
+    held = delegated and schedule["hold"]
     stopping = phase == "RUNNING" and not schedule["enabled"]
     if stopping:
         labels[phase] = tr("Завершается остановка", "Stopping")
     elif phase not in labels or schedule["enabled"] != (phase in ("READY", "RUNNING", "RETRY_WAIT")):
         phase = "BLOCKED"
-    badge = "badge warning" if phase in ("BLOCKED", "RETRY_WAIT") else "badge"
+    if held and phase != "RUNNING":
+        labels[phase] = tr("Локальная блокировка", "Local hold")
+    elif delegated and phase == "ABSENT":
+        labels[phase] = tr("Ожидание расписания", "Waiting for a schedule")
+    badge = "badge warning" if held or phase in ("BLOCKED", "RETRY_WAIT") else "badge"
     stats = []
     if phase != "ABSENT":
         if schedule["intervalMinutes"]:
             stats.append((tr("Интервал в минутах", "Interval in minutes"), _text(schedule["intervalMinutes"])))
         stats.append((tr("Последнее завершённое копирование", "Last completed backup"),
                       _schedule_time(schedule["lastCompletedUnix"], tr)))
-        if phase in ("READY", "RUNNING", "RETRY_WAIT") and not stopping:
+        if phase in ("READY", "RUNNING", "RETRY_WAIT") and not stopping and not held:
             stats.append((tr("Запуск по расписанию", "Scheduled start"),
                           _schedule_time(schedule["nextUnix"], tr)))
             if phase == "RETRY_WAIT" or schedule["retryUnix"]:
@@ -242,8 +327,11 @@ def _schedule_card(schedule, token, lang, tr):
         ])
     if schedule["errorCode"]:
         stats.append((tr("Код ошибки", "Error code"), f'<code>{_text(schedule["errorCode"])}</code>'))
+    info = _delegation_status(schedule, stats, tr) if delegated else ""
     rows = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in stats)
-    if phase == "BLOCKED":
+    if delegated:
+        controls = _schedule_form(schedule, token, lang, tr)
+    elif phase == "BLOCKED":
         text = tr("Сверьте расписание и состояние источника перед продолжением.",
                   "Check the schedule against the source status before continuing.")
         controls = f'<p class="notice" role="alert">{text}</p>'
@@ -253,6 +341,10 @@ def _schedule_card(schedule, token, lang, tr):
         controls = f'<p>{text}</p>'
     else:
         controls = _schedule_form(schedule, token, lang, tr)
+        if phase == "ABSENT" and re.fullmatch("[0-9a-f]{64}", str(schedule.get("authority", ""))):
+            local = tr("Локальное расписание", "Local schedule")
+            remote = _schedule_form(schedule, token, lang, tr, delegate=True)
+            controls = f'<div class="grid choices"><div><h3>{local}</h3>{controls}</div>{remote}</div>'
     content = f'<div class="grid"><dl>{rows}</dl>{controls}</div>' if rows else controls
     return f"""
   <section class="schedule" aria-labelledby="schedule">
@@ -260,6 +352,7 @@ def _schedule_card(schedule, token, lang, tr):
       <h2 id="schedule">{tr("Расписание резервного копирования", "Backup schedule")}</h2>
       <span class="{badge}" role="status">{labels[phase]}</span>
     </div>
+    {info}
     {content}
   </section>"""
 
@@ -291,7 +384,7 @@ def render(view, token, lang) -> str:
     phase = view["phase"]
     message = view["message"]
     schedule = view.get("schedule")
-    scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"])
+    scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"] or _delegated(schedule))
     if scheduled:
         messages["RESUME"] = tr("Проверьте незавершённое задание в расписании.",
                                 "Check the unfinished job in the schedule.")

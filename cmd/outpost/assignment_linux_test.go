@@ -1,0 +1,89 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nd4y/outpost/internal/sourceagent"
+	"github.com/nd4y/outpost/internal/teststore"
+)
+
+func TestCLISourceAssignmentRequiresPrivateInputsOnly(t *testing.T) {
+	checkAssignmentFlags(t, "source-schedule-assignment")
+}
+
+func TestCLISourceAssignmentReviewRequiresPrivateInputsOnly(t *testing.T) {
+	checkAssignmentFlags(t, "source-schedule-review")
+}
+
+func checkAssignmentFlags(t *testing.T, command string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{},
+		{"--bootstrap", "/private/profile"},
+		{"--input", "/private/order"},
+		{"--bootstrap", "relative", "--input", "/private/order"},
+		{"--bootstrap", "/private/profile", "--input", "relative"},
+		{"--bootstrap", "/private/profile", "--input", "/private/order", "--output", "/extra"},
+		{"--bootstrap", "/private/profile", "--input", "/private/order", "--primary-ingress-readback"},
+		{"--bootstrap", "/private/profile", "--input", "/private/order", "--input", "/other"},
+	} {
+		if _, err := run(t.Context(), append([]string{command}, args...)); !errors.Is(err, errUsage) {
+			t.Fatalf("unexpected assignment arguments accepted %v: %v", args, err)
+		}
+	}
+}
+
+func TestCLISourceAssignmentRejectsAmbiguousInputBeforeOpeningRuntime(t *testing.T) {
+	checkAssignmentInput(t, "source-schedule-assignment")
+}
+
+func TestCLISourceAssignmentReviewRejectsAmbiguousInputBeforeOpeningRuntime(t *testing.T) {
+	checkAssignmentInput(t, "source-schedule-review")
+}
+
+func checkAssignmentInput(t *testing.T, command string) {
+	t.Helper()
+	dir := teststore.Root(t)
+	input := filepath.Join(dir, "assignment.json")
+	missing := filepath.Join(dir, "no-bootstrap.json")
+	valid := `{"service":"` + strings.Repeat("a", 64) + `","format":"outpost-source-assignment-input-1",
+		"minimumMinutes":15,"configurationFile":"/private/policy.json","document":"e30=",
+		"expected":{"format":"outpost-source-schedule-1","revision":1,"enabled":false,
+		"startUnix":123,"intervalSeconds":900,"attemptSeconds":600,"retrySeconds":60}}`
+	invoke := func(raw string) error {
+		t.Helper()
+		if err := os.WriteFile(input, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := run(t.Context(), []string{command, "--bootstrap", missing, "--input", input})
+		return err
+	}
+	if err := invoke(valid); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("valid local envelope did not reach bootstrap loading", err)
+	}
+	for _, tc := range [][2]string{
+		{`"service":`, `"url":"forbidden","service":`},
+		{`"minimumMinutes":15`, `"minimumMinutes":15,"minimumMinutes":15`},
+		{`"minimumMinutes":15`, `"MinimumMinutes":15`},
+		{`"minimumMinutes":15`, `"minimumMinutes":14`},
+		{`"configurationFile":"/private/policy.json"`, `"configurationFile":"policy.json"`},
+		{`"enabled":false,`, `"enabled":true,"enabled":false,`},
+		{`"enabled":false,`, `"enabled":null,`},
+		{`"enabled":false,`, ``},
+		{`"enabled":false,`, `"ENABLED":false,`},
+		{`"enabled":false,`, `"command":"forbidden","enabled":false,`},
+		{`"e30="`, `[123,125]`},
+	} {
+		if err := invoke(strings.Replace(valid, tc[0], tc[1], 1)); !errors.Is(err, errUsage) {
+			t.Fatalf("ambiguous assignment envelope reached bootstrap: %v %v", tc, err)
+		}
+	}
+	if err := invoke(string(bytes.Repeat([]byte(" "), sourceagent.MaxAssignmentInput+1))); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatal("oversized assignment reached bootstrap", err)
+	}
+}

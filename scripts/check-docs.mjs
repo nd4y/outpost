@@ -47,8 +47,238 @@ assert(
   consoleWorkflow.includes("-run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$'"),
 );
 assert(read("scripts/source_schedule_flow.py").includes("console.Server.service_actions(server)"));
+assert(consoleWorkflow.includes("export OUTPOST_DISPATCH_CONSOLE_FLOW=1"));
+assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProcess$'"));
+assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-18", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_emergency_stop_survives_local_policy_drift_but_release_is_refused",
+  ],
+  [
+    ["REQ-17", "REQ-45", "REQ-48"],
+    "internal/sourceorder/order_test.go",
+    "TestSourceOrderWireAndDomainSeparation",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-37"],
+    "internal/management/source_schedule_linux_test.go",
+    "TestSourceScheduleDurableReplayAuditAndSnapshot",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "internal/management/source_schedule_linux_test.go",
+    "TestSourceScheduleConflictingRevisionAndDelayedReceipt",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "internal/management/source_schedule_linux_test.go",
+    "TestSourceScheduleReissuedEnrollmentAndPolicyInvalidateOrder",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "internal/management/source_schedule_linux_test.go",
+    "TestSourceScheduleDeadlineRejectsLateDeliveryAndAck",
+  ],
+  [
+    ["REQ-19", "REQ-48"],
+    "internal/management/source_schedule_linux_test.go",
+    "TestSourceScheduleHistoryChecksSignaturesAndBound",
+  ],
+  [
+    ["REQ-17", "REQ-21"],
+    "internal/management/source_schedule_linux_test.go",
+    "TestSourceSchedulePendingEnrollmentAndWriterFenceBlockAccess",
+  ],
+  [
+    ["REQ-17", "REQ-37", "REQ-45"],
+    "internal/management/source_schedule_http_linux_test.go",
+    "TestSourceScheduleHTTPDirectAssignmentAndReceipt",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "internal/management/source_schedule_http_linux_test.go",
+    "TestSourceScheduleHTTPRequiresRelayExactActorAndOwner",
+  ],
+  [
+    ["REQ-45", "REQ-48"],
+    "internal/management/source_schedule_http_linux_test.go",
+    "TestSourceScheduleHTTPRejectsMissingNullDuplicateAndUnknownFields",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentDurableReceiptReplayWhileCaptureLeaseHeld",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentRequiresPauseAndPreservesLocalStop",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentRejectsChangedAuthorityScopeAndDeadline",
+  ],
+  [
+    ["REQ-18"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentExpiredPassAndLoopLeaveScheduleUntouched",
+  ],
+  [
+    ["REQ-19"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentReconcileKeepsReplacementStart",
+  ],
+  [
+    ["REQ-19"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentClockRollbackPreservesSignedSchedule",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentReviewPausedOrderAndSuccessorWithoutMutation",
+  ],
+  [
+    ["REQ-19", "REQ-48"],
+    "internal/sourceagent/assignment_linux_test.go",
+    "TestSourceAssignmentMetadataIsAllOrNothing",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-37", "REQ-45"],
+    "internal/sourceagent/dispatch_process_linux_test.go",
+    "TestSourceAssignmentDispatchConsoleProcess",
+  ],
+  [
+    ["REQ-48"],
+    "cmd/outpost/assignment_linux_test.go",
+    "TestCLISourceAssignmentRequiresPrivateInputsOnly",
+  ],
+  [
+    ["REQ-48"],
+    "cmd/outpost/assignment_linux_test.go",
+    "TestCLISourceAssignmentReviewRequiresPrivateInputsOnly",
+  ],
+  [
+    ["REQ-48"],
+    "cmd/outpost/assignment_linux_test.go",
+    "TestCLISourceAssignmentRejectsAmbiguousInputBeforeOpeningRuntime",
+  ],
+  [
+    ["REQ-48"],
+    "cmd/outpost/assignment_linux_test.go",
+    "TestCLISourceAssignmentReviewRejectsAmbiguousInputBeforeOpeningRuntime",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_control.py",
+    "test_schedule_assignment_and_ack_use_exact_relay_scope_and_tls",
+  ],
+  [
+    ["REQ-18"],
+    "scripts/test_source_control.py",
+    "test_schedule_offline_is_distinct_from_rejection_and_tls_errors",
+  ],
+  [
+    ["REQ-18"],
+    "scripts/test_source_control.py",
+    "test_schedule_rechecks_local_authority_and_deadline_even_after_timeout",
+  ],
+  [
+    ["REQ-45", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_schedule_rejects_noncanonical_base64_and_bad_envelopes",
+  ],
+  [["REQ-48"], "scripts/test_source_control.py", "test_schedule_limits_framing_body_and_encoding"],
+  [
+    ["REQ-17", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_explicit_opt_in_and_pin_are_required_even_after_restart",
+  ],
+  [
+    ["REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_ordinary_local_profile_never_polls_or_accepts_dispatch",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_dispatch.py",
+    "test_conflict_and_local_minimum_block_cached_work_until_corrected",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_delivery_lost_after_commit_replays_identical_receipt",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_interrupted_before_install_refetches_and_newer_order_supersedes",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_hold_survives_unknown_install_and_release_waits_past_seen_revision",
+  ],
+  [
+    ["REQ-18"],
+    "scripts/test_source_dispatch.py",
+    "test_offline_execution_stops_at_exact_expiration",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_missing_order_and_receipt_conflict_cannot_be_cleared_by_outage",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_remote_pause_during_active_pass_uses_only_short_control_path",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_release_cannot_record_an_unverified_revision",
+  ],
+  [["REQ-48"], "scripts/test_source_dispatch.py", "test_assignment_metadata_is_an_atomic_group"],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_delegate_is_separate_opt_in_with_local_minimum_and_pinned_service",
+  ],
+  [
+    ["REQ-37"],
+    "scripts/test_source_schedule_ui.py",
+    "test_delegation_requires_authority_and_absent_local_schedule",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_delegated_schedule_has_one_local_hold_or_release_action",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_delegation_offline_and_receipt_do_not_claim_a_backup",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_policy_mismatch_preserves_local_hold_and_escapes_service_id",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner source schedule checks direct grants, stale scope and lost replies",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "source schedule expiry and drafts stay separate from domain controls",
+  ],
   [
     ["REQ-37", "REQ-38"],
     "internal/worker/report_pull_linux_test.go",
@@ -1958,6 +2188,7 @@ for (const item of product.requirements) {
         "scripts/test_sbom.py",
         "scripts/test_source_console.py",
         "scripts/test_source_control.py",
+        "scripts/test_source_dispatch.py",
         "scripts/test_source_schedule_agent.py",
         "scripts/test_source_schedule_console.py",
         "scripts/test_source_schedule_ui.py",
@@ -1974,6 +2205,7 @@ for (const item of product.requirements) {
         "scripts/test_management_socket.py": /^class Requests\(unittest\.TestCase\):/u,
         "scripts/test_source_console.py": /^class SourceConsoleTests\(unittest\.TestCase\):/u,
         "scripts/test_source_control.py": /^class SourceControlTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_dispatch.py": /^class SourceDispatchTests\(unittest\.TestCase\):/u,
         "scripts/test_source_schedule_agent.py":
           /^class SourceScheduleAgentTests\(unittest\.TestCase\):/u,
         "scripts/test_source_schedule_console.py":
@@ -2003,6 +2235,8 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_dispatch.py",
+        "scripts/test_source_control.py",
         "scripts/test_vm_evidence.py",
         "scripts/test_source_schedule_agent.py",
         "scripts/test_source_schedule_ui.py",

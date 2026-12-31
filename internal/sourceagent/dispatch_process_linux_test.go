@@ -1,0 +1,253 @@
+package sourceagent
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/nd4y/outpost/internal/management"
+	"github.com/nd4y/outpost/internal/peer"
+	"github.com/nd4y/outpost/internal/storage"
+)
+
+// This direct profile has no replica peer. Its unused fourth test certificate
+// authenticates the owner, separate from the source, receiver and newly issued
+// service certificate. The offline policy signer never becomes a TLS client.
+func dispatchManagement(t *testing.T, f *fixture, service tls.Certificate, policy []byte) (*management.Registry, *httptest.Server, *http.Client, management.Principal, string) {
+	t.Helper()
+	ctx := t.Context()
+	leaf := func(c tls.Certificate) *x509.Certificate {
+		cert, err := x509.ParseCertificate(c.Certificate[0])
+		must(t, err)
+		return cert
+	}
+	g := f.grant
+	ownerCert := f.replicaCertificate
+	owner := management.Principal{
+		Actor: peer.Identity(leaf(ownerCert)), Roles: []string{"owner"},
+		Scopes: []management.Scope{{Tenant: g.Tenant, Domain: g.Trust.Domain}},
+	}
+	serviceID := peer.Identity(leaf(service))
+	r, err := management.Open(management.Options{
+		Directory: filepath.Join(f.base, "management"), Initialize: true, JournalCopy: true,
+		Owner: f.b.Local.Owner, Signer: service.PrivateKey.(ed25519.PrivateKey),
+	})
+	must(t, err)
+	t.Cleanup(func() { r.Close() })
+	src, err := tls.LoadX509KeyPair(f.b.Local.CertificateFile, f.b.Local.PrivateKeyFile)
+	must(t, err)
+	for _, cert := range []tls.Certificate{f.destination, src} {
+		c := leaf(cert)
+		enroll := management.Enrollment{
+			Format: management.EnrollmentFormat, Tenant: g.Tenant, Node: peer.Identity(c),
+			PublicKey: c.PublicKey.(ed25519.PublicKey), Class: "trusted", Revision: 1,
+			NotBefore: g.NotBefore, ExpiresUnix: g.ExpiresUnix,
+			Domains: []management.DomainAdmission{{Domain: g.Trust.Domain, Repository: g.Trust.Repository, Epoch: g.Trust.Epoch}},
+		}
+		raw, err := management.SignEnrollment(enroll, f.ownerSigner)
+		must(t, err)
+		_, err = r.ApplyEnrollment(ctx, owner, storage.Hash([]byte("enroll-"+enroll.Node)), "INITIAL_ENROLLMENT", raw, 0)
+		must(t, err)
+	}
+	input := management.SignedMutation{Operation: storage.Hash([]byte("dispatch-policy")), Reason: "POLICY_CHANGE", Document: policy}
+	preview, err := r.PreviewConfiguration(ctx, owner, g.Tenant, g.Ingress, input)
+	must(t, err)
+	input.PreviewDigest = preview.CandidateDigest
+	_, err = r.ApplyConfiguration(ctx, owner, g.Tenant, g.Ingress, input)
+	must(t, err)
+	handler, err := management.Handler(r, management.HTTPOptions{
+		Principals: []management.Principal{owner}, Relays: map[string][]string{g.Source: {g.Ingress}},
+		Origin: "https://management.invalid", Concurrency: 2, Timeout: 5 * time.Second, ReportMaxAge: time.Minute,
+	})
+	must(t, err)
+	server := httptest.NewUnstartedServer(handler)
+	server.TLS, err = peer.AuthenticatedServerTLS(service, f.roots, serviceID)
+	must(t, err)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client, _, err := peer.AuthenticatedHTTP(server.URL, ownerCert, f.roots, owner.Actor, serviceID,
+		peer.Limits{Concurrency: 1, Attempts: 1, Timeout: 8 * time.Second})
+	must(t, err)
+	t.Cleanup(client.CloseIdleConnections)
+	return r, server, client, owner, serviceID
+}
+
+// Exercise owner HTTP admission, real source mTLS, console consent, selected
+// CLI and signed receipt readback. Installation is not a successful backup.
+func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
+	if os.Getenv("OUTPOST_DISPATCH_CONSOLE_FLOW") != "1" {
+		t.Skip("selected CLI and admitted fixture root required")
+	}
+	binary, expected := os.Getenv("OUTPOST_FLOW_CURRENT_CLI"), os.Getenv("OUTPOST_FLOW_CURRENT_SHA256")
+	revision := os.Getenv("OUTPOST_FLOW_REVISION")
+	root, scripts := os.Getenv("OUTPOST_TEST_ROOT"), os.Getenv("OUTPOST_SCHEDULE_SCRIPTS")
+	for _, path := range []string{root, scripts, binary} {
+		resolved, err := filepath.EvalSymlinks(path)
+		must(t, err)
+		if !filepath.IsAbs(path) || path != resolved {
+			t.Fatal("explicit resolved paths required")
+		}
+	}
+	raw, err := os.ReadFile(binary)
+	must(t, err)
+	if storage.Hash(raw) != expected || len(revision) != 40 {
+		t.Fatal("selected CLI digest or revision mismatch")
+	}
+	_, err = hex.DecodeString(revision)
+	must(t, err)
+
+	var service tls.Certificate
+	f := newFixtureWithOptions(t, 3600, &service, nil, fixtureOptions{ConsoleInitializes: true})
+	for path, name := range map[*string]string{&f.b.Local.CertificateFile: "source.crt", &f.b.Local.PrivateKeyFile: "source.key", &f.b.Local.CAFile: "ca.crt"} {
+		dst := filepath.Join(f.base, name)
+		must(t, os.Rename(*path, dst))
+		*path = dst
+	}
+	profile := filepath.Join(f.base, "bootstrap.json")
+	bootstrap, err := json.Marshal(f.b)
+	must(t, err)
+	must(t, os.WriteFile(profile, bootstrap, 0600))
+	_, policy, _ := signedAssignmentPolicy(t, f)
+	registry, server, client, owner, serviceID := dispatchManagement(t, f, service, policy)
+	g := f.grant
+	ctx := t.Context()
+	path := server.URL + "/api/v1/tenants/" + g.Tenant + "/nodes/" + g.Ingress + "/domains/" + g.Trust.Domain + "/source-schedule"
+	exchange := func(control *management.SourceScheduleControl) management.SourceScheduleStatus {
+		t.Helper()
+		var body io.Reader
+		method := http.MethodGet
+		if control != nil {
+			data, err := json.Marshal(control)
+			must(t, err)
+			method, body = http.MethodPost, bytes.NewReader(data)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, path, body)
+		must(t, err)
+		if control != nil {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Outpost-Request", "1")
+		}
+		reply, err := client.Do(req)
+		must(t, err)
+		defer reply.Body.Close()
+		if reply.StatusCode != http.StatusOK {
+			t.Fatalf("owner %s returned HTTP %d", method, reply.StatusCode)
+		}
+		var status management.SourceScheduleStatus
+		must(t, json.NewDecoder(io.LimitReader(reply.Body, 8192)).Decode(&status))
+		if status.Service != serviceID || status.ConfigurationDigest != storage.Hash(policy) || status.Source != g.Source ||
+			status.Profile != g.Profile || status.Tenant != g.Tenant || status.Node != g.Ingress || status.Domain != g.Trust.Domain {
+			t.Fatal("unexpected owner readback scope")
+		}
+		return status
+	}
+	cycle := func(step int) {
+		t.Helper()
+		timeout, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(timeout, "python3", "-I", "-B", filepath.Join(scripts, "source_dispatch_flow.py"),
+			binary, revision, profile, server.URL, serviceID, fmt.Sprint(step))
+		cmd.Dir = f.base
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + root, "HOME=" + f.base}
+		out, err := cmd.CombinedOutput()
+		if err != nil || string(out) != "ok\n" {
+			t.Fatalf("dispatch cycle %d: %v, %.1400s", step, err, out)
+		}
+	}
+	remote := exchange(nil)
+	if remote.Phase != "NONE" || remote.Revision != 0 {
+		t.Fatal("unexpected initial assignment")
+	}
+	var held ScheduleStatus
+	var installed management.SourceScheduleStatus
+	for step := 1; step <= 6; step++ {
+		// Revision 2 arrives during the emergency hold. Releasing it must
+		// wait for the next owner order, even after another process restart.
+		if step == 1 || step == 3 || step == 5 || step == 6 {
+			control := management.SourceScheduleControl{
+				Format: "outpost-source-schedule-control-1", OperationID: storage.Hash([]byte(fmt.Sprint("owner-order-", step))),
+				ExpectedRevision: remote.Revision, Source: g.Source, Profile: g.Profile,
+				ConfigurationDigest: storage.Hash(policy), Enabled: step != 6, IntervalMinutes: 15,
+			}
+			remote = exchange(&control)
+			if remote.Phase != "PENDING" || remote.OperationID != control.OperationID || remote.Revision != control.ExpectedRevision+1 ||
+				remote.Enabled != control.Enabled || remote.IntervalMinutes != 15 || remote.AppliedUnix != 0 || !storage.ID(remote.OrderDigest) {
+				t.Fatalf("step %d: new order was not pending", step)
+			}
+		}
+		cycle(step)
+		observed := exchange(nil)
+		a, err := Open(ctx, f.b, false)
+		must(t, err)
+		local, err := a.ScheduleStatus(ctx)
+		must(t, err)
+		head, err := a.Status(ctx)
+		must(t, err)
+		must(t, a.Close())
+		if head.Phase != "IDLE" || head.Sequence != 0 || head.Generation != "" || local.Operation != "" || local.PassID != "" ||
+			local.LastSequence != 0 || local.Attempts != 0 || local.RetryUnix != 0 || local.ErrorCode != "" {
+			t.Fatalf("step %d: installation unexpectedly attempted a capture", step)
+		}
+		switch step {
+		case 2, 3, 4:
+			if observed != remote || local.Config.Revision != 3 || local.Config.Enabled || local.Phase != "PAUSED" {
+				t.Fatalf("step %d: emergency stop was overridden or acknowledged a waiting order", step)
+			}
+			if step == 2 {
+				held = local
+			} else if local != held {
+				t.Fatalf("step %d: release or restart changed the held schedule", step)
+			}
+		default:
+			want := map[int]uint64{1: 2, 5: 4, 6: 5}[step]
+			remote.Phase, remote.LocalRevision, remote.AppliedUnix = "APPLIED", want, local.Config.AssignmentAppliedUnix
+			if observed != remote || observed.AppliedUnix < observed.IssuedUnix || observed.AppliedUnix >= observed.ExpiresUnix ||
+				local.Config.Revision != want || local.Config.Enabled != observed.Enabled ||
+				observed.Enabled && local.Phase != "READY" || !observed.Enabled && local.Phase != "PAUSED" {
+				t.Fatalf("step %d: registry receipt does not match local installation (phase %s, remote %d, local %d)",
+					step, observed.Phase, observed.Revision, local.Config.Revision)
+			}
+			installed = observed
+		}
+		cfg := local.Config
+		if cfg.AssignmentRevision != installed.Revision || cfg.AssignmentService != serviceID || cfg.AssignmentPolicy != installed.ConfigurationDigest ||
+			cfg.AssignmentDigest != installed.OrderDigest || cfg.AssignmentAppliedUnix != installed.AppliedUnix ||
+			cfg.AssignmentUntilUnix != installed.ExpiresUnix || cfg.IntervalSeconds != 900 || cfg.StartUnix != installed.AppliedUnix+900 ||
+			local.NextUnix != cfg.StartUnix {
+			t.Fatalf("step %d: changed assignment binding or initial delay", step)
+		}
+	}
+	events, _, err := registry.Audit(ctx, owner, g.Tenant, 0, 50)
+	must(t, err)
+	var orders, receipts int
+	for _, event := range events {
+		switch event.Action {
+		case "SOURCE_SCHEDULE":
+			if event.Actor != owner.Actor {
+				t.Fatal("order not attributed to the owner")
+			}
+			orders++
+		case "SOURCE_SCHEDULE_RECEIPT":
+			if event.Actor != g.Source {
+				t.Fatal("receipt not attributed to the source")
+			}
+			receipts++
+		}
+	}
+	if orders != 4 || receipts != 3 {
+		t.Fatalf("expected four orders and three installations, got %d and %d", orders, receipts)
+	}
+}

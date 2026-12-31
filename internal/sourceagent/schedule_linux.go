@@ -43,20 +43,26 @@ func (c *ScheduleControl) Configure(ctx context.Context, s Schedule) error {
 }
 
 type Schedule struct {
-	Format               string `json:"format"`
-	Revision             uint64 `json:"revision"`
-	Enabled              bool   `json:"enabled"`
-	IntervalSeconds      int64  `json:"intervalSeconds"`
-	RetrySeconds         int64  `json:"retrySeconds"`
-	AttemptSeconds       int64  `json:"attemptSeconds"`
-	StartUnix            int64  `json:"startUnix"`
-	RelayAuthorityFile   string `json:"relayAuthorityFile,omitempty"`
-	RelayAuthoritySHA256 string `json:"relayAuthoritySHA256,omitempty"`
+	Format                string `json:"format"`
+	Revision              uint64 `json:"revision"`
+	Enabled               bool   `json:"enabled"`
+	IntervalSeconds       int64  `json:"intervalSeconds"`
+	RetrySeconds          int64  `json:"retrySeconds"`
+	AttemptSeconds        int64  `json:"attemptSeconds"`
+	StartUnix             int64  `json:"startUnix"`
+	RelayAuthorityFile    string `json:"relayAuthorityFile,omitempty"`
+	RelayAuthoritySHA256  string `json:"relayAuthoritySHA256,omitempty"`
+	AssignmentService     string `json:"assignmentService,omitempty"`
+	AssignmentPolicy      string `json:"assignmentPolicy,omitempty"`
+	AssignmentDigest      string `json:"assignmentDigest,omitempty"`
+	AssignmentRevision    uint64 `json:"assignmentRevision,omitempty"`
+	AssignmentAppliedUnix int64  `json:"assignmentAppliedUnix,omitempty"`
+	AssignmentUntilUnix   int64  `json:"assignmentUntilUnix,omitempty"`
 }
 
 func (s Schedule) valid() bool {
 	return s.Format == ScheduleFormat && s.Revision > 0 && s.IntervalSeconds >= 1 && s.IntervalSeconds <= 31622400 && s.RetrySeconds >= 1 && s.RetrySeconds <= 3600 && s.AttemptSeconds >= 1 && s.AttemptSeconds <= 86400 && s.StartUnix >= 1 && s.StartUnix <= 1<<40 &&
-		(s.RelayAuthorityFile == "" && s.RelayAuthoritySHA256 == "" || filepath.IsAbs(s.RelayAuthorityFile) && storage.ID(s.RelayAuthoritySHA256))
+		(s.RelayAuthorityFile == "" && s.RelayAuthoritySHA256 == "" || filepath.IsAbs(s.RelayAuthorityFile) && storage.ID(s.RelayAuthoritySHA256)) && s.validAssignment()
 }
 
 func (a *Agent) scheduledRelayAuthority(c Schedule) ([]byte, error) {
@@ -99,8 +105,10 @@ type ScheduleStatus struct {
 }
 type scheduleState struct {
 	ScheduleStatus
-	Binding   string `json:"binding"`
-	Signature []byte `json:"signature,omitempty"`
+	Binding             string `json:"binding"`
+	AssignmentPrevious  string `json:"assignmentPrevious,omitempty"`
+	AssignmentOperation string `json:"assignmentOperation,omitempty"`
+	Signature           []byte `json:"signature,omitempty"`
 }
 
 func (a *Agent) loadSchedule() (scheduleState, error) {
@@ -117,6 +125,13 @@ func (a *Agent) loadSchedule() (scheduleState, error) {
 		return s, ErrInvalid
 	}
 	if s.PassID != "" && (!storage.ID(s.PassID) || s.Attempts == 0) {
+		return s, ErrInvalid
+	}
+	if s.Config.managed() {
+		if !storage.ID(s.AssignmentPrevious) || !storage.ID(s.AssignmentOperation) || s.Config.AssignmentAppliedUnix > s.UpdatedUnix {
+			return s, ErrInvalid
+		}
+	} else if s.AssignmentPrevious != "" || s.AssignmentOperation != "" {
 		return s, ErrInvalid
 	}
 	if (s.LastSequence == 0) != (s.LastGeneration == "") || s.LastGeneration != "" && !storage.ID(s.LastGeneration) || (s.LastSequence == 0) != (s.LastCompletedUnix == 0) {
@@ -139,7 +154,8 @@ func (a *Agent) saveSchedule(s scheduleState) error {
 		return e
 	}
 	now := time.Now().Unix()
-	if now < s.UpdatedUnix {
+	if now < 1 || now < s.UpdatedUnix || now < s.Config.AssignmentAppliedUnix || now < s.LastCompletedUnix ||
+		s.LastCompletedUnix < 0 || s.NextUnix < 1 || s.NextUnix > 1<<40 || s.RetryUnix < 0 || s.RetryUnix > 1<<40 {
 		return ErrInvalid
 	}
 	s.UpdatedUnix = now
@@ -182,6 +198,9 @@ func (a *Agent) ConfigureSchedule(ctx context.Context, c Schedule) error {
 	return a.store.WithLock(ctx, func() error {
 		s, e := a.loadSchedule()
 		if errors.Is(e, os.ErrNotExist) {
+			if c.managed() {
+				return ErrInvalid
+			}
 			head, e := a.load()
 			if e != nil {
 				return e
@@ -214,20 +233,32 @@ func (a *Agent) ConfigureSchedule(ctx context.Context, c Schedule) error {
 				}
 				return nil
 			}
+			if s.Config.managed() || c.managed() {
+				pause := s.Config
+				pause.Revision++
+				pause.Enabled = false
+				if !s.Config.managed() || !s.Config.Enabled || c != pause {
+					return ingress.ErrDenied
+				}
+			}
 		}
 		if _, e = a.scheduledRelayAuthority(c); e != nil {
 			return e
 		}
-		s.Config = c
-		s.NextUnix = max(c.StartUnix, time.Now().Unix())
-		s.RetryUnix = 0
-		s.ErrorCode = ""
-		s.Phase = "READY"
-		if !c.Enabled {
-			s.Phase = "PAUSED"
-		}
+		s.configure(c, time.Now().Unix())
 		return a.saveSchedule(s)
 	})
+}
+
+func (s *scheduleState) configure(c Schedule, now int64) {
+	s.Config = c
+	s.NextUnix = max(c.StartUnix, now)
+	s.RetryUnix = 0
+	s.ErrorCode = ""
+	s.Phase = "READY"
+	if !c.Enabled {
+		s.Phase = "PAUSED"
+	}
 }
 func scheduleCode(s string) bool {
 	switch s {
@@ -267,7 +298,7 @@ func (a *Agent) completeSchedule(ctx context.Context, head state, pass *Schedule
 		if e != nil {
 			return e
 		}
-		if pass != nil && s.Config != pass.Config {
+		if pass != nil && s.Config != pass.Config || pass == nil && s.Config.managed() {
 			return ErrScheduleChanged
 		}
 		if head.Phase != "COMPLETE" || head.Sequence < s.LastSequence {
@@ -276,7 +307,9 @@ func (a *Agent) completeSchedule(ctx context.Context, head state, pass *Schedule
 		s.LastSequence = head.Sequence
 		s.LastGeneration = head.Generation
 		s.LastCompletedUnix = head.ObservedUnix
-		s.NextUnix = head.ObservedUnix + s.Config.IntervalSeconds
+		// The durable head may predate a replacement schedule. Reconciliation
+		// must not bring its first authorized start forward.
+		s.NextUnix = max(s.Config.StartUnix, head.ObservedUnix+s.Config.IntervalSeconds)
 		s.RetryUnix = 0
 		s.ErrorCode = ""
 		s.Operation = ""
@@ -311,6 +344,9 @@ func (a *Agent) attemptScheduleLocked(ctx context.Context, expected Schedule, pa
 	}
 	if status.Config != expected || !expected.Enabled {
 		return ErrScheduleChanged
+	}
+	if pass == nil && expected.managed() {
+		return ingress.ErrDenied
 	}
 	if head.Sequence < status.LastSequence {
 		return ErrInvalid
@@ -401,6 +437,9 @@ func (a *Agent) scheduleStep(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	if status.Config.managed() {
+		return ingress.ErrDenied
+	}
 	if !status.Config.Enabled {
 		return nil
 	}
@@ -486,8 +525,10 @@ func (a *Agent) RunSchedule(ctx context.Context) error {
 	} else if len(head.WriterFence) != 0 {
 		return ErrWriterFenced
 	}
-	if _, e := a.ScheduleStatus(ctx); e != nil {
+	if status, e := a.ScheduleStatus(ctx); e != nil {
 		return e
+	} else if status.Config.managed() {
+		return ingress.ErrDenied
 	}
 	lease, e := statefile.OpenAt(a.root, "scheduler", 4096, false)
 	if e != nil {

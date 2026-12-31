@@ -556,6 +556,10 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	node := parts[5]
 	action := parts[6]
+	if len(parts) >= 9 && action == "domains" && parts[8] == "source-schedule" {
+		h.serveSourceSchedule(w, r, p, tenant, node, parts[7], parts[9:])
+		return
+	}
 	if len(parts) == 9 && action == "domains" && parts[8] == "report-pull" {
 		h.serveReportPull(w, r, p, tenant, node, parts[7])
 		return

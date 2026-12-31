@@ -493,6 +493,13 @@ func inspectSnapshot(ctx context.Context, reader io.Reader, trust SnapshotTrust,
 		out.Receipts = append(out.Receipts, resolutionReceipt(state, op.Receipt))
 		out.Audit = append(out.Audit, op.Audit)
 	}
+	for _, assignment := range state.SourceAssignments {
+		for _, a := range assignment.auditEvents() {
+			out.Audit = append(out.Audit, a)
+			out.Receipts = append(out.Receipts, Receipt{Format: "outpost-management-receipt-1", Operation: a.Operation,
+				RequestDigest: a.RequestDigest, State: a.State, ObservedUnix: a.ObservedUnix, ResultDigest: a.ResultDigest})
+		}
+	}
 	for _, step := range state.RetentionSteps {
 		out.Audit = append(out.Audit, step.audit())
 	}
