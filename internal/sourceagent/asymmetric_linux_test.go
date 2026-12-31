@@ -412,7 +412,105 @@ func (m *asymmetricTraffic) begin() {
 	m.puts, m.relays, m.peerBytes, m.forwardedBeforeSeal, m.sealed = nil, nil, 0, 0, false
 }
 
+// The same generation can be acknowledged repeatedly. Observe its first
+// durable publication on each holder, independently of readback and polling.
+type asymmetricPublications struct {
+	mu           sync.Mutex
+	byGeneration map[string][3]time.Time
+}
+
+func (p *asymmetricPublications) record(id string, holder int, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.byGeneration == nil {
+		p.byGeneration = make(map[string][3]time.Time)
+	}
+	stamps := p.byGeneration[id]
+	if stamps[holder].IsZero() {
+		stamps[holder] = now
+		p.byGeneration[id] = stamps
+	}
+}
+
+func (p *asymmetricPublications) offsets(r asymmetricResult, started, observed time.Time) ([3]int64, error) {
+	p.mu.Lock()
+	stamps := p.byGeneration[r.Generation]
+	p.mu.Unlock()
+	var offsets [3]int64
+	for n, stamp := range stamps {
+		if stamp.IsZero() || !stamp.After(started) {
+			return [3]int64{}, errors.New("missing or stale replica publication")
+		}
+		elapsed := stamp.Sub(started)
+		seconds := elapsed.Seconds()
+		if n == 2 {
+			// The follower starts only after the two-replica checkpoint.
+			if seconds < r.CompleteSeconds || stamp.After(observed) {
+				return [3]int64{}, errors.New("follower publication outside pull window")
+			}
+		} else {
+			earliest, latest := r.SealedSeconds, r.ReleasedSeconds
+			if r.ReleasePolicy == capture.PairedSplitCoverage {
+				// This fixture holds publication until coverage releases the source.
+				earliest, latest = r.ReleasedSeconds, r.CompleteSeconds
+			}
+			if seconds < earliest || seconds > latest {
+				return [3]int64{}, errors.New("replica publication outside release policy window")
+			}
+		}
+		offsets[n] = elapsed.Nanoseconds()
+	}
+	return offsets, nil
+}
+
+func TestAsymmetricReplicaPublicationTimes(t *testing.T) {
+	start := time.Now()
+	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+	result := asymmetricResult{Generation: storage.Hash([]byte("next")), SealedSeconds: 1, ReleasedSeconds: 4, CompleteSeconds: 7}
+	var p asymmetricPublications
+	p.record(result.Generation, 1, at(2))
+	p.record(result.Generation, 0, at(3))
+	p.record(result.Generation, 1, at(6)) // never replace the first observation
+	p.record(storage.Hash([]byte("other")), 2, at(8))
+	if _, err := p.offsets(result, start, at(9)); err == nil {
+		t.Fatal("counted publication of a different generation")
+	}
+	p.record(result.Generation, 2, at(8))
+	got, err := p.offsets(result, start, at(9))
+	must(t, err)
+	if got != [3]int64{3e9, 2e9, 8e9} {
+		t.Fatal("incorrect first publication offsets", got)
+	}
+	for _, tc := range []struct {
+		name, policy string
+		a, b, c      int
+		wantError    bool
+	}{
+		{"split after coverage", capture.PairedSplitCoverage, 6, 5, 8, false},
+		{"split before release", capture.PairedSplitCoverage, 3, 5, 8, true},
+		{"split after checkpoint", capture.PairedSplitCoverage, 6, 8, 8, true},
+		{"before capture", "", -1, 2, 8, true},
+		{"before seal", "", 0, 3, 8, true},
+		{"full after release", "", 3, 5, 8, true},
+		{"early follower", "", 2, 3, 6, true},
+		{"late follower", "", 2, 3, 10, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events asymmetricPublications
+			for i, secs := range [3]int{tc.a, tc.b, tc.c} {
+				events.record(result.Generation, i, at(secs))
+			}
+			r := result
+			r.ReleasePolicy = tc.policy
+			if _, err := events.offsets(r, start, at(9)); (err != nil) != tc.wantError {
+				t.Fatalf("unexpected publication window result: %v", err)
+			}
+		})
+	}
+}
+
 type asymmetricFixture struct {
+	published              asymmetricPublications
 	f                      *fixture
 	traffic                *asymmetricTraffic
 	workers                [3]*worker.Worker
@@ -542,6 +640,9 @@ func newAsymmetricFixtureOptions(t *testing.T, epoch *fixtureEpoch, split bool, 
 		w, err := worker.Open(opts)
 		must(t, err)
 		x.workers[n] = w
+		w.OnReplicaPublished = func(generationID string) {
+			x.published.record(generationID, n, time.Now())
+		}
 		t.Cleanup(func() { must(t, w.Close()) })
 		if n < 2 {
 			w.Fault = func(point string) error {
@@ -635,6 +736,7 @@ type asymmetricResult struct {
 	LargeWriteOverlap                                                bool
 	SourceReadBytesPerSecond, InitialBodyBytesPerSecond              float64
 	SealedSeconds, ReleasedSeconds, CompleteSeconds, FollowerSeconds float64
+	PublishedNS                                                      [3]int64 // A, B and C, monotonic offsets from capture start
 	Milestones                                                       *Milestones
 	Traffic                                                          asymmetricSnapshot
 	deferred                                                         asymmetricDeferredTiming // private to the producer, never part of the result JSON
@@ -1008,6 +1110,8 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	stopC()
 	// Shutdown includes any lease retries. The first COMPLETE does not.
 	r.FollowerSeconds = time.Since(started).Seconds()
+	r.PublishedNS, err = x.published.offsets(r, started, completion.first)
+	must(t, err)
 	cObserved, cUpdatedUnix := completion.first.Sub(started), completion.updatedUnix
 	r.Traffic = x.traffic.snapshot()
 	seen := map[string]bool{}

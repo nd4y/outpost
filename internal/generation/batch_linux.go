@@ -323,7 +323,13 @@ func (r *Replica) publishComplete(s *state, id string, c Catalog) error {
 		}
 	}
 	s.Revision++
-	return r.save(*s)
+	if err := r.save(*s); err != nil {
+		return err
+	}
+	if r.OnPublished != nil {
+		r.OnPublished(id)
+	}
+	return nil
 }
 
 // ReceiveBatch copies and verifies at most maxObjects/maxBytes of payload per

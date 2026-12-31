@@ -68,6 +68,9 @@ type Replica struct {
 	trust     Trust
 	indexKey  ed25519.PrivateKey
 	indexNode string
+	// OnPublished is an optional local test observer. Set it before use.
+	// It runs under the replica lock and must not block or reenter the replica.
+	OnPublished func(generationID string)
 	// Fault is a development-test hook; production callers leave it nil.
 	Fault             func(string) error
 	Admit             statefile.Admission

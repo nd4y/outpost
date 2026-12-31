@@ -641,6 +641,16 @@ const requiredFlows = [
     "TestAsymmetricProviderReleaseTiming",
   ],
   [
+    ["REQ-04", "REQ-05", "REQ-42"],
+    "internal/sourceagent/asymmetric_linux_test.go",
+    "TestAsymmetricReplicaPublicationTimes",
+  ],
+  [
+    ["REQ-22", "REQ-25"],
+    "internal/generation/publication_observer_linux_test.go",
+    "TestReplicaPublicationObserver",
+  ],
+  [
     ["REQ-22", "REQ-25", "REQ-31"],
     "internal/generation/crash_linux_test.go",
     "TestReplicaSIGKILLMissingDependencyBlocksPublication",

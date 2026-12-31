@@ -276,8 +276,22 @@ function capture(data, name, phase, r, log) {
   const observed = timestamp(timing.cCompleteObservedUTC);
   assert(timestamp(timing.captureStartedUTC) < observed && observed <= ready);
   const elapsed = count(timing.cCompleteObservedNS);
-  const completeNS = Math.round(r.CompleteSeconds * 1e9);
-  assert(elapsed >= completeNS && elapsed <= Math.round(r.FollowerSeconds * 1e9));
+  const [sealedNS, releasedNS, completeNS, followerNS] = times.map((n) => Math.round(n * 1e9));
+  assert(elapsed >= completeNS && elapsed <= followerNS);
+  // These monotonic offsets measure publication, independently of readback
+  // timestamps and the later observation of C's completed pull.
+  const published = r.PublishedNS;
+  assert(
+    Array.isArray(published) && published.length === 3 && published.every(positive),
+    "Invalid replica publication times",
+  );
+  const [a, b, c] = published;
+  const earliest = r.ReleasePolicy ? releasedNS : sealedNS;
+  const latest = r.ReleasePolicy ? completeNS : releasedNS;
+  assert(
+    [a, b].every((n) => n >= earliest && n <= latest) && c >= completeNS && c <= elapsed,
+    "Replica publication outside capture window",
+  );
   // C only starts pulling after A and B complete. Its 100 Mbit/s input gate
   // reserves 80 ns per body byte, independently of the sender's output gate.
   assert(
@@ -307,7 +321,11 @@ function capture(data, name, phase, r, log) {
   reads.forEach((n, k) =>
     assert(m.replicas.some((v) => v.target === metrics.ids[k] && v.verifiedUnix === n)),
   );
-  return { metrics, timing };
+  return {
+    metrics,
+    timing,
+    publishedNS: { first: Math.min(a, b, c), a, b, c },
+  };
 }
 
 function readerLog(readBytes, stage) {
@@ -515,7 +533,7 @@ function validateCases(data, commit, readBytes, expectedNames) {
     fields(result.Results, phases);
     const [base, patched] = phases.map((phase) => {
       const r = result.Results[phase];
-      const { metrics, timing } = capture(data, name, phase, r, log);
+      const { metrics, timing, publishedNS } = capture(data, name, phase, r, log);
       const { ids, ...totals } = metrics;
       captures.push({
         name,
@@ -527,6 +545,7 @@ function validateCases(data, commit, readBytes, expectedNames) {
         retryBytes: r.RetryBytes,
         ciphertextReadbackBytes: r.CiphertextReadbackBytes,
         sealedSeconds: r.SealedSeconds,
+        publishedNS,
         sourceReadBytesPerSecond: r.SourceReadBytesPerSecond,
         initialBodyBytesPerSecond: r.InitialBodyBytesPerSecond,
         verifiedSecondsFromSnapshot: {

@@ -126,6 +126,7 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
         ReleasedSeconds: split ? 22 : 29,
         CompleteSeconds: 30,
         FollowerSeconds: 46,
+        PublishedNS: paired ? [24e9, 23e9 + 1, 45e9 - 1] : [23e9, 24e9, 45e9 - 1],
         Milestones: {
           snapshotUnix: unix(0),
           providerReleaseUnix: unix(split ? 22 : 29),
@@ -323,7 +324,17 @@ for (const item of checked.captures) {
   assert.equal(item.retryBytes, 0);
   assert.equal(item.ciphertextReadbackBytes, 1234);
   assert.equal(item.sealedSeconds, 20);
-  assert.deepEqual(item.verifiedSecondsFromSnapshot, { first: 25, a: 25, b: 27 });
+  assert.deepEqual(
+    item.publishedNS,
+    item.name.endsWith("-paired")
+      ? { first: 23e9 + 1, a: 24e9, b: 23e9 + 1, c: 45e9 - 1 }
+      : { first: 23e9, a: 23e9, b: 24e9, c: 45e9 - 1 },
+  );
+  assert.deepEqual(item.verifiedSecondsFromSnapshot, {
+    first: 25,
+    a: 25,
+    b: 27,
+  });
   assert.equal(item.cPullUpdateSecondsFromSnapshot, 44);
   assert.equal(item.cCompleteObservedNS, 45e9);
   assert.equal(item.followerSeconds, 46);
@@ -332,7 +343,12 @@ for (const item of checked.captures) {
     item.name.endsWith("-paired") && item.phase === "base" ? 7_200_000_000 : 0,
   );
 }
-assert.throws(() => validateAsymmetricSerialEvidence(data, { ...options, commit: "a".repeat(40) }));
+assert.throws(() =>
+  validateAsymmetricSerialEvidence(data, {
+    ...options,
+    commit: "a".repeat(40),
+  }),
+);
 
 const first = data.cases[0].name;
 const single = (manifest) => ({ ...manifest, cases: [manifest.cases[0]] });
@@ -398,6 +414,46 @@ function alterProducer(row, change, phase = "patched") {
   const updated = change(log, result);
   row.resultSHA256 = save(result);
   row.producerLogSHA256 = save(updated.replace(old, JSON.stringify(result.Results[phase])));
+}
+
+// Rehash the capture and its log together. Both validators must enforce
+// publication windows even when all other evidence agrees.
+for (const [index, published, valid] of [
+  [0, [20e9, 29e9, 45e9], true],
+  [3, [30e9, 22e9, 45e9], true],
+  [0, undefined],
+  [0, null],
+  [0, [23e9, 24e9]],
+  [0, [23e9, 24e9, 45e9, 45e9]],
+  [0, [23e9, "24000000000", 45e9]],
+  [0, [23e9 + 0.5, 24e9, 45e9]],
+  [0, [23e9, 24e9, 0]],
+  [0, [23e9, 24e9, Number.MAX_SAFE_INTEGER + 1]],
+  [0, [20e9 - 1, 24e9, 45e9]],
+  [0, [23e9, 29e9 + 1, 45e9]],
+  [3, [22e9 - 1, 24e9, 45e9]],
+  [3, [23e9, 30e9 + 1, 45e9]],
+  [0, [23e9, 24e9, 30e9 - 1]],
+  [3, [23e9, 24e9, 45e9 + 1]],
+]) {
+  const changed = structuredClone(data);
+  const row = changed.cases[index];
+  alterProducer(row, (log, result) => {
+    result.Results.patched.PublishedNS = published;
+    return log;
+  });
+  const local = { ...changed, cases: [row] };
+  for (const validate of [
+    () =>
+      validateAsymmetricSerialCaseEvidence(local, {
+        ...options,
+        expectedCase: row.name,
+      }),
+    () => validateAsymmetricSerialEvidence(changed, options),
+  ]) {
+    if (valid) validate();
+    else assert.throws(validate, /publication/);
+  }
 }
 
 // Vary one release policy and one phase. The foreground transfer can speed

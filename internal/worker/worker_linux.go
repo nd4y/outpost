@@ -75,6 +75,9 @@ type view struct {
 	peerObjectBodies      chan peerObjectBodyEvent
 }
 type Worker struct {
+	// OnReplicaPublished is a local test observer set before Run. It must
+	// return promptly without calling back into the worker or replica.
+	OnReplicaPublished func(generationID string)
 	// Fault is a local test hook, never accepted from shared configuration.
 	Fault        func(string) error
 	root         *os.Root
@@ -444,6 +447,7 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 		if e != nil {
 			return fail(e)
 		}
+		local.replica.OnPublished = w.OnReplicaPublished
 		e = w.createOrOpen(ctx, filepath.Join(dir, "peer"), func(init bool) error {
 			var e error
 			local.journal, e = peer.OpenJournalAt(w.root, w.relative(filepath.Join(dir, "peer")), w.node, d.Trust, init)
