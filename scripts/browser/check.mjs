@@ -958,7 +958,12 @@ try {
       await page.unroute(policyRoute);
     }
     await page.locator("#refresh").click();
+    // The injected three-row inventory and the original signed report are both
+    // stale. Wait for the refresh to replace the rows before installing new routes.
+    await contains(page, "#notice", "View loaded");
     await contains(page, "#report-state", "STALE");
+    assert.equal(await tableRows.count(), 1);
+    await checkLatest(false, 1, 0);
   });
   await test("verified restore time and selection are separate from copy coverage", async () => {
     const reportRoute = "**/domains/**/report";
