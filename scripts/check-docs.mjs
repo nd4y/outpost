@@ -838,6 +838,16 @@ const requiredFlows = [
     "test_backup_rechecks_after_page_load_and_outage_preserves_autonomy",
   ],
   [
+    ["REQ-18"],
+    "scripts/test_source_control.py",
+    "test_domain_deadline_is_exclusive_online_and_offline",
+  ],
+  [
+    ["REQ-18"],
+    "scripts/test_source_control.py",
+    "test_rejects_bad_domain_windows_and_ambiguous_trust",
+  ],
+  [
     ["REQ-37"],
     "scripts/test_source_schedule_agent.py",
     "test_schedule_owned_is_explicit_and_never_part_of_manual_capture",

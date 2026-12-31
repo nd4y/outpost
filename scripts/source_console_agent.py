@@ -160,6 +160,23 @@ def check_limits(limits):
             + integer(limits["telemetry"], 65536) < capacity)
 
 
+def receiver_window(policy, grant):
+    """Match the domain's exclusive control deadline, including offline use."""
+    domain_id = identifier(grant["trust"]["domain"])
+    require(type(policy["domains"]) is list)
+    domain, = [item for item in policy["domains"] if item["trust"]["domain"] == domain_id]
+    require(domain["trust"] == grant["trust"])
+    start = integer(policy["notBefore"], 1, 1 << 40)
+    end = integer(policy["expiresUnix"], start + 1, 1 << 40)
+    # Zero is the Go wire default. Reject non-integral and out-of-policy
+    # deadlines before falling back to the node expiry.
+    deadline = integer(domain.get("offlineUntilUnix", 0), 0, end) or end
+    start = max(start, integer(grant["notBefore"], 1, 1 << 40))
+    end = min(deadline, integer(grant["expiresUnix"], 1, 1 << 40))
+    require(start < end)
+    return start, end
+
+
 def check_grant(grant, local, profile):
     # This profile carries an ingress identity, not a node class. The operator
     # verifies its trusted placement in the separately signed worker policy.

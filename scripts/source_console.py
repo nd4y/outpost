@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from source_console_agent import Agent
+from source_console_agent import Agent, receiver_window
 from source_console_ui import render, render_setup
 
 
@@ -264,9 +264,9 @@ class Enrollment:
         require(parts.scheme == "https" and parts.hostname and not parts.username and not parts.password
                 and self.endpoint == "https://" + parts.netloc and parts.port != 0)
         require(re.fullmatch("[0-9a-f]{64}", grant["profile"]) and re.fullmatch("[0-9a-f]{64}", receiver))
-        self.expiry = min(grant["expiresUnix"], policy["expiresUnix"])
+        self.start, self.expiry = receiver_window(policy, grant)
         self.limit = min(64, grant["maxBytes"] // (2 << 20))
-        require(self.limit > 0 and max(grant["notBefore"], policy["notBefore"]) <= time.time() < self.expiry)
+        require(self.limit > 0 and self.start <= time.time() < self.expiry)
 
     def inventory(self):
         return (read(self.args.enroll / "volume.json"), read(self.args.enroll / "tree.json"),
@@ -299,7 +299,7 @@ class Enrollment:
         if self.control and not self.control.refresh():
             self.secret = secrets.token_hex(32)
             return self
-        require(self.inventory() == self.inputs and time.time() < self.expiry)
+        require(self.inventory() == self.inputs and self.start <= time.time() < self.expiry)
         require(not self.dest.exists() and not self.dest.is_symlink())
         volume, tree, grant, _, public = self.inputs
         domain = grant["trust"]["domain"]

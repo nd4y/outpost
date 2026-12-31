@@ -1844,6 +1844,14 @@
           "name": "test_backup_rechecks_after_page_load_and_outage_preserves_autonomy"
         },
         {
+          "path": "scripts/test_source_control.py",
+          "name": "test_domain_deadline_is_exclusive_online_and_offline"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_rejects_bad_domain_windows_and_ambiguous_trust"
+        },
+        {
           "path": "scripts/test_source_schedule_console.py",
           "name": "test_due_pass_requires_matching_policy_and_local_ownership"
         },

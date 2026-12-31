@@ -3585,6 +3585,466 @@
           }
         }
       }
+    },
+    "/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule": {
+      "get": {
+        "operationId": "sourceScheduleStatus",
+        "summary": "Read the source schedule for the current receiver policy",
+        "description": "Report the desired revision and any signed installation receipt. This read does not contact the source or attest a backup.",
+        "x-required-roles": ["owner"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read the source schedule for the current receiver policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceScheduleStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role and permission for this scope are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Report collection is unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "setSourceSchedule",
+        "summary": "Assign an interval or pause an enrolled source",
+        "description": "Owner only. Match the exact policy, source, profile and previous revision. Repeating the current operation with identical input returns the same desired revision. Source approval is independent.",
+        "x-required-roles": ["owner"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "X-Outpost-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Browser requests must use the configured public origin."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Assign an interval or pause an enrolled source",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceScheduleStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role and permission for this scope are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Report collection is unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The expected revision differs from the current revision. Read the status again before submitting another action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1024 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceScheduleControl"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule/assignment": {
+      "get": {
+        "operationId": "fetchSourceSchedule",
+        "summary": "Pull the signed source schedule",
+        "description": "Only the enrolled source matching the active grant and the explicit policy relay can fetch this assignment. Empty delivery means there is no assignment for this policy.",
+        "x-required-roles": ["node"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pull the signed source schedule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceAssignmentDelivery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role and permission for this scope are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Report collection is unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule/receipt": {
+      "put": {
+        "operationId": "acknowledgeSourceSchedule",
+        "summary": "Acknowledge local installation",
+        "description": "The source repeats its signed installation receipt after a lost response. Acknowledgment records configuration only and grants no backup or restore credit.",
+        "x-required-roles": ["node"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "X-Outpost-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Browser requests must use the configured public origin."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Acknowledge local installation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceAssignmentAcknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role and permission for this scope are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Report collection is unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The expected revision differs from the current revision. Read the status again before submitting another action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1024 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceAssignmentAck"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7169,6 +7629,348 @@
             "items": false
           }
         ]
+      },
+      "SourceScheduleControl": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "operationId",
+          "expectedRevision",
+          "source",
+          "profile",
+          "configurationDigest",
+          "enabled",
+          "intervalMinutes"
+        ],
+        "properties": {
+          "format": {
+            "const": "outpost-source-schedule-control-1"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "source": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "configurationDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "intervalMinutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 525600
+          }
+        }
+      },
+      "SourceScheduleStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "tenant",
+          "node",
+          "domain",
+          "source",
+          "profile",
+          "service",
+          "configurationDigest",
+          "expiresUnix",
+          "revision",
+          "phase",
+          "enabled",
+          "intervalMinutes"
+        ],
+        "properties": {
+          "format": {
+            "const": "outpost-source-schedule-status-1"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "service": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "configurationDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "expiresUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "phase": {
+            "enum": ["NONE", "PENDING", "APPLIED"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "intervalMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 525600
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "orderDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "issuedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "appliedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "localRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "SourceAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "service",
+          "publicKey",
+          "tenant",
+          "node",
+          "domain",
+          "source",
+          "profile",
+          "configurationDigest",
+          "operationId",
+          "actor",
+          "revision",
+          "enabled",
+          "intervalMinutes",
+          "issuedUnix",
+          "expiresUnix",
+          "signature"
+        ],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-1"
+          },
+          "service": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "publicKey": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 44,
+            "maxLength": 44
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "configurationDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "intervalMinutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 525600
+          },
+          "issuedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "expiresUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "signature": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 88,
+            "maxLength": 88
+          }
+        }
+      },
+      "SourceAssignmentDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "document"],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-delivery-1"
+          },
+          "document": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "maxLength": 10924,
+            "description": "Empty if no assignment exists, otherwise the exact signed SourceAssignment bytes."
+          }
+        }
+      },
+      "SourceAssignmentReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "tenant",
+          "node",
+          "domain",
+          "source",
+          "profile",
+          "operationId",
+          "revision",
+          "orderDigest",
+          "localRevision",
+          "appliedUnix",
+          "signature"
+        ],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-receipt-1"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "orderDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "localRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "appliedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "signature": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 88,
+            "maxLength": 88
+          }
+        }
+      },
+      "SourceAssignmentAck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "document"],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-ack-1"
+          },
+          "document": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "maxLength": 10924,
+            "minLength": 4,
+            "description": "Exact signed SourceAssignmentReceipt bytes."
+          }
+        }
+      },
+      "SourceAssignmentAcknowledged": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "orderDigest", "revision", "localRevision"],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-acknowledged-1"
+          },
+          "orderDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "localRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
       }
     }
   }

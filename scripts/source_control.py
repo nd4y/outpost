@@ -7,7 +7,7 @@ import ssl
 import time
 from urllib.parse import urlsplit
 
-from source_console_agent import absolute, decode, identifier, integer, private, read, require
+from source_console_agent import absolute, decode, identifier, integer, private, read, receiver_window, require
 
 
 PRIVATE = Path("/private")
@@ -36,8 +36,7 @@ class PinnedControl:
         self.receiver = identifier(grant["ingress"])
         require(policy["node"] == self.receiver and policy["ingress"] == [grant])
         self.revision = integer(policy["revision"])
-        self.start = max(integer(policy["notBefore"]), integer(grant["notBefore"]))
-        self.end = min(integer(policy["expiresUnix"]), integer(grant["expiresUnix"]))
+        self.start, self.end = receiver_window(policy, grant)
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         self.tls.minimum_version = self.tls.maximum_version = ssl.TLSVersion.TLSv1_3
         self.tls.hostname_checks_common_name = False
@@ -86,6 +85,7 @@ class PinnedControl:
         try:
             require(read(absolute(POLICY), LIMIT) == self.pin
                     and read(absolute(PRIVATE / "authority.json"), 16 << 10) == self.authority)
+            require(self.start <= time.time() < self.end)
             self.status = self._pull()
             require(self.start <= time.time() < self.end)
         except (ValueError, OSError):

@@ -22,8 +22,10 @@ class SourceControlTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.receiver = "a" * 64
-        grant = dict(ingress=self.receiver, notBefore=1, expiresUnix=int(time.time()) + 600)
+        grant = dict(ingress=self.receiver, trust=dict(domain="d" * 64, epoch=1),
+                     notBefore=1, expiresUnix=int(time.time()) + 600)
         self.raw = json.dumps(dict(node=self.receiver, ingress=[grant], revision=42,
+                                   domains=[dict(trust=grant["trust"])],
                                    notBefore=1, expiresUnix=grant["expiresUnix"])).encode()
         self.policy = self.root / "policy.json"
         for name, value in (("authority.json", json.dumps(grant).encode()), ("policy.json", self.raw),
@@ -123,6 +125,49 @@ class SourceControlTests(unittest.TestCase):
         agent.capture.assert_called_once_with(0, resume=False)
         self.assertEqual(app.state["phase"], "COMPLETE")
         self.assertIn("Центр недоступен", app.control.decorate("<main></main>", "ru"))
+
+    def test_domain_deadline_is_exclusive_online_and_offline(self):
+        doc = json.loads(self.raw)
+        deadline = doc["expiresUnix"] - 300
+        doc["domains"][0]["offlineUntilUnix"] = deadline
+        body = json.dumps(doc).encode()
+        self.policy.write_bytes(body)
+        self.reply.read.return_value = body
+        for outcome in ("online", "offline"):
+            with self.subTest(outcome=outcome):
+                config = self.open_control()
+                self.assertEqual(config.end, deadline)
+                self.client.request.side_effect = None
+                with mock.patch.object(control.time, "time", return_value=deadline - 1):
+                    self.assertTrue(config.refresh())
+                    if outcome == "offline":
+                        self.client.request.side_effect = TimeoutError
+                        self.assertTrue(config.refresh())
+                before = self.client.request.call_count
+                with mock.patch.object(control.time, "time", return_value=deadline):
+                    self.assertFalse(config.refresh())
+                    self.assertFalse(self.open_control().refresh())
+                self.assertEqual(self.client.request.call_count, before)
+                self.assertEqual(config.status, "invalid")
+        self.client.request.side_effect = None
+        with mock.patch.object(control.time, "time", side_effect=[deadline - 1, deadline]):
+            self.assertFalse(config.refresh())
+
+    def test_rejects_bad_domain_windows_and_ambiguous_trust(self):
+        doc = json.loads(self.raw)
+        original = doc["domains"][0]
+        self.assertEqual(self.config.end, doc["expiresUnix"])
+        for bad in (False, None, "0", -1, 1, doc["expiresUnix"] + 1, 10.1):
+            self.policy.write_bytes(json.dumps(dict(doc, domains=[dict(original, offlineUntilUnix=bad)])).encode())
+            with self.subTest(bad=bad), self.assertRaises((ValueError, KeyError)):
+                self.open_control()
+        for domains in ([], [original, original], [dict(trust=dict(domain="f" * 64))],
+                        [dict(trust=dict(original["trust"], epoch=7))]):
+            self.policy.write_bytes(json.dumps(dict(doc, domains=domains)).encode())
+            with self.assertRaises((ValueError, KeyError)):
+                self.open_control()
+        self.policy.write_bytes(json.dumps(dict(doc, domains=[dict(original, offlineUntilUnix=0)])).encode())
+        self.assertEqual(self.open_control().end, doc["expiresUnix"])
 
     def test_endpoint_is_https_origin_only(self):
         for value in ("http://control", "https://user@control", "https://control/other",
