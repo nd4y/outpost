@@ -46,10 +46,10 @@ section > * + *, form > * + * { margin-top: 1rem }
 .notice { padding: .85rem 1rem; border-radius: .5rem }
 .notice, .warning { background: var(--warn-bg); color: var(--warn) }
 label { display: block; font-weight: 600 }
-select, button { border-radius: .5rem; font: inherit; max-width: 100%; padding: .65rem .8rem }
-select { display: block; width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--muted); margin-top: .4rem }
+select, button, .field { border-radius: .5rem; font: inherit; max-width: 100%; padding: .65rem .8rem }
+select, .field { display: block; width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--muted); margin-top: .4rem }
 .confirm { display: flex; align-items: flex-start; gap: .75rem; font-weight: 450; padding: .6rem 0; cursor: pointer }
-input { flex: none; width: 1.25rem; height: 1.25rem; margin: .15rem 0 0; accent-color: var(--accent) }
+input[type="checkbox"] { flex: none; width: 1.25rem; height: 1.25rem; margin: .15rem 0 0; accent-color: var(--accent) }
 button { background: var(--accent); color: var(--on-accent); font-weight: 700; border: 1px solid transparent; cursor: pointer }
 dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .8rem; padding: .6rem 0 }
 dd { font-weight: 600 }
@@ -201,24 +201,7 @@ def render(view, token, lang) -> str:
         f'<p>{tr("История пока пуста.", "No history yet.")}</p>'
     )
     title = tr("Резервное копирование", "Source backup")
-    return f"""<!doctype html>
-<html lang="{lang}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="same-origin">
-  <title>{title} · Outpost</title>
-  <style>{STYLE}</style>
-</head>
-<body>
-<header>
-  <div class="brand">Outpost</div>
-  <nav aria-label="{tr('Язык', 'Language')}">
-    <a lang="ru" href="/?lang=ru" aria-label="Русский"{tr(' aria-current="page"', '')}>RU</a>
-    <a lang="en" href="/?lang=en" aria-label="English"{tr('', ' aria-current="page"')}>EN</a>
-  </nav>
-</header>
-<main>
+    body = f"""
   <div class="heading">
     <h1>{title}</h1>
     <a href="/?lang={lang}">{tr("Обновить состояние", "Refresh status")}</a>
@@ -242,7 +225,94 @@ def render(view, token, lang) -> str:
   <section class="history" aria-labelledby="history">
     <h2 id="history">{tr("История поколений", "Generation history")}</h2>
     {history}
-  </section>
+  </section>"""
+    return _page(view, lang, tr, title, body)
+
+
+def render_setup(view, token, lang) -> str:
+    """Offer only the source and receiver approved for this installation."""
+    lang = "ru" if lang == "ru" else "en"
+
+    def tr(ru, en):
+        return ru if lang == "ru" else en
+
+    title = tr("Первичная настройка", "Initial setup")
+    tree = _text(view["tree"])
+    receiver = _text(view["receiver"])
+    target = _text(view["target"])
+    maximum = _text(view["maxMiB"])
+    default = _text(min(64, view["maxMiB"]))
+    body = f"""
+  <div class="heading">
+    <h1>{title}</h1>
+    <span class="badge">{tr("Ручной запуск", "Manual backup")}</span>
+  </div>
+  <div class="grid">
+    <section aria-labelledby="job">
+      <h2 id="job">{tr("Задание резервного копирования", "Backup job")}</h2>
+      <p>{tr("Выберите разрешённые источник и приёмник. Все поля обязательны.",
+             "Choose the approved source and receiver. All fields are required.")}</p>
+      <form method="post" action="/setup" autocomplete="off">
+        <input type="hidden" name="token" value="{_text(token)}">
+        <input type="hidden" name="lang" value="{lang}">
+        <label for="label">{tr("Имя задания", "Job name")}</label>
+        <input class="field" id="label" name="label" type="text" maxlength="80" required>
+        <label for="tree">{tr("Путь источника", "Source path")}</label>
+        <select id="tree" name="tree" required>
+          <option value="">{tr("Выберите источник", "Choose a source")}</option>
+          <option value="{tree}">{tree}</option>
+        </select>
+        <label for="receiver">{tr("Доверенный приёмник", "Trusted receiver")}</label>
+        <select id="receiver" name="receiver" required aria-describedby="receiver-id">
+          <option value="">{tr("Выберите приёмник", "Choose a receiver")}</option>
+          <option value="{receiver}">{target}</option>
+        </select>
+        <label for="targetLabel">{tr("Имя приёмника", "Receiver name")}</label>
+        <input class="field" id="targetLabel" name="targetLabel" type="text" maxlength="80" required>
+        <label for="limit">{tr("Лимит, МиБ", "Limit in MiB")} (1 - {maximum})</label>
+        <input class="field" id="limit" name="limit" type="number" min="1" max="{maximum}" step="1" value="{default}" required>
+        <label class="confirm"><input type="checkbox" name="confirm" value="yes" required>
+          {tr("Подтверждаю создание профиля и записи доступа для выбранного приёмника.",
+              "I confirm creating a profile and an access grant for this receiver.")}
+        </label>
+        <button type="submit">{tr("Создать профиль", "Create profile")}</button>
+      </form>
+    </section>
+    <section aria-labelledby="access">
+      <h2 id="access">{tr("Параметры доступа", "Access details")}</h2>
+      <p>{tr("Источник доступен только для чтения.", "The source is read-only.")}
+         <code class="generation">{tree}</code></p>
+      <p>{tr("Адрес приёмника", "Receiver address")}<code class="generation">{target}</code></p>
+      <p id="receiver-id">{tr("Идентификатор приёмника", "Receiver ID")}<code class="generation">{receiver}</code></p>
+      <p>{tr("Доступ до", "Access expires")} <bdi>{_text(view["expires"])}</bdi></p>
+      <h2>{tr("После создания профиля", "After creating the profile")}</h2>
+      <p>{tr("На следующем экране выберите профиль и активируйте его. Копирование начнётся только после отдельного запуска.",
+             "Select and activate the profile on the next screen. Copying starts only when you start a backup separately.")}</p>
+      <p>{tr("Расписание и облачные хранилища не используются.", "No schedule or cloud storage is used.")}</p>
+    </section>
+  </div>"""
+    return _page(view, lang, tr, title, body)
+
+
+def _page(view, lang, tr, title, body):
+    return f"""<!doctype html>
+<html lang="{lang}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>{title} · Outpost</title>
+  <style>{STYLE}</style>
+</head>
+<body>
+<header>
+  <div class="brand">Outpost</div>
+  <nav aria-label="{tr('Язык', 'Language')}">
+    <a lang="ru" href="/?lang=ru" aria-label="Русский"{tr(' aria-current="page"', '')}>RU</a>
+    <a lang="en" href="/?lang=en" aria-label="English"{tr('', ' aria-current="page"')}>EN</a>
+  </nav>
+</header>
+<main>{body}
 </main>
 <footer>{tr("Редакция", "Revision")} <code>{_text(view["revision"])}</code></footer>
 </body>

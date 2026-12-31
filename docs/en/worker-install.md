@@ -383,6 +383,11 @@ Check both probes and the actual mounts before proceeding. The state disk and so
 ```sh
 "$op" volume-enroll --store "$SOURCE_VOLUME" --input "$PRIVATE/probe.json" \
   --node "$SOURCE_ID" --epoch 1 --output "$PRIVATE/volume.json"
+```
+
+For browser setup, go directly to the [local source console](#local-source-console). The wizard creates both configuration files. For the CLI or a manually prepared profile, continue below.
+
+```sh
 SOURCE_PROFILE="$PRIVATE/source.json"
 python3 -I - "$PRIVATE" "$SOURCE_VOLUME" "$TREE" "$ORIGIN_ID" "$SOURCE_ID" \
   "$NODE_ID" "$PROFILE_ID" "$DOMAIN_ID" "$ENDPOINT" <<'PY'
@@ -433,9 +438,29 @@ Continue with [Confirm receipt](#confirm-receipt).
 
 ### Local source console
 
-The trusted operator prepares the grants and `source.json` above once, stopping before `source-init`. Use one direct receiver per profile and one console process per job. Do not run a scheduler or a second controller for the same job.
+Use Linux, Python 3.11+ and the trusted source checkout matching the verified CLI. Run either command below from the checkout root. Use one console process per job, one direct receiver and no scheduler. Leave `source-init` to the setup button. The operator owns the writable console directory (`0700`) outside the backup tree. Use absolute paths without symlinks.
 
-On the Linux source, use Python 3.11+ and a trusted checkout of the selected commit. Keep `source_console.py`, `source_console_agent.py` and `source_console_ui.py` together in `scripts/`. As the operator, create the state directory outside the backup tree with mode `0700` and both configuration files with mode `0600`. In `/absolute/console.json`, use absolute paths without symlinks. Set `op` to the verified executable and `revision` to its commit from `outpost version` in 40 lowercase hex digits.
+#### First-run wizard
+
+**Trusted administrator.** Complete `source-probe` and `volume-enroll` above. Keep the tree read-only and the state volume writable at the exact absolute paths in their bindings. Mount `/private` (`0700`) read-only with only the following operator-owned files (`0600`).
+
+- `volume.json`, `tree.json`, `authority.json`, `public.json`
+- `ca.crt`, `source.crt`, `source.key`, `data-owner.json`, `writer-key.json`
+
+Mount the receiver's existing signed policy read-only at `/policy.json` (operator-owned, `0600`). Use the exact policy already verified by that receiver. No new signature is needed. Create `/console` and set `REVISION` to the verified commit from `outpost version` in 40 lowercase hex digits.
+
+```sh
+python3 -I scripts/source_console.py --enroll /private --directory /console \
+  --op /opt/outpost/outpost --revision "$REVISION" --port 18765
+```
+
+**Operator.** [Open the console](#open-the-console), select the bound folder and the sole HTTPS address in the signed policy, and name the job and receiver. The wizard allows up to 128 entries. Choose a whole MiB limit up to half the grant, capped at 64 MiB (32 MiB for the example above).
+
+Before transfer, check the address, receiver identity, domain and grant validity against the approved policy. Stop on any mismatch. Confirmation creates `source.json` and `console.json` together in one atomic step under `/console/enrollment`. Select and activate the saved profile separately. Restarting with the same command reopens it.
+
+#### Existing profile
+
+If you prepared `source.json` manually, use `--config` instead. Keep both configuration files private to the operator (`0600`). In `/absolute/console.json`, set `op` to the verified executable and `revision` to its full commit.
 
 ```json
 {
@@ -461,17 +486,19 @@ Start the console from the checkout root.
 python3 -I scripts/source_console.py --config /absolute/console.json
 ```
 
-The console listens only on `console.sock` inside `directory` with mode `0600`. On your own workstation, set `SOURCE_SSH` to the operator's SSH destination on the source. Forward the socket to loopback, adjusting the remote path to match the configuration.
+#### Open the console
+
+The console listens only on a Unix socket (`0600`). On your workstation, set `SOURCE_SSH` to the operator's SSH destination on the source. The wizard uses `/console/console.sock`. For the example with `--config`, use `/var/lib/outpost/console/console.sock` instead. Use the socket path visible to the SSH account.
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:/var/lib/outpost/console/console.sock "$SOURCE_SSH"
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:/console/console.sock "$SOURCE_SSH"
 ```
 
 Open `http://127.0.0.1:18765/?lang=en`. Select the approved source and receiver, confirm setup once and confirm each manual run separately. Continue an interrupted operation only when the action is `RESUME`. An uncertain outcome blocks another run. Check `source-status` with the same profile and ask the owner to reconcile the operation. [Verify the receipt](#confirm-receipt) and [restore a file](#restore-without-a-running-source) separately.
 
 ### Confirm receipt
 
-Require `result.phase=COMPLETE`, `result.sequence=1` and a nonempty `result.generation` on this fresh source. Save the operation and generation and create the private checkpoint.
+Require `result.phase=COMPLETE`, `result.sequence=1` and a nonempty `result.generation` on this fresh source. Save the operation and generation. The console already saves the first checkpoint at `<directory>/<profile-id>/1.json`. The wizard uses `source-` followed by the first 32 hex digits of `authority.json`'s `profile`. Run the following command only for the CLI workflow.
 
 ```sh
 "$op" source-checkpoint --bootstrap "$SOURCE_PROFILE" --output "$PRIVATE/checkpoint.json"

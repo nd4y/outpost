@@ -86,6 +86,50 @@ class SourceConsoleTests(unittest.TestCase):
     def form(self, action, **fields):
         return dict(action=action, token=self.app.token(), confirm="yes", lang="en", **fields)
 
+    def enrollment_form(self):
+        view = dict(tree='/data/<A & "B">', receiver="b" * 64, target="https://receiver.example",
+                    maxMiB=64, revision="a" * 40, expires="2035-01-01T00:00:00+00:00")
+        fake = SimpleNamespace(view=lambda: view, token=lambda: "c" * 64)
+        fields = dict(lang="ru", token=fake.token(), tree=view["tree"], receiver=view["receiver"],
+                      label="Документы", targetLabel="Копия", limit="64", confirm="yes")
+        return fake, fields
+
+    def test_setup_accepts_only_the_reviewed_source_and_receiver(self):
+        fake, fields = self.enrollment_form()
+        form = console.Enrollment.form
+        self.assertEqual(form(fake, fields), ("Документы", "Копия", 64))
+        for name in fields:
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                form(fake, {k: v for k, v in fields.items() if k != name})
+        for change in (dict(lang="fr"), dict(confirm="no"), dict(token="d" * 64), dict(tree="/other"),
+                       dict(receiver="e" * 64), dict(target=fake.view()["target"])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                form(fake, dict(fields, **change))
+
+    def test_setup_bounds_labels_and_requires_canonical_mib(self):
+        fake, fields = self.enrollment_form()
+        form = console.Enrollment.form
+        small = dict(fields, lang="en", label="A", targetLabel="B" * 80, limit="1")
+        self.assertEqual(form(fake, small), ("A", "B" * 80, 1))
+        for value in ("", "0", "01", "65", "+1", " 1", "1.0", "１", 1):
+            with self.subTest(limit=value), self.assertRaises(ValueError):
+                form(fake, dict(fields, limit=value))
+        for name in ("label", "targetLabel"):
+            for value in ("", " left", "right ", "a\nb", "x" * 81):
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    form(fake, dict(fields, **{name: value}))
+
+    def test_setup_escapes_tree_and_includes_form_fields(self):
+        fake, fields = self.enrollment_form()
+        for lang in ("ru", "en"):
+            with self.subTest(lang=lang):
+                page = console.render_setup(fake.view(), fake.token(), lang)
+                self.assertIn(escape(fields["tree"]), page)
+                self.assertNotIn(fields["tree"], page)
+                self.assertIn(fake.token(), page)
+                for name in fields:
+                    self.assertIn(f'name="{name}"', page)
+
     def test_only_selected_profile_runs_and_each_capture_needs_fresh_confirmation(self):
         setup = self.form("configure", profile="documents")
         for invalid in (dict(setup, profile="unknown"), dict(setup, confirm="no"), self.form("capture")):

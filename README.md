@@ -22,7 +22,7 @@ If you interrupt a [restore](docs/en/owner-recovery-package.md#cancel-a-file-res
 
 ## Connect nodes
 
-Use the [local source console](docs/en/worker-install.md#local-source-console) over SSH to select an approved source and receiver. Confirm setup once and each backup separately. The console runs no schedule. Check the receipt and test recovery separately.
+After a trusted administrator prepares the source and grants, open the [first-run wizard](docs/en/worker-install.md#first-run-wizard) over SSH. Choose the folder, check the receiver against its signed policy and set the backup limit. You can also use an existing profile. Confirm setup and each manual backup separately, then check the receipt and test recovery.
 
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.
 

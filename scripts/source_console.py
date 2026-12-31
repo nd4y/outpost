@@ -13,13 +13,14 @@ import secrets
 import socketserver
 import stat
 import sys
+import time
 import tempfile
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from source_console_agent import Agent
-from source_console_ui import render
+from source_console_ui import render, render_setup
 
 
 def require(ok):
@@ -177,6 +178,132 @@ class Console:
             self.reconcile()
 
 
+class Enrollment:
+    """Offer one authenticated installation inventory. No path comes from a form."""
+
+    def __init__(self, args):
+        from urllib.parse import urlsplit
+        self.args = args
+        self.dir = private(args.directory, True)
+        self.dest = self.dir / "enrollment"
+        self.host = "127.0.0.1:" + str(args.port)
+        self.secret = secrets.token_hex(32)
+        self.lock = (self.dir / "console.lock").open("a")
+        fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.inputs = self.inventory()
+        volume, tree, grant, policy, public = self.inputs
+        receiver = grant["ingress"]
+        source = grant["source"]
+        require(policy["node"] == receiver and receiver != source and policy["ingress"] == [grant])
+        require(volume["scope"] == source and volume["epoch"] == 1 and not policy.get("targets"))
+        domain, = policy["domains"]
+        trusted = domain["placement"]
+        require(domain["trust"] == grant["trust"] and trusted["domain"] == grant["trust"]["domain"])
+        require(trusted["allowedClasses"] == ["trusted"] and trusted["holders"] == [receiver]
+                and trusted["transit"] == [source] and not trusted.get("targets") and not trusted.get("cloudEdges"))
+        edge, = trusted["edges"]
+        require(edge["from"] == source and edge["to"] == receiver and edge["mode"] == "push")
+        nodes = policy["nodes"]
+        require(len(nodes) == 2 and {n["id"] for n in nodes} == {source, receiver}
+                and all(n["class"] == "trusted" for n in nodes))
+        node, = [n for n in nodes if n["id"] == receiver]
+        self.endpoint = node["endpoint"]
+        parts = urlsplit(self.endpoint)
+        require(parts.scheme == "https" and parts.hostname and not parts.username and not parts.password
+                and self.endpoint == "https://" + parts.netloc and parts.port != 0)
+        require(re.fullmatch("[0-9a-f]{64}", grant["profile"]) and re.fullmatch("[0-9a-f]{64}", receiver))
+        self.expiry = min(grant["expiresUnix"], policy["expiresUnix"])
+        self.limit = min(64, grant["maxBytes"] // (2 << 20))
+        require(self.limit > 0 and max(grant["notBefore"], policy["notBefore"]) <= time.time() < self.expiry)
+
+    def inventory(self):
+        return (read(self.args.enroll / "volume.json"), read(self.args.enroll / "tree.json"),
+                read(self.args.enroll / "authority.json"), read(Path("/policy.json")),
+                read(self.args.enroll / "public.json"))
+
+    def token(self):
+        return self.secret
+
+    def view(self):
+        return dict(tree=self.inputs[1]["path"], receiver=self.inputs[2]["ingress"], target=self.endpoint,
+                    maxMiB=self.limit, revision=self.args.revision,
+                    expires=datetime.datetime.fromtimestamp(self.expiry, datetime.timezone.utc).isoformat())
+
+    def form(self, fields):
+        require(set(fields) == {"token", "tree", "receiver", "label", "targetLabel", "limit", "confirm", "lang"})
+        require(all(type(v) is str for v in fields.values()))
+        require(fields["token"].isascii() and hmac.compare_digest(self.token(), fields["token"]))
+        require(fields["lang"] in ("ru", "en") and fields["confirm"] == "yes")
+        view = self.view()
+        require(fields["tree"] == view["tree"] and fields["receiver"] == view["receiver"])
+        require(re.fullmatch("[1-9][0-9]?", fields["limit"]) and int(fields["limit"]) <= view["maxMiB"])
+        for k in ("label", "targetLabel"):
+            value = fields[k]
+            require(value.isprintable() and value.strip() == value and 1 <= len(value) <= 80)
+        return fields["label"], fields["targetLabel"], int(fields["limit"])
+
+    def submit(self, fields):
+        label, target, mib = self.form(fields)
+        require(self.inventory() == self.inputs and time.time() < self.expiry)
+        require(not self.dest.exists() and not self.dest.is_symlink())
+        volume, tree, grant, _, public = self.inputs
+        domain = grant["trust"]["domain"]
+        base = self.args.enroll
+        local = dict(format="outpost-bootstrap-2", volume=volume, directory=str(Path(volume["root"]) / "runtime"),
+                     node=grant["source"], ownerPublicKey=public["publicKey"], credentialFiles={},
+                     certificateFile=str(base / "source.crt"), privateKeyFile=str(base / "source.key"),
+                     caFile=str(base / "ca.crt"))
+        selection = dict(rules=[dict(prefix=".", domain=domain)], domains={domain: True}, entryLimit=128)
+        profile = dict(id=grant["profile"], origin=tree["origin"], consistency="best-effort", selection=selection,
+                       maxSourceBytes=mib << 20, minimumCopies=1, copyTargets=[grant["ingress"]])
+        boot = dict(format="outpost-source-agent-1", local=local, profile=profile, tree=tree,
+                    dataKeyFile=str(base / "data-owner.json"), writerKeyFile=str(base / "writer-key.json"),
+                    authorityFile=str(base / "authority.json"), endpoint=self.endpoint,
+                    limits=dict(capacity=256 << 20, reserve=54 << 20, spool=64 << 20, telemetry=1 << 20))
+        name = "source-" + grant["profile"][:32]
+        offer = dict(id=name, label=label, target=target, bootstrap=str(self.dest / "source.json"))
+        config = dict(format="outpost-source-console-1", op=str(self.args.op), directory=str(self.dir),
+                      port=self.args.port, revision=self.args.revision, profiles=[offer])
+        # Both documents must appear in one rename. There is still no job or CLI invocation.
+        staging = Path(tempfile.mkdtemp(dir=self.dir, prefix=".enrolling-"))
+        try:
+            persist(staging / "source.json", boot)
+            persist(staging / "console.json", config)
+            agent = Agent(self.args.op, staging / "source.json", staging)
+            require(agent.validate() == mib << 20)
+            os.rename(staging, self.dest)
+        finally:
+            if staging.exists():
+                for entry in ("source.json", "console.json"):
+                    (staging / entry).unlink(missing_ok=True)
+                staging.rmdir()
+        parent = os.open(self.dir, os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+        self.lock.close()
+        return Console(self.dest / "console.json")
+
+
+def application(args):
+    if args.config:
+        require(not any((args.directory, args.op, args.revision, args.port)))
+        return Console(args.config)
+    require(args.directory and args.op and args.revision and args.port and 1024 <= args.port <= 65535)
+    require(re.fullmatch("[0-9a-f]{40}", args.revision) and args.op.resolve() == args.op)
+    private(args.directory, True)
+    private(args.enroll, True)
+    path = args.directory / "enrollment"
+    if path.exists() or path.is_symlink():
+        saved = private(path, True) / "console.json"
+        current = read(saved)
+        require((current["directory"], current["op"], current["port"], current["revision"])
+                == (str(args.directory), str(args.op), args.port, args.revision))
+        return Console(saved)
+    return Enrollment(args)
+
+
 class Request(BaseHTTPRequestHandler):
     server_version = "Outpost"
     sys_version = ""
@@ -204,21 +331,26 @@ class Request(BaseHTTPRequestHandler):
         app = self.server.app
         if self.headers.get_all("Host") != [app.host] or self.path not in ("/", "/?lang=ru", "/?lang=en"):
             return self.reply(404)
-        return self.reply(200, render(app.view(), app.token(), "en" if self.path.endswith("=en") else "ru"))
+        page = render_setup if isinstance(app, Enrollment) else render
+        return self.reply(200, page(app.view(), app.token(), "en" if self.path.endswith("=en") else "ru"))
 
     def do_POST(self):
         app = self.server.app
         try:
-            require(self.path == "/action" and self.headers.get_all("Host") == [app.host])
+            setup = isinstance(app, Enrollment)
+            require(self.path == ("/setup" if setup else "/action") and self.headers.get_all("Host") == [app.host])
             require(self.headers.get_all("Origin") == ["http://" + app.host])
             require(self.headers.get_all("Content-Type") == ["application/x-www-form-urlencoded"])
             require("Transfer-Encoding" not in self.headers and len(self.headers.get_all("Content-Length", [])) == 1)
             size = int(self.headers["Content-Length"])
             require(0 < size <= 1024)
             fields = unique(parse_qsl(self.rfile.read(size).decode("ascii"), strict_parsing=True,
-                                      keep_blank_values=True, max_num_fields=5))
-            app.act(fields)
-        except (ValueError, KeyError, TypeError):
+                                      keep_blank_values=True, max_num_fields=8))
+            if setup:
+                self.server.app = app.submit(fields)
+            else:
+                app.act(fields)
+        except (ValueError, KeyError, TypeError, RuntimeError):
             return self.reply(409, "Check the current source plan and reload.")
         return self.reply(303, location="/?lang=" + fields["lang"])
 
@@ -230,9 +362,15 @@ class Server(socketserver.UnixStreamServer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--config", type=Path)
+    mode.add_argument("--enroll", type=Path)
+    parser.add_argument("--directory", type=Path)
+    parser.add_argument("--op", type=Path)
+    parser.add_argument("--revision")
+    parser.add_argument("--port", type=int)
     os.umask(0o077)
-    app = Console(parser.parse_args().config)
+    app = application(parser.parse_args())
     path = app.dir / "console.sock"
     if path.exists():
         require(stat.S_ISSOCK(path.lstat().st_mode) and path.lstat().st_uid == os.getuid())

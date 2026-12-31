@@ -6662,6 +6662,18 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_http_renders_escaped_choices_and_only_accepts_same_origin_current_form"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_setup_accepts_only_the_reviewed_source_and_receiver"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_setup_bounds_labels_and_requires_canonical_mib"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_setup_escapes_tree_and_includes_form_fields"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -11596,6 +11608,18 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_http_renders_escaped_choices_and_only_accepts_same_origin_current_form"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_setup_accepts_only_the_reviewed_source_and_receiver"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_setup_bounds_labels_and_requires_canonical_mib"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_setup_escapes_tree_and_includes_form_fields"
         }
       ],
       "acceptance": ["AT-31"],

@@ -602,6 +602,21 @@ const requiredFlows = [
   [
     ["REQ-37", "REQ-49"],
     "scripts/test_source_console.py",
+    "test_setup_accepts_only_the_reviewed_source_and_receiver",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_console.py",
+    "test_setup_bounds_labels_and_requires_canonical_mib",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_console.py",
+    "test_setup_escapes_tree_and_includes_form_fields",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_console.py",
     "test_only_selected_profile_runs_and_each_capture_needs_fresh_confirmation",
   ],
   [
