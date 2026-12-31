@@ -55,6 +55,10 @@ class SetupTests(unittest.TestCase):
                 value = dict(currentRevision=0, candidateRevision=1, node="b"*64,
                              candidateDigest="" if self.bad_preview else sha)
             else:
+                if path.endswith("/configuration"):
+                    self.assertEqual(doc["previewDigest"], sha)
+                else:
+                    self.assertNotIn("previewDigest", doc)
                 self.writes.append(path.split("/")[-1])
                 value = dict(operationId=op, state="COMPLETE", resultDigest=sha)
                 self.saved[op] = value

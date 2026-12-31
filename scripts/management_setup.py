@@ -80,6 +80,8 @@ def submit(request, root, node, raw, preview=False):
             p = send(request, "POST", path + "/preview", body)
             check(p["node"] == node and p["currentRevision"] == 0
                   and p["candidateRevision"] == 1 and p["candidateDigest"] == fingerprint)
+            # Bind the mutation to the exact candidate verified above.
+            body = json.dumps({**json.loads(body), "previewDigest": fingerprint}).encode()
         receipt = send(request, "PUT", path, body)
     check(receipt["state"] == "COMPLETE" and receipt["operationId"] == op
           and receipt["resultDigest"] == fingerprint)
