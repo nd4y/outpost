@@ -106,7 +106,11 @@ The producer records initial PUTs in completion order. The validator checks this
 
 A and B each accept up to 500 Mbit/s. Before the catalog is sealed, a holder receives initial PUT bodies and any required staged reads from its peer. Both share its input limit. For each holder, `SealedSeconds` must allow at least 16 ns per byte of their combined size. The two holders can receive data concurrently, so the longer of those two times sets the lower bound. Later catch-up traffic is excluded.
 
-C starts pulling after both fast nodes have completed. At the configured 100 Mbit/s, each delivered byte takes at least 80 ns. The interval from `CompleteSeconds` to `cCompleteObservedNS` must accommodate all `cBytes` in that phase. This lower bound does not include inventories or protocol overhead.
+C starts with the source offline after both fast nodes have completed. Each `ASYMMETRIC_CAPTURE` includes two monotonic offsets in nanoseconds from capture start. `FollowerStartedNS` marks the start of C. `FollowerRequestNS` marks the arrival at A of the first successful catalog GET for C's authenticated PULL of that generation. The request time is sampled on entry and counts only after a successful response. Inventory queries, refusals and requests for other jobs cannot satisfy this check.
+
+The serial report records these offsets as `cStartedNS` and `cFirstCatalogRequestNS`. The difference, `cFirstCatalogDelayNS`, must be positive and at most 60 seconds for each initial and incremental run. This measures the start of work on a permitted path. It does not impose a 60-second limit on copying the generation. A partial response with bytes already counted invalidates the measurement, even if a retry succeeds. Previous logs lack this observation.
+
+At the configured 100 Mbit/s, each delivered byte takes at least 80 ns. The interval from `cFirstCatalogRequestNS` to `cCompleteObservedNS` must accommodate all `cBytes` in that phase. The lower bound excludes inventories and protocol overhead.
 
 Each capture writes `ASYMMETRIC_TARGET_BODIES`. For A, B and C the test adds incoming request bodies and successful peer reads of staged objects, PULL catalogs and PULL objects. Raw HTTP counters keep verification traffic and responses to inventory requests separately. After an 8 MiB replacement the test limits both the source's outgoing requests and delivery to each current holder to 128 MiB. On a healthy paired 100 GiB baseline, both A and B must acknowledge an initial object of at least 256 KiB. No fixed split or minimum overlap is assumed.
 

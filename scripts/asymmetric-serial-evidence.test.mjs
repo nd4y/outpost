@@ -125,6 +125,8 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
         SealedSeconds: 20,
         ReleasedSeconds: split ? 22 : 29,
         CompleteSeconds: 30,
+        FollowerStartedNS: 30e9 + i,
+        FollowerRequestNS: 31e9 + 3 * i,
         FollowerSeconds: 46,
         PublishedNS: paired ? [24e9, 23e9 + 1, 45e9 - 1] : [23e9, 24e9, 45e9 - 1],
         Milestones: {
@@ -335,6 +337,10 @@ for (const item of checked.captures) {
     a: 25,
     b: 27,
   });
+  const offset = item.phase === "base" ? 0 : 1;
+  assert.equal(item.cStartedNS, 30e9 + offset);
+  assert.equal(item.cFirstCatalogRequestNS, 31e9 + 3 * offset);
+  assert.equal(item.cFirstCatalogDelayNS, 1e9 + 2 * offset);
   assert.equal(item.cPullUpdateSecondsFromSnapshot, 44);
   assert.equal(item.cCompleteObservedNS, 45e9);
   assert.equal(item.followerSeconds, 46);
@@ -468,6 +474,8 @@ for (const [index, published, valid] of [
     x.InitialBodyBytesPerSecond = x.InitialBytes / x.SealedSeconds;
     x.ReleasedSeconds = 29.5;
     x.CompleteSeconds = 35;
+    x.FollowerStartedNS = 35e9;
+    x.FollowerRequestNS = 36e9;
     x.FollowerSeconds = 48;
     return log;
   });
@@ -602,29 +610,108 @@ for (const [receiver, bytes] of [
   assert.throws(() => validateAsymmetricSerialEvidence(early, options), reason);
 }
 
-// C starts only after A/B complete. Hold C's wall and monotonic observations
-// fixed at 45 s and move the start of its available interval by one ns.
+// Rehash both views of each capture so a malformed PULL timestamp cannot
+// be rejected merely because the log differs from the result.
 for (const phase of ["base", "patched"]) {
-  function followerWindow(lateNS) {
+  function withFollower(edit) {
     const changed = structuredClone(data);
     alterProducer(
       changed.cases[0],
       (log, result) => {
         const capture = result.Results[phase];
-        const cBytes = capture.InitialBytes + 1024;
-        const startNS = 45e9 - 80 * cBytes + lateNS;
-        capture.CompleteSeconds = startNS / 1e9;
-        assert.equal(Math.round(capture.CompleteSeconds * 1e9), startNS);
-        return log;
+        return edit(capture, log) ?? log;
       },
       phase,
     );
     return changed;
   }
+  function checkFollower(manifest, expected) {
+    for (const validate of [
+      () => validateAsymmetricSerialCaseEvidence(single(manifest), caseOptions),
+      () => validateAsymmetricSerialEvidence(manifest, options),
+    ]) {
+      if (expected instanceof RegExp) assert.throws(validate, expected);
+      else
+        assert.equal(
+          validate().captures.find((r) => r.phase === phase).cFirstCatalogDelayNS,
+          expected,
+        );
+    }
+  }
+
+  for (const key of ["FollowerStartedNS", "FollowerRequestNS"]) {
+    for (const value of [
+      undefined,
+      null,
+      "31000000000",
+      0,
+      -1,
+      31e9 + 0.5,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]) {
+      checkFollower(
+        withFollower((r) => {
+          r[key] = value;
+        }),
+        /Invalid C PULL timestamps/,
+      );
+    }
+  }
+  for (const edit of [
+    (r) => {
+      r.FollowerStartedNS = 30e9 - 1;
+    },
+    (r) => {
+      r.FollowerRequestNS = r.FollowerStartedNS;
+    },
+    (r) => {
+      r.FollowerRequestNS = r.FollowerStartedNS - 1;
+    },
+    (r) => {
+      r.PublishedNS[2] = r.FollowerRequestNS - 1;
+    },
+  ]) {
+    checkFollower(withFollower(edit), /C PULL outside start window/);
+  }
+
+  // Shift only C's completion by a minute. Even the late request has
+  // enough transfer time, so only the request deadline can reject it.
+  function catalogWindow(lateNS) {
+    return withFollower((r, log) => {
+      r.CompleteSeconds = 30 + 0.25e-9;
+      r.FollowerStartedNS = 30e9;
+      r.FollowerRequestNS = 90e9 + lateNS;
+      r.PublishedNS[2] += 60e9;
+      r.FollowerSeconds += 60;
+      const snapshot = r.Milestones.snapshotUnix;
+      const observed = (seconds) => {
+        const utc = new Date((snapshot + seconds) * 1000).toISOString();
+        return `cPullUpdatedUnix=${snapshot + seconds - 1} cCompleteObservedUTC=${utc} cCompleteObservedNS=${seconds * 1e9}`;
+      };
+      return log.replace(observed(45), observed(105));
+    });
+  }
+  checkFollower(
+    withFollower((r) => {
+      r.FollowerRequestNS = r.FollowerStartedNS + 1;
+    }),
+    1,
+  );
+  checkFollower(catalogWindow(0), 60e9);
+  checkFollower(catalogWindow(1), /C PULL outside start window/);
+
+  // Hold C's observations at 45 s and shift only the catalog GET by one
+  // nanosecond. The longer interval since A/B completed would pass both.
+  function followerWindow(lateNS) {
+    return withFollower((capture) => {
+      const cBytes = capture.InitialBytes + 1024;
+      capture.FollowerRequestNS = 45e9 - 80 * cBytes + lateNS;
+    });
+  }
   const exact = followerWindow(0);
   assert.equal(validateAsymmetricSerialCaseEvidence(single(exact), caseOptions).checkedRestores, 6);
   assert.equal(validateAsymmetricSerialEvidence(exact, options).checkedRestores, 24);
-  rejectBoth(followerWindow(1));
+  checkFollower(followerWindow(1), /C delivery exceeds 100 Mbit\/s/);
 }
 
 // The source identity must stay stable across both captures of one case.

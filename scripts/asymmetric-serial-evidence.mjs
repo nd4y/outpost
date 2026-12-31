@@ -292,10 +292,20 @@ function capture(data, name, phase, r, log) {
     [a, b].every((n) => n >= earliest && n <= latest) && c >= completeNS && c <= elapsed,
     "Replica publication outside capture window",
   );
-  // C only starts pulling after A and B complete. Its 100 Mbit/s input gate
-  // reserves 80 ns per body byte, independently of the sender's output gate.
+  // CompleteSeconds is rounded back to nanoseconds above. The two PULL
+  // timestamps already use integer offsets from the same monotonic origin.
+  const started = r.FollowerStartedNS;
+  const request = r.FollowerRequestNS;
+  assert(positive(started) && positive(request), "Invalid C PULL timestamps");
+  const delay = request - started;
   assert(
-    BigInt(elapsed) - BigInt(completeNS) >= 80n * BigInt(metrics.targets[2]),
+    started >= completeNS && delay > 0 && delay <= 60e9 && request <= c,
+    "C PULL outside start window",
+  );
+  // The first successful catalog GET opens the delivery window. Startup
+  // time cannot pay for body bytes at C's 100 Mbit/s input gate.
+  assert(
+    BigInt(elapsed) - BigInt(request) >= 80n * BigInt(metrics.targets[2]),
     "C delivery exceeds 100 Mbit/s",
   );
   assert(count(timing.caseArtifactsReadyNS) >= elapsed);
@@ -325,6 +335,7 @@ function capture(data, name, phase, r, log) {
     metrics,
     timing,
     publishedNS: { first: Math.min(a, b, c), a, b, c },
+    follower: { cStartedNS: started, cFirstCatalogRequestNS: request, cFirstCatalogDelayNS: delay },
   };
 }
 
@@ -533,7 +544,7 @@ function validateCases(data, commit, readBytes, expectedNames) {
     fields(result.Results, phases);
     const [base, patched] = phases.map((phase) => {
       const r = result.Results[phase];
-      const { metrics, timing, publishedNS } = capture(data, name, phase, r, log);
+      const { metrics, timing, publishedNS, follower } = capture(data, name, phase, r, log);
       const { ids, ...totals } = metrics;
       captures.push({
         name,
@@ -553,6 +564,7 @@ function validateCases(data, commit, readBytes, expectedNames) {
           a: count(timing.aReadbackUnix) - r.Milestones.snapshotUnix,
           b: count(timing.bReadbackUnix) - r.Milestones.snapshotUnix,
         },
+        ...follower,
         cPullUpdateSecondsFromSnapshot: count(timing.cPullUpdatedUnix) - r.Milestones.snapshotUnix,
         cCompleteObservedNS: count(timing.cCompleteObservedNS),
         releasedSeconds: r.ReleasedSeconds,

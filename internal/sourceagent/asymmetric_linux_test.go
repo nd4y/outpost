@@ -208,6 +208,7 @@ type asymmetricResponse struct {
 	gates   []*asymmetricRate
 	observe func(int, int)
 	status  int
+	failed  bool
 }
 
 func (w *asymmetricResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -219,12 +220,14 @@ func (w *asymmetricResponse) WriteHeader(code int) {
 }
 func (w *asymmetricResponse) Write(b []byte) (int, error) {
 	if err := asymmetricWait(w.ctx, len(b), w.gates...); err != nil {
+		w.failed = true
 		return 0, err
 	}
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
 	n, err := w.ResponseWriter.Write(b)
+	w.failed = w.failed || err != nil || n != len(b)
 	w.observe(w.status, n)
 	return n, err
 }
@@ -255,6 +258,7 @@ type asymmetricTraffic struct {
 	peerBytes           int64
 	forwardedBeforeSeal int64
 	sealed              bool
+	follower            asymmetricPull
 }
 
 func newAsymmetricTraffic(source, a, b, c string) *asymmetricTraffic {
@@ -267,6 +271,7 @@ func newAsymmetricTraffic(source, a, b, c string) *asymmetricTraffic {
 
 func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		entered := time.Now()
 		m.mu.Lock()
 		m.calls++
 		m.mu.Unlock()
@@ -313,6 +318,7 @@ func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFu
 			}
 		}}
 		next.ServeHTTP(out, r)
+		m.observeFollower(node, actor, r, entered, out, written)
 		m.observeRelay(node, actor, r, out.status, written)
 		if actor == m.source && r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/objects/") {
 			m.mu.Lock()
@@ -407,6 +413,7 @@ func (m *asymmetricTraffic) begin() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = 0
+	m.follower = asymmetricPull{}
 	m.requests, m.responses = map[string]int64{}, map[string]int64{}
 	m.transfers = map[string]int64{}
 	m.puts, m.relays, m.peerBytes, m.forwardedBeforeSeal, m.sealed = nil, nil, 0, 0, false
@@ -737,6 +744,7 @@ type asymmetricResult struct {
 	SourceReadBytesPerSecond, InitialBodyBytesPerSecond              float64
 	SealedSeconds, ReleasedSeconds, CompleteSeconds, FollowerSeconds float64
 	PublishedNS                                                      [3]int64 // A, B and C, monotonic offsets from capture start
+	FollowerStartedNS, FollowerRequestNS                             int64    // C startup and first successful catalog GET at A, same origin
 	Milestones                                                       *Milestones
 	Traffic                                                          asymmetricSnapshot
 	deferred                                                         asymmetricDeferredTiming // private to the producer, never part of the result JSON
@@ -1087,6 +1095,7 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	// provider release and now catches up by an authenticated pull from A.
 	job := control.Replication{Domain: f.grant.Trust.Domain, From: x.ids[0], To: x.ids[2], Mode: "pull", Epoch: 1, PeerRevision: 1}.Job(f.grant.Trust, r.Generation)
 	var completion followerCompletion
+	x.traffic.startFollower(job)
 	stopC := runCaptureWorker(t, ctx, x.workers[2])
 	for {
 		state, err := x.workers[2].Status(ctx)
@@ -1112,6 +1121,7 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	r.FollowerSeconds = time.Since(started).Seconds()
 	r.PublishedNS, err = x.published.offsets(r, started, completion.first)
 	must(t, err)
+	must(t, x.traffic.followerTiming(started, &r))
 	cObserved, cUpdatedUnix := completion.first.Sub(started), completion.updatedUnix
 	r.Traffic = x.traffic.snapshot()
 	seen := map[string]bool{}

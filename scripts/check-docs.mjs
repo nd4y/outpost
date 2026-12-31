@@ -599,6 +599,11 @@ const requiredFlows = [
     "TestPreparedExportBindsBtrfsMethodToSnapshotOrigin",
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
+  [
+    ["REQ-05", "REQ-25"],
+    "internal/sourceagent/asymmetric_pull_linux_test.go",
+    "TestAsymmetricFollowerRequestTiming",
+  ],
   [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditKeepsRecoveryContract"],
   [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditBeforeOwnerAndReplay"],
   [["REQ-43"], "cmd/outpost-kit/audit_linux_test.go", "TestKitRestoreAuditRequiresCompleteFlags"],

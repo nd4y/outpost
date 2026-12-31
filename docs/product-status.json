@@ -733,6 +733,10 @@
         {
           "path": "internal/ingress/capture_priority_linux_test.go",
           "name": "TestCaptureReceivePriorityRequiresCurrentSlot"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_pull_linux_test.go",
+          "name": "TestAsymmetricFollowerRequestTiming"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -4368,6 +4372,10 @@
         {
           "path": "internal/worker/discovery_pause_linux_test.go",
           "name": "TestWorkerDiscoveryPauseRetainsOnlyAuthorizedRoutes"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_pull_linux_test.go",
+          "name": "TestAsymmetricFollowerRequestTiming"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
