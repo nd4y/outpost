@@ -48,6 +48,7 @@ type Bootstrap struct {
 	PeerSendBodyBytesPerSecond    int64 `json:"peerSendBodyBytesPerSecond,omitempty"`
 	ObserveIngressObjectBodies    bool  `json:"observeIngressObjectBodies,omitempty"`
 	ObservePeerObjectBodies       bool  `json:"observePeerObjectBodies,omitempty"`
+	ObservePeerAttempts           bool  `json:"observePeerAttempts,omitempty"`
 }
 
 // ExternalRequestBudget is one local account allowance for a private set of
@@ -316,7 +317,7 @@ func (b Bootstrap) open(initialize bool, x *recovery.Executor) (*Worker, func(),
 		return nil, nil, e
 	}
 	// The guard owns this descriptor until cleanup; Worker keeps its own clone.
-	w, e := Open(Options{Recovery: x, Root: root, Guard: guard, Directory: b.Directory, Node: b.Node, Owner: b.Owner, Certificate: cert, Roots: roots, Initialize: initialize, Fetcher: fetcher, Resolve: resolve, PeerBodies: peerBodies, ObserveIngressObjectBodies: b.ObserveIngressObjectBodies, ObservePeerObjectBodies: b.ObservePeerObjectBodies})
+	w, e := Open(Options{Recovery: x, Root: root, Guard: guard, Directory: b.Directory, Node: b.Node, Owner: b.Owner, Certificate: cert, Roots: roots, Initialize: initialize, Fetcher: fetcher, Resolve: resolve, PeerBodies: peerBodies, ObserveIngressObjectBodies: b.ObserveIngressObjectBodies, ObservePeerObjectBodies: b.ObservePeerObjectBodies, ObservePeerAttempts: b.ObservePeerAttempts})
 	if e != nil {
 		closeVolume()
 		if fetcher != nil {

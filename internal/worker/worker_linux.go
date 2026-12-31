@@ -45,6 +45,7 @@ type Options struct {
 
 	ObserveIngressObjectBodies bool
 	ObservePeerObjectBodies    bool
+	ObservePeerAttempts        bool
 	// Resolve is local, bounded and context-aware. No secrets enter shared state.
 	Resolve func(context.Context, storage.Profile) (*storage.Backend, error)
 }
@@ -73,6 +74,7 @@ type view struct {
 	nextExternalAuditScan time.Time
 	ingressBodies         chan IngressObjectBodyObservation
 	peerObjectBodies      chan peerObjectBodyEvent
+	peerAttempts          chan peerAttempt
 }
 type Worker struct {
 	// OnReplicaPublished is a local test observer set before Run. It must
@@ -94,6 +96,7 @@ type Worker struct {
 
 	observeIngressObjectBodies bool
 	observePeerObjectBodies    bool
+	observePeerAttempts        bool
 	// Only the execution lease owner replaces this map. Each view reads its own map.
 	requestGates map[string]*storage.RequestGate
 	mu           sync.Mutex
@@ -119,7 +122,7 @@ func Open(o Options) (*Worker, error) {
 	if !ok || !publicOK || len(private) != ed25519.PrivateKeySize || !bytes.Equal(public, private.Public().(ed25519.PublicKey)) {
 		return nil, ErrDenied
 	}
-	w := &Worker{recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies}
+	w := &Worker{recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts}
 	if e = w.check(context.Background()); e != nil {
 		return nil, e
 	}
@@ -390,6 +393,9 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 	if w.observePeerObjectBodies {
 		v.peerObjectBodies = make(chan peerObjectBodyEvent, 16)
 	}
+	if w.observePeerAttempts {
+		v.peerAttempts = make(chan peerAttempt, 16)
+	}
 	var compileError error
 	v.autonomy, compileError = c.CompileAutonomy()
 	if compileError != nil {
@@ -563,10 +569,16 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 		} else {
 			close(bodyObservations)
 		}
+		var attempts sync.WaitGroup
+		if v.peerAttempts != nil {
+			attempts.Add(1)
+			go func() { defer attempts.Done(); w.recordPeerAttempts(v) }()
+		}
 		v.err = w.jobs(v)
 		v.cancel()
 		v.err = errors.Join(v.err, <-discovery, <-observations)
 		<-bodyObservations
+		attempts.Wait()
 		close(v.done)
 	}()
 	return v, nil
@@ -920,7 +932,7 @@ func (w *Worker) HTTPServer() (*http.Server, error) {
 	}
 	return &http.Server{Handler: w, TLSConfig: cfg, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 5 * time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}, nil
 }
-func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawMessage, error) {
+func (w *Worker) attempt(ctx context.Context, v *view, j control.Job, attempt uint64) (json.RawMessage, error) {
 	d, ok := v.cfg.DomainByID(j.Domain)
 	local := v.domains[j.Domain]
 	if !ok || local == nil {
@@ -947,6 +959,7 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 				client.ObservePulledObject = peerPullObjectBodyObserver(v, d.Trust, j.Peer, w.node)
 			}
 		}
+		finish := observePeerAttempt(v, client, d.Trust, j, attempt)
 		var result peer.Result
 		if j.Repair != "" && j.Kind == "push" {
 			result, e = client.RepairPush(ctx, j.Operation, j.Generation, j.Repair, local.replica)
@@ -956,6 +969,9 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 			result, e = client.Push(ctx, j.Operation, j.Generation, local.replica)
 		} else {
 			result, e = client.Pull(ctx, j.Operation, j.Generation, local.replica)
+		}
+		if finish != nil {
+			finish(e == nil)
 		}
 		if e != nil {
 			return nil, e

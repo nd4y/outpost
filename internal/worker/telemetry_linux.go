@@ -33,6 +33,7 @@ type TelemetryProfile struct {
 	ObserveLocalReplicaDamage     bool `json:"observeLocalReplicaDamage,omitempty"`
 	ObserveRestoreFailures        bool `json:"observeRestoreFailures,omitempty"`
 	ObserveLatestCompleteSnapshot bool `json:"observeLatestCompleteSnapshot,omitempty"`
+	ObservePeerAttempts           bool `json:"observePeerAttempts,omitempty"`
 }
 
 func (p TelemetryProfile) Validate() error {
@@ -275,7 +276,11 @@ func (w *Worker) TelemetryOnce(ctx context.Context, p TelemetryProfile, q *Telem
 	if p.ObserveLatestCompleteSnapshot {
 		record.Metrics = append(record.Metrics, latestCompleteSnapshotMetric(snapshot, w.node))
 	}
-	w.addExternalHTTPMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record)
+	if p.ObservePeerAttempts && w.addPeerAttemptMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record) {
+		w.addExternalHTTPPage(ctx, p.Domain, p.IntervalSeconds, snapshot, &record, peerMetricPage)
+	} else {
+		w.addExternalHTTPMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record)
+	}
 	sampled, e := q.Observe(ctx, record, time.Duration(p.IntervalSeconds)*time.Second)
 	out.Sample = "UNCHANGED"
 	if sampled {

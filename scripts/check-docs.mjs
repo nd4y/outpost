@@ -934,6 +934,59 @@ const requiredFlows = [
     "TestWorkerTelemetrySnapshotFitsFullExternalPage",
   ],
   [
+    ["REQ-42"],
+    "internal/peer/object_attempt_traffic_linux_test.go",
+    "TestPeerObjectTrafficRetriesUnderMTLS",
+  ],
+  [
+    ["REQ-42"],
+    "internal/peer/object_attempt_traffic_linux_test.go",
+    "TestPeerObjectTrafficReplayAndPartialRead",
+  ],
+  [
+    ["REQ-42"],
+    "internal/peer/object_attempt_traffic_linux_test.go",
+    "TestPeerObjectTrafficConcurrentCloseAndOverflow",
+  ],
+  [
+    ["REQ-42"],
+    "internal/peer/object_attempt_traffic_linux_test.go",
+    "TestPeerObjectTrafficExcludesRepair",
+  ],
+  [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptMetricValidation"],
+  [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptOTLPUnknownAndZero"],
+  [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptOTLPFrameBounds"],
+  [
+    ["REQ-42"],
+    "internal/worker/peer_attempt_store_linux_test.go",
+    "TestPeerAttemptBoundsAndUnknownTraffic",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/peer_attempt_store_linux_test.go",
+    "TestPeerAttemptSignedRouteReopen",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/peer_attempt_store_linux_test.go",
+    "TestPeerAttemptClockRollbackAndAdmission",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/peer_attempt_flow_linux_test.go",
+    "TestPeerAttemptOTLPAfterPushPullAndRevocation",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/peer_attempt_observation_linux_test.go",
+    "TestPeerAttemptFullQueueAndRetryIdentity",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/peer_attempt_observation_linux_test.go",
+    "TestPeerAttemptUnknownRateAndWideProduct",
+  ],
+  [
     [
       "REQ-02",
       "REQ-03",

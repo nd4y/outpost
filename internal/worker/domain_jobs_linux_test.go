@@ -51,7 +51,11 @@ func TestDomainExpiryPreservesDiscoveryAndAttempts(t *testing.T) {
 	entries := []generation.InventoryEntry{{Generation: f.generation, Sequence: 1}}
 	must(t, w.admitDiscovered(ctx, active, rule, entries))
 	must(t, w.recordDiscovery(ctx, active, rule, 1, nil))
-	must(t, w.beginJob(active, job))
+	attempt, err := w.beginJob(active, job)
+	must(t, err)
+	if attempt != 1 {
+		t.Fatal("missing initial attempt number")
+	}
 	active.cancel()
 
 	f.domain.OfflineUntilUnix = f.cfg.NotBefore + 1
@@ -61,7 +65,7 @@ func TestDomainExpiryPreservesDiscoveryAndAttempts(t *testing.T) {
 	if got := before.Jobs[job.Operation]; got.Phase != "QUEUED" || got.Attempts != 1 {
 		t.Fatal("interrupted authorized job lost its place")
 	}
-	if err = w.beginJob(expired, job); !errors.Is(err, control.ErrInactive) {
+	if attempt, err = w.beginJob(expired, job); attempt != 0 || !errors.Is(err, control.ErrInactive) {
 		t.Fatal("expired job counted another attempt", err)
 	}
 	next := rule.Job(f.domain.Trust, storage.Hash([]byte("next")))
@@ -83,7 +87,11 @@ func TestDomainExpiryPreservesDiscoveryAndAttempts(t *testing.T) {
 
 	f.domain.OfflineUntilUnix = 0
 	renewed := domainJobView(t, w, f.replicationConfig(t, 0, 3, rule))
-	must(t, w.beginJob(renewed, job))
+	attempt, err = w.beginJob(renewed, job)
+	must(t, err)
+	if attempt != 2 {
+		t.Fatal("renewal returned the wrong attempt")
+	}
 	after, err = w.Status(ctx)
 	must(t, err)
 	if got := after.Jobs[job.Operation]; got.Phase != "RUNNING" || got.Attempts != 2 {

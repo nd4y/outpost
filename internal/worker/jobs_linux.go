@@ -23,8 +23,9 @@ type result struct {
 
 // Recheck the domain under the journal lock. Waiting for another writer may
 // consume the remaining window even if the scheduler selected an active job.
-func (w *Worker) beginJob(v *view, j control.Job) error {
-	return w.update(v.ctx, func(s *Status) error {
+func (w *Worker) beginJob(v *view, j control.Job) (uint64, error) {
+	var attempt uint64
+	err := w.update(v.ctx, func(s *Status) error {
 		if controlRevision(s.Controls) != controlRevision(v.controls) {
 			v.cancel()
 			return context.Canceled
@@ -36,10 +37,15 @@ func (w *Worker) beginJob(v *view, j control.Job) error {
 		state := s.Jobs[j.Operation]
 		state.Phase = "RUNNING"
 		state.Attempts++
+		attempt = state.Attempts
 		state.UpdatedUnix = now.Unix()
 		s.Jobs[j.Operation] = state
 		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	return attempt, nil
 }
 
 func (w *Worker) jobs(v *view) error {
@@ -220,7 +226,7 @@ func (w *Worker) jobs(v *view) error {
 			if old.Phase != "QUEUED" && old.Phase != "RETRY_WAIT" || old.NextMillis > now.UnixMilli() || !v.cfg.DomainActive(j.Domain, now) {
 				continue
 			}
-			e = w.beginJob(v, j)
+			attempt, e := w.beginJob(v, j)
 			if errors.Is(e, control.ErrInactive) {
 				continue
 			}
@@ -237,7 +243,7 @@ func (w *Worker) jobs(v *view) error {
 			go func(job control.Job) {
 				ctx, cancel := context.WithTimeout(v.ctx, v.cfg.Limits.OperationTimeout())
 				defer cancel()
-				receipt, e := w.attempt(ctx, v, job)
+				receipt, e := w.attempt(ctx, v, job, attempt)
 				results <- result{job: job, receipt: receipt, err: e}
 			}(j)
 		}

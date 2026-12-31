@@ -131,6 +131,10 @@ func (w *Worker) writeExternalHTTPAttempt(ctx context.Context, attempt upload.HT
 // Each telemetry interval selects a bounded page of targets already present in
 // the scoped snapshot. Missing, stale-scope and interrupted attempts stay unknown.
 func (w *Worker) addExternalHTTPMetrics(ctx context.Context, domain string, interval int, snapshot management.Snapshot, record *telemetry.Record) {
+	w.addExternalHTTPPage(ctx, domain, interval, snapshot, record, maxExternalHTTPMetricTargets)
+}
+
+func (w *Worker) addExternalHTTPPage(ctx context.Context, domain string, interval int, snapshot management.Snapshot, record *telemetry.Record, pageSize int) {
 	if snapshot.ExternalState != "OBSERVED" || interval < 1 || !storage.ID(domain) || snapshot.ObservedUnix < 1 {
 		return
 	}
@@ -157,10 +161,10 @@ func (w *Worker) addExternalHTTPMetrics(ctx context.Context, domain string, inte
 	}
 	sort.Strings(targets)
 	total := int64(len(targets))
-	pages := (len(targets) + maxExternalHTTPMetricTargets - 1) / maxExternalHTTPMetricTargets
+	pages := (len(targets) + pageSize - 1) / pageSize
 	page := int((snapshot.ObservedUnix / int64(interval)) % int64(pages))
-	start := page * maxExternalHTTPMetricTargets
-	selected := targets[start:min(start+maxExternalHTTPMetricTargets, len(targets))]
+	start := page * pageSize
+	selected := targets[start:min(start+pageSize, len(targets))]
 	selectedCount := int64(len(selected))
 	record.Metrics = append(record.Metrics,
 		telemetry.Metric{Name: "external_http_targets_in_scope", Value: &total},

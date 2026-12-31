@@ -25,6 +25,8 @@ type Client struct {
 	ObservePushedObject func(PushedObjectBodyObservation)
 	// ObservePulledObject follows the same nonblocking callback contract.
 	ObservePulledObject func(PulledObjectBodyObservation)
+	// ObjectTraffic is an optional attempt meter. Assign before use.
+	ObjectTraffic *ObjectTrafficMeter
 
 	http        *http.Client
 	endpoint    *url.URL
@@ -93,6 +95,14 @@ type response struct {
 
 func (c *Client) request(ctx context.Context, op, id, mode, method, resource string, payload []byte, max int, submitted *atomic.Int64) (response, error) {
 	var result response
+	object := c.repair == "" && strings.HasPrefix(resource, "objects/")
+	pushObject := object && mode == "push" && method == http.MethodPut
+	pullObject := object && mode == "pull" && method == http.MethodGet
+	traffic := c.ObjectTraffic
+	if traffic != nil && (pushObject || pullObject) {
+		traffic.enter()
+		defer traffic.leave()
+	}
 	for attempt := 0; attempt < c.limits.Attempts; attempt++ {
 		if e := ctx.Err(); e != nil {
 			return result, e
@@ -138,15 +148,16 @@ func (c *Client) request(ctx context.Context, op, id, mode, method, resource str
 			c.limits.Bodies.Send.PaceRequest(req)
 		}
 		var body *countedPushRequestBody
-		if c.ObservePushedObject != nil && c.repair == "" && mode == "push" &&
-			method == http.MethodPut && strings.HasPrefix(resource, "objects/") {
+		if c.ObservePushedObject != nil && pushObject {
 			body = countPushRequestBody(req)
 		}
 		if submitted != nil {
 			submitted.Add(int64(len(payload)))
 		}
-		observePull := c.ObservePulledObject != nil && c.repair == "" && mode == "pull" &&
-			method == http.MethodGet && strings.HasPrefix(resource, "objects/")
+		observePull := c.ObservePulledObject != nil && pullObject
+		if traffic != nil && (pushObject || pullObject) {
+			traffic.track(req, attempt != 0)
+		}
 		var started time.Time
 		if body != nil || observePull {
 			started = time.Now()
@@ -170,6 +181,9 @@ func (c *Client) request(ctx context.Context, op, id, mode, method, resource str
 					reader = c.limits.Bodies.Receive.PaceResponse(bounded, reader)
 				}
 				b, readErr := io.ReadAll(io.LimitReader(reader, int64(max)+1))
+				if traffic != nil && pullObject {
+					traffic.received(len(b), attempt != 0)
+				}
 				var objectBody PushedObjectBodyObservation
 				if readErr == nil && len(b) <= max {
 					if n := body.completeBytes(len(payload)); n > 0 {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/nd4y/outpost/internal/storage"
 )
@@ -65,6 +66,39 @@ var metricNames = map[string]bool{
 	"external_audit_expires_timestamp_seconds":         true,
 }
 
+// Peer attempt gauges identify the opaque route, never a URL or a job.
+// Restrict each direction to the same set of fields, including when a
+// measurement is unavailable and only its known marker will be emitted.
+func validPeerMetric(m Metric, observedUnix int64) bool {
+	switch m.Name {
+	case "peer_attempt_routes_in_scope", "peer_attempt_routes_selected":
+		return m.Target == ""
+	}
+	if m.Target == "" {
+		return false
+	}
+	field, ok := strings.CutPrefix(m.Name, "peer_push_attempt_")
+	if !ok {
+		field, ok = strings.CutPrefix(m.Name, "peer_pull_attempt_")
+		if !ok {
+			return false
+		}
+	}
+	switch field {
+	case "body_bytes", "retry_body_bytes", "requests", "retries", "accepted_bytes", "already_present_bytes",
+		"objects", "completed_bytes_per_second":
+		return true
+	case "complete", "measurement_complete":
+		return m.Value == nil || *m.Value <= 1
+	case "elapsed_nanoseconds":
+		return m.Value == nil || *m.Value > 0
+	case "observed_timestamp_seconds":
+		return m.Value == nil || *m.Value > 0 && *m.Value <= observedUnix
+	default:
+		return false
+	}
+}
+
 func member(value string, choices ...string) bool {
 	for _, v := range choices {
 		if value == v {
@@ -81,7 +115,10 @@ func (r Record) Validate() error {
 	seen := map[string]bool{}
 	for _, m := range r.Metrics {
 		key := m.Name + "/" + m.Target
-		if !metricNames[m.Name] || !optionalID(m.Target) || seen[key] || m.Value != nil && *m.Value < 0 {
+		if !optionalID(m.Target) || seen[key] || m.Value != nil && *m.Value < 0 {
+			return ErrInvalid
+		}
+		if !metricNames[m.Name] && !validPeerMetric(m, r.ObservedUnix) {
 			return ErrInvalid
 		}
 		if m.Target != "" && member(m.Name, "damaged_local_generations", "restore_command_failures_retained", "restore_last_failure_timestamp_seconds") {
