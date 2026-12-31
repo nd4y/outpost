@@ -375,6 +375,12 @@ func (x *Executor) Restore(ctx context.Context, r Request, source *generation.Re
 // RestoreCommitted allows a private executor to serialize final publication
 // with withdrawal of the signed policy. The gate must invoke publish once.
 func (x *Executor) RestoreCommitted(ctx context.Context, r Request, source *generation.Replica, authorize func(context.Context) error, commit func(context.Context, func() error) error) (Receipt, error) {
+	return x.RestoreCommittedProgress(ctx, r, source, authorize, commit, nil)
+}
+
+// RestoreCommittedProgress reports blocks written during this attempt only.
+// Reconciling an already published bundle or replaying a receipt is silent.
+func (x *Executor) RestoreCommittedProgress(ctx context.Context, r Request, source *generation.Replica, authorize func(context.Context) error, commit func(context.Context, func() error) error, progress func(checked, total int) error) (Receipt, error) {
 	var out Receipt
 	p, e := x.validate(r)
 	if e != nil || source == nil || authorize == nil || commit == nil {
@@ -516,7 +522,7 @@ func (x *Executor) RestoreCommitted(ctx context.Context, r Request, source *gene
 			}
 			return fetch(ctx, o)
 		}
-		restored, e := generation.RecoverCatalogAt(ctx, r.Generation, raw, trust, owner, selection, boundedFetch, dest, "data")
+		restored, e := generation.RecoverCatalogAtProgress(ctx, r.Generation, raw, trust, owner, selection, boundedFetch, dest, "data", progress)
 		if e != nil {
 			return e
 		}
@@ -579,6 +585,9 @@ func (x *Executor) RestoreCommitted(ctx context.Context, r Request, source *gene
 				return ErrConflict
 			}
 			if e := x.guard(ctx); e != nil {
+				return e
+			}
+			if e := ctx.Err(); e != nil {
 				return e
 			}
 			if e := unix.Renameat2(int(from.Fd()), stage, int(to.Fd()), r.Operation, unix.RENAME_NOREPLACE); e != nil {

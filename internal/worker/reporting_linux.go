@@ -313,6 +313,9 @@ func commandObservations(status Status, tenant, domain string) ([]management.Com
 			continue
 		}
 		work := op.Work
+		if op.Kind == "restore" && work.TotalObjects != 0 && !op.runningRestore() {
+			return nil, management.ErrInvalid
+		}
 		c := management.CommandObservation{Operation: id, EnvelopeDigest: op.Envelope, Kind: op.Kind, Phase: work.Phase, CleanupPending: work.CleanupPending, Generation: op.Generation, StartedUnix: op.StartedUnix, Attempts: work.Attempts, NextAttemptMillis: work.NextMillis, VerifiedObjects: uint64(work.VerifiedObjects), TotalObjects: uint64(work.TotalObjects), ErrorCode: work.ErrorCode}
 		if len(op.Ack) > 0 {
 			var ack command.Ack

@@ -1166,6 +1166,10 @@
         {
           "path": "internal/sourceagent/operational_kit_linux_test.go",
           "name": "TestOperationalKitRejectsAmbiguousMixedSelection"
+        },
+        {
+          "path": "internal/filekit/recovery_progress_linux_test.go",
+          "name": "TestRecoveryBlockProgressIndependentSelection"
         }
       ],
       "acceptance": ["AT-04", "AT-05", "AT-06", "AT-12", "AT-26"],
@@ -3391,6 +3395,14 @@
         {
           "path": "internal/worker/pause_reserve_linux_test.go",
           "name": "TestWorkerPauseReserveExpiredThenCurrentAcrossRestart"
+        },
+        {
+          "path": "internal/recovery/executor_progress_linux_test.go",
+          "name": "TestRecoveryExecutorProgressPreparedAndCompleteReplay"
+        },
+        {
+          "path": "internal/worker/restore_progress_linux_test.go",
+          "name": "TestWorkerRestoreProgressRestartRequeuesInterruptedAttempt"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -7232,6 +7244,18 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_emergency_stop_survives_local_policy_drift_but_release_is_refused"
+        },
+        {
+          "path": "internal/management/restore_progress_linux_test.go",
+          "name": "TestRestoreProgressAttemptBounds"
+        },
+        {
+          "path": "internal/management/restore_progress_linux_test.go",
+          "name": "TestRestoreProgressSignedStatusIsNotCompletion"
+        },
+        {
+          "path": "internal/worker/restore_progress_linux_test.go",
+          "name": "TestWorkerRestoreProgressSignedWhileRunningPauseAndReceipt"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -11967,7 +11991,12 @@
         "scripts/source_console_ui.py",
         "scripts/source_console_agent.py",
         "scripts/test_source_console.py",
-        "scripts/source_dispatch.py"
+        "scripts/source_dispatch.py",
+        "internal/filekit/dataset_linux.go",
+        "internal/filekit/recovery_linux.go",
+        "internal/recovery/executor_linux.go",
+        "internal/worker/recovery_linux.go",
+        "internal/management/command_observation.go"
       ],
       "checks": [
         {
@@ -12433,10 +12462,46 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "source schedule expiry and drafts stay separate from domain controls"
+        },
+        {
+          "path": "internal/filekit/recovery_progress_linux_test.go",
+          "name": "TestRecoveryBlockProgressIndependentSelection"
+        },
+        {
+          "path": "internal/filekit/recovery_progress_linux_test.go",
+          "name": "TestRecoveryBlockProgressRequiresValidSelectionAndFullWrite"
+        },
+        {
+          "path": "internal/recovery/executor_progress_linux_test.go",
+          "name": "TestRecoveryExecutorProgressErrorsPreventPublication"
+        },
+        {
+          "path": "internal/recovery/executor_progress_linux_test.go",
+          "name": "TestRecoveryExecutorProgressPreparedAndCompleteReplay"
+        },
+        {
+          "path": "internal/management/restore_progress_linux_test.go",
+          "name": "TestRestoreProgressAttemptBounds"
+        },
+        {
+          "path": "internal/management/restore_progress_linux_test.go",
+          "name": "TestRestoreProgressSignedStatusIsNotCompletion"
+        },
+        {
+          "path": "internal/worker/restore_progress_linux_test.go",
+          "name": "TestWorkerRestoreProgressSignedWhileRunningPauseAndReceipt"
+        },
+        {
+          "path": "internal/worker/restore_progress_linux_test.go",
+          "name": "TestWorkerRestoreProgressRestartRequeuesInterruptedAttempt"
+        },
+        {
+          "path": "internal/worker/restore_progress_linux_test.go",
+          "name": "TestWorkerRestoreProgressRejectsInvalidSignedState"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

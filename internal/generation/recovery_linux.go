@@ -158,12 +158,18 @@ func PlanRecoveryCatalogVersions(ctx context.Context, expected string, raw []byt
 }
 
 func RecoverCatalogAt(ctx context.Context, expected string, raw []byte, trust Trust, owner filekit.Owner, selection RecoverySelection, fetch func(context.Context, Object) ([]byte, error), parent *os.Root, name string) (RecoveryReceipt, error) {
+	return RecoverCatalogAtProgress(ctx, expected, raw, trust, owner, selection, fetch, parent, name, nil)
+}
+
+// RecoverCatalogAtProgress counts only data blocks in the authenticated
+// selection. Catalog, root and descriptor reads do not advance progress.
+func RecoverCatalogAtProgress(ctx context.Context, expected string, raw []byte, trust Trust, owner filekit.Owner, selection RecoverySelection, fetch func(context.Context, Object) ([]byte, error), parent *os.Root, name string, progress func(checked, total int) error) (RecoveryReceipt, error) {
 	var result RecoveryReceipt
 	c, kits, readObject, e := recoveryMaterial(ctx, expected, raw, trust, owner, selection, fetch)
 	if e != nil {
 		return result, e
 	}
-	restored, e := filekit.RecoverSetAt(ctx, owner, kits, readObject, selection.Directory, parent, name)
+	restored, e := filekit.RecoverSetAtProgress(ctx, owner, kits, readObject, selection.Directory, parent, name, progress)
 	if e != nil {
 		return result, e
 	}

@@ -271,6 +271,9 @@ func refIsMetadata(e Envelope, id string) bool {
 // ReadTo authenticates every complete object, chunk and ordered plaintext
 // stream. Callers must not publish the sink until this method returns success.
 func (s *Store) readTo(ctx context.Context, d Descriptor, w io.Writer) error {
+	return s.readToProgress(ctx, d, w, nil)
+}
+func (s *Store) readToProgress(ctx context.Context, d Descriptor, w io.Writer, blockWritten func() error) error {
 	h := sha256.New()
 	sink := io.MultiWriter(w, h)
 	var total int64
@@ -306,6 +309,11 @@ func (s *Store) readTo(ctx context.Context, d Descriptor, w io.Writer) error {
 			return io.ErrShortWrite
 		}
 		total += int64(n)
+		if blockWritten != nil {
+			if err := blockWritten(); err != nil {
+				return err
+			}
+		}
 	}
 	if total != d.Size || hex.EncodeToString(h.Sum(nil)) != d.SHA256 {
 		return ErrInvalid
@@ -427,7 +435,7 @@ func (s *Store) restoreDescriptor(ctx context.Context, d Descriptor, dest string
 	if d.Kind != "" {
 		err = restoreSpecial(out, d)
 	} else {
-		err = s.restoreRegular(ctx, out, d)
+		err = s.restoreRegular(ctx, out, d, nil)
 	}
 	if err != nil {
 		return d, err
@@ -479,12 +487,12 @@ func (s *Store) restoreDescriptor(ctx context.Context, d Descriptor, dest string
 	}
 	return d, nil
 }
-func (s *Store) restoreRegular(ctx context.Context, out *os.Root, d Descriptor) error {
+func (s *Store) restoreRegular(ctx context.Context, out *os.Root, d Descriptor, blockWritten func() error) error {
 	f, err := out.OpenFile(d.Names[0], os.O_CREATE|os.O_EXCL|os.O_RDWR|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
-	err = s.readTo(ctx, d, f)
+	err = s.readToProgress(ctx, d, f, blockWritten)
 	if err == nil {
 		err = applyMetadata(f, d.Metadata)
 	}

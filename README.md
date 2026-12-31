@@ -292,7 +292,7 @@ The [monitoring rules](docs/en/telemetry.md#monitoring-rules-and-independent-wat
 
 With `observeLocalReplicaDamage` enabled, `OutpostLocalReplicaCorrupt` reports damage recorded in the latest known local inventory. The worker keeps damage unknown when the inventory cannot be read.
 
-[Restore progress](docs/en/management-api.md) counts verified data blocks written to staging during the current attempt. A full counter can still be waiting for publication. Check the completion receipt for the restored byte count. Update the management reader before the recovery workers.
+[Restore progress](docs/en/management-api.md) counts verified data blocks written to staging during the current attempt. A retry starts its own count. Even at 100%, the restored files may still be awaiting publication. Check the completion receipt for the restored byte count. Update the management reader before the recovery workers.
 
 The opt-in `observeRestoreFailures` measurement shows retained terminal failures of managed restore commands and their latest original finish time.
 

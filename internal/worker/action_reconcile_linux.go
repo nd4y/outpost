@@ -52,6 +52,9 @@ func (w *Worker) reconcileActions(ctx context.Context) error {
 			if len(saved.Ack) > 0 {
 				return nil
 			}
+			if saved.Kind == "restore" {
+				saved.Work.VerifiedObjects, saved.Work.TotalObjects = 0, 0
+			}
 			if !expired && !denied {
 				saved.Work.Phase = "QUEUED"
 				saved.Work.NextMillis = 0

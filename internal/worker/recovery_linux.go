@@ -3,17 +3,18 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"time"
+
 	"github.com/nd4y/outpost/internal/command"
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/recovery"
 	"github.com/nd4y/outpost/internal/storage"
-	"time"
 )
 
 func recoveryRequest(env command.Envelope, raw []byte) recovery.Request {
 	return recovery.Request{Operation: env.Request.Operation, Binding: storage.Hash(raw), Preset: env.Request.Preset, Generation: env.Request.Generation, Versions: env.Request.Versions}
 }
-func (w *Worker) executeRestore(ctx context.Context, v *view, env command.Envelope, raw []byte) ([]byte, error) {
+func (w *Worker) executeRestore(ctx context.Context, v *view, env command.Envelope, raw []byte, attempt uint64) ([]byte, error) {
 	if w.recovery == nil || !w.recovery.PresetDomain(env.Request.Preset, env.Request.Domain) {
 		return nil, ErrDenied
 	}
@@ -22,9 +23,14 @@ func (w *Worker) executeRestore(ctx context.Context, v *view, env command.Envelo
 		return nil, ErrDenied
 	}
 	authorize := func(ctx context.Context) error { return w.actionPolicy(ctx, v, env) }
-	// Keep the accepted policy locked through the final rename. A concurrent
-	// withdrawal cannot slip between the last check and publication.
-	commit := func(ctx context.Context, publish func() error) error {
+	request := recoveryRequest(env, raw)
+	// Both sampling and final publication hold cache -> worker state, in
+	// the same order as pause admission. No observation from a prior attempt
+	// or a withdrawn grant may become visible under a newer binding.
+	withAttempt := func(ctx context.Context, apply func(Status, *CommandWork) error) error {
+		if err := w.check(ctx); err != nil {
+			return err
+		}
 		return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, policy []byte) error {
 			if e := w.commandPolicy(ctx, cfg, policy, env); e != nil {
 				return e
@@ -32,11 +38,6 @@ func (w *Worker) executeRestore(ctx context.Context, v *view, env command.Envelo
 			if cfg.Revision != v.cfg.Revision {
 				return ErrDenied
 			}
-			if e := ctx.Err(); e != nil {
-				return e
-			}
-			// Cache -> state is the same lock order used by command admission.
-			// Pause cannot become durable between this check and the rename.
 			return w.state.WithLock(ctx, func() error {
 				current, e := w.load()
 				if e != nil {
@@ -49,11 +50,51 @@ func (w *Worker) executeRestore(ctx context.Context, v *view, env command.Envelo
 				if e = ctx.Err(); e != nil {
 					return e
 				}
-				return publish()
+				now := time.Now()
+				if current.Controls == nil || current.Revision != cfg.Revision || !cfg.DomainActive(env.Request.Domain, now) || env.Active(now) != nil {
+					return ErrDenied
+				}
+				op := current.Controls.Operations[request.Operation]
+				if !op.runningRestore() || op.Work.Attempts != attempt || op.Envelope != request.Binding ||
+					op.Tenant != env.Request.Tenant || op.Domain != env.Request.Domain || op.Generation != request.Generation ||
+					op.Service != env.Service || op.Sequence != env.Sequence {
+					return ErrDenied
+				}
+				return apply(current, op.Work)
 			})
 		})
 	}
-	result, e := w.recovery.RestoreCommitted(ctx, recoveryRequest(env, raw), local.replica, authorize, commit)
+	commit := func(ctx context.Context, publish func() error) error {
+		return withAttempt(ctx, func(Status, *CommandWork) error { return publish() })
+	}
+	var last time.Time
+	progress := func(checked, total int) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if checked < 0 || checked > total || uint64(total) > maxRestoreProgressBlocks {
+			return ErrDenied
+		}
+		// Record selection, first and last staged block, then at most one
+		// intermediate sample per second. Zero blocks have no ratio to show.
+		if total == 0 || checked > 1 && checked < total && time.Since(last) < time.Second {
+			return nil
+		}
+		err := withAttempt(ctx, func(s Status, work *CommandWork) error {
+			if work.TotalObjects != 0 && (work.TotalObjects != total || work.VerifiedObjects >= checked) {
+				return ErrDenied
+			}
+			work.VerifiedObjects, work.TotalObjects = checked, total
+			s.UpdatedUnix = time.Now().Unix()
+			return w.save(s)
+		})
+		if err != nil {
+			return err
+		}
+		last = time.Now()
+		return w.point("worker-restore-progress-durable")
+	}
+	result, e := w.recovery.RestoreCommittedProgress(ctx, request, local.replica, authorize, commit, progress)
 	if e != nil {
 		return nil, e
 	}

@@ -152,6 +152,13 @@ func recoverSet(ctx context.Context, owner Owner, kits []RecoveryKit, read Objec
 // RecoverSetAt retains the caller's admitted parent descriptor across writes
 // and publication. Remote commands supply no absolute destination path.
 func RecoverSetAt(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string, parent *os.Root, name string) (RecoverySummary, error) {
+	return RecoverSetAtProgress(ctx, owner, kits, read, directory, parent, name, nil)
+}
+
+// RecoverSetAtProgress reports the selected block count before writing, then
+// each authenticated block written to staging. The final count precedes file
+// verification, metadata and publication. A callback error aborts the restore.
+func RecoverSetAtProgress(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string, parent *os.Root, name string, progress func(checked, total int) error) (RecoverySummary, error) {
 	if parent == nil || !safeName(name) || strings.Contains(name, "/") {
 		return RecoverySummary{}, ErrInvalid
 	}
@@ -163,11 +170,18 @@ func RecoverSetAt(ctx context.Context, owner Owner, kits []RecoveryKit, read Obj
 		return RecoverySummary{}, e
 	}
 	s := &Store{Owner: owner, backend: readOnlyBackend{read: read}}
-	return s.restoreSetAt(ctx, ds, parent, name)
+	return s.restoreSetAt(ctx, ds, parent, name, progress)
 }
 
-func validateSet(ds []Descriptor) (RecoverySummary, []string, error) {
+// The layout is local to this restore. It is never part of a receipt.
+type recoveryLayout struct {
+	directories []string
+	blocks      int
+}
+
+func validateSet(ds []Descriptor) (RecoverySummary, *recoveryLayout, error) {
 	var summary RecoverySummary
+	var layout recoveryLayout
 	names := map[string]string{}
 	dirs := map[string]bool{}
 	if len(ds) == 0 || len(ds) > MaxRecoveryKits {
@@ -181,6 +195,8 @@ func validateSet(ds []Descriptor) (RecoverySummary, []string, error) {
 		case "":
 			summary.Files++
 			summary.Bytes += d.Size
+			// Count occurrences, including repeated references to a single pack.
+			layout.blocks += len(d.Blocks)
 		case "directory":
 			summary.Directories++
 		case "symlink":
@@ -228,7 +244,8 @@ func validateSet(ds []Descriptor) (RecoverySummary, []string, error) {
 		}
 		return ordered[i] < ordered[j]
 	})
-	return summary, ordered, nil
+	layout.directories = ordered
+	return summary, &layout, nil
 }
 func (s *Store) restoreSet(ctx context.Context, ds []Descriptor, dest string) (RecoverySummary, error) {
 	if !filepath.IsAbs(dest) || filepath.Clean(dest) != dest || path.Base(dest) == "/" {
@@ -239,17 +256,17 @@ func (s *Store) restoreSet(ctx context.Context, ds []Descriptor, dest string) (R
 		return RecoverySummary{}, e
 	}
 	defer parent.Close()
-	return s.restoreSetAt(ctx, ds, parent, path.Base(dest))
+	return s.restoreSetAt(ctx, ds, parent, path.Base(dest), nil)
 }
 
-func (s *Store) restoreSetAt(ctx context.Context, ds []Descriptor, parent *os.Root, name string) (summary RecoverySummary, err error) {
+func (s *Store) restoreSetAt(ctx context.Context, ds []Descriptor, parent *os.Root, name string, progress func(checked, total int) error) (summary RecoverySummary, err error) {
 	if err = ctx.Err(); err != nil {
 		return
 	}
 	if parent == nil || !safeName(name) || strings.Contains(name, "/") {
 		return summary, ErrInvalid
 	}
-	summary, dirs, err := validateSet(ds)
+	summary, layout, err := validateSet(ds)
 	if err != nil {
 		return summary, err
 	}
@@ -259,6 +276,27 @@ func (s *Store) restoreSetAt(ctx context.Context, ds []Descriptor, parent *os.Ro
 		}
 		return summary, err
 	}
+	var blockWritten func() error
+	if progress != nil {
+		checked := 0
+		report := func() error {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			if e := progress(checked, layout.blocks); e != nil {
+				return e
+			}
+			return ctx.Err()
+		}
+		if err = report(); err != nil {
+			return summary, err
+		}
+		blockWritten = func() error {
+			checked++
+			return report()
+		}
+	}
+	dirs := layout.directories
 	tmp := ".outpost-restore-" + randomID()
 	if err = parent.Mkdir(tmp, 0700); err != nil {
 		return summary, err
@@ -296,7 +334,7 @@ func (s *Store) restoreSetAt(ctx context.Context, ds []Descriptor, parent *os.Ro
 		}
 		switch d.Kind {
 		case "":
-			err = s.restoreRegular(ctx, out, d)
+			err = s.restoreRegular(ctx, out, d, blockWritten)
 		case "symlink":
 			err = restoreSpecial(out, d)
 		}

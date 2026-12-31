@@ -35,6 +35,81 @@ function commandSamples(meta) {
   );
   add("scrub", { generation: meta.generation, phase: "QUEUED", finishedUnix: 0 });
   add("scrub", { ...scrub, verifiedObjects: 2, totalObjects: 1 });
+  add(
+    "scrub",
+    { ...scrub, verifiedObjects: 1, totalObjects: 2147483649 },
+    "1 / 2147483649",
+    "1 / 2147483649",
+  );
+
+  const running = {
+    generation: meta.generation,
+    phase: "RUNNING",
+    finishedUnix: 0,
+    cleanupPending: true,
+    nextAttemptMillis: 0,
+    verifiedUnix: 0,
+    verifiedObjects: 2,
+    totalObjects: 3,
+  };
+  for (const [verifiedObjects, totalObjects, attempts] of [
+    [0, 3, 1],
+    [2, 3, 2],
+    [3, 3, 2],
+    [2147483648, 2147483648, 1],
+  ]) {
+    const count = `${verifiedObjects} / ${totalObjects}`;
+    add(
+      "restore",
+      {
+        ...running,
+        verifiedObjects,
+        totalObjects,
+        attempts,
+        startedUnix: verifiedObjects === 0 ? meta.observedUnix : time,
+      },
+      "Blocks verified this attempt " + count,
+      "Проверено блоков за попытку " + count,
+    );
+  }
+  for (const invalid of [
+    { generation: "bad" },
+    { operationId: "A".repeat(64) },
+    { envelopeDigest: undefined },
+    { envelopeDigest: [identifier()] },
+    { phase: "QUEUED" },
+    { phase: "FAILED" },
+    { startedUnix: meta.observedUnix + 1 },
+    { startedUnix: 0 },
+    { startedUnix: time + 0.5 },
+    { finishedUnix: time },
+    { finishedUnix: undefined },
+    { attempts: 0 },
+    { attempts: Number.MAX_SAFE_INTEGER + 1 },
+    { cleanupPending: false },
+    { cleanupPending: undefined },
+    { cleanupPending: 1 },
+    { nextAttemptMillis: 1 },
+    { nextAttemptMillis: undefined },
+    { verifiedUnix: time },
+    { verifiedUnix: undefined },
+    { errorCode: "BUSY" },
+    { resultDigest: identifier() },
+    { verification: "DECRYPTED" },
+    { restore: {} },
+    { maintenance: {} },
+    { retentionProof: {} },
+    { verifiedObjects: 0, totalObjects: 0 },
+    { verifiedObjects: -1 },
+    { verifiedObjects: undefined },
+    { verifiedObjects: 4 },
+    { verifiedObjects: 1.5 },
+    { totalObjects: "3" },
+    { totalObjects: 3.5 },
+    { totalObjects: 2147483649 },
+    { totalObjects: Number.MAX_SAFE_INTEGER + 1 },
+  ])
+    add("restore", { ...running, ...invalid });
 
   const restore = (bytes, exact, generation = meta.generation) => {
     const command = add(
@@ -53,6 +128,11 @@ function commandSamples(meta) {
   };
   restore(0, "0");
   restore(1234567, "1234567");
+  const legacy = restore(42, "42");
+  delete legacy.verifiedObjects;
+  delete legacy.totalObjects;
+  restore(22).verifiedObjects = 1;
+  restore(23).totalObjects = 1;
   add("restore", { generation: meta.generation, phase: "RUNNING", finishedUnix: 0 });
   restore(9).phase = "FAILED";
   restore(10).verification = "CIPHERTEXT";
@@ -78,6 +158,8 @@ function commandSamples(meta) {
   const selection = restore(rounded);
   const wrongTime = restore(rounded, undefined, identifier());
   const wrongGeneration = restore(rounded, undefined, identifier());
+  const mixed = restore(rounded, undefined, identifier());
+  mixed.verifiedObjects = mixed.totalObjects = 1;
   const proof = (command, measured, scope, measuredUnix = time) => ({
     target: meta.node,
     generation: command.generation,
@@ -90,6 +172,7 @@ function commandSamples(meta) {
     proof(selection, whole, "SELECTED_VERSIONS"),
     proof(wrongTime, wrongTime, "WHOLE_GENERATION", time - 1),
     proof(wrongGeneration, whole, "WHOLE_GENERATION"),
+    proof(mixed, mixed, "WHOLE_GENERATION"),
   ];
 
   for (const kind of ["retention", "maintenance"]) {
@@ -100,7 +183,7 @@ function commandSamples(meta) {
     add(kind, { startedUnix: time + 1 });
     add(kind, { finishedUnix: meta.observedUnix + 1 });
   }
-  return { commands, items, expected };
+  return { commands, items, expected, mixedGeneration: mixed.generation };
 }
 
 // Reuse the selected tenant, node and domain. Refresh only once per report,
@@ -109,9 +192,10 @@ export async function checkCommandProgress(page, meta) {
   const base = `${meta.url}/api/v1/tenants/${meta.tenant}/nodes/${meta.node}/domains/${meta.domain}`;
   const reportRoute = base + "/report";
   const proofRoute = base + "/verified-restores";
-  const { commands, items, expected } = commandSamples(meta);
+  const { commands, items, expected, mixedGeneration } = commandSamples(meta);
   const language = page.locator("#language");
   const refresh = page.locator("#refresh");
+  const viewport = page.viewportSize();
   const original = await page.evaluate(() => ({
     language: document.documentElement.lang,
     fontSize: document.documentElement.style.fontSize,
@@ -132,7 +216,9 @@ export async function checkCommandProgress(page, meta) {
     const copy = body.generations.find(
       (g) => g.generation === meta.generation && g.target === meta.node,
     );
-    body.generations.push(...items.slice(1).map(({ generation }) => ({ ...copy, generation })));
+    body.generations.push(
+      ...items.slice(1).map(({ generation }) => ({ ...copy, generation, restoreVerifiedUnix: 0 })),
+    );
     body.commands = commands;
     await route.fulfill({ response, json: body });
   };
@@ -152,31 +238,65 @@ export async function checkCommandProgress(page, meta) {
       commands[0].operationId,
       { timeout: 5000 },
     );
+    await page.setViewportSize({ width: 320, height: 800 });
+    for (const locale of ["en", "ru"]) {
+      await language.selectOption(locale);
+      assert(
+        await page
+          .locator("#restore-progress-help")
+          .evaluate(
+            (help) =>
+              help.scrollWidth <= help.clientWidth &&
+              document.documentElement.scrollWidth <= innerWidth,
+          ),
+      );
+    }
+    await page.setViewportSize(viewport);
     await page.evaluate(() => {
       document.documentElement.style.fontSize = "32px";
     });
     for (const locale of ["en", "ru"]) {
       await language.selectOption(locale);
-      const cells = await page.locator("#command-results").evaluate((panel) => ({
-        language: document.documentElement.lang,
-        font: getComputedStyle(document.documentElement).fontSize,
-        fits: document.documentElement.scrollWidth <= innerWidth,
-        heading: panel.querySelector("thead tr").cells[4].innerText,
-        rows: Array.from(panel.querySelectorAll("tbody tr"), (row) => [
-          row.cells[0].textContent,
-          row.cells[4].innerText,
-        ]),
-      }));
-      assert.equal(cells.language, locale);
-      assert.equal(cells.font, "32px");
-      assert(cells.fits);
-      assert.equal(cells.heading, locale === "ru" ? "Измеренный прогресс" : "Measured progress");
-      assert.deepEqual(cells.rows, expected[locale]);
+      const ru = locale === "ru";
+      const mixed = page.locator("#generations tbody tr").filter({ hasText: mixedGeneration });
+      assert.equal(
+        await mixed.locator("td").nth(6).innerText(),
+        ru ? "Проверенное восстановление не заявлено" : "No verified restore reported",
+      );
+      const help = await page.locator("#restore-progress-help").innerText();
+      assert(help.includes(ru ? "во временную область" : "temporary storage"));
+      assert(
+        help.includes(ru ? "нужна проверенная квитанция" : "a verified receipt is still needed"),
+      );
+      const panel = page.locator("#command-results");
+      const rows = [];
+      for (let start = 0; start < commands.length; start += 50) {
+        if (start) await panel.locator(".pager button").last().press("Enter");
+        const cells = await panel.evaluate((root) => ({
+          language: document.documentElement.lang,
+          font: getComputedStyle(document.documentElement).fontSize,
+          fits: document.documentElement.scrollWidth <= innerWidth,
+          help: root.querySelector("table").getAttribute("aria-describedby"),
+          heading: root.querySelector("thead tr").cells[4].innerText,
+          rows: Array.from(root.querySelectorAll("tbody tr"), (row) => [
+            row.cells[0].textContent,
+            row.cells[4].innerText,
+          ]),
+        }));
+        assert.equal(cells.language, locale);
+        assert.equal(cells.font, "32px");
+        assert(cells.fits);
+        assert.equal(cells.help, "restore-progress-help");
+        assert.equal(cells.heading, ru ? "Измеренный прогресс" : "Measured progress");
+        rows.push(...cells.rows);
+      }
+      assert.deepEqual(rows, expected[locale]);
     }
     assert.equal(reports, 1);
     assert.equal(proofs, 1);
   } finally {
     await Promise.all([page.unroute(reportRoute, report), page.unroute(proofRoute, proof)]);
+    await page.setViewportSize(viewport);
     await page.evaluate((size) => {
       document.documentElement.style.fontSize = size;
     }, original.fontSize);
@@ -194,5 +314,6 @@ export async function checkCommandProgress(page, meta) {
       else document.activeElement?.blur();
       window.scrollTo({ left: x, top: y, behavior: "instant" });
     }, original);
+    assert.equal(await page.locator("#restore-progress-help").count(), 0);
   }
 }

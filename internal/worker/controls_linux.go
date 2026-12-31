@@ -9,12 +9,14 @@ import (
 
 	"github.com/nd4y/outpost/internal/command"
 	"github.com/nd4y/outpost/internal/control"
+	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
 )
 
 const controlsFormat = "outpost-worker-controls-1"
 const maxCommands = 2048
+const maxRestoreProgressBlocks = uint64(filekit.MaxRecoveryKits) * filekit.MaxBlocks
 
 type CommandRecord struct {
 	Tenant      string       `json:"tenant,omitempty"`
@@ -41,6 +43,13 @@ type CommandWork struct {
 	CleanupPending  bool   `json:"cleanupPending,omitempty"`
 	ErrorCode       string `json:"errorCode,omitempty"`
 }
+
+func (op CommandRecord) runningRestore() bool {
+	work := op.Work
+	return op.Kind == "restore" && work != nil && work.Phase == "RUNNING" && work.Attempts > 0 &&
+		work.CleanupPending && work.NextMillis == 0 && work.ErrorCode == "" && len(op.Result) == 0 && len(op.Ack) == 0
+}
+
 type Controls struct {
 	Format     string                   `json:"format"`
 	Node       string                   `json:"node"`
@@ -123,6 +132,9 @@ func (w *Worker) validateControls(c *Controls) error {
 				return ErrDenied
 			}
 			if !command.Scheduled(op.Kind) || op.Work.Attempts > command.MaxSafeInteger || op.Work.NextMillis < 0 || op.Work.VerifiedObjects < 0 || op.Work.TotalObjects < op.Work.VerifiedObjects {
+				return ErrDenied
+			}
+			if op.Kind == "restore" && op.Work.TotalObjects != 0 && (!op.runningRestore() || uint64(op.Work.TotalObjects) > maxRestoreProgressBlocks) {
 				return ErrDenied
 			}
 			switch op.Work.Phase {

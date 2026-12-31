@@ -52,6 +52,51 @@ assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProce
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-49", "REQ-10"],
+    "internal/filekit/recovery_progress_linux_test.go",
+    "TestRecoveryBlockProgressIndependentSelection",
+  ],
+  [
+    ["REQ-49"],
+    "internal/filekit/recovery_progress_linux_test.go",
+    "TestRecoveryBlockProgressRequiresValidSelectionAndFullWrite",
+  ],
+  [
+    ["REQ-49"],
+    "internal/recovery/executor_progress_linux_test.go",
+    "TestRecoveryExecutorProgressErrorsPreventPublication",
+  ],
+  [
+    ["REQ-49", "REQ-19"],
+    "internal/recovery/executor_progress_linux_test.go",
+    "TestRecoveryExecutorProgressPreparedAndCompleteReplay",
+  ],
+  [
+    ["REQ-49", "REQ-37"],
+    "internal/management/restore_progress_linux_test.go",
+    "TestRestoreProgressAttemptBounds",
+  ],
+  [
+    ["REQ-49", "REQ-37"],
+    "internal/management/restore_progress_linux_test.go",
+    "TestRestoreProgressSignedStatusIsNotCompletion",
+  ],
+  [
+    ["REQ-49", "REQ-37"],
+    "internal/worker/restore_progress_linux_test.go",
+    "TestWorkerRestoreProgressSignedWhileRunningPauseAndReceipt",
+  ],
+  [
+    ["REQ-49", "REQ-19"],
+    "internal/worker/restore_progress_linux_test.go",
+    "TestWorkerRestoreProgressRestartRequeuesInterruptedAttempt",
+  ],
+  [
+    ["REQ-49"],
+    "internal/worker/restore_progress_linux_test.go",
+    "TestWorkerRestoreProgressRejectsInvalidSignedState",
+  ],
   [["REQ-48"], "internal/command/history_test.go", "TestEmergencyPauseHistoryBounds"],
   [["REQ-48"], "internal/command/history_test.go", "TestEmergencyPauseHistoryReadback"],
   [

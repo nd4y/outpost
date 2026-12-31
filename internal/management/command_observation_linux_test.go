@@ -159,6 +159,7 @@ func TestRecoveryReportVersionAndOriginalTimeOverHTTPS(t *testing.T) {
 	}
 	for _, mutate := range []func(*Report){
 		func(r *Report) { r.Commands[0].Restore.Binding = id("wrong-envelope") },
+		func(r *Report) { r.Commands[0].TotalObjects = 1; r.Commands[0].VerifiedObjects = 1 },
 		func(r *Report) { r.Commands[0].Restore.Restored.Restored.Bytes = -1 },
 		func(r *Report) { r.Commands[0].Restore.Restored.Sequence = 1 << 63 },
 		func(r *Report) { r.Commands[0].VerifiedUnix++ },

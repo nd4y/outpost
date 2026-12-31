@@ -234,6 +234,9 @@ const words = {
     copyReportedAt: "Complete in report at",
     retrieved: "View retrieved",
     progress: "Measured progress",
+    restoreBlocks: "Blocks verified this attempt",
+    restoreBlocksHelp:
+      "Restore counts include only blocks written to temporary storage and verified during this attempt. Even when the counts match, a verified receipt is still needed to confirm the restore.",
     uploadProgress: "Parts confirmed by this worker",
     TARGET_CREDENTIALS_MISSING: "No credentials configured for this target on this worker",
     TARGET_AUTH: "Check access to the target",
@@ -608,6 +611,9 @@ const words = {
     copyReportedAt: "Полная копия в отчёте от",
     retrieved: "Представление получено",
     progress: "Измеренный прогресс",
+    restoreBlocks: "Проверено блоков за попытку",
+    restoreBlocksHelp:
+      "При восстановлении учитываются только блоки, записанные во временную область и проверенные в текущей попытке. Даже при совпадении счётчиков для подтверждения восстановления нужна проверенная квитанция.",
     uploadProgress: "Части, подтверждённые этим воркером",
     TARGET_CREDENTIALS_MISSING: "На этом воркере не заданы реквизиты для цели",
     TARGET_AUTH: "Проверьте доступ к цели",
@@ -1172,6 +1178,8 @@ function table(container, headers, rows, start = 0) {
   const grid = el("table"),
     head = el("thead"),
     hr = el("tr");
+  if (container.id === "command-results" && $("restore-progress-help"))
+    grid.setAttribute("aria-describedby", "restore-progress-help");
   for (const title of headers) {
     const th = localized("th", title);
     th.scope = "col";
@@ -2447,6 +2455,8 @@ function matchesRestoreCommand(command, generation, verifiedUnix, observedUnix) 
   return (
     command?.kind === "restore" &&
     command.phase === "COMPLETE" &&
+    (command.verifiedObjects === undefined || command.verifiedObjects === 0) &&
+    (command.totalObjects === undefined || command.totalObjects === 0) &&
     command.verification === "DECRYPTED" &&
     command.generation === generation &&
     command.verifiedUnix === verifiedUnix &&
@@ -2611,7 +2621,33 @@ function restoredCommandBytes(c, report) {
     return measurement.logicalBytes;
 }
 
+function runningRestoreProgress(c, report) {
+  return (
+    c.kind === "restore" &&
+    c.phase === "RUNNING" &&
+    [c.generation, c.operationId, c.envelopeDigest].every(coverageID) &&
+    coverageTime(report.observedUnix) &&
+    coverageTime(c.startedUnix) &&
+    c.startedUnix <= report.observedUnix &&
+    c.finishedUnix === 0 &&
+    positiveInteger(c.attempts) &&
+    c.cleanupPending === true &&
+    c.nextAttemptMillis === 0 &&
+    c.verifiedUnix === 0 &&
+    ["errorCode", "resultDigest", "verification", "restore", "maintenance", "retentionProof"].every(
+      (key) => !Object.hasOwn(c, key),
+    ) &&
+    positiveInteger(c.totalObjects) &&
+    c.totalObjects <= 4096 * 524288 &&
+    Number.isSafeInteger(c.verifiedObjects) &&
+    c.verifiedObjects >= 0 &&
+    c.verifiedObjects <= c.totalObjects
+  );
+}
+
 function commandProgress(c, report) {
+  if (runningRestoreProgress(c, report))
+    return `${tr("restoreBlocks")} ${c.verifiedObjects} / ${c.totalObjects}`;
   if (c.kind === "scrub")
     return positiveInteger(c.totalObjects) &&
       Number.isSafeInteger(c.verifiedObjects) &&
@@ -2647,6 +2683,7 @@ function renderReport() {
   $("space").replaceChildren();
   $("generation-list").replaceChildren();
   for (const id of ["generations", "jobs", "command-results"]) $(id).replaceChildren();
+  $("restore-progress-help")?.remove();
   renderExternalCopies();
   if (!r) return;
   const s = r.space || {};
@@ -2744,6 +2781,11 @@ function renderReport() {
       jobError(j),
     ]),
   );
+  if (r.commands?.some((c) => runningRestoreProgress(c, r))) {
+    const help = localized("p", "restoreBlocksHelp", "muted");
+    help.id = "restore-progress-help";
+    $("command-results").after(help);
+  }
   table(
     $("command-results"),
     [

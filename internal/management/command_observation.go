@@ -2,6 +2,7 @@ package management
 
 import (
 	"github.com/nd4y/outpost/internal/command"
+	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/recovery"
 	"github.com/nd4y/outpost/internal/storage"
@@ -70,7 +71,14 @@ func (c CommandObservation) Validate(observed int64) error {
 			return ErrInvalid
 		}
 	} else if c.Kind == "restore" {
-		if !storage.ID(c.Generation) || c.Maintenance != nil || c.VerifiedObjects != 0 || c.TotalObjects != 0 {
+		if !storage.ID(c.Generation) || c.Maintenance != nil {
+			return ErrInvalid
+		}
+		// Restore counts refer only to staged blocks in the observed attempt.
+		// Neither a retry nor a receipt can carry over that earlier fraction.
+		const maxPlannedBlocks = uint64(filekit.MaxRecoveryKits) * filekit.MaxBlocks
+		if c.TotalObjects > 0 && (c.TotalObjects > maxPlannedBlocks || c.Phase != "RUNNING" ||
+			c.Attempts == 0 || !c.CleanupPending || c.NextAttemptMillis != 0 || c.ErrorCode != "") {
 			return ErrInvalid
 		}
 		if c.Phase == "COMPLETE" {

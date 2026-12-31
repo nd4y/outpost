@@ -108,7 +108,7 @@ func (w *Worker) scheduleActions(v *view, s Status, running map[string]bool, res
 		if policyErr == nil && (v.paused(op.Domain, "") || s.Controls.paused(op.Domain, "") || op.Work.NextMillis > time.Now().UnixMilli()) {
 			continue
 		}
-		reserved := false
+		var attempt uint64
 		e = w.update(v.ctx, func(current *Status) error {
 			if controlRevision(current.Controls) != controlRevision(v.controls) {
 				v.cancel()
@@ -127,18 +127,19 @@ func (w *Worker) scheduleActions(v *view, s Status, running map[string]bool, res
 			old.Work.Phase = "RUNNING"
 			old.Work.Attempts++
 			if old.Kind == "restore" {
+				old.Work.VerifiedObjects, old.Work.TotalObjects = 0, 0
 				old.Work.CleanupPending = true
 			}
 			old.Work.NextMillis = 0
 			old.Work.ErrorCode = ""
 			current.Controls.Operations[id] = old
-			reserved = true
+			attempt = old.Work.Attempts
 			return nil
 		})
 		if e != nil {
 			return e
 		}
-		if !reserved {
+		if attempt == 0 {
 			continue
 		}
 		running[key] = true
@@ -147,7 +148,7 @@ func (w *Worker) scheduleActions(v *view, s Status, running map[string]bool, res
 			if policyErr == nil {
 				deadline := min(time.Now().Add(v.cfg.Limits.OperationTimeout()).UnixMilli(), env.Request.ExpiresUnix*1000, v.cfg.DomainDeadlineUnix(env.Request.Domain)*1000)
 				ctx, cancel := context.WithDeadline(v.ctx, time.UnixMilli(deadline))
-				out.result, out.err = w.executeAction(ctx, v, env, raw)
+				out.result, out.err = w.executeAction(ctx, v, env, raw, attempt)
 				cancel()
 			}
 			results <- result{action: out}
@@ -156,9 +157,9 @@ func (w *Worker) scheduleActions(v *view, s Status, running map[string]bool, res
 	return nil
 }
 
-func (w *Worker) executeAction(ctx context.Context, v *view, env command.Envelope, raw []byte) ([]byte, error) {
+func (w *Worker) executeAction(ctx context.Context, v *view, env command.Envelope, raw []byte, attempt uint64) ([]byte, error) {
 	if env.Request.Kind == "restore" {
-		return w.executeRestore(ctx, v, env, raw)
+		return w.executeRestore(ctx, v, env, raw, attempt)
 	}
 	if env.Request.Kind == "maintenance" {
 		return w.executeMaintenance(ctx, v, env)
@@ -221,6 +222,10 @@ func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) e
 		op, ok := s.Controls.Operations[id]
 		if !ok || op.Envelope != storage.Hash(out.raw) || op.Work == nil || len(op.Ack) > 0 {
 			return ErrDenied
+		}
+		if op.Kind == "restore" {
+			// A staged block count belongs to one active attempt only.
+			op.Work.VerifiedObjects, op.Work.TotalObjects = 0, 0
 		}
 		code := errorCode(out.err)
 		switch {
