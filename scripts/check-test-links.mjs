@@ -398,6 +398,8 @@ try {
       ["REQ-31", "TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry"],
       ["REQ-44", "TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry"],
       ["REQ-44", "TestPeerCapacityDiagnosticRequiresCurrentSignedAttempt"],
+      ["REQ-50", "TestSelectedCLIResumesHistoricalMigration"],
+      ["REQ-51", "TestSelectedCLIResumesHistoricalMigration"],
       ["REQ-50", "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"],
       ["REQ-51", "TestPriorWriterCompleteReplicaRestoresWithSelectedCLI"],
       ["REQ-35", "TestMaintenanceRejectsUnreadableObjectDirectoryWithoutDamage"],

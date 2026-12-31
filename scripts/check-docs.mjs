@@ -600,6 +600,11 @@ const requiredFlows = [
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
   [
+    ["REQ-50", "REQ-51"],
+    "cmd/outpost/preindex_resume_linux_test.go",
+    "TestSelectedCLIResumesHistoricalMigration",
+  ],
+  [
     ["REQ-25"],
     "internal/worker/ingress_linux_test.go",
     "TestWorkerFinishesRelayedCaptureOfflineAfterRestart",

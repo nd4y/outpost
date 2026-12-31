@@ -11720,6 +11720,10 @@
         {
           "path": "internal/generation/preindex_writer_linux_test.go",
           "name": "TestPreIndexWriterMigrationAndRollback"
+        },
+        {
+          "path": "cmd/outpost/preindex_resume_linux_test.go",
+          "name": "TestSelectedCLIResumesHistoricalMigration"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -11891,6 +11895,10 @@
         {
           "path": "scripts/check-downloaded-install.py",
           "name": "test_downloaded_candidate_verification"
+        },
+        {
+          "path": "cmd/outpost/preindex_resume_linux_test.go",
+          "name": "TestSelectedCLIResumesHistoricalMigration"
         }
       ],
       "acceptance": ["AT-34"],

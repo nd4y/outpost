@@ -140,6 +140,7 @@ jobs:
             GOWORK=off GOPROXY=off go -C "$src" build -trimpath -mod=readonly -o "$tool" ./preindex
             digest=$(sha256sum "$tool" | cut -d' ' -f1)
             export "OUTPOST_PREINDEX_${slot^^}_SHA256=$digest"
+            printf '%s\n' "$digest" > "$OUTPOST_PREINDEX_ROOT/$slot.sha256"
             printf 'PREINDEX_WRITER slot=%s revision=%s adapter=%s binary=%s\n' \
               "$slot" "$revision" "$(sha256sum "$adapter" | cut -d' ' -f1)" "$digest"
           done
@@ -503,6 +504,25 @@ jobs:
           PY
           )
           export OUTPOST_PRIOR_WRITER_REVISION="$prior"
+          export OUTPOST_PREINDEX_ROOT="$RUNNER_TEMP/upgrade-writers"
+          for slot in first last; do
+            digest=$(cat "$OUTPOST_PREINDEX_ROOT/$slot.sha256")
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            export "OUTPOST_PREINDEX_${slot^^}_SHA256=$digest"
+          done
+          export OUTPOST_MIGRATION_CHILD="$TMPDIR/generation.test"
+          go test -mod=readonly -trimpath -c -o "$OUTPOST_MIGRATION_CHILD" ./internal/generation
+          digest=$(sha256sum "$OUTPOST_MIGRATION_CHILD" | cut -d' ' -f1)
+          export OUTPOST_MIGRATION_CHILD_SHA256="$digest"
+          log="$TMPDIR/selected-migration.log"
+          go test -count=1 -mod=readonly -timeout=180s -run '^TestSelectedCLIResumesHistoricalMigration$' -v ./cmd/outpost | tee "$log"
+          grep -q '^--- PASS: TestSelectedCLIResumesHistoricalMigration ' "$log"
+          grep -Fxq "OUTPOST_CLI_MIGRATION_PASS current=$SOURCE_COMMIT writers=2 boundaries=2 histories=4 currentRestores=8 historicalRestores=8 rollback=true" "$log"
+          for slot in first last; do
+            for point in migration-before-switch state-durable; do
+              grep -Eq "^[[:space:]]*--- PASS: TestSelectedCLIResumesHistoricalMigration/$slot/$point " "$log"
+            done
+          done
           log="$TMPDIR/previous-writer.log"
           go test -count=1 -timeout=180s -run '^TestPriorWriterCompleteReplicaRestoresWithSelectedCLI$' -v ./cmd/outpost | tee "$log"
           grep -q '^--- PASS: TestPriorWriterCompleteReplicaRestoresWithSelectedCLI ' "$log"

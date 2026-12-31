@@ -82,6 +82,39 @@ Before an upgrade, retain the old image ID, private profiles and independently r
 
 Artifact checks are bounded and synthetic. Actual container isolation, cached-policy startup, stop/join, image replacement, arm64 execution, cold boot, supported identity migration, manual UI acceptance and final scale remain acceptance gates. The separate [telemetry process](telemetry.md) has a durable outbound queue and short isolated evidence; complete instrumentation and operational release evidence remain open. Bounded container logs do not replace that queue.
 
+### Resume an interrupted replica index migration
+
+Stop the worker and keep it stopped through verification. Before the first
+attempt, preserve an independent, restorable copy of the replica, including
+its original `state.json`. Set `OUTPOST` to the verified native CLI
+(`distribution/linux_$ARCH/outpost`),
+`BOOTSTRAP` to this worker's private bootstrap file and `DOMAIN_ID` to the
+domain in its cached signed policy. Use the same registered volume and
+worker account. Check the disk budget for the saved index and catalogs.
+
+Run the same command after an interruption. If the index already switched,
+the command rechecks all complete generations.
+
+```sh
+"$OUTPOST" replica-migrate --bootstrap "$BOOTSTRAP" --domain "$DOMAIN_ID"
+```
+
+For either command require exit code 0, the expected `result.action` and
+`result.domain`, and `result.completed=true`. On a trusted recovery host,
+restore known versions to separate new paths that do not yet exist.
+Compare checksums, permissions and hard links.
+
+Only if you need to revert, use the same CLI before any further replica
+state change. Rollback requires the `state.v1.json` saved by migration.
+
+```sh
+"$OUTPOST" replica-rollback --bootstrap "$BOOTSTRAP" --domain "$DOMAIN_ID"
+```
+
+Compare `state.json` byte for byte with the original and repeat the restores
+with the previous reader. On refusal or mismatch, leave the worker stopped.
+Keep both indexes and the data intact. Never replace the index by hand.
+
 ### When a catalog requires a newer reader
 
 A node recognizes the signed envelope of a newer `outpost-generation-N` catalog if it retains the existing format, domain, repository and writer epoch prefix, the final signature field and the signing convention for that version. It verifies the original bytes with the configured writer key and does not interpret the new body. An unrecognized envelope, invalid signature or different scope cannot request an upgrade.
@@ -139,6 +172,15 @@ must restore both versions. After rollback, the historical reader must do
 the same. The job records the full revisions and SHA-256 digests of the
 adapter and executables. The release package excludes these test programs.
 Release support has a separate compatibility policy.
+
+`TestSelectedCLIResumesHistoricalMigration` uses both historical adapters
+(`bf62710` and `9087064`). It sends `SIGKILL` to the library test process in
+separate runs just before the switch and immediately after the new index
+is durable. The downloaded CLI resumes the migration and performs the
+rollback. The test checks both versions of `input.bin` and its hard link
+`alias.bin` after migration and again with the historical reader after
+rollback. These revisions exercise the old format without defining a
+supported release range.
 
 For AT-33 and AT-34 the native job also checks a complete replica from the
 previous development baseline `7747e0b`. Its source and worker processes use
