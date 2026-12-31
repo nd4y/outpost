@@ -84,7 +84,17 @@ func run(ctx context.Context, args []string) (any, error) {
 	store := fs.String("store", "", "absolute store or kit directory")
 	source := fs.String("source", "", "stable regular source file")
 	dest := fs.String("dest", "", "new destination path")
-	version := fs.String("version", "", "expected opaque version from a trusted receipt")
+	var version string
+	var invalidVersion bool
+	fs.Func("version", "expected opaque version from a trusted receipt", func(value string) error {
+		// Reject after parsing so flag does not echo the supplied ID on error.
+		if value == "" || version != "" {
+			invalidVersion = true
+		} else {
+			version = value
+		}
+		return nil
+	})
 	file := fs.String("file", "", "opaque file identity; empty generates a new identity")
 	previous := fs.String("previous", "", "authenticated previous version used for chunk reuse")
 	name := fs.String("name", "", "relative restored filename")
@@ -96,7 +106,7 @@ func run(ctx context.Context, args []string) (any, error) {
 	if err := fs.Parse(args[1:]); err != nil {
 		return nil, err
 	}
-	if fs.NArg() != 0 {
+	if fs.NArg() != 0 || invalidVersion {
 		return nil, filekit.ErrInvalid
 	}
 	if args[0] == "keygen" {
@@ -133,14 +143,14 @@ func run(ctx context.Context, args []string) (any, error) {
 		}
 		return s.Backup(ctx, *source, filekit.BackupOptions{File: *file, Previous: *previous, Names: names})
 	case "export":
-		err = s.ExportWithOptions(ctx, *version, *dest, filekit.ExportOptions{MinFreeBytes: minFree})
+		err = s.ExportWithOptions(ctx, version, *dest, filekit.ExportOptions{MinFreeBytes: minFree})
 		return s.Stats, err
 	case "restore", "restore-store":
 		var d filekit.Descriptor
 		if args[0] == "restore" {
-			d, err = s.Restore(ctx, *version, *dest)
+			d, err = s.Restore(ctx, version, *dest)
 		} else {
-			d, err = s.RestoreVersion(ctx, *version, *dest)
+			d, err = s.RestoreVersion(ctx, version, *dest)
 		}
 		if err != nil {
 			return nil, err
@@ -153,7 +163,7 @@ func run(ctx context.Context, args []string) (any, error) {
 	case "repack":
 		return s.RepackWithOptions(ctx, filekit.RepackOptions{MinFreeBytes: minFree})
 	case "retire":
-		return s.Retire(ctx, strings.Split(*version, ","))
+		return s.Retire(ctx, strings.Split(version, ","))
 	case "gc":
 		if err = s.RemoveAbandoned(ctx); err != nil {
 			return nil, err
@@ -161,7 +171,7 @@ func run(ctx context.Context, args []string) (any, error) {
 		n, e := s.GC(ctx)
 		return map[string]int{"garbageObjectsRemoved": n}, e
 	case "inspect":
-		e, d, err := s.LoadVersion(*version)
+		e, d, err := s.LoadVersion(version)
 		if err != nil {
 			return nil, err
 		}

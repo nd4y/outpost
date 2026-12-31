@@ -67,6 +67,36 @@ type partitionRequest struct {
 	Origin  stagingOrigin   `json:"origin"`
 }
 
+// A session's base map records what existed at open, not what the pin
+// still protects at the point where the source can release its snapshot.
+func (s *Session) checkCoverage(ctx context.Context, refs []generation.Object) error {
+	var inherited []generation.Object
+	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if s.state.Complete || s.refs[ref.ID] != ref {
+			if s.base[ref.ID] != ref {
+				return ErrIncomplete
+			}
+			inherited = append(inherited, ref)
+			continue
+		}
+		info, err := s.objectRoot.Lstat(ref.ID)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != int64(ref.Bytes) {
+			return ErrIncomplete
+		}
+	}
+	if len(inherited) == 0 {
+		return s.replica.CheckPublication(ctx, "")
+	}
+	kind := "base"
+	if s.state.Complete {
+		kind = "receipt"
+	}
+	return s.replica.CheckPinnedCoverage(ctx, s.pin(kind), s.baseID, inherited)
+}
+
 func (s *Session) stageCoverage(ctx context.Context, raw []byte, origin *stagingOrigin, other string) (CoverageReceipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -75,36 +105,21 @@ func (s *Session) stageCoverage(ctx context.Context, raw []byte, origin *staging
 		return CoverageReceipt{}, err
 	}
 	refs = CoverageDependencies(refs, s.intent.Ingress, other)
-	for _, ref := range refs {
-		if !s.has(ref) {
-			return CoverageReceipt{}, ErrIncomplete
-		}
-		if err = ctx.Err(); err != nil {
-			return CoverageReceipt{}, err
-		}
-		if s.refs[ref.ID] != ref {
-			continue // already protected by the independently accepted base pin
-		}
-		info, statErr := s.objectRoot.Lstat(ref.ID)
-		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != int64(ref.Bytes) {
-			return CoverageReceipt{}, ErrIncomplete
-		}
-	}
 	if s.state.Coverage != nil {
 		previous, _ := json.Marshal(s.state.CoveragePeer)
 		candidate, _ := json.Marshal(origin)
 		if !bytes.Equal(previous, candidate) {
 			return CoverageReceipt{}, ErrConflict
 		}
-		if err = s.replica.CheckPublication(ctx, ""); err != nil {
+		if err = s.checkCoverage(ctx, refs); err != nil {
 			return CoverageReceipt{}, err
 		}
 		return *s.state.Coverage, nil
 	}
-	if err = s.guard(ctx); err != nil {
+	if err = s.checkCoverage(ctx, refs); err != nil {
 		return CoverageReceipt{}, err
 	}
-	if err = s.replica.CheckPublication(ctx, ""); err != nil {
+	if err = s.guard(ctx); err != nil {
 		return CoverageReceipt{}, err
 	}
 	// The catalog, fsynced staged objects and pinned predecessor together
@@ -125,9 +140,9 @@ func (s *Session) stageCoverage(ctx context.Context, raw []byte, origin *staging
 	if err = s.point("capture-coverage-durable"); err != nil {
 		return CoverageReceipt{}, err
 	}
-	// A concurrent fork may have become durable while we saved the session.
+	// A fork or a dependency loss can occur while saving the session.
 	// Partial coverage is never an exact replay of a published generation.
-	if err = s.replica.CheckPublication(ctx, ""); err != nil {
+	if err = s.checkCoverage(ctx, refs); err != nil {
 		return CoverageReceipt{}, err
 	}
 	return receipt, nil

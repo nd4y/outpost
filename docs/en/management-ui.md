@@ -47,6 +47,12 @@ When you switch languages in an open configuration preview, the labels, table he
 
 An operator can still read a receipt if the policy request succeeds but the node report fails. While the report is loading or unavailable, the interface disables new commands and retries for the selected tenant, node and domain. Refresh the view after connectivity returns. A delayed permission response cannot dispatch a command from the previous view. A successful read restores the actions allowed by the policy. A missing report and a report marked `STALE` remain distinct from a failed read. Only HTTP 404 with `format: outpost-management-error-1` and `code: UNAVAILABLE` confirms absence. An unrecognized error page, an incomplete JSON response or a different status keeps the selected commands blocked.
 
+## Which local copy is the latest?
+
+Read **Latest known complete version** for the selected trusted node. The panel shows the highest complete generation number, its ID, snapshot time and original report time. Two snapshots can have the same timestamp. A later scrub of an older copy or an unfinished transfer cannot move the number forward.
+
+During a connection failure, use these values only as the last observation on that node. Another node may have a newer copy. If the inventory is absent or ambiguous, the panel shows **Unknown**. Check the generation ID across the assigned holders before choosing a restore source.
+
 ## Which destinations have this generation?
 
 As the owner, select a node and domain. Under **Copies of one generation**, enter the generation ID or use the action in its table row. Choose **Check copies**. The result uses the selected node's policy at the displayed evaluation time. Changing the ID or refreshing clears the result.

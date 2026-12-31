@@ -88,6 +88,8 @@ Expect `OUTPOST_FIRST_FILE_OK versions=2 restored=2`. Open the files in `restore
 
 For independent recovery, retain the selected kit, the trusted version ID, a verified reader and a separately protected copy of `recovery.json`. Both key files can decrypt the data. Keep `owner.json` with the writer. Never send either key to a storage worker. On error, stop at the failing command and keep the test directory private. A retry in a fresh directory leaves the original attempt untouched. When finished, discard only that trial directory.
 
+Pass one `--version` to `outpost-kit restore` with the ID from the trusted receipt. An empty value or a second version flag stops the command before it opens the key or store. The command creates no restore directory. To recover two versions, use separate commands and separate destinations.
+
 ## Prepare the worker image and directories
 
 Skip the rest of this guide for a local file backup. For a worker, use the root of the verified `outpost-ci-candidate-2` extraction and a local Docker Engine on a Unix socket. The runtime must enforce private cgroups, one CPU, 768 MiB of memory with no swap, 128 processes, a read-only root and a 64 MiB temporary filesystem.

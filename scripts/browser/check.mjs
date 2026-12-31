@@ -836,6 +836,34 @@ try {
     const tableRows = page.locator("#generations tbody tr");
     const english = "Complete in report at";
     const russian = "Полная копия в отчёте от";
+    const heading = '#space dt[data-i18n="latestKnownComplete"]';
+    const latest = page.locator(heading + " + dd");
+    const checkLatest = async (ru, sequence, row) => {
+      assert.equal(
+        await page.locator(heading).innerText(),
+        ru ? "Последняя известная полная версия" : "Latest known complete version",
+      );
+      const [snapshot, report] = await page.evaluate(
+        (seen) =>
+          [seen - 60, seen].map((t) =>
+            new Date(t * 1000).toLocaleString(document.documentElement.lang, {
+              timeZoneName: "short",
+            }),
+          ),
+        meta.observedUnix,
+      );
+      const id = `${ru ? "Номер поколения" : "Generation number"} ${sequence} · ${meta.generation}`;
+      assert.equal(await tableRows.nth(row).locator("td").first().textContent(), id);
+      assert.equal(
+        await latest.textContent(),
+        [
+          id,
+          `${ru ? "Время снимка" : "Snapshot time"} ${snapshot}`,
+          `${ru ? "Время отчёта" : "Report time"} ${report}`,
+        ].join(" · "),
+      );
+    };
+    await checkLatest(false, 1, 0);
     assert.doesNotMatch(await reportText.innerText(), new RegExp(english));
     const reportRoute = "**/domains/**/report";
     const policyRoute = "**/domains/**/policy";
@@ -848,6 +876,28 @@ try {
       report.inventoryState = "OBSERVED";
       if (boundary === "different revision") report.configurationRevision++;
       if (boundary === "withdrawn") report.generations = [];
+      if (boundary === "catching up" || boundary === "duplicate sequence") {
+        // Equal capture times, a later scrub of the older copy and a newer unfinished one.
+        const [copy] = report.generations;
+        report.state = "STALE";
+        report.generations = [
+          {
+            ...copy,
+            generation: "a".repeat(64),
+            sequence: boundary === "catching up" ? 3 : 4,
+            verifiedUnix: report.observedUnix - 1,
+          },
+          { ...copy, sequence: 4 },
+          {
+            ...copy,
+            generation: "b".repeat(64),
+            sequence: 5,
+            status: "INCOMPLETE",
+            verification: "NONE",
+            verifiedUnix: 0,
+          },
+        ];
+      }
       await intercepted.fulfill({ response, json: report });
     });
     await page.route(policyRoute, async (intercepted) => {
@@ -878,6 +928,7 @@ try {
       await contains(page, "#report-state", "Last known view");
       assert.equal(await tableRows.count(), 1);
       assert.ok(!(await reportText.innerText()).includes(english));
+      await checkLatest(false, 1, 0);
 
       for (boundary of [
         "different revision",
@@ -890,6 +941,17 @@ try {
         await contains(page, "#notice", "View loaded");
         assert.equal(await tableRows.count(), boundary === "withdrawn" ? 0 : 1, boundary);
         assert.ok(!(await reportText.innerText()).includes(english), boundary);
+      }
+      assert.equal(await latest.innerText(), "Unknown");
+      for (boundary of ["catching up", "duplicate sequence"]) {
+        await page.locator("#refresh").click();
+        await contains(page, "#notice", "View loaded");
+        assert.equal(await tableRows.count(), 3);
+        for (const locale of ["ru", "en"]) {
+          await page.locator("#language").selectOption(locale);
+          if (boundary === "catching up") await checkLatest(locale === "ru", 4, 1);
+          else assert.equal(await latest.innerText(), locale === "ru" ? "Неизвестно" : "Unknown");
+        }
       }
     } finally {
       await page.unroute(reportRoute);

@@ -557,6 +557,17 @@ const requiredFlows = [
   [["REQ-49"], "cmd/outpost/help_linux_test.go", "TestHelpExplainsFirstStep"],
   [["REQ-49"], "cmd/outpost-kit/help_linux_test.go", "TestKitHelpExplainsFirstStep"],
   [
+    ["REQ-05", "REQ-22", "REQ-25"],
+    "internal/ingress/coverage_base_linux_test.go",
+    "TestIngressCoverageRequiresIntactPinnedBase",
+  ],
+  [["REQ-36"], "cmd/outpost-kit/main_linux_test.go", "TestKitRejectsRepeatedVersion"],
+  [
+    ["REQ-26", "REQ-37"],
+    "scripts/browser/check.mjs",
+    "authenticated coverage retains original report age and unknown space",
+  ],
+  [
     ["REQ-19", "REQ-33", "REQ-40", "REQ-48"],
     "internal/peer/cleanup_linux_test.go",
     "TestRetryCleanupPull",

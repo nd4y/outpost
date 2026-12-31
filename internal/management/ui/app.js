@@ -161,6 +161,10 @@ const words = {
     roles: "Roles",
     status: "State",
     sequence: "Sequence",
+    generationNumber: "Generation number",
+    latestKnownComplete: "Latest known complete version",
+    snapshotTime: "Snapshot time",
+    reportTime: "Report time",
     created: "Backup created",
     verified: "Target readback",
     restored: "Verified restore",
@@ -469,6 +473,10 @@ const words = {
     roles: "Роли",
     status: "Состояние",
     sequence: "Номер",
+    generationNumber: "Номер поколения",
+    latestKnownComplete: "Последняя известная полная версия",
+    snapshotTime: "Время снимка",
+    reportTime: "Время отчёта",
     created: "Копия создана",
     verified: "Чтение из хранилища",
     restored: "Проверенное восстановление",
@@ -1857,6 +1865,52 @@ function assignedCopyObservation(report) {
     return "";
   return date(report.observedUnix);
 }
+function generationLabel(g) {
+  const number = positiveInteger(g.sequence) ? g.sequence : tr("unknown");
+  return `${tr("generationNumber")} ${number} · ${g.generation}`;
+}
+
+// As in latestCompleteSnapshotMetric, order the full local inventory by generation
+// sequence. Neither the report number nor a later scrub advances the snapshot.
+function latestKnownComplete(report) {
+  if (
+    report.inventoryState !== "OBSERVED" ||
+    !coverageTime(report.observedUnix) ||
+    !state.nodes.some((n) => n.node === report.node && n.class === "trusted" && !n.revoked)
+  )
+    return null;
+  const ids = new Set();
+  const sequences = new Set();
+  let latest;
+  for (const g of report.generations) {
+    if (
+      g.target !== report.node ||
+      !coverageID(g.generation) ||
+      !positiveInteger(g.sequence) ||
+      ids.has(g.generation) ||
+      sequences.has(g.sequence)
+    )
+      return null;
+    ids.add(g.generation);
+    sequences.add(g.sequence);
+    if (g.status === "CORRUPT" || g.status === "INCOMPLETE") continue;
+    if (
+      g.status !== "COMPLETE" ||
+      (g.metadataState !== undefined && g.metadataState !== "") ||
+      !coverageTime(g.createdUnix) ||
+      g.createdUnix > report.observedUnix
+    )
+      return null;
+    if (!latest || g.sequence > latest.sequence) latest = g;
+  }
+  if (!latest) return null;
+  return [
+    generationLabel(latest),
+    `${tr("snapshotTime")} ${date(latest.createdUnix)}`,
+    `${tr("reportTime")} ${date(report.observedUnix)}`,
+  ].join(" · ");
+}
+
 function renderReport() {
   const r = state.report;
   $("report-state").textContent = r
@@ -1880,6 +1934,7 @@ function renderReport() {
     ["free", s.freeBytes],
     ["reserved", s.reservedBytes],
     ["observed", date(s.observedUnix)],
+    ["latestKnownComplete", latestKnownComplete(r)],
   ]);
   const copyObservedAt = assignedCopyObservation(r);
   for (const g of r.generations)
@@ -1901,7 +1956,7 @@ function renderReport() {
       "recoveryScope",
     ],
     r.generations.map((g, index) => [
-      g.generation,
+      generationLabel(g),
       g.target,
       copyObservedAt && g.target === r.node && g.status === "COMPLETE" && !g.metadataState
         ? `${label(g.status)} · ${tr("copyReportedAt")} ${copyObservedAt}`

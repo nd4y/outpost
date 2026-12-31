@@ -18,6 +18,12 @@ A and B can reach the end of catalog verification on different requests. Once A 
 
 `TestParallelCheckWaitsForBothReceivers` checks overlapping requests and error handling. `TestParallelIngressRetainsPrimaryReceiptWhileCompanionPublishes` checks request counts and the generation binding while B finishes.
 
+## Reusing a block for early release
+
+A block can disappear after the source has checked it. Before saving a coverage receipt, the receiver checks its assigned files. For blocks from a previous generation it also checks the session pin, catalog membership, file lengths and the recorded health of that complete generation under one replica lock. It repeats the check after saving and on each retry. Once publication has finished, the pin on the new generation takes over.
+
+A missing or shortened file, a lost pin, a recorded fault or a fork prevents a positive reply. Keep the snapshot until the policy has enough valid receipts. Coverage does not establish that the bytes still match. Publication reads and verifies the ciphertext. `TestIngressCoverageRequiresIntactPinnedBase` covers the handover and losses before and after the receipt is saved.
+
 ## Measurements and refusal controls
 
 The fixture matches every required transfer before the source catalog becomes durable. It pairs the initial PUT with a complete staged GET and a successful synchronous import for the same capture, object, direction and size. An error body, partial response or queue acknowledgement cannot prove delivery. Split coverage needs no transfer when the first receiver already owns the assigned part. `ASYMMETRIC_PRESEAL` reports how many transfers the fixture verified.

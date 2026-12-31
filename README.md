@@ -24,6 +24,8 @@ The [owner preview](docs/en/management-api.md) shows which data routes a policy 
 
 With [two full copies](docs/en/asymmetric-source.md#waiting-for-the-second-receiver), the source checks reused blocks on both receivers in parallel. Once the first receiver has confirmed the catalog, the source waits for the second without resending the catalog to the first in the same session.
 
+With split coverage, a receiver checks its assigned blocks again before returning a receipt, including on retries. A lost block or a missing pin on a reused generation prevents that receipt from authorizing snapshot release.
+
 [Check one generation](docs/en/management-ui.md#which-destinations-have-this-generation) to see which holders and external targets have a confirmed copy. A recent report alone does not establish that the node has caught up.
 
 For a new test domain, [create independent signing keys and the first receiver policy](docs/en/worker-install.md#first-signing-keys-and-receiver-policy). Then [enroll a source and restore a sample](docs/en/worker-install.md#prepare-the-first-source). If you use central management, [configure the service](docs/en/management-service.md#first-service-profile) and [register the node](docs/en/management-api.md#enroll-the-first-node) separately.

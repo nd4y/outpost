@@ -461,7 +461,8 @@
         "internal/recoverybundle",
         "internal/ingress",
         "internal/observation",
-        "internal/policy"
+        "internal/policy",
+        "internal/generation"
       ],
       "checks": [
         {
@@ -695,6 +696,10 @@
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricProviderReleaseTiming"
+        },
+        {
+          "path": "internal/ingress/coverage_base_linux_test.go",
+          "name": "TestIngressCoverageRequiresIntactPinnedBase"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -3557,6 +3562,10 @@
         {
           "path": "internal/generation/crash_linux_test.go",
           "name": "TestReplicaSIGKILLMissingDependencyBlocksPublication"
+        },
+        {
+          "path": "internal/ingress/coverage_base_linux_test.go",
+          "name": "TestIngressCoverageRequiresIntactPinnedBase"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -4170,7 +4179,8 @@
         "internal/observation",
         "cmd/outpost",
         "internal/ingress",
-        "internal/sourceagent"
+        "internal/sourceagent",
+        "internal/generation"
       ],
       "checks": [
         {
@@ -4272,6 +4282,10 @@
         {
           "path": "internal/sourceagent/sealed_replacement_linux_test.go",
           "name": "TestSourceSealedReceiverReplacementAndReclaimsSlot"
+        },
+        {
+          "path": "internal/ingress/coverage_base_linux_test.go",
+          "name": "TestIngressCoverageRequiresIntactPinnedBase"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
@@ -4288,7 +4302,8 @@
         "internal/worker",
         "internal/peer",
         "internal/observation",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/management"
       ],
       "checks": [
         {
@@ -4322,6 +4337,10 @@
         {
           "path": "internal/sourceagent/operational_scale_linux_test.go",
           "name": "TestOperationalMixedPreparedHistory"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "authenticated coverage retains original report age and unknown space"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -5745,7 +5764,8 @@
         "internal/recoverybundle",
         "internal/worker",
         "internal/storage",
-        "cmd/outpost"
+        "cmd/outpost",
+        "cmd/outpost-kit"
       ],
       "checks": [
         {
@@ -6011,6 +6031,10 @@
         {
           "path": "internal/upload/scale_capacity_linux_test.go",
           "name": "TestExternalScaleRecoverySlots"
+        },
+        {
+          "path": "cmd/outpost-kit/main_linux_test.go",
+          "name": "TestKitRejectsRepeatedVersion"
         }
       ],
       "acceptance": ["AT-24"],
