@@ -15,9 +15,92 @@ import (
 	"github.com/nd4y/outpost/internal/localfs"
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/teststore"
+	"golang.org/x/sys/unix"
 )
 
 var smallLimits = Limits{Bytes: 16 << 20, Entries: 128, FreeBytes: 1 << 20, FreeInodes: 32}
+
+func TestRecoveryAdmissionInodeMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		free  uint64
+		valid bool
+	}{
+		{"", 0, false},
+		{"", 31, false},
+		{"", 32, true},
+		{"", 1 << 40, true},
+		{"", 1<<40 + 1, false},
+		{"btrfs-dynamic", 0, true},
+		{"btrfs-dynamic", 1, false},
+		{"btrfs-dynamic", 32, false},
+		{"auto", 0, false},
+		{"auto", 32, false},
+	} {
+		l := smallLimits
+		l.InodeMode, l.FreeInodes = tc.mode, tc.free
+		if l.valid() != tc.valid {
+			t.Errorf("mode %q freeInodes %d: want valid=%t", tc.mode, tc.free, tc.valid)
+		}
+	}
+	// The profile digest and persisted admission state use these canonical bytes.
+	for _, tc := range []struct {
+		raw  string
+		want Limits
+	}{
+		{`{"bytes":16777216,"entries":128,"freeBytes":1048576,"freeInodes":32}`, smallLimits},
+		{`{"bytes":16777216,"entries":128,"freeBytes":1048576,"freeInodes":0,"inodeMode":"btrfs-dynamic"}`,
+			Limits{Bytes: 16 << 20, Entries: 128, FreeBytes: 1 << 20, InodeMode: "btrfs-dynamic"}},
+	} {
+		var got Limits
+		must(t, storage.Decode([]byte(tc.raw), &got, 1024))
+		if got != tc.want {
+			t.Fatal("changed admission limits", got)
+		}
+	}
+}
+
+func TestRecoveryAdmissionBtrfsSpace(t *testing.T) {
+	dynamic := smallLimits
+	dynamic.InodeMode, dynamic.FreeInodes = "btrfs-dynamic", 0
+	reserved := Estimate{Bytes: 1 << 20, Entries: 8}
+	guest := syscall.Statfs_t{Type: unix.BTRFS_SUPER_MAGIC, Bsize: 4096, Bavail: 467520}
+	for _, tc := range []struct {
+		name   string
+		limits Limits
+		change func(*syscall.Statfs_t)
+		want   error
+	}{
+		{"dynamic", dynamic, nil, nil},
+		{"numeric-on-btrfs", smallLimits, nil, ErrCapacity},
+		{"ext4", dynamic, func(s *syscall.Statfs_t) { s.Type = unix.EXT4_SUPER_MAGIC }, ErrInvalid},
+		{"unknown", dynamic, func(s *syscall.Statfs_t) { s.Type = 0 }, ErrInvalid},
+		{"files", dynamic, func(s *syscall.Statfs_t) { s.Files = 100 }, ErrInvalid},
+		{"ffree", dynamic, func(s *syscall.Statfs_t) { s.Ffree = 48 }, ErrInvalid},
+		{"fixed-pool", dynamic, func(s *syscall.Statfs_t) { s.Files, s.Ffree = 100, 48 }, ErrInvalid},
+		{"numeric-floor", smallLimits, func(s *syscall.Statfs_t) { s.Files, s.Ffree = 100, 48 }, nil},
+		{"one-inode-short", smallLimits, func(s *syscall.Statfs_t) { s.Files, s.Ffree = 100, 47 }, ErrCapacity},
+		{"byte-floor", dynamic, func(s *syscall.Statfs_t) { s.Bavail = 1536 }, nil},
+		{"one-block-short", dynamic, func(s *syscall.Statfs_t) { s.Bavail = 1535 }, ErrCapacity},
+		{"invalid-block", dynamic, func(s *syscall.Statfs_t) { s.Bsize = 0 }, ErrInvalid},
+		{"overflow", dynamic, func(s *syscall.Statfs_t) { s.Bavail = ^uint64(0) }, ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := guest
+			if tc.change != nil {
+				tc.change(&st)
+			}
+			if err := tc.limits.checkSpace(st, reserved); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+	for _, r := range []Estimate{{Bytes: -1}, {Entries: -1}, {Bytes: 1<<63 - 1}, {Entries: dynamic.Entries + 1}} {
+		if dynamic.checkSpace(guest, r) == nil {
+			t.Fatalf("accepted out-of-range reservation %+v", r)
+		}
+	}
+}
 
 func TestRecoveryAdmissionFreeFloorsAndEntryExhaustion(t *testing.T) {
 	for _, kind := range []string{"bytes", "inodes"} {

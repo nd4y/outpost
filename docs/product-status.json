@@ -6053,6 +6053,14 @@
         {
           "path": "cmd/outpost-kit/main_linux_test.go",
           "name": "TestKitRejectsRepeatedVersion"
+        },
+        {
+          "path": "internal/recovery/admission_linux_test.go",
+          "name": "TestRecoveryAdmissionInodeMode"
+        },
+        {
+          "path": "internal/recovery/admission_linux_test.go",
+          "name": "TestRecoveryAdmissionBtrfsSpace"
         }
       ],
       "acceptance": ["AT-24"],
@@ -8628,7 +8636,8 @@
         "scripts/verify-release.py",
         "internal/peer",
         "internal/filekit",
-        "internal/sourceagent"
+        "internal/sourceagent",
+        "internal/recovery"
       ],
       "checks": [
         {
@@ -9162,6 +9171,18 @@
         {
           "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
           "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
+        },
+        {
+          "path": "internal/diskbudget/budget_linux_test.go",
+          "name": "TestBudgetFreeSpaceBtrfs"
+        },
+        {
+          "path": "internal/recovery/admission_linux_test.go",
+          "name": "TestRecoveryAdmissionInodeMode"
+        },
+        {
+          "path": "internal/recovery/admission_linux_test.go",
+          "name": "TestRecoveryAdmissionBtrfsSpace"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

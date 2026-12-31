@@ -562,6 +562,17 @@ const requiredFlows = [
     "TestIngressCoverageRequiresIntactPinnedBase",
   ],
   [["REQ-36"], "cmd/outpost-kit/main_linux_test.go", "TestKitRejectsRepeatedVersion"],
+  [["REQ-44"], "internal/diskbudget/budget_linux_test.go", "TestBudgetFreeSpaceBtrfs"],
+  [
+    ["REQ-36", "REQ-44"],
+    "internal/recovery/admission_linux_test.go",
+    "TestRecoveryAdmissionInodeMode",
+  ],
+  [
+    ["REQ-36", "REQ-44"],
+    "internal/recovery/admission_linux_test.go",
+    "TestRecoveryAdmissionBtrfsSpace",
+  ],
   [
     ["REQ-02"],
     "internal/capture/prepared_linux_test.go",

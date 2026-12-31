@@ -356,7 +356,14 @@ func (b *Budget) free() (int64, error) {
 	if e = syscall.Fstatfs(int(f.Fd()), &s); e != nil {
 		return 0, e
 	}
-	if s.Bsize <= 0 || s.Bavail > uint64(1<<61)/uint64(s.Bsize) || s.Ffree < 256 {
+	return availableBytes(s)
+}
+
+func availableBytes(s syscall.Statfs_t) (int64, error) {
+	// Btrfs allocates inodes dynamically and reports both counts as zero.
+	// Keep the low-inode guard whenever a pool is reported.
+	dynamic := s.Type == unix.BTRFS_SUPER_MAGIC && s.Files == 0 && s.Ffree == 0
+	if s.Bsize <= 0 || s.Bavail > uint64(1<<61)/uint64(s.Bsize) || (!dynamic && s.Ffree < 256) {
 		return 0, ErrCapacity
 	}
 	return int64(s.Bavail) * s.Bsize, nil

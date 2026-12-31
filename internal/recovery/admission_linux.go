@@ -14,6 +14,7 @@ import (
 	"github.com/nd4y/outpost/internal/localfs"
 	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
+	"golang.org/x/sys/unix"
 )
 
 const AdmissionFormat = "outpost-recovery-admission-1"
@@ -28,10 +29,21 @@ type Limits struct {
 	Entries    int    `json:"entries"`
 	FreeBytes  int64  `json:"freeBytes"`
 	FreeInodes uint64 `json:"freeInodes"`
+	InodeMode  string `json:"inodeMode,omitempty"`
 }
 
 func (l Limits) valid() bool {
-	return l.Bytes >= 16<<20 && l.Bytes <= 1<<60 && l.Entries >= 128 && l.Entries <= 131072 && l.FreeBytes >= 1<<20 && l.FreeBytes <= 1<<60 && l.FreeInodes >= 32 && l.FreeInodes <= 1<<40
+	if l.Bytes < 16<<20 || l.Bytes > 1<<60 || l.Entries < 128 || l.Entries > 131072 || l.FreeBytes < 1<<20 || l.FreeBytes > 1<<60 {
+		return false
+	}
+	switch l.InodeMode {
+	case "":
+		return l.FreeInodes >= 32 && l.FreeInodes <= 1<<40
+	case "btrfs-dynamic":
+		return l.FreeInodes == 0
+	default:
+		return false
+	}
 }
 
 type Estimate struct {
@@ -241,11 +253,25 @@ func (a *Admission) space(ctx context.Context, reserved Estimate) error {
 	if e = syscall.Fstatfs(int(f.Fd()), &st); e != nil {
 		return e
 	}
-	if st.Bsize <= 0 || uint64(st.Bsize) > 1<<30 || st.Bavail > uint64(1<<60)/uint64(st.Bsize) {
+	return a.limits.checkSpace(st, reserved)
+}
+
+func (l Limits) checkSpace(st syscall.Statfs_t, reserved Estimate) error {
+	if !l.valid() || reserved.Bytes < 0 || reserved.Entries < 0 || st.Bsize <= 0 || uint64(st.Bsize) > 1<<30 || st.Bavail > uint64(1<<60)/uint64(st.Bsize) {
 		return ErrInvalid
 	}
+	// The dynamic profile requires Btrfs without a fixed inode pool on every observation.
+	if l.InodeMode != "" && (st.Type != unix.BTRFS_SUPER_MAGIC || st.Files != 0 || st.Ffree != 0) {
+		return ErrInvalid
+	}
+	if reserved.Bytes > l.Bytes || reserved.Entries > l.Entries {
+		return ErrCapacity
+	}
 	free := int64(st.Bavail) * st.Bsize
-	if free < a.limits.FreeBytes+reserved.Bytes+admissionHeadroom || st.Ffree < a.limits.FreeInodes+uint64(reserved.Entries)+8 {
+	if free < l.FreeBytes+reserved.Bytes+admissionHeadroom {
+		return ErrCapacity
+	}
+	if l.InodeMode == "" && st.Ffree < l.FreeInodes+uint64(reserved.Entries)+8 {
 		return ErrCapacity
 	}
 	return nil

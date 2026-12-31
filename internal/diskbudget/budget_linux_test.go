@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nd4y/outpost/internal/teststore"
+	"golang.org/x/sys/unix"
 )
 
 var testLimits = Limits{Capacity: 16 << 20, Reserve: 8 << 20, Spool: 4 << 20, Telemetry: 1 << 20}
@@ -254,5 +256,37 @@ func TestBudgetRejectsTraversalAndPreservesOverLimitHistory(t *testing.T) {
 	}
 	if _, e := os.Stat(filepath.Join(root, "objects", "retained")); e != nil {
 		t.Fatal("retained file removed", e)
+	}
+}
+
+func TestBudgetFreeSpaceBtrfs(t *testing.T) {
+	// Measured on a fresh two-GiB Btrfs volume before the first reservation.
+	const blocks = 467520
+	const free = blocks * 4096
+	for _, tc := range []struct {
+		name                  string
+		fs, blockSize         int64
+		blocks, files, inodes uint64
+		want                  int64
+		denied                bool
+	}{
+		{"dynamic", unix.BTRFS_SUPER_MAGIC, 4096, blocks, 0, 0, free, false},
+		{"no free blocks", unix.BTRFS_SUPER_MAGIC, 4096, 0, 0, 0, 0, false},
+		{"invalid block size", unix.BTRFS_SUPER_MAGIC, 0, blocks, 0, 0, 0, true},
+		{"overflow", unix.BTRFS_SUPER_MAGIC, 4096, (1<<61)/4096 + 1, 0, 0, 0, true},
+		{"empty pool", unix.BTRFS_SUPER_MAGIC, 4096, blocks, 1024, 0, 0, true},
+		{"low pool", unix.BTRFS_SUPER_MAGIC, 4096, blocks, 1024, 255, 0, true},
+		{"partial counters", unix.BTRFS_SUPER_MAGIC, 4096, blocks, 0, 1, 0, true},
+		{"ext4 zero", unix.EXT4_SUPER_MAGIC, 4096, blocks, 0, 0, 0, true},
+		{"xfs zero", unix.XFS_SUPER_MAGIC, 4096, blocks, 0, 0, 0, true},
+		{"at floor", unix.EXT4_SUPER_MAGIC, 4096, blocks, 1024, 256, free, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := availableBytes(syscall.Statfs_t{Type: tc.fs, Bsize: tc.blockSize,
+				Bavail: tc.blocks, Files: tc.files, Ffree: tc.inodes})
+			if got != tc.want || (tc.denied && !errors.Is(err, ErrCapacity)) || (!tc.denied && err != nil) {
+				t.Fatalf("available bytes = %d, err = %v, want %d, denied = %v", got, err, tc.want, tc.denied)
+			}
+		})
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nd4y/outpost/internal/capture"
+	"github.com/nd4y/outpost/internal/recovery"
 	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/volume"
@@ -238,6 +239,7 @@ func TestBtrfsReceiverOutageRetainsMeasuredSnapshot(t *testing.T) {
 	for i, b := range original {
 		replacement[i] = ^b
 	}
+	next := capture.BtrfsProducerRequest{Profile: p, Operation: storage.Hash([]byte(t.Name() + "/blocked")), Sequence: 2}
 	ticket := exerciseBtrfsReceiverOutage(t, ctx, f, p, manifest, original, func() {
 		held = measurePressure(t, ctx, p, true)
 		must(t, os.WriteFile(live, replacement, 0600))
@@ -245,7 +247,6 @@ func TestBtrfsReceiverOutageRetainsMeasuredSnapshot(t *testing.T) {
 		if changed.report.ExclusiveBytes < held.report.ExclusiveBytes+pressureSize {
 			t.Fatal("retained snapshot did not account for the full copy-on-write change")
 		}
-		next := capture.BtrfsProducerRequest{Profile: p, Operation: storage.Hash([]byte(t.Name() + "/blocked")), Sequence: 2}
 		if raw, err := capture.ProduceBtrfsExport(ctx, next, key); !errors.Is(err, statefile.ErrCapacity) || len(raw) != 0 {
 			t.Fatal("second snapshot was not refused at the measured limit", err)
 		}
@@ -273,5 +274,52 @@ func TestBtrfsReceiverOutageRetainsMeasuredSnapshot(t *testing.T) {
 	if !bytes.Equal(got, replacement) {
 		t.Fatal("live data changed on release")
 	}
+	// A free slot in a report must also allow the previously refused operation.
+	retried, err := capture.ProduceBtrfsExport(ctx, next, key)
+	must(t, err)
+	second, err := capture.VerifyPreparedExport(retried, trust, time.Now())
+	must(t, err)
+	if second.Sequence != next.Sequence || second.SnapshotID == first.SnapshotID ||
+		len(second.Files) != 1 || second.Files[0].Name != "sample" || second.Files[0].SHA256 != storage.Hash(replacement) {
+		t.Fatal("retry after disposal did not capture the updated source")
+	}
+	checkDynamicRecovery(t, ctx, f.base, replacement)
 	t.Logf("OUTPOST_GUEST_BTRFS_USAGE before=%s held=%s changed=%s released=%s", before, held, changed, released)
+}
+
+// Exercise both recovery profiles on the same disposable Btrfs mount.
+func checkDynamicRecovery(t *testing.T, ctx context.Context, parent string, sample []byte) {
+	t.Helper()
+	dir := filepath.Join(parent, "dynamic-output")
+	must(t, os.Mkdir(dir, 0700))
+	root, err := os.OpenRoot(dir)
+	must(t, err)
+	defer root.Close()
+	limits := recovery.Limits{Bytes: 16 << 20, Entries: 128, FreeBytes: 1 << 20, FreeInodes: 32}
+	guard := func(ctx context.Context) error { return ctx.Err() }
+	if a, err := recovery.OpenAdmission(ctx, root, limits, true, guard); !errors.Is(err, recovery.ErrCapacity) {
+		if a != nil {
+			a.Close()
+		}
+		t.Fatal("numeric inode floor was not enforced", err)
+	}
+	limits.InodeMode, limits.FreeInodes = "btrfs-dynamic", 0
+	a, err := recovery.OpenAdmission(ctx, root, limits, true, guard)
+	must(t, err)
+	defer a.Close()
+	r := recovery.ReservationRequest{Operation: storage.Hash([]byte(t.Name())), Binding: storage.Hash(sample),
+		Estimate: recovery.Estimate{Bytes: int64(len(sample)), Entries: 1}}
+	must(t, a.WithReservation(ctx, r, func(lease *recovery.Lease) error {
+		if err := lease.Guard(ctx); err != nil {
+			return err
+		}
+		return root.WriteFile("sample", sample, 0600)
+	}))
+	state, err := a.Status(ctx)
+	must(t, err)
+	recovered, err := root.ReadFile("sample")
+	must(t, err)
+	if len(state.Pending) != 0 || state.Limits != limits || !bytes.Equal(recovered, sample) {
+		t.Fatal("dynamic admission lost its limits, pending state or output")
+	}
 }
