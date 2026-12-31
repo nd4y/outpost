@@ -381,6 +381,7 @@ async function checkSourceSchedule(view, meta, domainURL) {
   const refresh = view.locator("#refresh");
   const lang = view.locator("#language");
   const result = (text) => contains(view, "#schedule-status", text);
+  let missingReply = { status: 404, json: unavailableError };
   await view.route(/\/source-schedule(?:[/?]|$)/, async (route) => {
     const request = route.request();
     requests.push([request.url(), request.method()]);
@@ -393,8 +394,7 @@ async function checkSourceSchedule(view, meta, domainURL) {
       return route.continue();
     if (request.url() !== url || !["GET", "POST"].includes(request.method()))
       return route.abort("blockedbyclient");
-    if (request.method() === "GET")
-      return route.fulfill(status ? { json: status } : { status: 404, json: unavailableError });
+    if (request.method() === "GET") return route.fulfill(status ? { json: status } : missingReply);
     const body = request.postDataJSON();
     writes.push({ body, headers: await request.allHeaders() });
     const issuedUnix = Math.floor(Date.now() / 1000);
@@ -427,7 +427,7 @@ async function checkSourceSchedule(view, meta, domainURL) {
       readReply(view, policyURL, "GET", 200, () => selectScope(view, meta)),
     ]);
     assert.equal(initial.status(), 404);
-    assert.equal(await initial.finished(), null);
+    assert.equal(await sessionDeadline(initial.finished()), null);
     await panel.waitFor({ state: "hidden" });
     assert.deepEqual(requests, [[url, "GET"]]);
     assert.equal(direct.tenant, meta.tenant);
@@ -459,7 +459,24 @@ async function checkSourceSchedule(view, meta, domainURL) {
       assert.equal(requests.length, count);
     }
     policy = direct;
+    // Read the body before deciding that a schedule is absent. A generic
+    // error page or an incomplete envelope must not hide a failed read.
+    for (const [reply, message] of [
+      [{ status: 404, contentType: "text/html", body: "missing" }, "response is invalid"],
+      [{ status: 404, json: { code: "UNAVAILABLE" } }, "service is unavailable"],
+      [{ status: 404, contentType: "application/json", body: '{"format":' }, "response is invalid"],
+    ]) {
+      missingReply = reply;
+      await refresh.click();
+      await result(message);
+      assert(await view.locator("#schedule-form").isHidden());
+      assert.equal(await send.getAttribute("aria-disabled"), "true");
+      assert(await reload.isEnabled());
+      assert.equal(writes.length, 0);
+    }
+    missingReply = { status: 404, json: unavailableError };
     const [missing] = await Promise.all([view.waitForResponse(url), refresh.click()]);
+    assert.equal(await sessionDeadline(missing.finished()), null);
     assert.equal(missing.status(), 404);
     await panel.waitFor({ state: "hidden" });
     await contains(view, "#report-state", "STALE");
@@ -522,7 +539,7 @@ async function checkSourceSchedule(view, meta, domainURL) {
     ]);
     assert.equal(other.request().method(), "GET");
     assert.equal(other.status(), 404);
-    assert.equal(await other.finished(), null);
+    assert.equal(await sessionDeadline(other.finished()), null);
     await panel.waitFor({ state: "hidden" });
     assert.deepEqual(requests.slice(beforeSwitch), [[otherURL, "GET"]]);
     await contains(view, "#report-state", "No signed report");
@@ -531,7 +548,7 @@ async function checkSourceSchedule(view, meta, domainURL) {
       (response) => response.url() === url && response.request().method() === "POST",
     );
     release.resolve();
-    await (await posted).finished();
+    assert.equal(await sessionDeadline((await posted).finished()), null);
     assert(await panel.isHidden());
     assert.equal(await view.locator("#schedule-details").textContent(), "");
     await view.locator("#domain").selectOption(meta.domain);
@@ -590,7 +607,6 @@ async function checkSourceSchedule(view, meta, domainURL) {
     assert.equal(writes.length, 2);
   } finally {
     release.resolve();
-    await lang.selectOption("en");
   }
 }
 async function checkSourceScheduleExpiry(view, meta, domainURL) {
@@ -642,7 +658,7 @@ async function checkSourceScheduleExpiry(view, meta, domainURL) {
     readReply(view, domainURL + "/policy", "GET", 200, () => selectScope(view, meta)),
   ]);
   assert.equal(unavailable.status(), 404);
-  assert.equal(await unavailable.finished(), null);
+  assert.equal(await sessionDeadline(unavailable.finished()), null);
   assert(await view.locator("#source-schedule").isHidden());
   await checkOtherControls();
   const now = Math.floor((await view.evaluate(() => Date.now())) / 1000);

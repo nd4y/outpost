@@ -50,4 +50,6 @@ Use **Place local hold** on the source for an immediate local stop request. Wait
 
 The registry, signed agent journal and private console state must be preserved together. Earlier readers may reject the additional fields after first use. Before updating, retain compatible binaries and a consistent private snapshot. Do not remove the service pin, reset revision counters or replace a managed profile in place. A changed policy or service identity requires a separate local review. A new document alone cannot migrate an existing delegation.
 
+The console hides the schedule panel when the service confirms that the selected scope is unsupported. It reads the complete HTTP 404 response and checks the management error format and `UNAVAILABLE` code. If a proxy returns HTML, a partial response or an unknown document, the panel shows a read error. The owner can refresh without sending an order.
+
 `TestSourceAssignmentDispatchConsoleProcess` covers owner requests, authenticated policy and assignment delivery, six console starts, a lost receipt response, a local hold and a later remote pause. The test expects zero capture attempts. The separate two-version recovery test above checks actual backup and restore.

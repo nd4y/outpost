@@ -1081,7 +1081,6 @@ async function api(path, options = {}) {
       headers: options.body ? { "Content-Type": "application/json", "X-Outpost-Request": "1" } : {},
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
-    if (options.optional && response.status === 404) return null;
     if (!response.headers.get("content-type")?.startsWith("application/json"))
       throw new Error("INVALID");
     const reader = response.body.getReader();
@@ -1774,16 +1773,16 @@ async function loadSourceSchedule(draft = null) {
   try {
     if (scheduleWrites.has(key)) await scheduleWrites.get(key);
     if (!current()) return;
-    const data = await api(`${domainPath(s)}/source-schedule`, { signal, optional: true });
+    const data = await api(`${domainPath(s)}/source-schedule`, { signal });
     if (!current()) return;
-    if (!data) {
-      state.schedule = null;
-      return;
-    }
     view.status = checkedSchedule(data, s, grant, view.policy);
     resetScheduleForm(view.status, draft);
   } catch (e) {
-    if (current()) view.error = scheduleError(e);
+    if (!current()) return;
+    // Only the complete management error document confirms that this scope
+    // has no schedule endpoint. Other replies keep the read failure visible.
+    if (e.absent) state.schedule = null;
+    else view.error = scheduleError(e);
   } finally {
     view.busy = null;
     if (!signal.aborted) renderSchedule();
