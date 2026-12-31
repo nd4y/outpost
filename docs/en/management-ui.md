@@ -81,6 +81,8 @@ The command uses the permit's operation ID. A new request needs a window that ov
 
 ## Isolated checks
 
+The browser check reads a copy of the exact JSON response consumed by the page. It verifies the requested scope, HTTP method and status, including missing receipts. It never issues a second lookup to reconstruct the first result. The generation table must discard results with a different policy digest, duplicate destinations or inconsistent counts.
+
 During a delayed authority check the browser test pauses one session GET. It changes scope or refreshes the report before letting the original request continue. The test reads a clone of the same response inside the page, checks its status and identity, and waits for that exact request to finish. A second request, an unreadable reply or a cancellation fails the check. The test separately verifies that an obsolete review cannot write the journal or submit a command.
 
 The missing-report scenario selects another domain and observes one authenticated GET. The browser checks a clone of the response the page received, including its type, HTTP 404 and the exact error document. The application reads the original response. Neither a second request nor a synthetic reply can stand in for it. The view must clear the previous generations, show the currently assigned target as unknown and disable commands.

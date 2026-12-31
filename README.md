@@ -32,7 +32,7 @@ When verifying a large replica, the worker [counts useful local reads toward the
 
 On a shared worker link, [a new capture can take priority](docs/en/asymmetric-source.md) over background replication in either direction. When an authorized peer resumes, the sender [retries the same job](docs/en/autonomous-replication.md#resume-after-a-peer-pause) without another command. If a domain's access window expires, inventory and repair queries wait for a new signed configuration. The job list also shows confirmed reasons for blocked external uploads.
 
-[Check one generation](docs/en/management-ui.md#which-destinations-have-this-generation) to see which holders and external targets have a confirmed copy. A recent report alone does not establish that the node has caught up.
+[Check one generation](docs/en/management-ui.md#which-destinations-have-this-generation) to see which holders and external targets have a confirmed copy. A recent report alone does not establish that the node has caught up. If the scope or counts do not match, refresh the view before using the result.
 
 For a new test domain, [create independent signing keys and the first receiver policy](docs/en/worker-install.md#first-signing-keys-and-receiver-policy). Then [enroll a source and restore a sample](docs/en/worker-install.md#prepare-the-first-source). If you use central management, [configure the service](docs/en/management-service.md#first-service-profile) and [register the node](docs/en/management-api.md#enroll-the-first-node) separately.
 

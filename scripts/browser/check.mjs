@@ -71,10 +71,8 @@ const unconfirmed404 = [
 ].map((json) => ({ status: 404, json }));
 async function checkUnavailableLookup(view, url, button, reply) {
   await view.route(url, (route) => route.fulfill(reply), { times: 1 });
-  const [response] = await Promise.all([view.waitForResponse(url), button.press("Enter")]);
-  assert.equal(response.request().method(), "GET");
-  assert.equal(response.status(), reply.status);
-  assert.deepEqual(await response.json(), reply.json);
+  const actual = await readReply(view, url, "GET", reply.status, () => button.press("Enter"));
+  assert.deepEqual(actual, reply.json);
   await contains(view, '#notice[data-level="error"]', "Requested data is unavailable");
 }
 async function checkConfigAccess(view, disabled) {
@@ -684,44 +682,67 @@ async function checkFocusContrast(page, action, locale, control, row) {
 }
 // The application consumes a no-store response stream. Keep a copy of that
 // same response before the reader starts, even if DevTools evicts the body.
-async function readReply(view, url, method, status, action, checkPost) {
-  const probe = await view.evaluateHandle(
-    ({ url, method, status }) => {
-      const original = window.fetch;
-      const copies = [];
-      window.fetch = function (input, init) {
-        const result = original.call(this, input, init);
-        const target = input instanceof Request ? input.url : new URL(input, location.href).href;
-        const verb = init?.method ?? (input instanceof Request ? input.method : "GET");
-        if (target === url && verb === method) {
-          copies.push(result.then((reply) => reply.clone()).catch(() => null));
-        }
-        return result;
-      };
-      return {
-        restore() {
-          window.fetch = original;
-        },
-        async read() {
-          if (copies.length !== 1) throw new Error("expected one API reply");
-          const reply = await copies[0];
-          if (
-            !reply ||
-            reply.url !== url ||
-            reply.redirected ||
-            reply.status !== status ||
-            reply.headers.get("content-type") !== "application/json"
-          )
-            throw new Error("unexpected API reply");
-          const bytes = await reply.arrayBuffer();
-          if (!bytes.byteLength || bytes.byteLength > 12 * 1024 * 1024)
-            throw new Error("unexpected API reply size");
-          return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-        },
-      };
+function captureReply({ url, method, status, startup = false }) {
+  if (startup && window !== window.top) return;
+  const original = window.fetch;
+  const copies = [];
+  window.fetch = function (input, init) {
+    const result = original.call(this, input, init);
+    const target = input instanceof Request ? input.url : new URL(input, location.href).href;
+    const verb = init?.method ?? (input instanceof Request ? input.method : "GET");
+    if (target === url && verb === method) {
+      if (startup) window.fetch = original;
+      copies.push(result.then((reply) => reply.clone()).catch(() => null));
+    }
+    return result;
+  };
+  const copy = {
+    restore() {
+      window.fetch = original;
     },
-    { url, method, status },
-  );
+    async read() {
+      if (copies.length !== 1) throw new Error("expected one API reply");
+      const reply = await copies[0];
+      if (
+        !reply ||
+        reply.url !== url ||
+        reply.redirected ||
+        reply.status !== status ||
+        reply.headers.get("content-type") !== "application/json"
+      )
+        throw new Error("unexpected API reply");
+      const bytes = await reply.arrayBuffer();
+      if (!bytes.byteLength || bytes.byteLength > 12 * 1024 * 1024)
+        throw new Error("unexpected API reply size");
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    },
+  };
+
+  if (startup) {
+    window.outpostStartupReply = copy;
+    return;
+  }
+  return copy;
+}
+
+async function readStartupSession(view, origin) {
+  const url = origin + "/api/v1/session";
+  await view.addInitScript(captureReply, { url, method: "GET", status: 200, startup: true });
+  const [response] = await Promise.all([
+    view.waitForResponse((item) => item.url() === url && item.request().method() === "GET"),
+    view.goto(origin),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.equal(await response.finished(), null);
+  return view.evaluate(async () => {
+    const probe = window.outpostStartupReply;
+    delete window.outpostStartupReply;
+    return probe.read();
+  });
+}
+
+async function readReply(view, url, method, status, action, checkPost) {
+  const probe = await view.evaluateHandle(captureReply, { url, method, status });
   try {
     const [response] = await Promise.all([
       view.waitForResponse((item) => item.url() === url && item.request().method() === method),
@@ -747,6 +768,8 @@ async function test(name, fn) {
 }
 try {
   const meta = await ready();
+  const tenantURL = meta.url + "/api/v1/tenants/" + meta.tenant;
+  const domainURL = tenantURL + "/nodes/" + meta.node + "/domains/" + meta.domain;
   browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"] });
   browserVersion = browser.version();
   const context = async (role, extra = {}) =>
@@ -865,9 +888,7 @@ try {
         view.on("request", (req) => {
           if (req.method() !== "GET") writes.push(req.method());
         });
-        const response = view.waitForResponse(meta.url + "/api/v1/session");
-        await view.goto(meta.url);
-        const principal = await (await response).json();
+        const principal = await readStartupSession(view, meta.url);
         assert.deepEqual(principal.roles, [role]);
         assert.deepEqual(principal.scopes, [{ tenant: meta.tenant, domain: meta.domain }]);
         assert.match(principal.actor, /^[0-9a-f]{64}$/);
@@ -1553,11 +1574,8 @@ try {
       await page.locator("#language").selectOption("en");
       await form.waitFor({ state: "visible" });
       await id.fill(meta.generation);
-      const reply = page.waitForResponse((response) => response.url().endsWith(path));
-      await check.press("Enter");
-      const response = await reply;
-      assert.equal(response.status(), 200);
-      const actual = await response.json();
+      const coverageURL = domainURL + path;
+      const actual = await readReply(page, coverageURL, "GET", 200, () => check.press("Enter"));
       // The signed report is deliberately older than this fixture's 5 s window.
       // Transit is not a third assignment and stale evidence cannot become current.
       assert.equal(actual.assigned, 2);
@@ -1579,7 +1597,7 @@ try {
         observedUnix: current.evaluatedUnix - 1,
         reportDigest: "b".repeat(64),
       });
-      await page.route(response.url(), (route) => route.fulfill({ json: current }), { times: 1 });
+      await page.route(coverageURL, (route) => route.fulfill({ json: current }), { times: 1 });
       await check.press("Enter");
       await contains(page, "#coverage-summary", "Confirmed copies 1/2");
       assert.equal(await rows.first().getByRole("cell").nth(8).innerText(), "1");
@@ -1593,7 +1611,7 @@ try {
         { ...current, items: [current.items[0], current.items[0]], confirmed: 2 },
         { ...current, confirmed: 2 },
       ]) {
-        await page.route(response.url(), (route) => route.fulfill({ json: invalid }), { times: 1 });
+        await page.route(coverageURL, (route) => route.fulfill({ json: invalid }), { times: 1 });
         await check.press("Enter");
         await contains(page, "#coverage-summary", "Could not match this result");
         assert.equal(await rows.count(), 0);
@@ -2000,12 +2018,10 @@ try {
       });
       await view.clock.install();
       await view.goto(meta.url);
-      const policyURL = "**/domains/**/policy";
-      const [initial] = await Promise.all([
-        view.waitForResponse(policyURL),
+      const policyURL = domainURL + "/policy";
+      const originalPolicy = await readReply(view, policyURL, "GET", 200, () =>
         selectScope(view, meta),
-      ]);
-      const originalPolicy = await initial.json();
+      );
       assert.equal(originalPolicy.transferState, "ACTIVE");
       assert.equal(originalPolicy.offlineUntilUnix, originalPolicy.expiresUnix);
       const review = view.locator("#command-form button[type=submit]");
@@ -2026,7 +2042,7 @@ try {
       // The policy is still active, so only a failed read blocks both paths.
       const observed = await view.locator("#report-age").innerText();
       for (const reply of unconfirmed404) {
-        await checkUnavailableLookup(view, report, refresh, reply);
+        await checkUnavailableLookup(view, domainURL + "/report", refresh, reply);
         await contains(view, "#report-state", "Last known view");
         assert.equal(await view.locator("#report-age").innerText(), observed);
         assert(await review.isDisabled());
@@ -2986,7 +3002,7 @@ try {
     // The PUT reached the real service. An unavailable receipt lookup must
     // neither authorize a fresh preview nor leave the earlier one actionable.
     const operation = JSON.parse(bodies[0]).operationId;
-    const lookup = "**/operations/" + operation;
+    const lookup = tenantURL + "/operations/" + operation;
     const query = /\/configuration\/preview\?include=declared-upload-volume$/;
     const previews = [];
     await page.route(query, async (route) => {
@@ -3561,7 +3577,7 @@ try {
     let view = await resolving.newPage();
     let previewRequests = 0;
     const bodies = [];
-    const lookup = "**/operations/*/resolution";
+    const lookup = tenantURL + "/operations/" + operation + "/resolution";
     await resolving.route(lookup, async (route) => {
       if (route.request().method() === "POST") bodies.push(route.request().postDataJSON());
       return route.continue();
@@ -3594,9 +3610,8 @@ try {
       await view.locator("#refresh").press("Enter");
       await contains(view, "#notice", "View loaded");
     }
-    const [missing] = await Promise.all([view.waitForResponse(lookup), review.click()]);
-    assert.equal(missing.status(), 404);
-    assert.deepEqual(await missing.json(), unavailableError);
+    const missing = await readReply(view, lookup, "GET", 404, () => review.click());
+    assert.deepEqual(missing, unavailableError);
     await contains(view, "#resolution-summary", "UNSEEN_UNPUBLISHED");
     assert.equal(previewRequests, 1);
     assert.equal(
@@ -4181,9 +4196,7 @@ try {
     const open = async () => {
       const view = await shared.newPage();
       observePage(view);
-      const response = view.waitForResponse(meta.url + "/api/v1/session");
-      await view.goto(meta.url);
-      const principal = await (await response).json();
+      const principal = await readStartupSession(view, meta.url);
       assert.deepEqual(principal.roles, ["operator"]);
       assert.deepEqual(principal.scopes, [{ tenant: meta.tenant, domain: meta.domain }]);
       actor ??= principal.actor;
