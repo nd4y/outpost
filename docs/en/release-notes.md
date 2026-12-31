@@ -43,6 +43,8 @@ Before rollback, check that the earlier readers support the reports in worker qu
 
 `replicaStateRead` covers index versions 2 through 6. A legacy `state.json` with embedded catalogs and format `outpost-generation-1` requires explicit migration before opening the replica. The same identifier remains valid for a standalone catalog. No support periods or retirement dates have been set for older formats.
 
+Run the download and installation verifier with Python assertions enabled. Both verification and installation refuse optimized Python before creating a work directory or unpacking the archive.
+
 For a paired check on Linux, set `OUTPOST_PREVIOUS_CLI` and `OUTPOST_CURRENT_CLI` to absolute paths of verified executables with distinct full build revisions. Use a reader through v6 and a reader through v7, respectively. Run `go test ./internal/worker -run '^TestWorkerReportUpgradeActualCLI$' -count=1 -v -timeout=5m` on an isolated test volume. The test loses a receipt after admission, reopens the prior queue, verifies the identical receipt and checks that the old executable refuses the v7 queue without changing it. Without both paths the ordinary suite skips the paired case. A skipped case provides no upgrade evidence.
 
 <!-- outpost-reader-contract-1 -->

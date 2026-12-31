@@ -166,6 +166,18 @@ class DownloadedInstallTests(unittest.TestCase):
 
     def test_verify_only_checks_selected_download_without_native_execution(self):
         selection, metadata = self.package("arm64")
+        if not __debug__:
+            # Optimized Python strips assertions used in distribution checks.
+            # Both entry points must refuse before unpacking or execution.
+            native = ("--previous-root", "previous", "--previous-manifest-sha256", "d" * 64,
+                      "--fixture-binary", "fixture")
+            with mock.patch.object(checks, "unpack_download", side_effect=AssertionError("unexpected ZIP access")):
+                for options in (("--verify-only",), native):
+                    with self.subTest(mode=options[0]), self.assertRaisesRegex(
+                            ValueError, "^candidate verification requires assertions enabled$"):
+                        self.cli(selection, metadata, *options)
+            self.assertFalse((self.artifact.parent / "проверка ZIP").exists())
+            return
         root, entries, select = self.selected_notes(selection)
         _, notes = select()
 
