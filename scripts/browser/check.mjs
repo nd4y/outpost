@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import { observeSessionReply } from "./session-observation.mjs";
+import { checkCommandProgress } from "./command-progress.mjs";
 import { checkMaintenanceForm } from "./maintenance-form.mjs";
 import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
 import { checkCellPaint } from "./cell-paint.mjs";
@@ -117,20 +118,30 @@ async function projectQueueReport(view, revisionOffset = 0) {
   );
 }
 
-async function checkQueueSelection(view, role) {
+async function checkQueueSelection(view, role, meta) {
   const kind = view.locator("#kind");
   const job = view.locator("#job");
   const key = (name) => view.keyboard.press(name);
   const focus = (id) => view.locator("#" + id + ":focus-visible").waitFor();
   const refresh = async (offset) => {
     await projectQueueReport(view, offset);
-    const [policy, report] = await Promise.all([
-      view.waitForResponse("**/domains/**/policy"),
-      view.waitForResponse("**/domains/**/report"),
-      view.locator("#refresh").press("Enter"),
-    ]);
-    const body = await report.json();
-    assert.equal(body.configurationRevision, (await policy.json()).configurationRevision + offset);
+    // Observe both replies before the page consumes the no-store streams.
+    // Nest the observers so each restores the previous fetch in reverse order.
+    // The only trigger is the keyboard refresh, including on the stale path.
+    const domain = `${meta.url}/api/v1/tenants/${meta.tenant}/nodes/${meta.node}/domains/${meta.domain}`;
+    let policy;
+    const body = await readReply(view, domain + "/report", "GET", 200, async () => {
+      policy = await readReply(view, domain + "/policy", "GET", 200, () =>
+        view.locator("#refresh").press("Enter"),
+      );
+    });
+    for (const data of [policy, body]) {
+      assert.equal(data.node, meta.node);
+      assert.equal(data.domain, meta.domain);
+      assert.equal(data.tenant, meta.tenant);
+    }
+    assert.equal(body.state, "CURRENT");
+    assert.equal(body.configurationRevision, policy.configurationRevision + offset);
     await contains(view, "#notice", "View loaded");
     await contains(view, "#report-state", "Current when retrieved");
     return body.jobs;
@@ -960,7 +971,7 @@ try {
             await absent();
           }
         }
-        await checkQueueSelection(view, role);
+        await checkQueueSelection(view, role, meta);
         assert.deepEqual(writes, []);
       } finally {
         await session.close();
@@ -1789,6 +1800,7 @@ try {
       await page.locator("#refresh").click();
       await contains(page, "#generations", meta.generation);
     }
+    await checkCommandProgress(page, meta);
   });
   await test("scope change clears previous report and missing is not empty coverage", async () => {
     // Read a clone of the exact response used by this page. Do not fetch

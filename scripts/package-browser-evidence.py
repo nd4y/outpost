@@ -218,7 +218,8 @@ def package(root, output, archive, selected):
             target.write(image)
         files[name] = verifier.distribution.measure(output / name)
     source_files = ["scripts/browser/check.mjs", "scripts/browser/table-access.mjs", "scripts/browser/painted-contrast.mjs",
-                    "scripts/browser/cell-paint.mjs",
+                    "scripts/browser/cell-paint.mjs", "scripts/browser/command-progress.mjs",
+                    "scripts/browser/session-observation.mjs",
                     "scripts/browser/maintenance-form.mjs", "scripts/browser/maintenance-journal.mjs",
                     "internal/management/commands_linux_test.go", "internal/management/domain_policy_linux_test.go",
                     "internal/management/http_linux_test.go", "internal/management/command_retry_linux_test.go",

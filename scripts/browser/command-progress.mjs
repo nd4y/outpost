@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+
+const identifier = () => randomBytes(32).toString("hex");
+
+function commandSamples(meta) {
+  const commands = [];
+  const expected = { en: [], ru: [] };
+  const time = meta.observedUnix - 30;
+  const add = (kind, fields, en = "Unknown", ru = "Неизвестно") => {
+    const command = {
+      operationId: identifier(),
+      envelopeDigest: identifier(),
+      kind,
+      phase: "COMPLETE",
+      startedUnix: time - 3,
+      finishedUnix: time,
+      attempts: 1,
+      verifiedObjects: 0,
+      totalObjects: 0,
+      ...fields,
+    };
+    commands.push(command);
+    expected.en.push([command.operationId, en]);
+    expected.ru.push([command.operationId, ru]);
+    return command;
+  };
+  const scrub = { generation: meta.generation, verification: "CIPHERTEXT", verifiedUnix: time };
+  add("scrub", { ...scrub, verifiedObjects: 1, totalObjects: 1 }, "1 / 1", "1 / 1");
+  add(
+    "scrub",
+    { generation: meta.generation, phase: "RUNNING", totalObjects: 5, finishedUnix: 0 },
+    "0 / 5",
+    "0 / 5",
+  );
+  add("scrub", { generation: meta.generation, phase: "QUEUED", finishedUnix: 0 });
+  add("scrub", { ...scrub, verifiedObjects: 2, totalObjects: 1 });
+
+  const restore = (bytes, exact, generation = meta.generation) => {
+    const command = add(
+      "restore",
+      { generation, verification: "DECRYPTED", verifiedUnix: time },
+      exact === undefined ? undefined : exact + " B",
+      exact === undefined ? undefined : exact + " Б",
+    );
+    command.restore = {
+      operation: command.operationId,
+      binding: command.envelopeDigest,
+      verifiedUnix: time,
+      restored: { generation, checkpointMatch: true, restored: { bytes } },
+    };
+    return command;
+  };
+  restore(0, "0");
+  restore(1234567, "1234567");
+  add("restore", { generation: meta.generation, phase: "RUNNING", finishedUnix: 0 });
+  restore(9).phase = "FAILED";
+  restore(10).verification = "CIPHERTEXT";
+  restore(11).restore.restored.generation = identifier();
+  restore(12).restore.verifiedUnix--;
+  restore(13).restore.operation = identifier();
+  restore(14).restore.binding = identifier();
+  restore(15).restore.restored.checkpointMatch = false;
+  delete restore(16).startedUnix;
+  delete restore(17).finishedUnix;
+  delete restore(18).restore.operation;
+  delete restore(19).restore.binding;
+  delete restore(20).restore.restored.checkpointMatch;
+  const noDigest = restore(21);
+  delete noDigest.envelopeDigest;
+  delete noDigest.restore.binding;
+
+  // The selection and whole restore have the same second and rounded
+  // number. Only the operation named by the measurement owns its exact size.
+  const precise = "9007199254740993";
+  const rounded = Number(precise);
+  const whole = restore(rounded, precise);
+  const selection = restore(rounded);
+  const wrongTime = restore(rounded, undefined, identifier());
+  const wrongGeneration = restore(rounded, undefined, identifier());
+  const proof = (command, measured, scope, measuredUnix = time) => ({
+    target: meta.node,
+    generation: command.generation,
+    operationId: command.operationId,
+    verifiedUnix: time,
+    scope,
+    logicalMeasurement: { operationId: measured.operationId, measuredUnix, logicalBytes: precise },
+  });
+  const items = [
+    proof(selection, whole, "SELECTED_VERSIONS"),
+    proof(wrongTime, wrongTime, "WHOLE_GENERATION", time - 1),
+    proof(wrongGeneration, whole, "WHOLE_GENERATION"),
+  ];
+
+  for (const kind of ["retention", "maintenance"]) {
+    add(kind, { startedUnix: time - 1234 }, "1234 s", "1234 с");
+    add(kind, { startedUnix: time }, "0 s", "0 с");
+    add(kind, { phase: "RUNNING", finishedUnix: 0 });
+    add(kind, { phase: "FAILED" });
+    add(kind, { startedUnix: time + 1 });
+    add(kind, { finishedUnix: meta.observedUnix + 1 });
+  }
+  return { commands, items, expected };
+}
+
+// Reuse the selected tenant, node and domain. Refresh only once per report,
+// including the original report on cleanup. Translation uses the loaded data.
+export async function checkCommandProgress(page, meta) {
+  const base = `${meta.url}/api/v1/tenants/${meta.tenant}/nodes/${meta.node}/domains/${meta.domain}`;
+  const reportRoute = base + "/report";
+  const proofRoute = base + "/verified-restores";
+  const { commands, items, expected } = commandSamples(meta);
+  const language = page.locator("#language");
+  const refresh = page.locator("#refresh");
+  const original = await page.evaluate(() => ({
+    language: document.documentElement.lang,
+    fontSize: document.documentElement.style.fontSize,
+    focus: document.activeElement?.id,
+    x: scrollX,
+    y: scrollY,
+    notice: document.querySelector("#notice").textContent,
+  }));
+  let documentDigest;
+  let reports = 0;
+  let proofs = 0;
+  const report = async (route) => {
+    if (route.request().method() !== "GET") return route.abort();
+    reports++;
+    const response = await route.fetch();
+    const body = await response.json();
+    documentDigest = body.documentDigest;
+    const copy = body.generations.find(
+      (g) => g.generation === meta.generation && g.target === meta.node,
+    );
+    body.generations.push(...items.slice(1).map(({ generation }) => ({ ...copy, generation })));
+    body.commands = commands;
+    await route.fulfill({ response, json: body });
+  };
+  const proof = (route) => {
+    if (route.request().method() !== "GET") return route.abort();
+    proofs++;
+    return route.fulfill({
+      json: { format: "outpost-management-verified-restores-1", documentDigest, items },
+    });
+  };
+  try {
+    await page.route(reportRoute, report);
+    await page.route(proofRoute, proof);
+    await refresh.click();
+    await page.waitForFunction(
+      (id) => document.querySelector("#command-results tbody td")?.textContent === id,
+      commands[0].operationId,
+      { timeout: 5000 },
+    );
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "32px";
+    });
+    for (const locale of ["en", "ru"]) {
+      await language.selectOption(locale);
+      const cells = await page.locator("#command-results").evaluate((panel) => ({
+        language: document.documentElement.lang,
+        font: getComputedStyle(document.documentElement).fontSize,
+        fits: document.documentElement.scrollWidth <= innerWidth,
+        heading: panel.querySelector("thead tr").cells[4].innerText,
+        rows: Array.from(panel.querySelectorAll("tbody tr"), (row) => [
+          row.cells[0].textContent,
+          row.cells[4].innerText,
+        ]),
+      }));
+      assert.equal(cells.language, locale);
+      assert.equal(cells.font, "32px");
+      assert(cells.fits);
+      assert.equal(cells.heading, locale === "ru" ? "Измеренный прогресс" : "Measured progress");
+      assert.deepEqual(cells.rows, expected[locale]);
+    }
+    assert.equal(reports, 1);
+    assert.equal(proofs, 1);
+  } finally {
+    await Promise.all([page.unroute(reportRoute, report), page.unroute(proofRoute, proof)]);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, original.fontSize);
+    await language.selectOption(original.language);
+    await refresh.click();
+    await page.waitForFunction(
+      ({ id, notice }) =>
+        document.querySelector("#notice").textContent === notice &&
+        document.querySelector("#command-results tbody td")?.textContent !== id,
+      { id: commands[0].operationId, notice: original.notice },
+      { timeout: 5000 },
+    );
+    await page.evaluate(({ x, y, focus }) => {
+      if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+      else document.activeElement?.blur();
+      window.scrollTo({ left: x, top: y, behavior: "instant" });
+    }, original);
+  }
+}

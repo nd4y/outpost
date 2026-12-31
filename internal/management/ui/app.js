@@ -174,6 +174,8 @@ const words = {
     restored: "Verified restore",
     target: "Target",
     bytes: "Bytes",
+    byteUnit: "B",
+    secondUnit: "s",
     objects: "Objects",
     pinned: "Pinned",
     yes: "Yes",
@@ -498,6 +500,8 @@ const words = {
     restored: "Проверенное восстановление",
     target: "Назначение",
     bytes: "Байты",
+    byteUnit: "Б",
+    secondUnit: "с",
     objects: "Объекты",
     pinned: "Закреплено",
     yes: "Да",
@@ -1951,6 +1955,65 @@ function latestKnownComplete(report) {
   ].join(" · ");
 }
 
+function restoredCommandBytes(c, report) {
+  if (
+    !ID.test(c.operationId) ||
+    !ID.test(c.generation) ||
+    !matchesRestoreCommand(c, c.generation, c.verifiedUnix, report.observedUnix) ||
+    !coverageTime(c.startedUnix) ||
+    c.startedUnix > c.verifiedUnix ||
+    !coverageTime(c.finishedUnix) ||
+    c.finishedUnix < c.verifiedUnix ||
+    c.finishedUnix > report.observedUnix
+  )
+    return;
+  const receipt = c.restore;
+  if (
+    receipt.operation !== c.operationId ||
+    !ID.test(c.envelopeDigest) ||
+    receipt.binding !== c.envelopeDigest ||
+    receipt.restored.checkpointMatch !== true
+  )
+    return;
+  const bytes = receipt.restored.restored?.bytes;
+  if (!Number.isInteger(bytes) || bytes < 0) return;
+  if (Number.isSafeInteger(bytes)) return String(bytes);
+
+  // The generation may retain an earlier whole restore's exact decimal count
+  // alongside a later selection. Only the matching operation can use it.
+  const measurement = report.verifiedRestores.get(c.generation)?.logicalMeasurement;
+  if (
+    measurement?.operationId === c.operationId &&
+    measurement.measuredUnix === c.verifiedUnix &&
+    Number(measurement.logicalBytes) === bytes
+  )
+    return measurement.logicalBytes;
+}
+
+function commandProgress(c, report) {
+  if (c.kind === "scrub")
+    return positiveInteger(c.totalObjects) &&
+      Number.isSafeInteger(c.verifiedObjects) &&
+      c.verifiedObjects >= 0 &&
+      c.verifiedObjects <= c.totalObjects
+      ? `${c.verifiedObjects} / ${c.totalObjects}`
+      : tr("unknown");
+  if (c.phase !== "COMPLETE" || !coverageTime(report.observedUnix)) return tr("unknown");
+  if (c.kind === "restore") {
+    const bytes = restoredCommandBytes(c, report);
+    return bytes === undefined ? tr("unknown") : `${bytes} ${tr("byteUnit")}`;
+  }
+  if (
+    (c.kind === "maintenance" || c.kind === "retention") &&
+    coverageTime(c.startedUnix) &&
+    coverageTime(c.finishedUnix) &&
+    c.startedUnix <= c.finishedUnix &&
+    c.finishedUnix <= report.observedUnix
+  )
+    return `${c.finishedUnix - c.startedUnix} ${tr("secondUnit")}`;
+  return tr("unknown");
+}
+
 function renderReport() {
   const r = state.report;
   $("report-state").textContent = r
@@ -2078,7 +2141,7 @@ function renderReport() {
       label(c.kind),
       label(c.phase),
       c.generation,
-      `${c.verifiedObjects} / ${c.totalObjects}`,
+      commandProgress(c, r),
       date(c.startedUnix),
       date(c.finishedUnix),
       c.attempts,

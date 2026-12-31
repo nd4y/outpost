@@ -132,7 +132,7 @@ Enable [per-attempt peer telemetry](docs/en/telemetry.md#traffic-per-peer-transf
 
 A [bridge outage](docs/en/peer-transfer.md) can leave a new generation pending. The [worker restart test](docs/en/autonomous-replication.md) checks that the original pin survives and a different node at the same address cannot receive requests. See [upload measurements](docs/en/external-upload.md) and [monitoring recovery](docs/en/telemetry.md).
 
-To pause one job, choose Pause in [Operations](docs/en/management-ui.md) and pick the job from the queue. Check its full identifier before submitting. Leaving the identifier empty pauses the whole domain on the selected node.
+To pause one job, choose Pause in [Operations](docs/en/management-ui.md) and pick the job from the queue. Check its full identifier before submitting. Leaving the identifier empty pauses the whole domain on the selected node. The results table shows the measured object count, restored bytes or elapsed seconds when the worker provides enough information.
 
 The [operation journal](docs/en/management-ui.md) keeps keyboard focus on the same action when a receipt changes. The [queue test](docs/en/upload-queue.md) checks recovery by another worker after an interrupted upload. The browser suite measures focus outline contrast on both sides of a table page break at 200% text size.
 

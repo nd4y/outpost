@@ -6618,6 +6618,10 @@
         {
           "path": "internal/worker/retry_linux_test.go",
           "name": "TestWorkerLocalRetryRecoversQueueCommitAndDoesNotRepeat"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "localized table names and keyboard access at 200 percent text"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],

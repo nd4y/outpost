@@ -230,7 +230,7 @@ const requiredFlows = [
     "audit cursors and keyboard focus in English and Russian",
   ],
   [
-    ["REQ-49"],
+    ["REQ-37", "REQ-49"],
     "scripts/browser/check.mjs",
     "localized table names and keyboard access at 200 percent text",
   ],
