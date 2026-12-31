@@ -4,7 +4,7 @@
 
 The domain view shows the effective deadline and the transfer authority observed when the policy was fetched. An open tab also warns when its device clock reaches that time. Refresh the policy after a signed renewal. If the service omits both fields, the interface marks the domain window as unknown and uses the existing command grants. See [domain deadlines](management-api.md).
 
-The management service serves its embedded interface at `/`, with `/ui/app.js`, `/ui/journal.js` and `/ui/app.css`. These are exact, authenticated GET routes on the configured management origin. The same client-certificate identity and local role/scope assignments apply to the interface and API. No external scripts, fonts, analytics, payload proxy or decryption keys are involved. Direct API authorization remains authoritative.
+The management service serves its embedded interface at `/`, with `/ui/app.js`, `/ui/journal.js`, `/ui/recovery-list.js` and `/ui/app.css`. These are exact, authenticated GET routes on the configured management origin. The same client-certificate identity and local role/scope assignments apply to the interface and API. No external scripts, fonts, analytics, payload proxy or decryption keys are involved. Direct API authorization remains authoritative.
 
 Choose an enrolled node and domain to inspect sources, placement, routes, storage targets, signed reports, generations, queues and space. A report's original observation time remains visible. Missing values mean unknown, not zero. The job table can show part bytes confirmed by the reporting worker against the full signed external upload plan. Copy readiness is shown by the job phase and separate target evidence. A completed transfer is not proof of target readback or trusted restore. Refresh after an outage; changing scope clears the previous view.
 
@@ -22,7 +22,7 @@ The [management API](management-api.md) checks the writer epoch of each restore 
 
 The logical size column shows restored file bytes and the dated measurement from a verified whole-generation restore. Selected-file restores leave that measurement unchanged. The size stays unknown until the selected report and command journal contain matching whole-generation evidence. The measurement applies to that generation and node. Physical volume usage is measured separately.
 
-An owner selects an already signed configuration file, reviews its exact digest and changes, then applies that preview against the observed revision. The browser does not sign policy. An operator chooses an available command and exact target. Restore requires an explicit generation and a locally admitted recovery preset; optional file-version identifiers come from the private recovery inventory. Omitting versions requests the selected whole generation. A maintenance command requires a separately signed permit.
+An owner selects an already signed configuration file, reviews its exact digest and changes, then applies that preview against the observed revision. The browser does not sign policy. An operator chooses an available command and exact target. Restore requires an exact generation, a locally admitted recovery preset and an [explicit choice of versions or the whole generation](#choose-what-to-restore). A maintenance command requires a separately signed permit.
 
 For explicit full uploads in the signed candidate, the policy preview shows the declared ciphertext parts and catalog bytes by target and generation. The table covers each plan across all its workers. Observed capacity stays in its own field. A repeated request keeps the original configuration preview and signed apply input.
 
@@ -66,6 +66,23 @@ During a connection failure, use these values only as the last observation on th
 As the owner, select a node and domain. Under **Copies of one generation**, enter the generation ID or use the action in its table row. Choose **Check copies**. The result uses the selected node's policy at the displayed evaluation time. Changing the ID or refreshing clears the result.
 
 For two assigned holders, **Confirmed copies 1/2** means one confirmation is missing. **Older copy** identifies a holder that has an earlier complete generation. **Unknown** can mean that the report expired. Check its time and refresh before deciding to transfer data. A claim from an untrusted holder or an old external receipt cannot increase the count. The [coverage response](management-api.md#check-the-assignments-of-one-generation) distinguishes stored data from additional verification.
+
+## Choose what to restore
+
+With the owner or recovery role, choose **Restore**. Check the node, domain, exact generation and local recovery preset. An empty version field alone cannot start a restore.
+
+**Check all names before selecting a version.** A list filtered by directory can hide hard links outside that directory. A restore by version ID includes all eligible names, even those missing from the filtered list. Ask the owner to generate a full list for the same source and generation without `--input`. In that trusted file, find each exact `version` in `entries` and check every value in `names`. If you cannot confirm the full set of names, stop before submitting.
+
+1. To choose by name, have the owner use a verified CLI and a [separately verified checkpoint](owner-recovery-package.md#find-a-version-by-name). Run `outpost list-replica` with `--store` for a local replica or `outpost list-external` with `--bootstrap` for an online reader. Supply the owner's key, trust file and exact `--generation`. Use the private JSON file written by `--output` (mode `0600` in an owner-only `0700` directory). The console summary has no names.
+2. On the trusted device, set `LIST` to the path of the original JSON file. Run `sha256sum < "$LIST"` before copying it. Keep the 64 hexadecimal digits in a separate trusted record. Preserve every byte, including the final LF. Do not reformat the JSON or convert line endings. A digest calculated only from the received copy cannot establish its origin.
+3. In a private browser profile, select the file and enter the independently recorded SHA-256. Choose **Check and open locally**. The tab checks the digest, generation and exact `outpost-recovery-list-1` format (up to 4 MiB and 4,096 entries). It does not verify signatures. The list contains plaintext names. The panel keeps the list in this tab and sends only the selected version IDs from it. Neither the names nor the list digest enter the command journal.
+4. Search by name or version. Select up to 256 distinct versions. A directory selects only its own entry. Clear the search and use **Show selected only** to review the selection across pages.
+
+To enter IDs manually, choose **Clear local list and its selection** if a list is open. Enter trusted version IDs for this generation, one per line. If verification fails or the list exceeds the limits, use independently checked IDs or obtain a new trusted list.
+
+For the whole generation, clear the list and any manual IDs, then check **Restore the whole generation to this preset**. Choose **Review operation**. Check the scope, generation, preset and selected IDs or whole-generation label before you choose **Submit reviewed operation**. The list describes metadata only. It cannot confirm key or file availability, or a successful restore.
+
+A change of policy, generation, preset or scope cancels the previous review. If the reply is lost, expand **Check the original restore request before retrying** in the operation history. Check the original node, generation, preset, configuration revision and scope, including the version IDs for a partial restore. Use the retry button there only for this exact request. It reuses the saved operation ID and requires no local list.
 
 ## Check the scope before pausing or resuming
 

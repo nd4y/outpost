@@ -1,4 +1,5 @@
 import { OperationJournal, hash, retainedMaintenance, terminal } from "./journal.js";
+import { MAX_LIST_BYTES, readRecoveryList } from "./recovery-list.js";
 const $ = (id) => document.getElementById(id);
 const ID = /^[a-f0-9]{64}$/;
 const words = {
@@ -130,7 +131,35 @@ const words = {
     peerJob: "Peer transfer",
     uploadJob: "Upload",
     preset: "Local recovery preset",
-    versions: "File-version identifiers, one per line (empty: whole generation)",
+    versions: "File-version identifiers, one per line",
+    wholeIntent: "Restore the whole generation to this preset",
+    reviewRestoreRetry: "Check the original restore request before retrying",
+    wholeMissing: "Select at least one version or explicitly request the whole generation.",
+    listHeading: "Choose versions by name on this device",
+    listInfo:
+      "Use the private JSON list from the owner’s CLI and its SHA-256 from a separate trusted record. The file stays in this tab. The command carries only identifiers. A listing shows metadata and cannot prove that the file contents are available.",
+    listFile: "Owner’s recovery list (up to 4 MiB)",
+    listDigest: "Expected SHA-256 of the list",
+    listOpen: "Check and open locally",
+    listClear: "Clear local list and its selection",
+    listLocked:
+      "Clear the manual version identifiers or the whole-generation option to open a list.",
+    listInvalid:
+      "Cannot use this list. Check the file, its expected SHA-256 and the generation. You can still enter version identifiers manually.",
+    listReading: "Checking the local list…",
+    listReady:
+      "List matches the expected SHA-256 and generation. A directory selects only its own entry. Restoring a version includes its other hard links, even names outside a filtered list. Check the full list first.",
+    listSearch: "Find a name or version",
+    listChosen: "Versions selected",
+    listFound: "Matches",
+    listMax: "Up to 256 versions per command. Remove a selection before adding another.",
+    listFileKind: "File",
+    listDirKind: "Directory entry",
+    listLinkKind: "Symbolic link",
+    listPrev: "Previous files",
+    listNext: "Next files",
+    listSelection: "Selected versions in this command",
+    listOnly: "Show selected only",
     permit: "Signed maintenance permit",
     retireCount: "Generations selected for removal",
     reviewCommand: "Review operation",
@@ -299,7 +328,7 @@ const words = {
     resumeDomain: "Resume this domain on this node. Individually paused jobs stay paused.",
     resumeJob: "Resume only this job. If the domain is paused, the job stays paused.",
     restoreHelp:
-      "Restore the exact selected generation into the locally admitted preset. Empty file-version selection means the whole generation. Existing paths are not silently overwritten.",
+      "Choose specific versions or explicitly select the whole generation. Check the exact generation and the local destination preset. Existing paths are protected from silent replacement.",
     maintenanceHelp:
       "Maintenance can permanently delete data. Check the generation IDs and permit limits. Freed disk space is unknown until cleanup.",
     permitWindow:
@@ -508,7 +537,35 @@ const words = {
     peerJob: "Обмен между нодами",
     uploadJob: "Выгрузка",
     preset: "Локальный профиль восстановления",
-    versions: "Идентификаторы версий файлов, по одному в строке (пусто: всё поколение)",
+    versions: "Идентификаторы версий файлов, по одному в строке",
+    wholeIntent: "Восстановить всё поколение в этот профиль",
+    reviewRestoreRetry: "Проверить исходный запрос на восстановление перед повтором",
+    wholeMissing: "Выберите хотя бы одну версию или явно укажите всё поколение.",
+    listHeading: "Выбор версий по имени на этом устройстве",
+    listInfo:
+      "Укажите закрытый список JSON из CLI владельца и его SHA-256 из отдельной доверенной записи. Файл остаётся в этой вкладке. В команду попадут только идентификаторы. Список содержит метаданные и не подтверждает доступность содержимого.",
+    listFile: "Список восстановления владельца (до 4 МиБ)",
+    listDigest: "Ожидаемый SHA-256 списка",
+    listOpen: "Проверить и открыть локально",
+    listClear: "Убрать список и выбранные в нём версии",
+    listLocked:
+      "Для открытия списка очистите введённые вручную версии или снимите отметку о восстановлении всего поколения.",
+    listInvalid:
+      "Не удалось открыть список. Проверьте файл, ожидаемый SHA-256 и поколение. Версии можно указать вручную.",
+    listReading: "Проверяем список на устройстве…",
+    listReady:
+      "Хеш списка и поколение совпадают с указанными. Выбор каталога включает только его собственную запись. Вместе с версией восстанавливаются её жёсткие ссылки, даже если фильтр скрыл часть имён. Сначала сверьте полный список.",
+    listSearch: "Найти имя или версию",
+    listChosen: "Выбрано версий",
+    listFound: "Совпадений",
+    listMax: "В команде может быть до 256 версий. Чтобы выбрать другую, снимите одну из отметок.",
+    listFileKind: "Файл",
+    listDirKind: "Запись каталога",
+    listLinkKind: "Символическая ссылка",
+    listPrev: "Предыдущие файлы",
+    listNext: "Следующие файлы",
+    listSelection: "Выбранные версии в этой команде",
+    listOnly: "Только выбранные",
     permit: "Подписанный допуск обслуживания",
     retireCount: "Поколений к удалению",
     reviewCommand: "Проверить операцию",
@@ -677,7 +734,7 @@ const words = {
     resumeJob:
       "Снять паузу только с этого задания. Если домен приостановлен, задание останется на паузе.",
     restoreHelp:
-      "Восстановление точного выбранного поколения в локально разрешённый профиль. Пустой список версий означает всё поколение. Существующие пути не перезаписываются молча.",
+      "Выберите версии файлов или явно укажите всё поколение. Проверьте поколение и локальный профиль назначения. Существующие пути защищены от незаметной замены.",
     maintenanceHelp:
       "Обслуживание может безвозвратно удалить данные. Проверьте идентификаторы поколений и ограничения допуска. Объём освобождаемого места неизвестен до очистки.",
     permitWindow:
@@ -1237,6 +1294,7 @@ function button(key, action) {
   return b;
 }
 function resetView() {
+  clearRecoveryList();
   state.loading = false;
   clearCoverage();
   invalidateCommand();
@@ -1943,6 +2001,13 @@ async function loadDomain(pull = null) {
       !Array.isArray(p.targets)
     )
       throw new Error("INVALID");
+    if (
+      state.policy?.configurationRevision !== p.configurationRevision ||
+      state.policy?.configurationDigest !== p.configurationDigest
+    ) {
+      clearRecoveryList();
+      $("versions").value = "";
+    }
     state.policy = p;
     state.deadlineReached = false;
   } catch (e) {
@@ -2024,6 +2089,7 @@ function checkDomainDeadline() {
     "#command-fields, #command-review, #generations tbody",
   );
   invalidateCommand();
+  clearRecoveryList();
   $("command-fields").disabled = true;
   renderQueueJobs();
   for (const button of $("generations").querySelectorAll("tbody button")) button.disabled = true;
@@ -2747,6 +2813,11 @@ function renderReport() {
       () => {
         const b = button("selectedGeneration", () => {
           const generation = $("generation");
+          if (generation.value !== g.generation) {
+            clearRecoveryList();
+            $("versions").value = "";
+            syncRecoveryOptions();
+          }
           generation.value = g.generation;
           if (!$("generation-coverage").hidden && $("coverage-generation").value !== g.generation) {
             clearCoverage();
@@ -2917,6 +2988,234 @@ function chooseQueueJob() {
   invalidateCommand();
   $("job").value = id;
 }
+// Only version IDs can enter a command. Private names and search terms stay in
+// this tab and disappear together with their generation or policy binding.
+let localList = null;
+let listRequest = 0;
+const perListPage = 20;
+function listMessage(code = "", key = "") {
+  const box = $("restore-list-status");
+  box.dataset.state = code;
+  if (key) box.dataset.i18n = key;
+  else delete box.dataset.i18n;
+  box.textContent = key ? tr(key) : "";
+}
+function listScope() {
+  return JSON.stringify([
+    state.session?.actor,
+    scopeKey(),
+    state.policy?.configurationRevision,
+    $("generation").value,
+  ]);
+}
+function clearRecoveryList() {
+  listRequest++;
+  if (localList) $("versions").value = "";
+  localList = null;
+  $("restore-whole").checked = false;
+  $("versions").readOnly = false;
+  for (const id of ["restore-list-input", "restore-list-sha256", "restore-list-filter"])
+    $(id).value = "";
+  $("restore-list-panel").hidden = true;
+  $("restore-list-only").checked = false;
+  $("restore-list-choices").replaceChildren();
+  $("restore-list-count").replaceChildren();
+  listMessage();
+}
+function syncRecoveryOptions() {
+  const active = $("kind").value === "restore";
+  if (
+    !active ||
+    (localList && localList.scope !== listScope()) ||
+    (!state.loading && commandsBlocked())
+  )
+    clearRecoveryList();
+  $("restore-whole-label").hidden = $("restore-picker").hidden = !active;
+  const manual = !localList && $("versions").value.trim() !== "";
+  const whole = $("restore-whole");
+  const reading = $("restore-list-status").dataset.state === "reading";
+  whole.disabled = !active || manual || !!localList || reading;
+  if (whole.disabled) whole.checked = false;
+  const locked = manual || whole.checked;
+  $("versions").readOnly = !!localList || reading;
+  for (const id of ["restore-list-open", "restore-list-input", "restore-list-sha256"])
+    $(id).disabled = !active || !!localList || locked || reading;
+  if (locked) listMessage("locked", "listLocked");
+  else if ($("restore-list-status").dataset.state === "locked") listMessage();
+}
+function listMatches() {
+  const needle = $("restore-list-filter").value.toLowerCase();
+  const only = $("restore-list-only").checked;
+  return localList.entries.filter(
+    (item) =>
+      (!only || localList.selected.has(item.version)) &&
+      (!needle ||
+        item.version.includes(needle) ||
+        item.names.some((name) => name.toLowerCase().includes(needle))),
+  );
+}
+function updateListTotals() {
+  const { selected, matches, page } = localList;
+  const show = $("restore-list-count");
+  show.replaceChildren(
+    localized("span", "listChosen"),
+    " " + selected.size + " / 256 · ",
+    localized("span", "listFound"),
+    " " + matches.length,
+  );
+  const pages = Math.ceil(matches.length / perListPage);
+  if (pages > 1) show.append(" · ", localized("span", "page"), " " + (page + 1) + " / " + pages);
+  $("restore-list-prev").disabled = page === 0;
+  $("restore-list-next").disabled = page + 1 >= pages;
+  $("restore-list-prev").hidden = $("restore-list-next").hidden = pages <= 1;
+}
+function selectedListIDs() {
+  return localList.entries
+    .filter((entry) => localList.selected.has(entry.version))
+    .map((entry) => entry.version);
+}
+function changeListChoice(event) {
+  const box = event.target;
+  const id = box.value;
+  if (
+    !localList ||
+    localList.scope !== listScope() ||
+    commandsBlocked() ||
+    !localList.versions.has(id)
+  ) {
+    box.checked = false;
+    invalidateCommand();
+    clearRecoveryList();
+    syncRecoveryOptions();
+    return;
+  }
+  if (box.checked && localList.selected.size >= 256) {
+    box.checked = false;
+    listMessage("limit", "listMax");
+    return;
+  }
+  invalidateCommand();
+  if (box.checked) localList.selected.add(id);
+  else localList.selected.delete(id);
+  $("versions").value = selectedListIDs().join("\n");
+  listMessage("ready", "listReady");
+  if ($("restore-list-only").checked) renderListPage(localList.page, true);
+  else updateListTotals();
+}
+function renderListPage(page = 0, focus = false) {
+  if (!localList) return;
+  const matches = listMatches();
+  const host = $("restore-list-choices");
+  localList.matches = matches;
+  localList.page = Math.max(0, Math.min(page, Math.ceil(matches.length / perListPage) - 1));
+  host.replaceChildren();
+  const start = localList.page * perListPage;
+  for (const item of matches.slice(start, start + perListPage)) {
+    const row = el("label", undefined, "restore-option");
+    const box = el("input");
+    box.type = "checkbox";
+    box.autocomplete = "off";
+    box.value = item.version;
+    box.checked = localList.selected.has(item.version);
+    box.addEventListener("change", changeListChoice);
+    const description = el("span");
+    for (const name of item.names) {
+      // Make whitespace and directional controls visible instead of allowing
+      // an imported name to disguise its extension or adjacent controls.
+      const display = JSON.stringify(name).replace(
+        /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
+        (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+      );
+      description.append(el("bdi", display));
+    }
+    description.append(
+      localized(
+        "span",
+        { file: "listFileKind", directory: "listDirKind", symlink: "listLinkKind" }[item.kind],
+      ),
+      " · " + item.size + " ",
+      localized("span", "byteUnit"),
+      el("code", item.version),
+    );
+    row.append(box, description);
+    host.append(row);
+  }
+  updateListTotals();
+  if (focus) (host.querySelector("input") || $("restore-list-filter")).focus();
+}
+async function openLocalList() {
+  if (
+    $("restore-list-open").matches(":disabled") ||
+    commandsBlocked() ||
+    $("kind").value !== "restore"
+  )
+    return;
+  invalidateCommand();
+  const token = ++listRequest,
+    binding = listScope(),
+    generation = $("generation").value;
+  const current = () =>
+    token === listRequest &&
+    binding === listScope() &&
+    !commandsBlocked() &&
+    $("kind").value === "restore";
+  const digest = $("restore-list-sha256").value.trim().toLowerCase();
+  listMessage("reading", "listReading");
+  syncRecoveryOptions();
+  try {
+    if (!ID.test(generation) || !ID.test(digest)) throw new Error("INVALID");
+    const bytes = await fileBytes("restore-list-input", MAX_LIST_BYTES);
+    const list = await readRecoveryList(bytes, generation, digest);
+    if (!current()) return;
+    localList = {
+      scope: binding,
+      entries: list.entries,
+      versions: new Set(list.entries.map((item) => item.version)),
+      selected: new Set(),
+      page: 0,
+    };
+    $("restore-list-input").value = $("restore-list-sha256").value = "";
+    $("versions").value = "";
+    $("restore-list-panel").hidden = false;
+    listMessage("ready", "listReady");
+    renderListPage();
+    $("restore-list-filter").focus();
+  } catch {
+    if (!current()) return;
+    if (localList) clearRecoveryList();
+    listMessage("invalid", "listInvalid");
+  } finally {
+    if (token === listRequest && !current()) clearRecoveryList();
+    syncRecoveryOptions();
+    if (
+      $("restore-list-status").dataset.state === "invalid" &&
+      $("restore-list-open").matches(":enabled")
+    )
+      $("restore-list-open").focus();
+  }
+}
+function requireRestoreChoice(versions) {
+  const whole = $("restore-whole").checked && !$("restore-whole").disabled;
+  if (
+    localList &&
+    (localList.scope !== listScope() || versions.join("\n") !== selectedListIDs().join("\n"))
+  )
+    throw new Error("INVALID");
+  if (whole && (localList || versions.length)) throw new Error("INVALID");
+  if (!whole && !versions.length) {
+    invalidateCommand();
+    notice("wholeMissing", "error");
+    if (localList) {
+      $("restore-list-only").checked = false;
+      $("restore-list-filter").value = "";
+      renderListPage(0, true);
+    } else if ($("restore-whole").disabled) $("restore-list-clear").focus();
+    else $("restore-whole").focus();
+    return false;
+  }
+  return true;
+}
+
 function commandFields() {
   const kind = $("kind").value;
   for (const [id, enabled, required] of [
@@ -2947,13 +3246,61 @@ function commandFields() {
               ? "retryHelp"
               : "pausedHelp",
   );
+  syncRecoveryOptions();
   renderQueueJobs();
+}
+function restoreTarget(record) {
+  const b = record.body;
+  if (
+    record.type !== "command" ||
+    b?.kind !== "restore" ||
+    b.operationId !== record.operation ||
+    b.tenant !== record.tenant ||
+    b.domain !== record.domain ||
+    ![record.node, b.domain, b.generation, b.preset].every(
+      (id) => typeof id === "string" && ID.test(id),
+    ) ||
+    !Number.isSafeInteger(b.expectedConfigurationRevision) ||
+    b.expectedConfigurationRevision < 1
+  )
+    return null;
+  const versions = b.versions === undefined ? [] : b.versions;
+  if (
+    !Array.isArray(versions) ||
+    versions.length > 256 ||
+    new Set(versions).size !== versions.length ||
+    versions.some((id) => typeof id !== "string" || !ID.test(id))
+  )
+    return null;
+  return {
+    node: record.node,
+    domain: b.domain,
+    generation: b.generation,
+    preset: b.preset,
+    expectedConfigurationRevision: b.expectedConfigurationRevision,
+    versions,
+  };
+}
+function restoreScopeText(count) {
+  const target = el("p");
+  target.setAttribute("data-restore-scope", "");
+  target.append(localized("strong", count ? "listSelection" : "wholeIntent"));
+  if (count) target.append(" " + count);
+  return target;
 }
 function renderPauseScope(record) {
   const send = $("send-command");
   $("command-scope")?.remove();
+  $("restore-review-scope")?.remove();
   send.removeAttribute("aria-describedby");
   const kind = record?.body.kind;
+  if (kind === "restore") {
+    const target = restoreScopeText(record.body.versions?.length);
+    target.id = "restore-review-scope";
+    $("command-summary").before(target);
+    send.setAttribute("aria-describedby", target.id);
+    return;
+  }
   if (kind !== "pause" && kind !== "resume") return;
   const job = record.body.job;
   const target = el("div");
@@ -3115,6 +3462,9 @@ async function reviewCommand() {
       body[id] = $(id).value;
     }
   if (kind === "restore") {
+    // Reject oversized pasted text in full. maxlength can silently turn
+    // an oversized selection into a different, apparently valid one.
+    if ($("versions").value.length > 16639) throw new Error("INVALID");
     const versions = $("versions").value.trim().split(/\s+/).filter(Boolean);
     if (
       versions.length > 256 ||
@@ -3122,6 +3472,7 @@ async function reviewCommand() {
       new Set(versions).size !== versions.length
     )
       throw new Error("INVALID");
+    if (!requireRestoreChoice(versions)) return;
     if (versions.length) body.versions = versions;
   }
   let permitView = null;
@@ -3163,6 +3514,12 @@ async function reviewCommand() {
       ? latest
       : null;
   const record = existing || candidate;
+  if (
+    kind === "restore" &&
+    (!restoreTarget(candidate) ||
+      JSON.stringify(restoreTarget(record)) !== JSON.stringify(restoreTarget(candidate)))
+  )
+    throw new Error("CONFLICT");
   // A removed local receipt or a different browser does not free a permit ID.
   // Only an explicit absence permits a new draft. Admission still arbitrates races.
   if (permitView && !existing) {
@@ -3228,12 +3585,18 @@ function watchDisabledFocus(control) {
 function canApplyConfig() {
   return state.config && !state.config.reviewingRoutes && !state.busy;
 }
-async function submit(record, configBody) {
+async function submit(record, configBody, reviewed = false) {
+  let draft = record;
+  const edit = state.edit;
+  const restore =
+    record.type === "command" && record.body?.kind === "restore" ? restoreTarget(record) : null;
+  if (record.body?.kind === "restore" && !restore) throw new Error("INVALID");
   // A scope change during admission also invalidates a journal retry for another domain.
   const epoch = state.epoch;
   const source = journal;
   const interrupted = () =>
     !currentJournal(source, epoch) ||
+    (reviewed && (state.edit !== edit || state.command !== draft)) ||
     record.tenant !== $("tenant").value ||
     (commandInView(record) && commandsBlocked()) ||
     (record.type === "config" &&
@@ -3271,6 +3634,11 @@ async function submit(record, configBody) {
         firstSubmission = true;
       });
       if (interrupted()) return;
+      if (
+        (restore || record.body?.kind === "restore") &&
+        (!restore || JSON.stringify(restoreTarget(record)) !== JSON.stringify(restore))
+      )
+        throw new Error("CONFLICT");
       await currentAuthority(record);
       if (interrupted()) return;
       const body =
@@ -3279,8 +3647,10 @@ async function submit(record, configBody) {
           : { ...configBody, operationId: record.operation, expectedRevision: record.expected };
       if (!body || body.operationId !== record.operation) throw new Error("FILE");
       if (firstSubmission) checkNewWindow(newWindow, body.expiresUnix);
-      if (commandInView(record) && state.command?.operation === record.operation)
+      if (commandInView(record) && state.command?.operation === record.operation) {
         state.command = record;
+        draft = record;
+      }
       let result;
       try {
         result = await api(
@@ -3950,7 +4320,24 @@ function renderOperations() {
           operationActions.set(control, { operation: r.operation, key });
           if (!control.disabled && focused?.operation === r.operation && focused.key === key)
             replacement = control;
-          box.append(control);
+          if (key === "retry" && r.type === "command" && r.body?.kind === "restore") {
+            // A saved request can predate explicit whole-generation consent.
+            // Keep its exact bytes and expose the scope before the retry button.
+            const target = restoreTarget(r);
+            if (!target) return;
+            const review = el("details", undefined, "restore-retry");
+            const scope = restoreScopeText(target.versions.length);
+            scope.id = "restore-retry-scope-" + index;
+            control.setAttribute("aria-describedby", scope.id);
+            review.append(
+              localized("summary", "reviewRestoreRetry"),
+              scope,
+              el("pre", JSON.stringify(target, null, 2)),
+              control,
+            );
+            if (replacement === control) review.open = true;
+            box.append(review);
+          } else box.append(control);
         };
         add("refreshReceipt", () => readReceipt(r));
         if (!terminal(r) && state.session?.roles.includes("owner"))
@@ -4075,6 +4462,7 @@ for (const id of ["schedule-mode", "schedule-minutes"]) {
 $("coverage-generation").addEventListener("input", clearCoverage);
 on("generation-coverage", "submit", checkCopies);
 on("kind", "change", () => {
+  clearRecoveryList();
   invalidateCommand();
   commandFields();
 });
@@ -4083,9 +4471,72 @@ on("job", "input", () => {
   invalidateCommand();
   syncQueueJob();
 });
-for (const id of ["generation", "preset", "versions", "permit"]) on(id, "input", invalidateCommand);
+on("permit", "input", invalidateCommand);
+$("generation").addEventListener("input", () => {
+  clearRecoveryList();
+  $("versions").value = "";
+  invalidateCommand();
+  syncRecoveryOptions();
+});
+$("preset").addEventListener("input", () => {
+  $("restore-whole").checked = false;
+  invalidateCommand();
+  syncRecoveryOptions();
+});
+$("versions").addEventListener("input", () => {
+  clearRecoveryList();
+  invalidateCommand();
+  syncRecoveryOptions();
+});
+$("restore-whole").addEventListener("change", () => {
+  invalidateCommand();
+  if ($("restore-whole").checked) {
+    clearRecoveryList();
+    $("restore-whole").checked = true;
+  }
+  syncRecoveryOptions();
+});
+for (const id of ["restore-list-input", "restore-list-sha256"])
+  $(id).addEventListener(id === "restore-list-input" ? "change" : "input", () => {
+    if (localList) return;
+    listRequest++;
+    listMessage();
+    invalidateCommand();
+    syncRecoveryOptions();
+  });
+on("restore-list-open", "click", openLocalList);
+on("restore-list-clear", "click", () => {
+  clearRecoveryList();
+  invalidateCommand();
+  syncRecoveryOptions();
+  ($("restore-list-input").disabled ? $("versions") : $("restore-list-input")).focus();
+});
+$("restore-list-filter").addEventListener("input", () => renderListPage());
+$("restore-list-only").addEventListener("change", () => renderListPage());
+for (const [id, delta] of [
+  ["restore-list-prev", -1],
+  ["restore-list-next", 1],
+])
+  on(id, "click", () => {
+    if (localList) renderListPage(localList.page + delta, true);
+  });
+$("restore-picker").addEventListener("keydown", (event) => {
+  if (
+    event.key === "Enter" &&
+    event.target.matches("input[type=search],input#restore-list-sha256")
+  ) {
+    event.preventDefault();
+    if (event.target.id === "restore-list-sha256") $("restore-list-open").click();
+    else $("restore-list-choices").querySelector("input")?.focus();
+  }
+});
+window.addEventListener("pagehide", () => {
+  clearRecoveryList();
+  invalidateCommand();
+  syncRecoveryOptions();
+});
 on("command-form", "submit", reviewCommand);
-on("send-command", "click", () => (state.command ? submit(state.command) : null));
+on("send-command", "click", () => (state.command ? submit(state.command, undefined, true) : null));
 on("cancel-review", "click", () => {
   invalidateCommand();
   $("kind").focus();
@@ -4098,6 +4549,7 @@ on("new-command", "click", () => {
   }
   if (old) state.newAfter = old.operation;
   invalidateCommand();
+  clearRecoveryList();
   $("command-form").reset();
   commandFields();
   notice("newReady");

@@ -294,6 +294,8 @@ The [monitoring rules](docs/en/telemetry.md#monitoring-rules-and-independent-wat
 
 With `observeLocalReplicaDamage` enabled, `OutpostLocalReplicaCorrupt` reports damage recorded in the latest known local inventory. The worker keeps damage unknown when the inventory cannot be read.
 
+Use the [restore selector](docs/en/management-ui.md) to check a private recovery list against a separately recorded SHA-256 and choose file versions locally. The command carries opaque identifiers. Restoring an entire generation requires an explicit selection.
+
 [Restore progress](docs/en/management-api.md) counts verified data blocks written to staging during the current attempt. A retry starts its own count. A saved retry is distinct from a signed command result. Even at 100%, the restored files may still be awaiting publication. Check the completion receipt for the restored byte count. Update the management reader before the recovery workers. Restore checks include file and directory permissions under a restrictive umask.
 
 The opt-in `observeRestoreFailures` measurement shows retained terminal failures of managed restore commands and their latest original finish time.

@@ -7,6 +7,7 @@ import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import { observeSessionReply } from "./session-observation.mjs";
 import { checkCommandProgress } from "./command-progress.mjs";
+import { assertRestoreScope, checkRestoreChoice } from "./restore-choice.mjs";
 import { checkMaintenanceForm } from "./maintenance-form.mjs";
 import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
 import { checkCellPaint } from "./cell-paint.mjs";
@@ -1422,6 +1423,7 @@ try {
         const key = async (name) => view.keyboard.press(name);
         const absent = async () => {
           assert.equal(await view.locator("#command-scope").count(), 0);
+          assert.equal(await view.locator("#restore-review-scope").count(), 0);
           assert.equal(await send.getAttribute("aria-describedby"), null);
         };
         for (const locale of ["en", "ru"]) {
@@ -1473,8 +1475,13 @@ try {
                 await view.locator("#" + id).fill(text);
                 await key("Tab");
               }
+              await focus("restore-whole");
+              assert(!(await view.locator("#restore-whole").isChecked()));
+              await key("Space");
+              await key("Tab");
             }
             assert(await review.evaluate((button) => button.matches(":focus-visible")));
+            await absent();
             await key("Enter");
             await focus("send-command");
             const summary = JSON.parse(await view.locator("#command-summary").innerText());
@@ -1490,9 +1497,10 @@ try {
               assert.deepEqual(await scope.locator("dd").allTextContents(), ids);
               assert.equal(summary.generation, undefined);
             } else {
-              await absent();
+              await assertRestoreScope(view, locale, 0);
               assert.equal(summary.generation, meta.generation);
               assert.equal(summary.preset, meta.preset);
+              assert.equal(summary.versions, undefined);
             }
             await key("Tab");
             await focus("cancel-review");
@@ -2781,6 +2789,20 @@ try {
     await page.locator("#refresh").click();
     await contains(page, "#notice", "View loaded");
   });
+  await test("owner selects restore versions locally and confirms whole generation explicitly", async () => {
+    for (const locale of ["en", "ru"]) {
+      const session = await context("owner");
+      try {
+        const view = await session.newPage();
+        observePage(view);
+        await view.goto(meta.url);
+        await selectScope(view, meta);
+        await checkRestoreChoice(view, meta, locale);
+      } finally {
+        await session.close();
+      }
+    }
+  });
   let commandBody;
   await test("restore uses exact generation and preset, lost reply reuses original operation", async () => {
     // Keep these admitted selections out of the whole-generation replay journal.
@@ -2850,6 +2872,7 @@ try {
         assert.equal(summary.generation, meta.generation);
         assert.equal(summary.preset, meta.preset);
         assert.deepEqual(summary.versions, versions);
+        await assertRestoreScope(view, locale, versions.length);
         assert.equal(sent.length, 0);
         await view.keyboard.press("Enter");
         await contains(view, "#notice", ru ? "Квитанция получена" : "Receipt received");
@@ -2925,6 +2948,7 @@ try {
     await page.locator("#kind").selectOption("restore");
     await page.locator("#generation").fill(meta.generation);
     await page.locator("#preset").fill(meta.preset);
+    await page.locator("#restore-whole").check();
     await page
       .locator("#command-form")
       .getByRole("button", { name: "Review operation", exact: true })
@@ -2951,6 +2975,20 @@ try {
     assert.equal(commandBody.versions, undefined);
     await page.reload();
     await selectScope(page, meta);
+    const retryScope = page.locator("#operations details.restore-retry");
+    assert(!(await retryScope.evaluate((el) => el.open)));
+    assert(await retryScope.locator("button").isHidden());
+    await retryScope.locator("summary").press("Enter");
+    await contains(
+      page,
+      "#operations [data-restore-scope]",
+      "Restore the whole generation to this preset",
+    );
+    const target = JSON.parse(await retryScope.locator("pre").textContent());
+    assert.equal(target.generation, meta.generation);
+    assert.equal(target.preset, meta.preset);
+    assert.deepEqual(target.versions, []);
+    assert.equal(bodies.length, 1);
     await page
       .locator("#operations")
       .getByRole("button", { name: "Retry same request, row 1", exact: true })
@@ -3090,6 +3128,10 @@ try {
     // Hold the return to the original domain. A disabled button and a direct
     // click event must both leave the durable journal and remote policy alone.
     const apply = page.locator("#apply-config");
+    const savedRestore = page
+      .locator("#operations tbody tr")
+      .filter({ hasText: commandBody.operationId })
+      .locator("details.restore-retry");
     const retry = page
       .locator("#operations tbody tr")
       .filter({ hasText: commandBody.operationId })
@@ -3164,6 +3206,8 @@ try {
       await checkBlocked();
       // Replay only the previously admitted command. Its submit finally must
       // not enable configuration approval during the outstanding domain read.
+      if (!(await savedRestore.evaluate((el) => el.open)))
+        await savedRestore.locator("summary").press("Enter");
       const [replay] = await Promise.all([
         page.waitForResponse("**/commands", { timeout: remaining() }),
         retry.press("Enter", { timeout: remaining() }),
@@ -4931,7 +4975,7 @@ try {
   // locations are retained, never selectors, response text or arguments.
   const source =
     String(error?.stack).match(
-      /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast|cell-paint|session-observation)\.mjs:\d{1,5}:\d{1,5}\b/g,
+      /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast|cell-paint|session-observation|restore-choice)\.mjs:\d{1,5}:\d{1,5}\b/g,
     ) ?? [];
   const location = source.slice(0, 3).join(", ") || "check.mjs";
   const failure = `BROWSER_FAIL ${activeCase} (${location})`;

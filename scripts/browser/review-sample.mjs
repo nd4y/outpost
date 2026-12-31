@@ -144,8 +144,8 @@ export async function makeReview(folder) {
     source[name] = sha(data);
     return data;
   }
-  const [html, css, app, journal] = await Promise.all(
-    ["index.html", "app.css", "app.js", "journal.js"].map((n) =>
+  const [html, css, app, journal, recoveryList] = await Promise.all(
+    ["index.html", "app.css", "app.js", "journal.js", "recovery-list.js"].map((n) =>
       read("internal/management/ui/" + n),
     ),
   );
@@ -171,6 +171,8 @@ export async function makeReview(folder) {
   const map = JSON.stringify({
     imports: {
       "./journal.js": "data:text/javascript;base64," + Buffer.from(journal).toString("base64"),
+      "./recovery-list.js":
+        "data:text/javascript;base64," + Buffer.from(recoveryList).toString("base64"),
     },
   });
   const setup = (

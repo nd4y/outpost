@@ -32,8 +32,8 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
         run: npm ci --prefix scripts/browser --ignore-scripts --no-audit --no-fund
-      - name: Check selection of clipped table cells
-        run: node --test scripts/browser/cell-paint.test.mjs
+      - name: Check table cells and private recovery selection
+        run: node --test scripts/browser/cell-paint.test.mjs scripts/browser/recovery-list.test.mjs
       - name: Compile isolated loopback fixture
         id: compile
         env:

@@ -53,6 +53,21 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-49", "REQ-48"],
+    "scripts/browser/check.mjs",
+    "owner selects restore versions locally and confirms whole generation explicitly",
+  ],
+  [
+    ["REQ-37", "REQ-48"],
+    "scripts/test_management_socket.py",
+    "test_native_routes_and_safe_headers",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_management_socket.py",
+    "test_invalid_paths_origins_and_methods_never_forward",
+  ],
+  [
     ["REQ-49", "REQ-10"],
     "internal/filekit/recovery_progress_linux_test.go",
     "TestRecoveryBlockProgressIndependentSelection",

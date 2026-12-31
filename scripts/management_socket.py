@@ -18,8 +18,13 @@ import sys
 
 HTML = "text/html; charset=utf-8"
 JSON = "application/json"
-ASSETS = {"/": HTML, "/ui/app.js": "text/javascript; charset=utf-8",
-          "/ui/journal.js": "text/javascript; charset=utf-8", "/ui/app.css": "text/css; charset=utf-8"}
+ASSETS = {
+    "/": HTML,
+    "/ui/app.js": "text/javascript; charset=utf-8",
+    "/ui/journal.js": "text/javascript; charset=utf-8",
+    "/ui/recovery-list.js": "text/javascript; charset=utf-8",
+    "/ui/app.css": "text/css; charset=utf-8",
+}
 API = re.compile(r"/api/v1/[a-z0-9-]+(?:/[a-z0-9-]+)*(?:\?[a-zA-Z]+=[a-zA-Z0-9_-]+(?:&[a-zA-Z]+=[a-zA-Z0-9_-]+)*)?")
 SETUP = {"/setup": "ru", "/setup?lang=ru": "ru", "/setup?lang=en": "en"}
 # The native preview can carry 32 MiB configuration + 8 MiB catalog, both base64.

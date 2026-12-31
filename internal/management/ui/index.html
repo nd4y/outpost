@@ -222,9 +222,12 @@
               /></label>
             </div>
             <label for="versions"
-              ><span data-i18n="versions"
-                >File-version identifiers, one per line (empty: whole generation)</span
-              ><textarea id="versions" rows="3" maxlength="16639" autocomplete="off"></textarea>
+              ><span data-i18n="versions">File-version identifiers, one per line</span
+              ><textarea id="versions" rows="3" autocomplete="off"></textarea>
+            </label>
+            <label for="restore-whole" id="restore-whole-label" class="restore-option" hidden>
+              <input id="restore-whole" type="checkbox" autocomplete="off" />
+              <span data-i18n="wholeIntent">Restore the whole generation to this preset</span>
             </label>
             <label for="permit"
               ><span data-i18n="permit">Signed maintenance permit</span
@@ -235,6 +238,69 @@
               <button type="submit" data-i18n="reviewCommand">Review operation</button
               ><button id="new-command" type="button" data-i18n="newCommand">New operation</button>
             </div>
+            <fieldset id="restore-picker" hidden>
+              <legend data-i18n="listHeading">Choose versions by name on this device</legend>
+              <p data-i18n="listInfo">
+                Use the owner's private list and a separately recorded SHA-256.
+              </p>
+              <div class="fields">
+                <label for="restore-list-input"
+                  ><span data-i18n="listFile">Owner's recovery list (up to 4 MiB)</span>
+                  <input
+                    id="restore-list-input"
+                    type="file"
+                    accept=".json,application/json"
+                    autocomplete="off"
+                  />
+                </label>
+                <label for="restore-list-sha256"
+                  ><span data-i18n="listDigest">Expected SHA-256 of the list</span>
+                  <input
+                    id="restore-list-sha256"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    maxlength="128"
+                  />
+                </label>
+              </div>
+              <div class="actions">
+                <button id="restore-list-open" type="button" data-i18n="listOpen">
+                  Check and open locally
+                </button>
+                <button id="restore-list-clear" type="button" data-i18n="listClear">
+                  Clear local list and its selection
+                </button>
+              </div>
+              <p id="restore-list-status" role="status"></p>
+              <div id="restore-list-panel" hidden>
+                <label for="restore-list-filter"
+                  ><span data-i18n="listSearch">Find a name or version</span>
+                  <input
+                    id="restore-list-filter"
+                    type="search"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    maxlength="4095"
+                  />
+                </label>
+                <label class="restore-option" for="restore-list-only">
+                  <input id="restore-list-only" type="checkbox" autocomplete="off" />
+                  <span data-i18n="listOnly">Show selected only</span>
+                </label>
+                <p id="restore-list-count" role="status"></p>
+                <div id="restore-list-choices" translate="no"></div>
+                <div class="actions">
+                  <button type="button" id="restore-list-prev" data-i18n="listPrev">
+                    Previous files
+                  </button>
+                  <button type="button" id="restore-list-next" data-i18n="listNext">
+                    Next files
+                  </button>
+                </div>
+              </div>
+            </fieldset>
           </fieldset>
         </form>
         <div id="command-review" hidden>

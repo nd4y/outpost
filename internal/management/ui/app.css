@@ -132,6 +132,60 @@ label > span {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 0 1rem;
 }
+#restore-picker {
+  margin-top: 1.25rem;
+  overflow-wrap: anywhere;
+}
+#restore-picker legend {
+  max-width: 100%;
+}
+.restore-retry {
+  min-width: 0;
+  max-width: 32rem;
+}
+.restore-retry summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: 0.65rem;
+}
+.restore-retry pre {
+  max-height: 15rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#restore-picker input[type="file"] {
+  min-width: 0;
+  max-width: 100%;
+}
+.restore-option {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+.restore-option input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  min-height: 0;
+  margin: 0.15rem 0;
+}
+#restore-list-choices label {
+  border-top: 1px solid #c3ced6;
+  padding-top: 0.7rem;
+}
+#restore-list-choices bdi,
+#restore-list-choices code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#restore-list-choices bdi {
+  unicode-bidi: isolate;
+}
+#restore-list-status[data-state="invalid"] {
+  color: #963000;
+}
 #scope-ids summary {
   cursor: pointer;
   padding-block: 0.6rem;

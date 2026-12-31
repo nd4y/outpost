@@ -6586,7 +6586,8 @@
         "scripts/management_socket.py",
         "internal/management/source_schedule_http_linux.go",
         "internal/management/ui/app.js",
-        "scripts/source_dispatch.py"
+        "scripts/source_dispatch.py",
+        "internal/management/ui/recovery-list.js"
       ],
       "checks": [
         {
@@ -7256,6 +7257,14 @@
         {
           "path": "internal/worker/restore_progress_linux_test.go",
           "name": "TestWorkerRestoreProgressSignedWhileRunningPauseAndReceipt"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner selects restore versions locally and confirms whole generation explicitly"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_native_routes_and_safe_headers"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -10833,7 +10842,8 @@
         "scripts/source_control.py",
         "internal/command/history.go",
         "internal/worker/controls_linux.go",
-        "internal/management/commands_linux.go"
+        "internal/management/commands_linux.go",
+        "internal/management/ui/recovery-list.js"
       ],
       "checks": [
         {
@@ -11959,6 +11969,18 @@
         {
           "path": "internal/worker/pause_reserve_linux_test.go",
           "name": "TestWorkerPauseReserveLastSlotAndSignedHistoryBounds"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner selects restore versions locally and confirms whole generation explicitly"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_native_routes_and_safe_headers"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_invalid_paths_origins_and_methods_never_forward"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -11996,7 +12018,8 @@
         "internal/filekit/recovery_linux.go",
         "internal/recovery/executor_linux.go",
         "internal/worker/recovery_linux.go",
-        "internal/management/command_observation.go"
+        "internal/management/command_observation.go",
+        "internal/management/ui/recovery-list.js"
       ],
       "checks": [
         {
@@ -12498,6 +12521,10 @@
         {
           "path": "internal/worker/restore_progress_linux_test.go",
           "name": "TestWorkerRestoreProgressRejectsInvalidSignedState"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner selects restore versions locally and confirms whole generation explicitly"
         }
       ],
       "acceptance": ["AT-31"],

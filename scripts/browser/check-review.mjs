@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { reviewTableDigest } from "./table-access.mjs";
+import { assertRestoreScope } from "./restore-choice.mjs";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { makeReview } from "./review-sample.mjs";
@@ -412,6 +413,7 @@ try {
     assert(await el("queue-job").isHidden());
     assert(await el("command-review").isHidden());
     assert.equal(await el("command-scope").count(), 0);
+    assert.equal(await el("restore-review-scope").count(), 0);
     assert.equal(await el("send-command").getAttribute("aria-describedby"), null);
     await selectGeneration(1, "generation");
     await el("preset").fill(sample.preset);
@@ -423,8 +425,7 @@ try {
       assert.equal(review[key], sample[key]);
     assert.equal(review.kind, "restore");
     assert(!("job" in review));
-    assert.equal(await el("command-scope").count(), 0);
-    assert.equal(await el("send-command").getAttribute("aria-describedby"), null);
+    await assertRestoreScope(page, locale, 1);
     assert.equal(review.generation, fixtureID(100));
     assert.deepEqual(review.versions, [sample.version]);
     await page.keyboard.press("Tab");
@@ -432,6 +433,8 @@ try {
     await page.keyboard.press("Enter");
     await page.locator("#kind:focus-visible").waitFor();
     assert(await el("command-review").isHidden());
+    assert.equal(await el("restore-review-scope").count(), 0);
+    assert.equal(await el("send-command").getAttribute("aria-describedby"), null);
     assert.equal(await el("sample-blocked").textContent(), "");
 
     stage = "workflow audit details " + locale;
