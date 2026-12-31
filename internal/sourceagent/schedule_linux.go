@@ -92,6 +92,7 @@ type ScheduleStatus struct {
 	LastGeneration    string   `json:"lastGeneration,omitempty"`
 	LastCompletedUnix int64    `json:"lastCompletedUnix,omitempty"`
 	Operation         string   `json:"operation,omitempty"`
+	PassID            string   `json:"passID,omitempty"`
 	Attempts          uint64   `json:"attempts"`
 	ErrorCode         string   `json:"errorCode,omitempty"`
 	UpdatedUnix       int64    `json:"updatedUnix"`
@@ -113,6 +114,9 @@ func (a *Agent) loadSchedule() (scheduleState, error) {
 		return s, ErrInvalid
 	}
 	if s.Phase != "PAUSED" && s.Phase != "READY" && s.Phase != "RUNNING" && s.Phase != "RETRY_WAIT" {
+		return s, ErrInvalid
+	}
+	if s.PassID != "" && (!storage.ID(s.PassID) || s.Attempts == 0) {
 		return s, ErrInvalid
 	}
 	if (s.LastSequence == 0) != (s.LastGeneration == "") || s.LastGeneration != "" && !storage.ID(s.LastGeneration) || (s.LastSequence == 0) != (s.LastCompletedUnix == 0) {
@@ -257,11 +261,14 @@ func scheduleError(e error) string {
 
 // completeSchedule is called with the source capture lease held. The head is
 // already durable; a failed schedule write cannot undo or duplicate that head.
-func (a *Agent) completeSchedule(ctx context.Context, head state) error {
+func (a *Agent) completeSchedule(ctx context.Context, head state, pass *SchedulePass) error {
 	return a.store.WithLock(ctx, func() error {
 		s, e := a.loadSchedule()
 		if e != nil {
 			return e
+		}
+		if pass != nil && s.Config != pass.Config {
+			return ErrScheduleChanged
 		}
 		if head.Phase != "COMPLETE" || head.Sequence < s.LastSequence {
 			return ErrInvalid
@@ -282,93 +289,109 @@ func (a *Agent) completeSchedule(ctx context.Context, head state) error {
 }
 func (a *Agent) attemptSchedule(ctx context.Context, expected Schedule) error {
 	return a.lease.WithLock(ctx, func() error {
-		if e := a.guard(ctx); e != nil {
-			return e
-		}
-		head, e := a.load()
+		return a.attemptScheduleLocked(ctx, expected, nil)
+	})
+}
+
+// attemptScheduleLocked runs with the source capture lease held.
+func (a *Agent) attemptScheduleLocked(ctx context.Context, expected Schedule, pass *SchedulePass) error {
+	if e := a.guard(ctx); e != nil {
+		return e
+	}
+	head, e := a.load()
+	if e != nil {
+		return e
+	}
+	if len(head.WriterFence) != 0 {
+		return ErrWriterFenced
+	}
+	status, e := a.ScheduleStatus(ctx)
+	if e != nil {
+		return e
+	}
+	if status.Config != expected || !expected.Enabled {
+		return ErrScheduleChanged
+	}
+	if head.Sequence < status.LastSequence {
+		return ErrInvalid
+	}
+	if head.Phase == "COMPLETE" && head.Sequence > status.LastSequence {
+		return a.completeSchedule(ctx, head, pass)
+	}
+	now := time.Now().Unix()
+	if now < status.RetryUnix || (head.Phase == "IDLE" || head.Phase == "COMPLETE" || head.Phase == "ABANDONED") && now < status.NextUnix {
+		return a.reclaimSchedulePass(ctx, pass, &head)
+	}
+	relay, e := a.scheduledRelayAuthority(expected)
+	if e != nil {
+		return e
+	}
+	e = a.store.WithLock(ctx, func() error {
+		s, e := a.loadSchedule()
 		if e != nil {
 			return e
 		}
-		if len(head.WriterFence) != 0 {
-			return ErrWriterFenced
-		}
-		status, e := a.ScheduleStatus(ctx)
-		if e != nil {
-			return e
-		}
-		if status.Config != expected || !expected.Enabled {
+		if s.Config != expected {
 			return ErrScheduleChanged
 		}
-		if head.Sequence < status.LastSequence {
+		if s.Attempts == ^uint64(0) {
 			return ErrInvalid
 		}
-		if head.Phase == "COMPLETE" && head.Sequence > status.LastSequence {
-			return a.completeSchedule(ctx, head)
+		s.Attempts++
+		// Record the console's identity for this attempt before next can
+		// publish an intent. An ordinary loop attempt claims no console ID.
+		s.PassID = ""
+		if pass != nil {
+			s.PassID = pass.PassID
 		}
-		now := time.Now().Unix()
-		if now < status.RetryUnix || (head.Phase == "IDLE" || head.Phase == "COMPLETE" || head.Phase == "ABANDONED") && now < status.NextUnix {
-			return nil
-		}
-		relay, e := a.scheduledRelayAuthority(expected)
-		if e != nil {
-			return e
-		}
-		e = a.store.WithLock(ctx, func() error {
-			s, e := a.loadSchedule()
-			if e != nil {
-				return e
-			}
-			if s.Config != expected {
-				return ErrScheduleChanged
-			}
-			if s.Attempts == ^uint64(0) {
-				return ErrInvalid
-			}
-			s.Attempts++
-			s.Phase = "RUNNING"
-			s.ErrorCode = ""
-			return a.saveSchedule(s)
-		})
-		if e != nil {
-			return e
-		}
-		if e = a.next(ctx); e != nil {
-			return e
-		}
-		head, e = a.load()
-		if e != nil {
-			return e
-		}
-		intent, e := a.stateIntent(head)
-		if e != nil {
-			return e
-		}
-		e = a.store.WithLock(ctx, func() error {
-			s, e := a.loadSchedule()
-			if e != nil {
-				return e
-			}
-			if s.Config != expected {
-				return ErrScheduleChanged
-			}
-			s.Operation = intent.Operation
-			return a.saveSchedule(s)
-		})
-		if e != nil {
-			return e
-		}
-		if e = a.runCapture(ctx, nil, nil, relay); e != nil {
-			return e
-		}
-		head, e = a.load()
-		if e != nil {
-			return e
-		}
-		if e = a.point("source-schedule-head-observed"); e != nil {
-			return e
-		}
-		return a.completeSchedule(ctx, head)
+		s.Phase = "RUNNING"
+		s.ErrorCode = ""
+		return a.saveSchedule(s)
 	})
+	if e != nil {
+		return e
+	}
+	if pass != nil {
+		if e = a.point("source-schedule-pass-durable"); e != nil {
+			return e
+		}
+	}
+	if e = a.next(ctx); e != nil {
+		return e
+	}
+	head, e = a.load()
+	if e != nil {
+		return e
+	}
+	intent, e := a.stateIntent(head)
+	if e != nil {
+		return e
+	}
+	e = a.store.WithLock(ctx, func() error {
+		s, e := a.loadSchedule()
+		if e != nil {
+			return e
+		}
+		if s.Config != expected {
+			return ErrScheduleChanged
+		}
+		s.Operation = intent.Operation
+		return a.saveSchedule(s)
+	})
+	if e != nil {
+		return e
+	}
+	if e = a.runCapture(ctx, nil, nil, relay); e != nil {
+		return e
+	}
+	head, e = a.load()
+	if e != nil {
+		return e
+	}
+	if e = a.point("source-schedule-head-observed"); e != nil {
+		return e
+	}
+	return a.completeSchedule(ctx, head, pass)
 }
 
 // scheduleStep requires the scheduler execution lease. Configuration/status
@@ -381,8 +404,12 @@ func (a *Agent) scheduleStep(ctx context.Context) error {
 	if !status.Config.Enabled {
 		return nil
 	}
-	bounded, cancelDeadline := context.WithTimeout(ctx, time.Duration(status.Config.AttemptSeconds)*time.Second)
-	defer cancelDeadline()
+	bounded, cancel := context.WithTimeout(ctx, time.Duration(status.Config.AttemptSeconds)*time.Second)
+	defer cancel()
+	return a.runScheduleAttempt(ctx, bounded, status, a.attemptSchedule)
+}
+
+func (a *Agent) runScheduleAttempt(ctx, bounded context.Context, status ScheduleStatus, run func(context.Context, Schedule) error) error {
 	attempt, cancel := context.WithCancelCause(bounded)
 	joined := make(chan struct{})
 	go func() {
@@ -406,7 +433,7 @@ func (a *Agent) scheduleStep(ctx context.Context) error {
 			}
 		}
 	}()
-	e = a.attemptSchedule(attempt, status.Config)
+	e := run(attempt, status.Config)
 	cause := context.Cause(attempt)
 	cancel(nil)
 	<-joined

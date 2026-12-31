@@ -41,6 +41,13 @@ assert.deepEqual(product.requirements.map((r) => r.id).sort(), requireIds);
 assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // These checks exercise the executable, restart boundary or operator workflow.
 // A lower-level library symbol alone cannot cover the same scenario.
+const consoleWorkflow = read(".github/workflows/distribution.yml");
+assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
+assert(
+  consoleWorkflow.includes("-run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$'"),
+);
+assert(read("scripts/source_schedule_flow.py").includes("console.Server.service_actions(server)"));
+
 const requiredFlows = [
   [
     ["REQ-37", "REQ-38"],
@@ -740,6 +747,229 @@ const requiredFlows = [
     "scripts/test_source_console.py",
     "test_http_renders_escaped_choices_and_only_accepts_same_origin_current_form",
   ],
+  [
+    ["REQ-19", "REQ-36", "REQ-37"],
+    "internal/sourceagent/console_process_linux_test.go",
+    "TestSourceConsoleScheduleProcessRestoresBothGenerations",
+  ],
+  [
+    ["REQ-19"],
+    "cmd/outpost/schedule_pass_linux_test.go",
+    "TestCLISourceSchedulePassRequiresPrivateInputsOnly",
+  ],
+  [
+    ["REQ-19"],
+    "internal/sourceagent/schedule_pass_linux_test.go",
+    "TestSourceSchedulePassRejectsManualIntentAndHead",
+  ],
+  [
+    ["REQ-19"],
+    "internal/sourceagent/schedule_pass_linux_test.go",
+    "TestSourceSchedulePassFailureBeforeIntentAndLoopOwnership",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_pass_requires_an_explicit_identifier_before_cli_access",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_no_progress_preserves_previous_pass_but_new_progress_must_match",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_successor_requires_explicit_approval_even_for_pass_preflight",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_checkpoint_publish_sync_failure_leaves_one_link_and_retry_syncs_again",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_checkpoint_requires_atomic_noreplace_support",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_console.py",
+    "test_paused_after_commit_offers_only_reconciliation_before_new_work",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_console.py",
+    "test_crash_before_admission_never_adopts_another_pass_or_completed_head",
+  ],
+  [
+    ["REQ-19"],
+    "internal/sourceagent/schedule_pass_linux_test.go",
+    "TestSourceSchedulePassRejectsStaleInputsAndReplayedHead",
+  ],
+  [
+    ["REQ-05", "REQ-19"],
+    "internal/sourceagent/schedule_pass_linux_test.go",
+    "TestSourceSchedulePassResumesOnlyReviewedPendingOperation",
+  ],
+  [
+    ["REQ-05", "REQ-19"],
+    "internal/sourceagent/schedule_pass_linux_test.go",
+    "TestSourceSchedulePassPreservesReplacementAndReconcilesCommittedHead",
+  ],
+  [
+    ["REQ-19"],
+    "internal/sourceagent/schedule_pass_linux_test.go",
+    "TestSourceSchedulePassWaitsForCaptureLeaseWithoutRecordingRetry",
+  ],
+  [
+    ["REQ-15", "REQ-18"],
+    "scripts/test_source_control.py",
+    "test_changed_bytes_block_across_restart_and_outage_until_exact_match",
+  ],
+  [
+    ["REQ-15"],
+    "scripts/test_source_control.py",
+    "test_rejects_redirect_denial_tls_failure_and_local_policy_drift",
+  ],
+  [
+    ["REQ-18"],
+    "scripts/test_source_control.py",
+    "test_backup_rechecks_after_page_load_and_outage_preserves_autonomy",
+  ],
+  [
+    ["REQ-37"],
+    "scripts/test_source_schedule_agent.py",
+    "test_schedule_owned_is_explicit_and_never_part_of_manual_capture",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_schedule_absence_is_distinct_from_an_invalid_or_unreadable_schedule",
+  ],
+  [
+    ["REQ-15"],
+    "scripts/test_source_schedule_agent.py",
+    "test_validate_config_and_reject_relay_or_foreign_state",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_initial_pass_and_set_use_private_inputs_and_explicit_zero",
+  ],
+  [
+    ["REQ-19", "REQ-49"],
+    "scripts/test_source_schedule_agent.py",
+    "test_pause_uses_only_schedule_control_and_accepts_a_late_commit",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_pause_rejects_another_profile_or_a_different_committed_plan",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_pending_requires_resumable_direct_operation_and_matches_the_pass",
+  ],
+  [
+    ["REQ-19", "REQ-23"],
+    "scripts/test_source_schedule_agent.py",
+    "test_checkpoint_recovery_preserves_original_readback_and_refuses_replacement",
+  ],
+  [
+    ["REQ-23"],
+    "scripts/test_source_schedule_agent.py",
+    "test_bad_checkpoint_scope_copy_or_gap_cannot_create_history",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_lagging_schedule_requires_a_reconciliation_only_pass",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_pass_rechecks_result_and_cleans_up_temporary_input_on_failure",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_console.py",
+    "test_schedule_review_is_explicit_paused_and_replay_safe",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_console.py",
+    "test_first_capture_now_is_optional_and_only_valid_on_explicit_enable",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_console.py",
+    "test_delayed_enable_after_crash_does_not_claim_foreign_progress",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "scripts/test_source_schedule_console.py",
+    "test_unknown_configuration_reply_uses_signed_readback_on_restart",
+  ],
+  [
+    ["REQ-15", "REQ-18", "REQ-37"],
+    "scripts/test_source_schedule_console.py",
+    "test_due_pass_requires_matching_policy_and_local_ownership",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "scripts/test_source_schedule_console.py",
+    "test_durable_head_before_schedule_reconciles_without_a_new_capture",
+  ],
+  [
+    ["REQ-19", "REQ-23", "REQ-37"],
+    "scripts/test_source_schedule_console.py",
+    "test_committed_schedule_survives_lost_reply_and_preserves_receipt_time",
+  ],
+  [
+    ["REQ-19", "REQ-49"],
+    "scripts/test_source_schedule_console.py",
+    "test_pause_joins_before_resuming_the_same_operation",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "scripts/test_source_schedule_console.py",
+    "test_absent_or_foreign_scheduler_and_unobserved_successors_block",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_source_schedule_console.py",
+    "test_child_failure_without_durable_attempt_cannot_busy_loop",
+  ],
+  [["REQ-49"], "scripts/test_source_schedule_ui.py", "test_manual_without_schedule_module"],
+  [
+    ["REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_create_off_by_default_keeps_manual_start",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_paused_requires_separate_enable_and_explains_pending_job",
+  ],
+  [["REQ-49"], "scripts/test_source_schedule_ui.py", "test_immediate_first_backup_requires_opt_in"],
+  [
+    ["REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_no_immediate_start_for_pending_job_or_other_phases",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_active_only_pauses_and_shows_utc_times",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_stopping_and_blocked_have_no_actions",
+  ],
+  [["REQ-49"], "scripts/test_source_schedule_ui.py", "test_policy_mismatch_disables_all_but_pause"],
   [
     ["REQ-36", "REQ-49"],
     "internal/filekit/cancel_publication_linux_test.go",
@@ -1717,6 +1947,10 @@ for (const item of product.requirements) {
         "scripts/test_monitoring_delivery.py",
         "scripts/test_sbom.py",
         "scripts/test_source_console.py",
+        "scripts/test_source_control.py",
+        "scripts/test_source_schedule_agent.py",
+        "scripts/test_source_schedule_console.py",
+        "scripts/test_source_schedule_ui.py",
         "scripts/test_report_setup.py",
         "scripts/test_management_socket.py",
       ].includes(check.path)
@@ -1729,6 +1963,12 @@ for (const item of product.requirements) {
         "scripts/test_report_setup.py": /^class ReportSetupTests\(unittest\.TestCase\):/u,
         "scripts/test_management_socket.py": /^class Requests\(unittest\.TestCase\):/u,
         "scripts/test_source_console.py": /^class SourceConsoleTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_control.py": /^class SourceControlTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_schedule_agent.py":
+          /^class SourceScheduleAgentTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_schedule_console.py":
+          /^class ScheduleConsoleTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_schedule_ui.py": /^class ScheduleUITests\(unittest\.TestCase\):/u,
         "scripts/test_sbom.py": /^class SBOMInventoryTests\(unittest\.TestCase\):/u,
         "scripts/test_monitoring_delivery.py":
           /^class MonitoringDeliveryTests\(unittest\.TestCase\):/u,
@@ -1752,7 +1992,14 @@ for (const item of product.requirements) {
       const lines = read(workflow)
         .split(/\r?\n/)
         .map((s) => s.trim());
-      const requiredFlags = check.path === "scripts/test_vm_evidence.py" ? ["-B", "-B -O"] : ["-B"];
+      const requiredFlags = [
+        "scripts/test_vm_evidence.py",
+        "scripts/test_source_schedule_agent.py",
+        "scripts/test_source_schedule_ui.py",
+        "scripts/test_source_schedule_console.py",
+      ].includes(check.path)
+        ? ["-B", "-B -O"]
+        : ["-B"];
       for (const flags of requiredFlags) assert(lines.includes(`python3 ${flags} ${check.path}`));
       continue;
     }

@@ -453,7 +453,7 @@ Set the management profile's `relays` map to allow the source ID to read only it
 
 ### Local source console
 
-Use Linux, Python 3.11+ and the trusted source checkout matching the verified CLI. Run either command below from the checkout root. Use one console process per job, one direct receiver and no scheduler. Leave `source-init` to the setup button. The operator owns the writable console directory (`0700`) outside the backup tree. Use absolute paths without symlinks.
+Use Linux, Python 3.11+ and the trusted source checkout matching the verified CLI. Run either command below from the checkout root. Use one console process per job, one direct receiver and no independent scheduler. To manage intervals from this console, add `--control-endpoint HTTPS_ORIGIN --schedule-console` and follow the [schedule guide](source-scheduling.md#scheduling-in-the-source-console). Leave `source-init` to the setup button. The operator owns the writable console directory (`0700`) outside the backup tree. Use absolute paths without symlinks.
 
 #### First-run wizard
 

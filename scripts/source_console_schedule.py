@@ -1,0 +1,272 @@
+"""Owner-confirmed bridge to the durable Go source scheduler.
+
+Only the HTTP server thread changes console state. A single worker runs a
+bounded CLI pass, with the schedule lock and source lease enforced in Go.
+"""
+import datetime
+import hashlib
+import re
+import secrets
+import threading
+import time
+
+from source_console_agent import identifier, integer, require, validate_schedule_config
+
+
+FORMAT = "outpost-console-schedule-1"
+ACTIONS = ("schedule-create", "schedule-enable", "schedule-pause")
+
+
+def owner(state, allowed):
+    """Recognize only this console's explicit, local schedule transaction."""
+    if "schedulePlan" not in state:
+        return None
+    record = state["schedulePlan"]
+    require(allowed and state["phase"] in ("READY", "COMPLETE")
+            and set(record) == {"format", "selected", "plan", "policy", "current", "desired", "inFlight"}
+            and record["format"] == FORMAT and record["selected"] == state["selected"]
+            and record["plan"] == state["plan"])
+    if record["inFlight"] is not None:
+        identifier(record["inFlight"])
+    identifier(record["policy"])
+    sequence = integer(state["sequence"], 0)
+    require((sequence == 0) == (state["phase"] == "READY"))
+    if sequence:
+        identifier(state["generation"])
+    else:
+        require(state["generation"] == "")
+    current, desired = record["current"], record["desired"]
+    require(current is not None or desired is not None)
+    if current is not None:
+        validate_schedule_config(current)
+    if desired is not None:
+        validate_schedule_config(desired)
+        if current is None:
+            require(desired["revision"] == 1 and not desired["enabled"] and not record["inFlight"])
+        else:
+            require(desired["revision"] == current["revision"] + 1 and desired["enabled"] != current["enabled"])
+    return record["selected"]
+
+
+def run_pass(agent, config, head, reconcile, pass_id):
+    try:
+        agent.schedule_pass(config, head, pass_id=pass_id, reconcile_only=reconcile)
+    except Exception:
+        # A missing reply does not determine success. Read the durable head
+        # and signed scheduler state before allowing any further operation.
+        pass
+
+
+class ConsoleSchedule:
+    def __init__(self, app):
+        self.app = app
+        self.job = None
+        self.status = self.head = None
+        self.check_at = 0.0
+        self.error = ""
+
+    @property
+    def owned(self):
+        return "schedulePlan" in self.app.state
+
+    @property
+    def agent(self):
+        return self.app.agents[self.app.state["selected"]]
+
+    @property
+    def record(self):
+        return self.app.state["schedulePlan"]
+
+    def _save(self, **changes):
+        self.app.save(schedulePlan=dict(self.record, **changes))
+
+    def _policy(self):
+        control = self.app.control
+        require(control is not None)
+        return hashlib.sha256(control.pin).hexdigest()
+
+    def _match(self):
+        require(owner(self.app.state, True) in self.app.agents and self.agent.schedule_owned)
+        require(self.record["plan"] == self.app.plan and self.record["policy"] == self._policy())
+        self.agent.validate()
+
+    def _apply(self):
+        """Recover the one approved config transition, never adopt another schedule."""
+        self._match()
+        current, desired = self.record["current"], self.record["desired"]
+        actual = self.agent.schedule_status()
+        installed = actual["config"] if actual is not None else None
+        if desired is not None:
+            if installed != desired:
+                require(installed == current)
+                if desired["enabled"]:
+                    require(self.app.control.refresh())
+                    # A lost configuration reply must not silently adopt work
+                    # started outside the reviewed console transaction.
+                    before = self.app.token()
+                    self._observe(actual)
+                    require(self.app.token() == before)
+                actual = self.agent.set_schedule(desired)
+            require(actual["config"] == desired)
+            self._save(current=desired, desired=None)
+        else:
+            require(installed is not None and installed == current)
+        self.status = actual
+        return actual
+
+    def _observe(self, status):
+        """Only publish a new history row with both authenticated readbacks."""
+        state = self.app.state
+        seq, gen = state["sequence"], state["generation"]
+        ticket = self.record["inFlight"]
+        admitted = ticket is not None and status.get("passID") == ticket
+        head = self.agent.schedule_head(seq, gen, allow_advance=admitted)
+        saved = (status["lastSequence"], status.get("lastGeneration", ""))
+        current = (head["sequence"], head["generation"])
+        require(saved in ((seq, gen), current))
+        if current != (seq, gen):
+            require(admitted and head["phase"] == "COMPLETE"
+                    and current[0] == seq + 1 and current[1] != gen)
+            if saved != current:
+                self.head = head
+                return True
+            stamp = integer(head["completedUnix"], 1, int(time.time()))
+            row = dict(sequence=current[0], generation=identifier(current[1]),
+                       when=datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc).isoformat(timespec="seconds"))
+            self.app.save(phase="COMPLETE", sequence=current[0], generation=current[1], message="",
+                          history=state["history"][-99:] + [row], schedulePlan=dict(self.record, inFlight=None))
+        elif head["operation"]:
+            require(admitted)
+            if status.get("operation"):
+                require(head["operation"] == status["operation"])
+        elif self.record["inFlight"]:
+            self._save(inFlight=None)
+        self.head = head
+        return False
+
+    def _create(self, minutes):
+        state = self.app.state
+        require(not self.owned and state["phase"] in ("READY", "COMPLETE") and self.app.control is not None)
+        agent = self.agent
+        # Before claiming a schedule keep the manual adapter's absence check.
+        agent.validate()
+        require(self.app.control.refresh())
+        config = self._config(1, False, minutes)
+        agent.schedule_owned = True
+        try:
+            require(agent.schedule_status() is None)
+            self.head = agent.schedule_head(state["sequence"], state["generation"])
+            require((self.head["sequence"], self.head["generation"]) == (state["sequence"], state["generation"])
+                    and self.head["phase"] == ("COMPLETE" if state["sequence"] else "IDLE"))
+            record = dict(format=FORMAT, plan=self.app.plan, selected=state["selected"], policy=self._policy(),
+                          current=None, desired=config, inFlight=None)
+            self.app.save(schedulePlan=record)
+        finally:
+            agent.schedule_owned = self.owned
+
+    @staticmethod
+    def _config(revision, enabled, minutes, *, start_now=False):
+        seconds = integer(minutes, 15, 525600) * 60
+        return validate_schedule_config(dict(format="outpost-source-schedule-1", revision=revision,
+                                             enabled=enabled, intervalSeconds=seconds, retrySeconds=60,
+                                             attemptSeconds=600,
+                                             startUnix=int(time.time()) + (0 if start_now else seconds)))
+
+    def act(self, fields):
+        action = fields["action"]
+        require(action in ACTIONS)
+        if action != "schedule-pause":
+            require(re.fullmatch(r"[1-9][0-9]{0,5}", fields["intervalMinutes"]))
+            minutes = integer(int(fields["intervalMinutes"]), 15, 525600)
+        if action == "schedule-create":
+            self._create(minutes)
+        else:
+            require(self.owned and self.record["desired"] is None)
+            status = self._apply()
+            current = status["config"]
+            enabled = action == "schedule-enable"
+            require(current["enabled"] != enabled)
+            if enabled:
+                require(self.job is None and self.app.control.refresh())
+                before = self.app.token()
+                self._observe(status)
+                # A review from before a newly observed head is stale.
+                require(self.app.token() == before)
+            else:
+                minutes = current["intervalSeconds"] // 60
+            start_now = fields.get("startNow") == "yes"
+            if start_now:
+                require(enabled and not self.record["inFlight"] and not self.head["operation"])
+            config = self._config(current["revision"] + 1, enabled, minutes, start_now=start_now)
+            self._save(desired=config)
+        self.check_at = 0.0
+        self.status = None
+        self._apply()
+        self.error = ""
+
+    def view(self):
+        status = self.status or {}
+        config = status.get("config", {})
+        phase = status.get("phase", "BLOCKED" if self.owned else "ABSENT")
+        if self.job is not None:
+            phase = "RUNNING"
+        elif self.error == "CHECK_SOURCE":
+            phase = "BLOCKED"
+        return dict(phase=phase, enabled=config.get("enabled", False), revision=config.get("revision", 0),
+                    intervalMinutes=config.get("intervalSeconds", 86400) // 60,
+                    nextUnix=status.get("nextUnix", 0), retryUnix=status.get("retryUnix", 0),
+                    lastCompletedUnix=status.get("lastCompletedUnix", 0), attempts=status.get("attempts", 0),
+                    errorCode=self.error or status.get("errorCode", ""),
+                    pending=bool(self.head and self.head["operation"]),
+                    reconciling=bool(self.head and self.head["sequence"] > status.get("lastSequence", 0)))
+
+    def tick(self):
+        if not self.owned:
+            return
+        finishing = self.job is not None
+        if finishing:
+            if self.job.is_alive():
+                return
+            self.job.join()
+            self.job = None
+        elif time.monotonic() < self.check_at:
+            return
+        self.check_at = time.monotonic() + 30
+        try:
+            prior = self.status
+            status = self._apply()
+            config = status["config"]
+            # Avoid exporting the same checkpoint every polling cycle. Read
+            # it at startup, at admission, and after the child has exited.
+            if (not finishing and self.head and not self.record["inFlight"] and prior == status
+                    and not self.error and (not config["enabled"] or status["nextUnix"] > time.time())):
+                if config["enabled"]:
+                    self.check_at = time.monotonic() + min(30, max(0, status["nextUnix"] - time.time()))
+                return
+            reconcile = self._observe(status)
+            self.error = ""
+            if not config["enabled"]:
+                return
+            due = max(status.get("retryUnix", 0), 0 if self.head["operation"] else status["nextUnix"])
+            delay = due - int(time.time())
+            if delay > 0 and not reconcile:
+                self.check_at = time.monotonic() + min(delay, 30)
+                return
+            if finishing and prior == status:
+                # A child which never reached the durable scheduler cannot
+                # write its own backoff. Do not retry at the server poll rate.
+                self.error = "IO_UNAVAILABLE"
+                self.check_at = time.monotonic() + config["retrySeconds"]
+                return
+            if not self.app.control.refresh():
+                self.error = "AUTHORITY_UNAVAILABLE"
+                return
+            if not self.record["inFlight"]:
+                self._save(inFlight=secrets.token_hex(32))
+            task = threading.Thread(target=run_pass,
+                                    args=(self.agent, config, self.head, reconcile, self.record["inFlight"]),
+                                    name="outpost-source-pass")
+            task.start()
+            self.job = task
+        except Exception:
+            self.error = "CHECK_SOURCE"

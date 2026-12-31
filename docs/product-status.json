@@ -462,6 +462,7 @@
       "workstream": "source",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/sourceagent/schedule_pass_linux.go",
         "internal/source",
         "internal/capture",
         "internal/sourceagent",
@@ -474,6 +475,14 @@
         "internal/storage"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassResumesOnlyReviewedPendingOperation"
+        },
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassPreservesReplacementAndReconcilesCommittedHead"
+        },
         {
           "path": "internal/sourceagent/asymmetric_linux_test.go",
           "name": "TestAsymmetricReplicaPublicationTimes"
@@ -1400,6 +1409,9 @@
       "workstream": "control",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "scripts/source_console_agent.py",
+        "scripts/source_console_schedule.py",
+        "scripts/source_control.py",
         "internal/policy",
         "internal/command",
         "internal/control",
@@ -1409,6 +1421,22 @@
         "cmd/outpost"
       ],
       "checks": [
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_changed_bytes_block_across_restart_and_outage_until_exact_match"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_rejects_redirect_denial_tls_failure_and_local_policy_drift"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_validate_config_and_reject_relay_or_foreign_state"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_due_pass_requires_matching_policy_and_local_ownership"
+        },
         {
           "path": "internal/peer/peer_linux_test.go",
           "name": "TestAsynchronousBridgeOnlyTransferAndRestore"
@@ -1791,6 +1819,9 @@
       "workstream": "control",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "scripts/source_console.py",
+        "scripts/source_console_schedule.py",
+        "scripts/source_control.py",
         "internal/policy",
         "internal/command",
         "internal/control",
@@ -1804,6 +1835,18 @@
         "internal/management/ui/app.js"
       ],
       "checks": [
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_changed_bytes_block_across_restart_and_outage_until_exact_match"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_backup_rechecks_after_page_load_and_outage_preserves_autonomy"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_due_pass_requires_matching_policy_and_local_ownership"
+        },
         {
           "path": "internal/worker/offline_resume_linux_test.go",
           "name": "TestWorkerOfflineResumeRejectsUnknownReceiverAndRestoresLocally"
@@ -1985,6 +2028,10 @@
       "workstream": "control",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/sourceagent/schedule_pass_linux.go",
+        "scripts/source_console.py",
+        "scripts/source_console_agent.py",
+        "scripts/source_console_schedule.py",
         "internal/policy",
         "internal/command",
         "internal/control",
@@ -1995,6 +2042,126 @@
         "internal/upload"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleScheduleProcessRestoresBothGenerations"
+        },
+        {
+          "path": "cmd/outpost/schedule_pass_linux_test.go",
+          "name": "TestCLISourceSchedulePassRequiresPrivateInputsOnly"
+        },
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassRejectsManualIntentAndHead"
+        },
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassFailureBeforeIntentAndLoopOwnership"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_pass_requires_an_explicit_identifier_before_cli_access"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_no_progress_preserves_previous_pass_but_new_progress_must_match"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_successor_requires_explicit_approval_even_for_pass_preflight"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_checkpoint_publish_sync_failure_leaves_one_link_and_retry_syncs_again"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_checkpoint_requires_atomic_noreplace_support"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_paused_after_commit_offers_only_reconciliation_before_new_work"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_crash_before_admission_never_adopts_another_pass_or_completed_head"
+        },
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassRejectsStaleInputsAndReplayedHead"
+        },
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassResumesOnlyReviewedPendingOperation"
+        },
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassPreservesReplacementAndReconcilesCommittedHead"
+        },
+        {
+          "path": "internal/sourceagent/schedule_pass_linux_test.go",
+          "name": "TestSourceSchedulePassWaitsForCaptureLeaseWithoutRecordingRetry"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_absence_is_distinct_from_an_invalid_or_unreadable_schedule"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_initial_pass_and_set_use_private_inputs_and_explicit_zero"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_pause_uses_only_schedule_control_and_accepts_a_late_commit"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_pause_rejects_another_profile_or_a_different_committed_plan"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_pending_requires_resumable_direct_operation_and_matches_the_pass"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_checkpoint_recovery_preserves_original_readback_and_refuses_replacement"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_lagging_schedule_requires_a_reconciliation_only_pass"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_pass_rechecks_result_and_cleans_up_temporary_input_on_failure"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_delayed_enable_after_crash_does_not_claim_foreign_progress"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_unknown_configuration_reply_uses_signed_readback_on_restart"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_durable_head_before_schedule_reconciles_without_a_new_capture"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_committed_schedule_survives_lost_reply_and_preserves_receipt_time"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_pause_joins_before_resuming_the_same_operation"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_absent_or_foreign_scheduler_and_unobserved_successors_block"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_child_failure_without_durable_attempt_cannot_busy_loop"
+        },
         {
           "path": "internal/management/maintenance_admission_linux_test.go",
           "name": "TestManagementDirectMaintenanceAdmissionAndReplay"
@@ -3041,7 +3208,7 @@
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
-      "remaining": "Installation, long-outage and complete process-level acceptance. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
+      "remaining": "The local source-schedule-pass command checks the reviewed profile, configuration, generation and pending operation. A signed passID binds that attempt to the local approval. After an interrupted update, the console can reconcile one signed successor without starting a new capture. Recovery after loss of the source journal still needs separate evidence. Installation, long-outage and complete process-level acceptance. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
     },
     {
       "id": "REQ-20",
@@ -3645,6 +3812,8 @@
       "workstream": "generations",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "scripts/source_console_agent.py",
+        "scripts/source_console_schedule.py",
         "internal/ingress",
         "internal/generation",
         "internal/peer",
@@ -3654,6 +3823,18 @@
         "internal/worker"
       ],
       "checks": [
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_checkpoint_recovery_preserves_original_readback_and_refuses_replacement"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_bad_checkpoint_scope_copy_or_gap_cannot_create_history"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_committed_schedule_survives_lost_reply_and_preserves_receipt_time"
+        },
         {
           "path": "internal/upload/hash_progress_linux_test.go",
           "name": "TestInitialSealRechecksEvidenceEpochDuringRead"
@@ -5872,6 +6053,9 @@
       "workstream": "recovery",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/sourceagent/schedule_pass_linux.go",
+        "scripts/source_console_agent.py",
+        "scripts/source_console_schedule.py",
         "internal/filekit",
         "internal/generation",
         "internal/recovery",
@@ -5882,6 +6066,10 @@
         "cmd/outpost-kit"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleScheduleProcessRestoresBothGenerations"
+        },
         {
           "path": "internal/filekit/filekit_linux_test.go",
           "name": "TestRestoreRejectsOutputInsideStore"
@@ -6175,6 +6363,9 @@
       "workstream": "operations",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "internal/sourceagent/schedule_pass_linux.go",
+        "scripts/source_console_schedule.py",
+        "scripts/source_control.py",
         "internal/management",
         "internal/managementservice",
         "internal/worker",
@@ -6193,6 +6384,50 @@
         "scripts/management_socket.py"
       ],
       "checks": [
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleScheduleProcessRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_owned_is_explicit_and_never_part_of_manual_capture"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_schedule_review_is_explicit_paused_and_replay_safe"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_first_capture_now_is_optional_and_only_valid_on_explicit_enable"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_unknown_configuration_reply_uses_signed_readback_on_restart"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_due_pass_requires_matching_policy_and_local_ownership"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_durable_head_before_schedule_reconciles_without_a_new_capture"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_committed_schedule_survives_lost_reply_and_preserves_receipt_time"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_absent_or_foreign_scheduler_and_unobserved_successors_block"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_active_only_pauses_and_shows_utc_times"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_stopping_and_blocked_have_no_actions"
+        },
         {
           "path": "internal/management/config_replication_linux_test.go",
           "name": "TestManagementConfigurationPreviewScopesRetainedReplication"
@@ -6727,7 +6962,7 @@
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. Central dispatch and fleet-wide scheduling remain outside this workflow. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -11333,6 +11568,8 @@
       "workstream": "operations",
       "state": "IN_DEVELOPMENT",
       "implementation": [
+        "scripts/source_console_schedule.py",
+        "scripts/source_control.py",
         "internal/management",
         "internal/managementservice",
         "internal/worker",
@@ -11355,6 +11592,54 @@
         "scripts/test_source_console.py"
       ],
       "checks": [
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_pause_uses_only_schedule_control_and_accepts_a_late_commit"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_schedule_review_is_explicit_paused_and_replay_safe"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_first_capture_now_is_optional_and_only_valid_on_explicit_enable"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_pause_joins_before_resuming_the_same_operation"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_manual_without_schedule_module"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_create_off_by_default_keeps_manual_start"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_paused_requires_separate_enable_and_explains_pending_job"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_immediate_first_backup_requires_opt_in"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_no_immediate_start_for_pending_job_or_other_phases"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_active_only_pauses_and_shows_utc_times"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_stopping_and_blocked_have_no_actions"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_mismatch_disables_all_but_pause"
+        },
         {
           "path": "scripts/browser/check.mjs",
           "name": "signed maintenance keeps one request across tabs and journal upgrades"
@@ -11749,7 +12034,7 @@
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

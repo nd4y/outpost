@@ -46,6 +46,13 @@ jobs:
           python3 scripts/test_container_versions.py
           python3 scripts/test_downloaded_install.py
           python3 -B scripts/test_source_console.py
+          python3 -B scripts/test_source_control.py
+          python3 -B scripts/test_source_schedule_agent.py
+          python3 -B -O scripts/test_source_schedule_agent.py
+          python3 -B scripts/test_source_schedule_ui.py
+          python3 -B -O scripts/test_source_schedule_ui.py
+          python3 -B scripts/test_source_schedule_console.py
+          python3 -B -O scripts/test_source_schedule_console.py
           python3 -B scripts/test_management_setup.py
           python3 -B scripts/test_management_socket.py
           python3 -B scripts/test_report_setup.py
@@ -348,6 +355,9 @@ jobs:
           go test -count=1 -timeout=360s \
             -run '^TestCLIProcess(SourceAndOutboundFollowerKeepIndependentHistory|FlowSelectionRefusesBeforeFixture)$' \
             -v ./cmd/outpost
+          export OUTPOST_SCHEDULE_CONSOLE_FLOW=1
+          export OUTPOST_SCHEDULE_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$' -v ./internal/sourceagent
       - name: Verify WebDAV MOVE on native workers and previous CLI
         env:
           ARCHITECTURE: ${{ matrix.architecture }}

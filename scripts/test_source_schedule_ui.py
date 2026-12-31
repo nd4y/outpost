@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Check the local source schedule forms using synthetic snapshots only."""
+from html.parser import HTMLParser
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import source_console_ui as ui
+from source_control import PinnedControl
+
+
+TOKEN = 'token" & <sample>'
+
+
+def page(lang, phase=None, source="READY", **changes):
+    view = dict(phase=source, message="RESUME" if source == "FAILED" else "", profiles=[],
+                selected="", sequence=0, generation="", history=[], revision="a" * 40)
+    if phase is not None:
+        schedule = dict(phase=phase, enabled=phase in ("READY", "RUNNING", "RETRY_WAIT"),
+                        revision=0 if phase == "ABSENT" else 3,
+                        intervalMinutes=0 if phase == "ABSENT" else 90,
+                        nextUnix=0, retryUnix=0, lastCompletedUnix=0,
+                        attempts=0, errorCode="", pending=False)
+        schedule.update(changes)
+        view["schedule"] = schedule
+    return ui.render(view, TOKEN, lang)
+
+
+class Forms(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.forms = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "form":
+            self.forms.append(dict(attrs=dict(attrs), inputs=[], buttons=[]))
+        elif tag in ("input", "select", "textarea"):
+            self.forms[-1]["inputs"].append(dict(attrs))
+        elif tag == "button":
+            self.forms[-1]["buttons"].append(dict(attrs))
+
+    def actions(self):
+        return [field["value"] for form in self.forms for field in form["inputs"] if field["name"] == "action"]
+
+
+class ScheduleUITests(unittest.TestCase):
+    def check_form(self, html, lang, action, minutes=None, *, start_now=False):
+        forms = Forms(html)
+        form = forms.forms[forms.actions().index(action)]
+        self.assertEqual(form["attrs"]["method"], "post")
+        self.assertEqual(form["attrs"]["action"], "/action")
+        self.assertEqual(form["attrs"]["aria-labelledby"], "schedule")
+        fields = {item["name"]: item for item in form["inputs"]}
+        expected = ["token", "lang", "action", "confirm"]
+        if start_now:
+            expected.append("startNow")
+        if minutes is not None:
+            expected.append("intervalMinutes")
+            number = fields["intervalMinutes"]
+            self.assertEqual([number[k] for k in ("type", "min", "max", "step", "value")],
+                             ["number", "15", "525600", "1", str(minutes)])
+            self.assertIn("required", number)
+            self.assertIn(f'<label for="{number["id"]}">', html)
+            self.assertIn(f'id="{number["aria-describedby"]}"', html)
+        self.assertCountEqual([field["name"] for field in form["inputs"]], expected)
+        for key, value in (("token", TOKEN), ("lang", lang), ("action", action)):
+            self.assertEqual(fields[key]["type"], "hidden")
+            self.assertEqual(fields[key]["value"], value)
+        confirm = fields["confirm"]
+        self.assertEqual(confirm["type"], "checkbox")
+        self.assertEqual(confirm["value"], "yes")
+        self.assertIn("required", confirm)
+        self.assertNotIn("checked", confirm)
+        self.assertIn(f'id="{confirm["aria-describedby"]}"', html)
+        self.assertEqual(len(form["buttons"]), 1)
+        self.assertEqual(form["buttons"][0]["type"], "submit")
+        self.assertEqual("data-schedule-pause" in form["buttons"][0], action == "schedule-pause")
+
+    def test_manual_without_schedule_module(self):
+        for lang in ("ru", "en"):
+            for source, action in (("READY", "capture"), ("COMPLETE", "capture"), ("FAILED", "resume")):
+                html = page(lang, source=source)
+                self.assertNotIn('id="schedule"', html)
+                self.assertEqual(Forms(html).actions(), [action])
+
+    def test_create_off_by_default_keeps_manual_start(self):
+        for lang, title, detail in (("ru", "Расписание резервного копирования", "Расписание будет выключено"),
+                                    ("en", "Backup schedule", "The schedule will be off")):
+            for source in ("READY", "COMPLETE"):
+                html = page(lang, "ABSENT", source)
+                self.assertIn(f'<h2 id="schedule">{title}</h2>', html)
+                self.assertIn(detail, html)
+                self.assertCountEqual(Forms(html).actions(), ["capture", "schedule-create"])
+                self.check_form(html, lang, "schedule-create", 1440)
+
+    def test_paused_requires_separate_enable_and_explains_pending_job(self):
+        for lang, normal, pending in (("ru", "через указанный интервал", "повторит попытку завершить текущее задание"),
+                                      ("en", "one interval after", "retry the current job")):
+            for resume in (False, True):
+                html = page(lang, "PAUSED", "FAILED" if resume else "COMPLETE", pending=resume)
+                self.assertEqual(Forms(html).actions(), ["schedule-enable"])
+                self.check_form(html, lang, "schedule-enable", 90, start_now=not resume)
+                self.assertIn(pending if resume else normal, html)
+                self.assertNotIn(normal if resume else pending, html)
+                if resume:
+                    self.assertIn('id="schedule-effect" class="notice" role="alert"', html)
+                self.assertNotIn("1970-", html)
+                self.assertIn("Пока нет" if lang == "ru" else "None yet", html)
+
+    def test_immediate_first_backup_requires_opt_in(self):
+        for lang, label in (("ru", "Запросить первое копирование сразу после включения расписания."),
+                            ("en", "Request the first backup as soon as the schedule is enabled.")):
+            html = page(lang, "PAUSED")
+            form, = Forms(html).forms
+            option, = [field for field in form["inputs"] if field["name"] == "startNow"]
+            self.assertEqual(option["type"], "checkbox")
+            self.assertEqual(option["value"], "yes")
+            self.assertNotIn("required", option)
+            self.assertNotIn("checked", option)
+            self.assertNotIn("disabled", option)
+            self.assertEqual(option["aria-describedby"], "schedule-effect")
+            self.assertIn(f'for="{option["id"]}"', html)
+            self.assertIn(label, html)
+
+    def test_no_immediate_start_for_pending_job_or_other_phases(self):
+        for lang in ("ru", "en"):
+            for phase in (None, "ABSENT", "READY", "RUNNING", "RETRY_WAIT", "BLOCKED"):
+                with self.subTest(lang=lang, phase=phase):
+                    self.assertNotIn('name="startNow"', page(lang, phase))
+            self.assertNotIn('name="startNow"', page(lang, "PAUSED", pending=True))
+            committed = page(lang, "PAUSED", reconciling=True)
+            self.assertNotIn('name="startNow"', committed)
+            self.assertIn("Копия уже записана" if lang == "ru" else "backup is already stored", committed)
+            self.assertNotIn('name="startNow"', page(lang, "RUNNING", enabled=False))
+
+    def test_active_only_pauses_and_shows_utc_times(self):
+        for lang in ("ru", "en"):
+            for phase in ("READY", "RUNNING", "RETRY_WAIT"):
+                retry = phase == "RETRY_WAIT"
+                html = page(lang, phase, "FAILED" if retry else "READY",
+                            lastCompletedUnix=1704067200, nextUnix=1704067260,
+                            retryUnix=1704067320 if retry else 0, attempts=2,
+                            errorCode="IO_UNAVAILABLE" if retry else "")
+                self.assertEqual(Forms(html).actions(), ["schedule-pause"])
+                self.check_form(html, lang, "schedule-pause")
+                self.assertIn('<time datetime="2024-01-01T00:00:00Z">2024-01-01 00:00:00 UTC</time>', html)
+                self.assertIn("2024-01-01 00:01:00 UTC", html)
+                self.assertEqual("2024-01-01 00:02:00 UTC" in html, retry)
+                self.assertEqual("<code>IO_UNAVAILABLE</code>" in html, retry)
+
+    def test_stopping_and_blocked_have_no_actions(self):
+        for lang, stopping, blocked in (("ru", "Завершается остановка", "Сверьте расписание"),
+                                        ("en", "Stopping", "Check the schedule")):
+            html = page(lang, "RUNNING", enabled=False)
+            self.assertIn(stopping, html)
+            self.assertNotIn("<button", html)
+            self.assertNotIn("<form", html)
+            html = page(lang, "BLOCKED", "FAILED", errorCode="<script>", path="/private/hidden")
+            self.assertIn(blocked, html)
+            self.assertNotIn("<button", html)
+            self.assertNotIn("<form", html)
+            self.assertIn("&lt;script&gt;", html)
+            self.assertNotIn("<script>", html)
+            self.assertNotIn("/private/hidden", html)
+
+    def test_policy_mismatch_disables_all_but_pause(self):
+        control = SimpleNamespace(refresh=lambda: False, revision=3, status="changed")
+        for phase in ("ABSENT", "PAUSED", "READY", "RUNNING", "RETRY_WAIT"):
+            html = PinnedControl.decorate(control, page("ru", phase), "ru")
+            for form in Forms(html).forms:
+                button, = form["buttons"]
+                self.assertEqual("disabled" in button, phase in ("ABSENT", "PAUSED"))
+
+
+if __name__ == "__main__":
+    unittest.main()

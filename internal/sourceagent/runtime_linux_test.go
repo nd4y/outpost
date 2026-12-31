@@ -168,6 +168,7 @@ type fixtureOptions struct {
 	InitialSource       func(*testing.T, string)
 	ConfigureHolder     func(*testing.T, int, *worker.Options)
 	RetainContext       bool
+	ConsoleInitializes  bool
 }
 
 func newFixtureWithKeys(t *testing.T, seconds int64, extra *tls.Certificate, epoch *fixtureEpoch) *fixture {
@@ -321,6 +322,11 @@ func newFixtureWithOptions(t *testing.T, seconds int64, extra *tls.Certificate, 
 	tree, e := capture.ProbeTree(ctx, f.tree, origin)
 	must(t, e)
 	f.b = Bootstrap{Format: Format, Local: worker.Bootstrap{Format: worker.BootstrapFormat, Volume: binding, Directory: filepath.Join(vol, "agent"), Node: id(src), Owner: ownerPub, CertificateFile: write("source.pem", cp), PrivateKeyFile: write("source-key.pem", kp), CAFile: caFile}, Profile: capture.Profile{ID: f.grant.Profile, Origin: origin, Consistency: "best-effort", Selection: source.Selection{Rules: []policy.Rule{{Prefix: ".", Domain: f.owner.Domain}}, Domains: map[string]bool{f.owner.Domain: true}, EntryLimit: 128}, MaxSourceBytes: maxSourceBytes, MinimumCopies: 1, CopyTargets: []string{id(dst)}}, Tree: tree, DataKeyFile: write("data-key.json", marshal(f.owner)), WriterKeyFile: write("writer-key.json", marshal(map[string]any{"privateKey": key})), AuthorityFile: write("authority.json", f.authority), Endpoint: s.URL, Limits: limits}
+	if opts.ConsoleInitializes {
+		// The web console must create the runtime through the selected CLI.
+		f.b.Local.Credentials = map[string]string{}
+		return f
+	}
 	if opts.RetainContext {
 		if opts.Directory == "" {
 			t.Fatal("private fixture context requires an explicitly retained admitted directory")

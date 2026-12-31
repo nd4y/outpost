@@ -1,5 +1,7 @@
-"""Narrow Linux CLI adapter for one manually operated, single-receiver source."""
+"""Narrow Linux CLI adapter for one direct, single-receiver source."""
 import base64
+import ctypes
+import errno
 from functools import wraps
 import hashlib
 import json
@@ -8,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -86,6 +89,71 @@ def absent(path):
     raise ValueError("unexpected source state")
 
 
+def _install_checkpoint(directory, export, destination):
+    # Go has synced the export. A single rename keeps nlink == 1 even if
+    # interrupted immediately after publication. Unsupported systems fail closed.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    rename_noreplace = 1
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        source = os.fsencode(export.relative_to(directory))
+        target = os.fsencode(destination.relative_to(directory))
+        if rename(fd, source, fd, target, rename_noreplace) != 0:
+            error = ctypes.get_errno()
+            if error != errno.EEXIST:
+                raise OSError(error, "checkpoint installation failed")
+        # Also cover a retry after publication but before the directory sync.
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def validate_schedule_config(config):
+    require(type(config) is dict and set(config) == {
+        "format", "revision", "enabled", "intervalSeconds", "retrySeconds", "attemptSeconds", "startUnix"})
+    require(config["format"] == "outpost-source-schedule-1" and type(config["enabled"]) is bool)
+    integer(config["revision"], 1, (1 << 53) - 1)
+    require(integer(config["intervalSeconds"], 900, 31536000) % 60 == 0)
+    integer(config["retrySeconds"], 60, 60)
+    integer(config["attemptSeconds"], 600, 600)
+    integer(config["startUnix"], 1, 1 << 40)
+    return config
+
+
+def schedule_result(status, profile):
+    required = {"format", "profile", "config", "phase", "nextUnix", "lastSequence", "attempts", "updatedUnix"}
+    optional = {"retryUnix", "lastGeneration", "lastCompletedUnix", "operation", "passID", "errorCode"}
+    require(required <= set(status) <= required | optional)
+    require(status["format"] == "outpost-source-schedule-state-1" and status["profile"] == profile)
+    config = validate_schedule_config(status["config"])
+    phase = status["phase"]
+    require(phase in ("READY", "RUNNING", "RETRY_WAIT") if config["enabled"] else phase == "PAUSED")
+    integer(status["nextUnix"], 1, 1 << 40)
+    updated = integer(status["updatedUnix"], 1, int(time.time()))
+    integer(status["attempts"], 0)
+    if integer(status["lastSequence"], 0):
+        identifier(status["lastGeneration"])
+        integer(status["lastCompletedUnix"], 1, updated)
+    else:
+        require("lastGeneration" not in status and "lastCompletedUnix" not in status)
+    if "operation" in status:
+        identifier(status["operation"])
+    if "passID" in status:
+        identifier(status["passID"])
+    if "retryUnix" in status:
+        require(phase in ("RUNNING", "RETRY_WAIT"))
+        integer(status["retryUnix"], 1, 1 << 40)
+    if phase == "RETRY_WAIT":
+        require("retryUnix" in status and status["errorCode"] in (
+            "CANCELLED", "TIMEOUT", "COPY_THRESHOLD_PENDING", "AUTHORITY_UNAVAILABLE", "CAPACITY",
+            "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED"))
+    else:
+        require("errorCode" not in status)
+    return status
+
+
 def check_limits(limits):
     capacity = integer(limits["capacity"], 16 << 20, 1 << 60)
     require(integer(limits["reserve"], 1 << 20) + integer(limits["spool"], 4 << 20)
@@ -124,6 +192,7 @@ class Agent:
         self.op, self.profile, self.checkpoints = op, profile, checkpoints
         self.revision = None
         self._binding = None
+        self.schedule_owned = False
 
     def _scope(self):
         executable = absolute(self.op).stat()
@@ -158,9 +227,10 @@ class Agent:
         volume = local["volume"]
         require(volume["format"] == "outpost-volume-1" and volume["scope"] == local["node"]
                 and runtime.is_relative_to(absolute(volume["root"])) and runtime != Path(volume["root"]))
-        # An absent schedule has no status response. Even a disabled schedule
-        # belongs to another operator and is outside this manual workflow.
-        absent(runtime / "state" / "schedule.json")
+        # Only the console's durable, reviewed plan may opt this agent in.
+        require(type(self.schedule_owned) is bool)
+        if not self.schedule_owned:
+            absent(runtime / "state" / "schedule.json")
         require(source.is_dir() and runtime.parent.is_dir())
         require(not source.is_relative_to(runtime) and not source.is_relative_to(self.checkpoints)
                 and not self.checkpoints.is_relative_to(runtime) and not runtime.is_relative_to(self.checkpoints))
@@ -179,6 +249,7 @@ class Agent:
                    directory.st_ino, executable.st_dev, executable.st_ino, executable.st_ctime_ns)
         require(self._binding is None or self._binding == binding)
         self._binding = binding
+        self._runtime = runtime
         return grant, limit
 
     @guarded
@@ -189,7 +260,7 @@ class Agent:
         options = () if command == "version" else ("--bootstrap", self.profile, *args)
         reply = subprocess.run([self.op, command, *options],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               env={}, check=True, timeout=600 if command == "source-run" else 60)
+                               env={}, check=True, timeout={"source-run": 600, "source-schedule-pass": 660}.get(command, 60))
         require(len(reply.stdout) <= 1 << 20)
         envelope = decode(reply.stdout)
         require(envelope["format"] == "outpost-cli-1" and isinstance(envelope["result"], dict)
@@ -203,6 +274,8 @@ class Agent:
         result = self._call(command, *args)
         require(result["format"] == "outpost-source-agent-1" and result["profile"] == grant["profile"]
                 and "writerFence" not in result and not result.get("supersededReceivers"))
+        if self.schedule_owned:
+            require(not ({"receivers", "pendingReclaims", "prepared"} & set(result)))
         seq = integer(result["sequence"], 0)
         generation = result.get("generation", "")
         if seq:
@@ -233,6 +306,7 @@ class Agent:
 
     @guarded
     def initialize(self):
+        require(self.schedule_owned is False)
         grant, _ = self._scope()
         require(not any(self.checkpoints.iterdir()))
         if self.revision is not None:
@@ -248,12 +322,12 @@ class Agent:
         return dict(phase=state["phase"], sequence=state["sequence"], generation=state.get("generation", ""),
                     resumable=self._resumable(state))
 
-    def _checkpoint(self, grant, state):
+    def _checkpoint(self, grant, state, raw=None):
         # The Go agent verifies the writer signature over the canonical
         # checkpoint on every head load, including source-checkpoint. Compare
         # the private export to that authenticated head and its readback.
         sequence, generation = state["sequence"], state["generation"]
-        cp = decode(read(self.checkpoints / f"{sequence}.json", 65536))
+        cp = decode(raw if raw is not None else read(self.checkpoints / f"{sequence}.json", 65536))
         trust = grant["trust"]
         require(cp["format"] == "outpost-source-job-1" and cp["profile"] == grant["profile"]
                 and cp["domain"] == trust["domain"] and cp["repository"] == trust["repository"]
@@ -271,9 +345,11 @@ class Agent:
             milestones = state["milestones"]
             require(cp["operation"] == state["operation"] and milestones["firstReplicaVerifiedUnix"] == verified
                     and milestones["replicas"] == [dict(target=grant["ingress"], verifiedUnix=verified)])
+        return verified
 
     @guarded
     def capture(self, previous: int, resume: bool = False) -> dict:
+        require(self.schedule_owned is False)
         integer(previous, 0, (1 << 64) - 2)
         require(type(resume) is bool)
         grant, _ = self._scope()
@@ -298,3 +374,165 @@ class Agent:
             require(all(state[key] == completed[key] for key in ("phase", "sequence", "generation", "operation")))
         self._checkpoint(grant, completed)
         return dict(sequence=completed["sequence"], generation=completed["generation"])
+
+    def _schedule_scope(self):
+        require(self.schedule_owned is True)
+        grant, _ = self._scope()
+        directory = absolute(self._runtime / "state")
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o700)
+        return grant, directory / "schedule.json"
+
+    def _schedule_status(self, grant, path):
+        # Only absence of this particular file means "no schedule". Failure
+        # to open the store or verify a present schedule is an error.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            require(path.parent.is_dir())
+            return None
+        private(path, 16384)
+        result = self._call("source-schedule-status")
+        self._schedule_scope()
+        return schedule_result(result, grant["profile"])
+
+    @guarded
+    def schedule_status(self) -> dict | None:
+        return self._schedule_status(*self._schedule_scope())
+
+    def _schedule_input(self, command, document, grant, config):
+        with tempfile.NamedTemporaryFile(dir=self.checkpoints, mode="wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(json.dumps(document, separators=(",", ":"), allow_nan=False).encode())
+            stream.flush()
+            self._schedule_scope()
+            result = schedule_result(self._call(command, "--input", Path(stream.name)), grant["profile"])
+        require(result["config"] == config)
+        current = self._schedule_status(*self._schedule_scope())
+        require(current is not None and current["config"] == config)
+        if command == "source-schedule-set":
+            # A capture already committing when paused can advance the
+            # counters between the two schedule-control responses.
+            require(all(current[k] >= result[k] for k in ("updatedUnix", "attempts", "lastSequence")))
+            if current["lastSequence"] == result["lastSequence"]:
+                require(current.get("lastGeneration") == result.get("lastGeneration"))
+            return current
+        require(current == result)
+        return result
+
+    @guarded
+    def set_schedule(self, config: dict) -> dict:
+        config = validate_schedule_config(config).copy()
+        grant, path = self._schedule_scope()
+        current = self._schedule_status(grant, path)
+        if current is None:
+            require(config["revision"] == 1)
+        else:
+            old = current["config"]
+            require(config == old or config["revision"] == old["revision"] + 1)
+        # A pause must reach the short control lock while an active capture
+        # holds the source lease. The signed status already pins this profile.
+        if current is None or config["enabled"]:
+            self._schedule_state(grant)
+        return self._schedule_input("source-schedule-set", config, grant, config)
+
+    def _schedule_state(self, grant):
+        state = self._status(grant)
+        phase = state["phase"]
+        require(phase in ("IDLE", "COMPLETE") or self._resumable(state))
+        if "primaryIngressReadback" in state:
+            # Go emits this additional evidence only while the job is ACTIVE.
+            job = state["job"]
+            receipt = job["receipt"]
+            generation = identifier(job["generation"])
+            verified = integer(receipt["verifiedAt"], grant["notBefore"], int(time.time()))
+            require(phase == "ACTIVE" and receipt["operation"] == state["operation"]
+                    and receipt["ingress"] == grant["ingress"] and receipt["generation"] == generation
+                    and receipt["tenant"] == grant["tenant"] and receipt["domain"] == grant["trust"]["domain"])
+            require(state["primaryIngressReadback"] == dict(
+                target=grant["ingress"], generation=generation, verification="CIPHERTEXT_READBACK",
+                provenance="RECEIVER_ATTESTED", verifiedUnix=verified))
+        return state
+
+    def _schedule_checkpoint(self, grant, state, advanced):
+        # Never trust a pre-existing export by fields alone. Compare it with
+        # Go's freshly authenticated bytes, also after a lost console write.
+        destination = self.checkpoints / f"{state['sequence']}.json"
+        with tempfile.TemporaryDirectory(dir=self.checkpoints) as staging:
+            export = Path(staging) / "checkpoint.json"
+            latest = self._status(grant, "source-checkpoint", "--output", export)
+            require(all(latest[k] == state[k] for k in ("sequence", "generation", "operation", "phase")))
+            raw = read(export, 65536)
+            verified = self._checkpoint(grant, state, raw)
+            self._schedule_scope()
+            if advanced:
+                _install_checkpoint(self.checkpoints, export, destination)
+            require(read(destination, 65536) == raw)
+        return verified
+
+    @guarded
+    def schedule_head(self, previous: int, generation: str, *, allow_advance=False) -> dict:
+        require(type(allow_advance) is bool)
+        integer(previous, 0)
+        if previous:
+            identifier(generation)
+        else:
+            require(generation == "")
+        grant, _ = self._schedule_scope()
+        state = self._schedule_state(grant)
+        seq, current, phase = state["sequence"], state.get("generation", ""), state["phase"]
+        advanced = seq == previous + 1
+        require((seq == previous and current == generation)
+                or (allow_advance and advanced and phase == "COMPLETE" and current != generation))
+        verified = self._schedule_checkpoint(grant, state, advanced) if seq else 0
+        operation = state["operation"] if phase in ("ACTIVE", "PREPARING") else ""
+        return dict(sequence=seq, generation=current, phase=phase, operation=operation, completedUnix=verified)
+
+    @guarded
+    def schedule_pass(self, config: dict, head: dict, *, pass_id, reconcile_only=False) -> dict:
+        identifier(pass_id)
+        config = validate_schedule_config(config).copy()
+        require(config["enabled"] and type(head) is dict and type(reconcile_only) is bool)
+        seq = integer(head["sequence"], 0)
+        integer(head["completedUnix"], 0)
+        grant, path = self._schedule_scope()
+        status = self._schedule_status(grant, path)
+        require(status is not None and status["config"] == config)
+        if head["operation"] or reconcile_only:
+            require(status.get("passID") == pass_id)
+        require(head == self.schedule_head(seq, head["generation"], allow_advance=False))
+        # A committed head may precede the corresponding schedule write by
+        # exactly one generation. Go reconciles that gap before starting work.
+        if not reconcile_only:
+            require(status["lastSequence"] == seq and status.get("lastGeneration", "") == head["generation"])
+            require("operation" not in status or status["operation"] == head["operation"])
+        else:
+            require(head["phase"] == "COMPLETE" and status["lastSequence"] + 1 == seq
+                    and status.get("lastGeneration") != head["generation"])
+        request = dict(format="outpost-source-schedule-pass-1", profile=grant["profile"],
+                       config=config, sequence=seq, generation=head["generation"], passID=pass_id)
+        if head["operation"]:
+            request["operation"] = head["operation"]
+        if reconcile_only:
+            request["reconcileOnly"] = True
+        result = self._schedule_input("source-schedule-pass", request, grant, config)
+        require(status["lastSequence"] <= result["lastSequence"] <= status["lastSequence"] + 1)
+        require(result["attempts"] >= status["attempts"])
+        latest = self._schedule_state(grant)
+        require((latest["sequence"] == seq and latest.get("generation", "") == head["generation"])
+                or (not reconcile_only and latest["phase"] == "COMPLETE" and latest["sequence"] == seq + 1
+                    and latest["generation"] != head["generation"]))
+        # A not-yet-due pass can return the previous status unchanged. Bind
+        # progress even if the source commit precedes its schedule write.
+        if (result["lastSequence"] > status["lastSequence"] or result["attempts"] > status["attempts"]
+                or latest["sequence"] > seq):
+            require(result.get("passID") == pass_id)
+        if result["lastSequence"] == seq:
+            require(result.get("lastGeneration", "") == head["generation"])
+        else:
+            require(not reconcile_only and result["lastSequence"] == latest["sequence"]
+                    and result["lastGeneration"] == latest["generation"])
+        if "operation" in result:
+            require(result["operation"] == latest["operation"])
+        return result

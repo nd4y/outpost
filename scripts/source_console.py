@@ -66,8 +66,10 @@ def persist(path, value):
 
 class Console:
     control = None
+    scheduler = None
 
-    def __init__(self, path, *, enrollment=None):
+    def __init__(self, path, *, enrollment=None, scheduling=False):
+        self.scheduling = scheduling
         conf = read(path)
         require(set(conf) == {"format", "port", "op", "revision", "profiles", "directory"})
         require(conf["format"] == "outpost-source-console-1" and re.fullmatch("[0-9a-f]{40}", conf["revision"]))
@@ -93,6 +95,11 @@ class Console:
     def _load(self, conf):
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.path = self.dir / "state.json"
+        saved = read(self.path) if self.path.is_symlink() or self.path.exists() else None
+        owned = None
+        if saved is not None and "schedulePlan" in saved:
+            from source_console_schedule import owner
+            owned = owner(saved, self.scheduling)
         self.key = secrets.token_bytes(32)
         self.profiles = []
         self.agents = {}
@@ -112,6 +119,8 @@ class Console:
             checkpoints.mkdir(mode=0o700, exist_ok=True)
             agent = Agent(op, profile, private(checkpoints, True))
             agent.revision = self.revision
+            if name == owned:
+                agent.schedule_owned = True
             self.agents[name] = agent
             self.profiles.append(dict(id=name, label=item["label"], target=item["target"],
                                       limitBytes=agent.validate()))
@@ -124,10 +133,15 @@ class Console:
         if self.revision != conf["revision"]:
             # All profiles share one executable. The adapter also checks the envelope revision.
             require(next(iter(self.agents.values()))._call("version")["revision"] == self.revision)
-        if self.path.is_symlink() or self.path.exists():
-            self.state = read(self.path)
+        if self.scheduling:
+            from source_console_schedule import ConsoleSchedule
+            self.scheduler = ConsoleSchedule(self)
+        if saved is not None:
+            self.state = saved
             require(self.state["plan"] == self.plan)
-            if self.state["phase"] in ("RUNNING", "READY", "COMPLETE", "FAILED"):
+            if owned is not None:
+                require(owned in self.agents)
+            elif self.state["phase"] in ("RUNNING", "READY", "COMPLETE", "FAILED"):
                 self.reconcile()
         else:
             self.state = dict(plan=self.plan, selected="", phase="UNCONFIGURED",
@@ -143,7 +157,11 @@ class Console:
         return hmac.digest(self.key, self.state["nonce"].encode(), "sha256").hex()
 
     def view(self):
-        return dict(self.state, profiles=self.profiles, revision=self.revision)
+        view = dict(self.state, profiles=self.profiles, revision=self.revision)
+        view.pop("schedulePlan", None)
+        if self.scheduler and (self.scheduler.owned or self.state["phase"] in ("READY", "COMPLETE")):
+            view["schedule"] = self.scheduler.view()
+        return view
 
     def reconcile(self):
         # Never submit new work on startup or infer completion after a crash.
@@ -167,9 +185,18 @@ class Console:
         expected = {"action", "confirm", "lang", "token"}
         if action == "configure":
             expected.add("profile")
+        elif action in ("schedule-create", "schedule-enable"):
+            expected.add("intervalMinutes")
+            if action == "schedule-enable" and "startNow" in fields:
+                require(fields["startNow"] == "yes")
+                expected.add("startNow")
         require(set(fields) == expected and fields["confirm"] == "yes" and fields["lang"] in ("ru", "en"))
         require(hmac.compare_digest(self.token(), fields["token"]))
         phase = self.state["phase"]
+        if action in ("schedule-create", "schedule-enable", "schedule-pause"):
+            require(self.scheduler is not None)
+            return self.scheduler.act(fields)
+        require(not self.scheduler or not self.scheduler.owned)
         if action == "configure":
             selected = fields["profile"]
             require(phase == "UNCONFIGURED" and selected in self.agents)
@@ -311,12 +338,13 @@ class Enrollment:
         finally:
             os.close(parent)
         self.lock.close()
-        app = Console(self.dest / "console.json")
+        app = Console(self.dest / "console.json", scheduling=getattr(self.args, "schedule_console", False))
         app.control = self.control
         return app
 
 
 def application(args):
+    require(not getattr(args, "schedule_console", False) or getattr(args, "control_endpoint", None))
     app = local_application(args)
     if getattr(args, "control_endpoint", None) is not None:
         from source_control import PinnedControl
@@ -336,7 +364,7 @@ def application(args):
 def local_application(args):
     if args.config:
         require(args.upgrade_from is None and not any((args.directory, args.op, args.revision, args.port)))
-        return Console(args.config)
+        return Console(args.config, scheduling=getattr(args, "schedule_console", False))
     require(args.directory and args.op and args.revision and args.port and 1024 <= args.port <= 65535)
     require(re.fullmatch("[0-9a-f]{40}", args.revision) and args.op.resolve() == args.op)
     private(args.directory, True)
@@ -344,7 +372,7 @@ def local_application(args):
     path = args.directory / "enrollment"
     if path.exists() or path.is_symlink():
         saved = private(path, True) / "console.json"
-        return Console(saved, enrollment=args)
+        return Console(saved, enrollment=args, scheduling=getattr(args, "schedule_console", False))
     require(args.upgrade_from is None)
     return Enrollment(args)
 
@@ -405,6 +433,10 @@ class Request(BaseHTTPRequestHandler):
 
 
 class Server(socketserver.UnixStreamServer):
+    def service_actions(self):
+        if isinstance(self.app, Console) and self.app.scheduler:
+            self.app.scheduler.tick()
+
     def handle_error(self, request, client_address):
         print("console request failed", file=sys.stderr)
 
@@ -420,6 +452,8 @@ def main():
     parser.add_argument("--upgrade-from", metavar="COMMIT",
                         help="use --revision for this run with an existing enrollment pinned to COMMIT")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--schedule-console", action="store_true",
+                        help="offer the private schedule editor for a control-bound source")
     parser.add_argument("--control-endpoint", metavar="HTTPS_ORIGIN",
                         help="compare the receiver policy with /policy.json over mutual TLS")
     os.umask(0o077)

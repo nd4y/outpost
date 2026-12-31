@@ -1,5 +1,6 @@
 """Local, server-rendered Outpost source controls."""
 
+from datetime import datetime, timezone
 from html import escape
 
 
@@ -56,7 +57,11 @@ dd { font-weight: 600 }
 dl > div + div, li + li { border-top: 1px solid var(--line) }
 code { font: .9rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere }
 .generation { display: block; color: var(--ink); margin-top: .3rem }
-.history { margin-top: 1rem }
+.history, .schedule { margin-top: 1rem }
+.schedule .grid { align-items: start; gap: 1.5rem }
+.schedule form { min-width: 0 }
+.schedule .field { max-width: 14rem }
+.schedule .hint { margin-top: .35rem; font-size: .95rem }
 ol { padding: 0; list-style: none }
 li { display: grid; grid-template-columns: 1fr 2fr 5fr; gap: .75rem; padding: .85rem 0; align-items: baseline }
 li > * { min-width: 0 }
@@ -124,6 +129,141 @@ def _controls(view, token, lang, tr):
 </form>"""
 
 
+def _schedule_time(seconds, tr):
+    if seconds == 0:
+        return tr("Пока нет", "None yet")
+    try:
+        stamp = datetime.fromtimestamp(seconds, timezone.utc)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return tr("Неизвестно", "Unknown")
+    return f'<time datetime="{stamp:%Y-%m-%dT%H:%M:%SZ}">{stamp:%Y-%m-%d %H:%M:%S} UTC</time>'
+
+
+def _schedule_form(schedule, token, lang, tr):
+    phase = schedule["phase"]
+    interval = ""
+    start_now = ""
+    warning = ""
+    if phase == "ABSENT":
+        action = "schedule-create"
+        detail = tr("Расписание будет выключено. Включите его отдельно, когда будете готовы. "
+                    "После создания расписания ручной запуск станет недоступен.",
+                    "The schedule will be off until you enable it. "
+                    "Creating a schedule removes the manual start option.")
+        confirm = tr("Создать расписание без запуска копирования.", "Create the schedule without starting a backup.")
+        submit = tr("Создать расписание", "Create schedule")
+    elif phase == "PAUSED":
+        action = "schedule-enable"
+        if schedule.get("reconciling"):
+            warning = ' class="notice" role="alert"'
+            detail = tr("Копия уже записана. После включения агент сначала сверит её с расписанием.",
+                        "The backup is already stored. On enable, the agent will reconcile it first.")
+        elif schedule["pending"]:
+            warning = ' class="notice" role="alert"'
+            detail = tr("После включения агент сразу повторит попытку завершить текущее задание. "
+                        "Он не будет ждать окончания интервала.",
+                        "When enabled, the agent will retry the current job immediately, "
+                        "without waiting for the interval.")
+        else:
+            detail = tr("По умолчанию первое копирование начнётся через указанный интервал после включения.",
+                        "By default, the first backup will start one interval after you enable the schedule.")
+            start_now = f"""
+    <label class="confirm" for="schedule-start-now">
+      <input type="checkbox" id="schedule-start-now" name="startNow" value="yes" aria-describedby="schedule-effect">
+      {tr("Запросить первое копирование сразу после включения расписания.",
+          "Request the first backup as soon as the schedule is enabled.")}
+    </label>"""
+        confirm = tr("Разрешаю копирование по расписанию.", "I approve scheduled backups.")
+        submit = tr("Включить расписание", "Enable schedule")
+    else:
+        action = "schedule-pause"
+        detail = tr("Приостановка прервёт текущее копирование, если оно идёт. "
+                    "При следующем включении агент продолжит незавершённое задание.",
+                    "Pausing interrupts a backup in progress. The agent will resume the unfinished job "
+                    "when you enable the schedule again.")
+        confirm = tr("Подтверждаю приостановку расписания.", "I confirm pausing the schedule.")
+        submit = tr("Приостановить расписание", "Pause schedule")
+    # A policy mismatch blocks start buttons but must leave pause available.
+    pause = ' data-schedule-pause' if action == "schedule-pause" else ""
+    if action != "schedule-pause":
+        minutes = schedule.get("intervalMinutes") or 1440
+        interval = f"""
+    <label for="schedule-minutes">{tr("Интервал в минутах", "Interval in minutes")}</label>
+    <input class="field" id="schedule-minutes" name="intervalMinutes" type="number" inputmode="numeric"
+           min="15" max="525600" step="1" value="{_text(minutes)}" aria-describedby="schedule-range" required>
+    <p class="hint" id="schedule-range">{tr("Целое число от 15 до 525600. В сутках 1440 минут.",
+                                          "Enter a whole number from 15 to 525600. One day is 1440 minutes.")}</p>"""
+    return f"""
+  <form method="post" action="/action" aria-labelledby="schedule" autocomplete="off">
+    <input type="hidden" name="token" value="{_text(token)}">
+    <input type="hidden" name="lang" value="{lang}">
+    <input type="hidden" name="action" value="{action}">
+    <p id="schedule-effect"{warning}>{detail}</p>
+    {interval}
+    {start_now}
+    <label class="confirm">
+      <input type="checkbox" name="confirm" value="yes" aria-describedby="schedule-effect" required>
+      {confirm}
+    </label>
+    <button type="submit"{pause}>{submit}</button>
+  </form>"""
+
+
+def _schedule_card(schedule, token, lang, tr):
+    labels = {
+        "ABSENT": tr("Не создано", "Not created"),
+        "PAUSED": tr("Приостановлено", "Paused"),
+        "READY": tr("Включено", "Enabled"),
+        "RUNNING": tr("Идёт копирование", "Backup in progress"),
+        "RETRY_WAIT": tr("Ожидание повтора", "Waiting to retry"),
+        "BLOCKED": tr("Заблокировано", "Blocked"),
+    }
+    phase = schedule["phase"]
+    stopping = phase == "RUNNING" and not schedule["enabled"]
+    if stopping:
+        labels[phase] = tr("Завершается остановка", "Stopping")
+    elif phase not in labels or schedule["enabled"] != (phase in ("READY", "RUNNING", "RETRY_WAIT")):
+        phase = "BLOCKED"
+    badge = "badge warning" if phase in ("BLOCKED", "RETRY_WAIT") else "badge"
+    stats = []
+    if phase != "ABSENT":
+        if schedule["intervalMinutes"]:
+            stats.append((tr("Интервал в минутах", "Interval in minutes"), _text(schedule["intervalMinutes"])))
+        stats.append((tr("Последнее завершённое копирование", "Last completed backup"),
+                      _schedule_time(schedule["lastCompletedUnix"], tr)))
+        if phase in ("READY", "RUNNING", "RETRY_WAIT") and not stopping:
+            stats.append((tr("Запуск по расписанию", "Scheduled start"),
+                          _schedule_time(schedule["nextUnix"], tr)))
+            if phase == "RETRY_WAIT" or schedule["retryUnix"]:
+                stats.append((tr("Следующая попытка", "Next retry"), _schedule_time(schedule["retryUnix"], tr)))
+        stats.extend([
+            (tr("Число попыток", "Attempts"), _text(schedule["attempts"])),
+            (tr("Редакция расписания", "Schedule revision"), _text(schedule["revision"])),
+        ])
+    if schedule["errorCode"]:
+        stats.append((tr("Код ошибки", "Error code"), f'<code>{_text(schedule["errorCode"])}</code>'))
+    rows = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in stats)
+    if phase == "BLOCKED":
+        text = tr("Сверьте расписание и состояние источника перед продолжением.",
+                  "Check the schedule against the source status before continuing.")
+        controls = f'<p class="notice" role="alert">{text}</p>'
+    elif stopping:
+        text = tr("Дождитесь остановки задания и обновите состояние. Затем расписание можно будет включить снова.",
+                  "Wait for the job to stop and refresh the status. You can then enable the schedule again.")
+        controls = f'<p>{text}</p>'
+    else:
+        controls = _schedule_form(schedule, token, lang, tr)
+    content = f'<div class="grid"><dl>{rows}</dl>{controls}</div>' if rows else controls
+    return f"""
+  <section class="schedule" aria-labelledby="schedule">
+    <div class="title">
+      <h2 id="schedule">{tr("Расписание резервного копирования", "Backup schedule")}</h2>
+      <span class="{badge}" role="status">{labels[phase]}</span>
+    </div>
+    {content}
+  </section>"""
+
+
 def render(view, token, lang) -> str:
     """Render a snapshot. Only an explicit, confirmed POST requests a change."""
     lang = "ru" if lang == "ru" else "en"
@@ -150,6 +290,11 @@ def render(view, token, lang) -> str:
     }
     phase = view["phase"]
     message = view["message"]
+    schedule = view.get("schedule")
+    scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"])
+    if scheduled:
+        messages["RESUME"] = tr("Проверьте незавершённое задание в расписании.",
+                                "Check the unfinished job in the schedule.")
     warning = phase not in phases or phase in ("BLOCKED", "FAILED")
     badge = "badge warning" if warning else "badge"
     notice = ""
@@ -187,7 +332,7 @@ def render(view, token, lang) -> str:
             (tr("Лимит", "Limit"), _limit(profile, tr)),
         ])
     settings.extend([
-        (tr("Запуск", "Trigger"), tr("Вручную", "Manual")),
+        (tr("Запуск", "Trigger"), tr("По расписанию", "Scheduled") if scheduled else tr("Вручную", "Manual")),
         (tr("Путь источника", "Source path"), tr("Только чтение", "Read only")),
         (tr("Размещение", "Placement"), tr("1 доверенный приёмник", "1 trusted receiver")),
         (tr("Облако", "Cloud storage"), tr("Не используется", "Not used")),
@@ -215,13 +360,14 @@ def render(view, token, lang) -> str:
       {notice}
       <p>{status}</p>
       {generation}
-      {_controls(view, token, lang, tr)}
+      {"" if scheduled else _controls(view, token, lang, tr)}
     </section>
     <section aria-labelledby="settings">
       <h2 id="settings">{tr("Параметры", "Settings")}</h2>
       <dl>{rows}</dl>
     </section>
   </div>
+  {_schedule_card(schedule, token, lang, tr) if schedule is not None else ""}
   <section class="history" aria-labelledby="history">
     <h2 id="history">{tr("История поколений", "Generation history")}</h2>
     {history}
