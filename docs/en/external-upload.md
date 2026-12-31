@@ -2,6 +2,12 @@
 
 [Русский](../ru/external-upload.md)
 
+## Choosing the next upload target
+
+A worker with two execution slots can receive three ready uploads in the order A1, A2, B1. If target A permits one concurrent request, the worker starts A1 and B1 first. It accounts for operations already running on each target. When no other eligible target is ready, A2 can still prepare data locally. The HTTP client enforces the request limits.
+
+The preference applies only within a consecutive group of new, ready uploads. The worker keeps the order across peer transfers, pauses, repairs, retries and inactive plans. Two target IDs can share an account or a link. Their shared budgets continue to apply. This ordering does not change the signed assignment or guarantee extra bandwidth.
+
 The AT-27 test `TestBootstrapSameEndpointSeparatesNamespaceCredentials` targets one HTTPS collection with two namespaces. The same part ID needs a separate write in each. A foreign domain, a missing key and an expired key are rejected locally. A swapped key and a revoked key receive one denial each. A fresh client reads the replacement credential under the same profile ID while the other namespace remains readable. The fixture enforces prefix permissions. A live target needs its own permission checks. Existing open clients must resolve a new credential before reuse.
 
 The G3 candidate adds S3-compatible and WebDAV adapters in `internal/storage` and cached signed upload plans in `internal/upload`. Three independent Linux worker processes can upload different ciphertext parts of the same file, take over after a worker stops and publish a complete generation. No continuously available control plane or coordinator is required after plan delivery. The installed worker uses the same durable upload queue and backend adapters. Full G3 and M3 acceptance remain **NOT_VERIFIED**.

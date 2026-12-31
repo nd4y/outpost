@@ -136,6 +136,11 @@ func recoveryFlags(all *flag.FlagSet) *flag.FlagSet {
 		names = []string{"bootstrap", "domain", "target", "require-isolation"}
 	case "worker-replica-conflict-status", "worker-replica-media-status":
 		names = []string{"bootstrap", "domain", "require-isolation"}
+	case "restore-kit", "verify-kit":
+		names = []string{"key", "store", "version", "require-isolation"}
+		if all.Name() == "restore-kit" {
+			names = append(names, "output")
+		}
 	case "restore-replica", "verify-replica", "list-replica":
 		names = append(names, "key", "store", "output", "input")
 	case "list-external":
@@ -304,6 +309,12 @@ func run(ctx context.Context, args []string) (any, error) {
 	flags = recoveryFlags(flags)
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 		return nil, errUsage
+	}
+	if args[0] == "restore-kit" || args[0] == "verify-kit" {
+		if !filepath.IsAbs(*key) || !filepath.IsAbs(*store) || !storage.ID(*version) ||
+			args[0] == "restore-kit" && !filepath.IsAbs(*output) {
+			return nil, errUsage
+		}
 	}
 	if export != nil && (!storage.ID(*generationID) || !storage.ID(*version) || *trustFile == "" || *key == "" ||
 		!filepath.IsAbs(*output) || args[0] == "export-replica-kit" && !filepath.IsAbs(*store) ||

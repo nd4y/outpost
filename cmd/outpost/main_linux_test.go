@@ -146,6 +146,39 @@ func TestCLIVolumeProbeAndEnrollmentBindExactEmptyTarget(t *testing.T) {
 func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 	id := storage.Hash([]byte("selection"))
 	other := storage.Hash([]byte("another selection"))
+	reject := func(args []string) {
+		t.Helper()
+		_, err := run(t.Context(), args)
+		if code, status := failure(err); code != "INVALID_ARGUMENT" || status != 2 {
+			t.Fatalf("%s accepted ambiguous or invalid arguments %v: %v", args[0], args[1:], err)
+		}
+	}
+	for _, command := range []string{"restore-kit", "verify-kit"} {
+		base := []string{command, "--key", "/unused/key", "--store", "/unused/kit", "--version", id}
+		if command == "restore-kit" {
+			base = append(base, "--output", "/unused/new")
+		} else {
+			reject(append(base, "--output", "/unused/new"))
+		}
+		for i := 1; i < len(base); i += 2 {
+			reject(slices.Delete(slices.Clone(base), i, i+2))
+			invalid := slices.Clone(base)
+			invalid[i+1] = ""
+			reject(invalid)
+			invalid[i+1] = "relative"
+			if base[i] == "--version" {
+				invalid[i+1] = "A" + id[1:]
+			}
+			reject(invalid)
+			reject(append(base, base[i], base[i+1]))
+		}
+		for _, extra := range [][]string{
+			{"--version=" + other}, {"--input", "/unused/selection"}, {"--generation", id},
+			{"--trust", "/unused/trust"}, {"--require-isolation", "--require-isolation=false"}, {"unexpected"},
+		} {
+			reject(append(base, extra...))
+		}
+	}
 	for _, command := range []string{"restore-replica", "verify-replica", "restore-external", "audit-external", "list-replica", "list-external", "export-replica-kit", "export-external-kit"} {
 		base := []string{command, "--output", "/unused"}
 		cases := [][]string{
@@ -178,10 +211,7 @@ func TestCLIRecoveryRejectsAmbiguousSelectorsBeforeOpeningInputs(t *testing.T) {
 			cases = append(cases, []string{"--output", "/another"}, []string{"--archive-plan", "plan", "--archive-plan-sha256", id})
 		}
 		for _, selectors := range cases {
-			_, err := run(t.Context(), append(base, selectors...))
-			if code, status := failure(err); code != "INVALID_ARGUMENT" || status != 2 {
-				t.Fatalf("%s accepted ambiguous selection %v: %v", command, selectors, err)
-			}
+			reject(append(base, selectors...))
 		}
 	}
 }
@@ -473,6 +503,25 @@ func TestCLIRestoresMaterializedReplicaWithoutIndexOrSource(t *testing.T) {
 	refuseList(id, filepath.Join(private, "incomplete.json"))
 	must(os.Rename(replicaDir, replicaDir+"-offline"))
 	detached := filepath.Join(private, "restored")
+	// The last selector matches the real kit. Silently accepting it would
+	// verify or publish the wrong version for the original request.
+	for _, command := range []string{"verify-kit", "restore-kit"} {
+		args := []string{command, "--key", ownerFile, "--store", kit, "--version", storage.Hash([]byte("absent version")), "--version=" + entry.Version}
+		if command == "restore-kit" {
+			args = append(args, "--output", detached)
+		}
+		if _, err := run(ctx, args); !errors.Is(err, errUsage) {
+			t.Fatal(command, "did not reject conflicting versions", err)
+		}
+		if _, err := os.Lstat(detached); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("conflicting selectors published a result", err)
+		}
+	}
+	value, e = run(ctx, []string{"verify-kit", "--key", ownerFile, "--store", kit, "--version=" + entry.Version, "--require-isolation=false"})
+	must(e)
+	if value.(map[string]any)["version"] != entry.Version {
+		t.Fatal("verified a different detached version")
+	}
 	_, e = run(ctx, []string{"restore-kit", "--key", ownerFile, "--store", kit, "--version", entry.Version, "--output", detached})
 	must(e)
 	restored, e := os.ReadFile(filepath.Join(detached, "private/данные"))

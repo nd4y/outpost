@@ -288,6 +288,13 @@ func (r *Registry) PreviewConfiguration(ctx context.Context, p Principal, tenant
 func (r *Registry) previewConfiguration(ctx context.Context, p Principal, tenant, node string, input SignedMutation, reportMaxAge time.Duration, details *configPreviewDetails) (Preview, error) {
 	var out Preview
 	var admitted peerVolumeAdmission
+	routes := details != nil && details.routeDomain != ""
+	if routes {
+		details.routePermissions = nil
+		if details.peer != nil || !storage.ID(details.routeDomain) || !p.Allows(tenant, details.routeDomain) {
+			return out, ErrDenied
+		}
+	}
 	if p.Validate() != nil || !p.Role("owner") || !storage.ID(tenant) || !storage.ID(node) || !storage.ID(input.Operation) || input.Reason != "POLICY_CHANGE" || !safe(input.Expected) {
 		return out, ErrDenied
 	}
@@ -327,14 +334,20 @@ func (r *Registry) previewConfiguration(ctx context.Context, p Principal, tenant
 				return e
 			}
 		}
-		out = previewChanges(old, next)
+		preview := previewChanges(old, next)
+		if routes {
+			if e := details.describeRoutes(preview, old, next); e != nil {
+				return e
+			}
+		}
+		out = preview
 		out.CandidateDigest = storage.Hash(input.Document)
-		if reportMaxAge > 0 && r.observedCapacityShortfall(s, tenant, old, next, time.Now(), reportMaxAge) {
+		if !routes && reportMaxAge > 0 && r.observedCapacityShortfall(s, tenant, old, next, time.Now(), reportMaxAge) {
 			out.CapacityState = "OBSERVED_INSUFFICIENT"
 		}
 		return nil
 	})
-	if e == nil && details != nil {
+	if e == nil && details != nil && !routes {
 		details.uploadVolumes, e = declaredUploadVolumes(ctx, next)
 		if e == nil && details.peer != nil {
 			details.peerVolume, e = r.peerVolume(ctx, admitted, details.peer.Catalog)

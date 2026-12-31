@@ -703,7 +703,7 @@
     "/api/v1/tenants/{tenant}/nodes/{node}/configuration/preview": {
       "post": {
         "operationId": "previewConfiguration",
-        "summary": "Preview exact signed candidate, observed capacity and optional declared ciphertext volumes",
+        "summary": "Preview a signed configuration, its declared ciphertext volumes or one domain's route permissions",
         "x-required-roles": ["owner"],
         "parameters": [
           {
@@ -729,7 +729,16 @@
             "schema": {
               "enum": ["declared-upload-volume", "declared-peer-volume"]
             },
-            "description": "The legacy request may include declared upload volumes. The peer option requires PeerVolumeRequest and returns the same upload volumes plus the exact catalog volume of one explicit peer job or a single retained generation selected by a signed replication rule. This does not size other generations or account for reuse."
+            "description": "Use without routeDomain. The legacy request may include declared upload volumes. The peer option requires PeerVolumeRequest and returns the same upload volumes plus the exact catalog volume of one explicit peer job or a single retained generation selected by a signed replication rule. This does not size other generations or account for reuse."
+          },
+          {
+            "name": "routeDomain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            },
+            "description": "Supply once as the sole query parameter. Use a domain with a ROUTE change in the ordinary preview. The same SignedMutation returns RoutePermissions after the same scope, signature, node and revision checks. A malformed or combined query returns 400. Insufficient permission or no ROUTE change for this domain returns 403. A revision conflict returns 409."
           },
           {
             "name": "X-Outpost-Request",
@@ -756,6 +765,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PeerVolumePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoutePermissions"
                     }
                   ]
                 }
@@ -835,7 +847,7 @@
         },
         "requestBody": {
           "required": true,
-          "description": "Use SignedMutation for the ordinary preview and declared-upload-volume. Use PeerVolumeRequest only with declared-peer-volume. The encoded JSON is limited to 44743338 bytes for ordinary requests and 55928149 bytes for a peer preview.",
+          "description": "Use SignedMutation for the ordinary preview, routeDomain and declared-upload-volume. Use PeerVolumeRequest only with declared-peer-volume. The encoded JSON is limited to 44743338 bytes for SignedMutation and 55928149 bytes for a peer preview.",
           "content": {
             "application/json": {
               "schema": {
@@ -4512,6 +4524,160 @@
         },
         "required": ["format", "preview", "uploadVolumes"]
       },
+      "CloudRouteFields": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "prefixItems": [
+          {
+            "type": "string",
+            "pattern": "^node=[0-9a-f]{64}$"
+          },
+          {
+            "type": "string",
+            "pattern": "^target=[0-9a-f]{64}$"
+          }
+        ],
+        "items": false
+      },
+      "PeerRouteFields": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "prefixItems": [
+          {
+            "type": "string",
+            "enum": ["mode=push", "mode=pull"]
+          },
+          {
+            "type": "string",
+            "pattern": "^from=[0-9a-f]{64}$"
+          },
+          {
+            "type": "string",
+            "pattern": "^to=[0-9a-f]{64}$"
+          }
+        ],
+        "items": false
+      },
+      "RoutePermissions": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Permission changes for the requested ROUTE domain in the exact signed candidate. A grant or revocation does not establish a transfer, stored copy, deletion or byte count.",
+        "properties": {
+          "format": {
+            "const": "outpost-management-route-permissions-1"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "currentRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "candidateRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "candidateDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "changes": {
+            "type": "array",
+            "description": "Only the requested domain. Sort CLOUD_ROUTE by node and target, then PEER_ROUTE by mode, from and to. An empty before grants a route. An empty after revokes a route. Changing mode produces one revocation and one grant.",
+            "minItems": 1,
+            "maxItems": 2048,
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": ["CLOUD_ROUTE", "PEER_ROUTE"]
+                },
+                "domain": {
+                  "$ref": "#/components/schemas/ID"
+                },
+                "before": {
+                  "type": "array"
+                },
+                "after": {
+                  "type": "array"
+                }
+              },
+              "required": ["kind", "domain", "before", "after"],
+              "oneOf": [
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "CLOUD_ROUTE"
+                    },
+                    "before": {
+                      "const": []
+                    },
+                    "after": {
+                      "$ref": "#/components/schemas/CloudRouteFields"
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "CLOUD_ROUTE"
+                    },
+                    "before": {
+                      "$ref": "#/components/schemas/CloudRouteFields"
+                    },
+                    "after": {
+                      "const": []
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "PEER_ROUTE"
+                    },
+                    "before": {
+                      "const": []
+                    },
+                    "after": {
+                      "$ref": "#/components/schemas/PeerRouteFields"
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "PEER_ROUTE"
+                    },
+                    "before": {
+                      "$ref": "#/components/schemas/PeerRouteFields"
+                    },
+                    "after": {
+                      "const": []
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "format",
+          "node",
+          "currentRevision",
+          "candidateRevision",
+          "candidateDigest",
+          "domain",
+          "changes"
+        ]
+      },
       "Preview": {
         "type": "object",
         "additionalProperties": false,
@@ -4569,17 +4735,34 @@
                       "items": {
                         "$ref": "#/components/schemas/ID"
                       },
-                      "maxItems": 256
+                      "maxItems": 1024
                     },
                     "after": {
                       "type": "array",
                       "items": {
                         "$ref": "#/components/schemas/ID"
                       },
-                      "maxItems": 256
+                      "maxItems": 1024
                     }
                   },
-                  "required": ["kind", "domain", "before", "after"]
+                  "required": ["kind", "domain", "before", "after"],
+                  "if": {
+                    "properties": {
+                      "kind": {
+                        "const": "ROUTE"
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "before": {
+                        "maxItems": 256
+                      },
+                      "after": {
+                        "maxItems": 256
+                      }
+                    }
+                  }
                 },
                 {
                   "type": "object",

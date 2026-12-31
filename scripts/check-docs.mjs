@@ -987,6 +987,12 @@ const requiredFlows = [
     "cmd/outpost/cli_flow_linux_test.go",
     "TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory",
   ],
+  [
+    ["REQ-16"],
+    "internal/management/config_routes_linux_test.go",
+    "TestManagementPreviewRoutePermissions",
+  ],
+  [["REQ-27"], "internal/worker/cloud_linux_test.go", "TestWorkerPrefersAvailableUploadTarget"],
   [["REQ-39", "REQ-51"], "scripts/check-container.py", "test_current_clean_installation"],
   [
     ["REQ-39", "REQ-51"],

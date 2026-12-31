@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show newly allowed and revoked routes in the owner preview. Prefer another ready upload target when the first target has no spare request slot. Reject duplicate version selectors for offline file kits.
+
 - Create separate owner and planner signing keys offline with `outpost signing-keygen`. The two installation guides now cover the first domain, signed receiver policy, source enrollment and independent restore.
 
 - Save an exact file version with `export-replica-kit` or `export-external-kit`. The owner can verify and restore the encrypted kit offline with the recovery key.

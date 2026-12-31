@@ -20,6 +20,8 @@ If you have the recovery key and a trusted generation ID but have lost the file 
 
 ## Connect nodes
 
+The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.
+
 For a new test domain, [create independent signing keys and the first receiver policy](docs/en/worker-install.md#first-signing-keys-and-receiver-policy). Then [enroll a source and restore a sample](docs/en/worker-install.md#prepare-the-first-source). If you use central management, [configure the service](docs/en/management-service.md#first-service-profile) and [register the node](docs/en/management-api.md#enroll-the-first-node) separately.
 
 The [preparation step](docs/en/worker-install.md#prepare-the-worker-image-and-directories) checks the selected data disk and previews a local build. Approve the plan to build the image from the verified download and create two empty directories.

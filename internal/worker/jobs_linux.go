@@ -43,6 +43,7 @@ func (w *Worker) beginJob(v *view, j control.Job) error {
 }
 
 func (w *Worker) jobs(v *view) error {
+	windows := uploadWindows(v.cfg.Jobs)
 	results := make(chan result, v.cfg.Limits.Parallel)
 	running := map[string]bool{}
 	coverageNext := map[string]time.Time{}
@@ -200,6 +201,7 @@ func (w *Worker) jobs(v *view) error {
 		if preferCapture && scheduleCapture(1) {
 			preferCapture = false
 		}
+		w.preferUploadTargets(v, s, desired, running, time.Now(), windows)
 		var release *peerCleanup
 		for _, j := range desired {
 			if j.Executor != w.node || s.Rejected[j.Operation] != "" || running[j.Operation] || len(running) >= v.cfg.Limits.Parallel || v.paused(j.Domain, j.Operation) || s.Controls.paused(j.Domain, j.Operation) {

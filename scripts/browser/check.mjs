@@ -2084,6 +2084,180 @@ try {
     } finally {
       await page.unroute(query);
     }
+    // This candidate changes only placement edges. No replication rule or
+    // external job is needed for a newly authorized recipient to be visible.
+    const signed = await fs.readFile(meta.routeConfig);
+    const placement = JSON.parse(signed.toString("utf8")).domains.find(
+      (d) => d.placement.domain === meta.domain,
+    ).placement;
+    const details = "/configuration/preview?routeDomain=" + meta.domain;
+    const box = page.locator("#config-changes");
+    const rows = box.locator("section tbody tr");
+    const previewButton = page.locator("#config-form").getByRole("button", {
+      name: "Preview changes",
+      exact: true,
+    });
+    await page.locator("#config-file").setInputFiles(meta.routeConfig);
+    const arrived = page.waitForResponse((response) => response.url().endsWith(details));
+    await previewButton.click();
+    const response = await arrived;
+    assert.equal(response.status(), 200);
+    const permissions = await response.json();
+    assert.equal(permissions.candidateDigest, createHash("sha256").update(signed).digest("hex"));
+    await contains(page, "#config-changes", "Where data may go");
+    assert.equal(await rows.count(), 2);
+    for (const locale of ["en", "ru", "en"]) {
+      if ((await page.locator("#language").inputValue()) !== locale)
+        await page.locator("#language").selectOption(locale);
+      const ru = locale === "ru";
+      assert.deepEqual(await rows.nth(0).getByRole("cell").allTextContents(), [
+        ru ? "Разрешение отозвано" : "Permission removed",
+        ru ? "Внешнее хранилище" : "External storage",
+        meta.node,
+        placement.targets[0],
+        ru ? "Выгрузка" : "Upload",
+      ]);
+      assert.deepEqual(await rows.nth(1).getByRole("cell").allTextContents(), [
+        ru ? "Передача разрешена" : "Allowed by this change",
+        ru ? "Между нодами" : "Between nodes",
+        placement.transit[0],
+        meta.node,
+        "pull",
+      ]);
+    }
+    // Copy only the real ROUTE hashes and permission rows into a second allowed
+    // domain. Keep the signed candidate and both reads of its actual domain.
+    await page.route(
+      query,
+      async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const preview = body.preview;
+        const actual = preview.changes.find((c) => c.kind === "ROUTE" && c.domain === meta.domain);
+        preview.changes.push({ ...actual, domain: meta.otherDomain });
+        if (!preview.changedDomains.includes(meta.otherDomain))
+          preview.changedDomains.push(meta.otherDomain);
+        await route.fulfill({ response, json: body });
+      },
+      { times: 1 },
+    );
+    await previewButton.click();
+    const choice = box.getByRole("combobox", { name: "Domain with changed routes", exact: true });
+    await choice.waitFor({ timeout: 5000 });
+    assert.equal(await choice.inputValue(), meta.domain);
+    const second = new URL(response.url());
+    second.searchParams.set("routeDomain", meta.otherDomain);
+    await page.route(
+      second.href,
+      (route) =>
+        route.fulfill({
+          json: {
+            ...permissions,
+            domain: meta.otherDomain,
+            changes: permissions.changes.map((c) => ({ ...c, domain: meta.otherDomain })),
+          },
+        }),
+      { times: 1 },
+    );
+    await choice.press("Home");
+    await page.keyboard.press("ArrowDown");
+    const selected = "#config-changes section code";
+    await contains(page, selected, meta.otherDomain);
+    assert.equal(await rows.count(), 2);
+    assert.equal(await choice.inputValue(), meta.otherDomain);
+    assert(await choice.evaluate((select) => select.matches(":focus-visible")));
+
+    // Hold the return to the original domain. A disabled button and a direct
+    // click event must both leave the durable journal and remote policy alone.
+    const gate = Promise.withResolvers();
+    const apply = page.locator("#apply-config");
+    const retry = page
+      .locator("#operations tbody tr")
+      .filter({ hasText: commandBody.operationId })
+      .getByRole("button", { name: /^Retry same request,/ });
+    let puts = 0;
+    const blockPut = (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      puts++;
+      return route.abort("failed");
+    };
+    const checkBlocked = async () => {
+      assert(await apply.isDisabled());
+      assert(
+        await apply.evaluate(async (button) => {
+          const key = Object.keys(localStorage).find((k) => k.startsWith("outpost-operations-2-"));
+          const before = localStorage.getItem(key);
+          button.click();
+          button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+          // The UI schedules submit in a microtask. Wait behind any dispatch it started.
+          await Promise.resolve();
+          await navigator.locks.request(
+            key + "-dispatch",
+            { signal: AbortSignal.timeout(3000) },
+            () => {},
+          );
+          return before !== null && localStorage.getItem(key) === before;
+        }),
+      );
+      assert.equal(puts, 0);
+    };
+    await page.route("**/configuration", blockPut);
+    await page.route(
+      response.url(),
+      async (route) => {
+        await gate.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await Promise.all([
+        page.waitForRequest(response.url(), { timeout: 5000 }),
+        page.keyboard.press("ArrowUp"),
+      ]);
+      assert(await choice.isDisabled());
+      await checkBlocked();
+      // Replay only the previously admitted command. Its submit finally must
+      // not enable configuration approval during the outstanding domain read.
+      await page.route(
+        "**/commands",
+        (route) =>
+          route.request().postData() === JSON.stringify(commandBody)
+            ? route.continue()
+            : route.abort("failed"),
+        { times: 1 },
+      );
+      const [replay] = await Promise.all([
+        page.waitForResponse("**/commands", { timeout: 5000 }),
+        retry.press("Enter", { timeout: 5000 }),
+      ]);
+      assert.equal(replay.status(), 202);
+      await contains(page, "#notice", "Receipt received");
+      await page.locator("#send-command:enabled").waitFor({ state: "attached", timeout: 5000 });
+      await checkBlocked();
+    } finally {
+      gate.resolve();
+      await page.unroute("**/configuration", blockPut);
+    }
+    await contains(page, selected, meta.domain);
+    assert.equal(await choice.inputValue(), meta.domain);
+    assert.equal(await rows.count(), 2);
+    assert(await apply.isEnabled());
+    assert(await retry.evaluate((button) => button === document.activeElement));
+    const routeQuery = /\/configuration\/preview\?routeDomain=[0-9a-f]{64}$/;
+    await page.route(routeQuery, async (route) => {
+      const current = await route.fetch();
+      const data = await current.json();
+      data.changes[1].after[0] = "mode=push";
+      await route.fulfill({ response: current, json: data });
+    });
+    try {
+      await previewButton.click();
+      await contains(page, "#notice", "Invalid input or response");
+      assert(await page.locator("#config-preview").isHidden());
+    } finally {
+      await page.unroute(routeQuery);
+    }
   });
   await test("open preview keeps focus and page in English and Russian", async () => {
     const query = /\/configuration\/preview\?include=declared-upload-volume$/;

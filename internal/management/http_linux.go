@@ -352,7 +352,9 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		parts[4] == "nodes" && storage.ID(parts[5]) && parts[6] == "configuration" && parts[7] == "preview"
 	includeUploadVolume := configPreview && r.URL.RawQuery == "include=declared-upload-volume"
 	includePeerVolume := configPreview && r.URL.RawQuery == "include=declared-peer-volume"
-	if r.URL.RawQuery != "" && !includeEarliestWholeRestore && !includeUploadVolume && !includePeerVolume {
+	routeDomain, hasRouteDomain := strings.CutPrefix(r.URL.RawQuery, "routeDomain=")
+	includeRoutes := configPreview && hasRouteDomain && len(routeDomain) == 64 && storage.ID(routeDomain)
+	if r.URL.RawQuery != "" && !includeEarliestWholeRestore && !includeUploadVolume && !includePeerVolume && !includeRoutes {
 		paged := r.Method == http.MethodGet && (len(parts) == 5 && (parts[4] == "nodes" || parts[4] == "audit") || len(parts) == 9 && (parts[8] == "generations" || parts[8] == "jobs" || parts[8] == "command-status") || len(parts) == 7 && parts[6] == "commands")
 		if !paged {
 			failHTTP(w, ErrInvalid)
@@ -587,7 +589,7 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTP(w, 200, out)
 		return
 	}
-	if action == "configuration" && (r.URL.RawQuery == "" || includeUploadVolume || includePeerVolume) {
+	if action == "configuration" && (r.URL.RawQuery == "" || includeUploadVolume || includePeerVolume || includeRoutes) {
 		if len(parts) == 7 && r.Method == http.MethodGet {
 			out, e := h.registry.Configuration(ctx, p, tenant, node)
 			if e != nil {
@@ -619,10 +621,20 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPost {
 				if includeUploadVolume {
 					details = &configPreviewDetails{}
+				} else if includeRoutes {
+					details = &configPreviewDetails{routeDomain: routeDomain}
 				}
 				out, e := h.registry.previewConfiguration(ctx, p, tenant, node, input, h.maxAge, details)
 				if e != nil {
 					failHTTP(w, e)
+					return
+				}
+				if includeRoutes {
+					writeHTTP(w, 200, RoutePermissionPreview{
+						Format: RoutePermissionPreviewFormat, Node: out.Node,
+						CurrentRevision: out.CurrentRevision, CandidateRevision: out.CandidateRevision,
+						CandidateDigest: out.CandidateDigest, Domain: routeDomain, Changes: details.routePermissions,
+					})
 					return
 				}
 				if includePeerVolume {

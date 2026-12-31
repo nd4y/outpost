@@ -181,6 +181,21 @@ func TestManagementBrowserFixture(t *testing.T) {
 	must(t, e)
 	_, e = f.r.PublishReport(context.Background(), f.e.Node, f.e.Tenant, f.e.Node, raw)
 	must(t, e)
+	// A second preview at the same next revision changes only route permissions.
+	// Keep the incoming push and give the holder a pull from the same source.
+	routes := cfg
+	routes.Revision++
+	routes.Domains = slices.Clone(cfg.Domains)
+	placement := &routes.Domains[0].Placement
+	pull := placement.Edges[0]
+	pull.Mode = "pull"
+	placement.Edges = append(slices.Clone(placement.Edges), pull)
+	placement.CloudEdges = placement.CloudEdges[1:]
+	routeRaw, e := control.Sign(routes, f.owner)
+	must(t, e)
+	routeConfig := filepath.Join(dir, "policy-routes.json")
+	must(t, os.WriteFile(routeConfig, routeRaw, 0600))
+
 	cfg.Revision++
 	cfg.Limits.Parallel++
 	edge := cfg.Domains[0].Placement.Edges[0]
@@ -214,6 +229,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 	meta := map[string]any{"url": h.server.URL, "clients": clients, "tenant": f.e.Tenant, "node": f.e.Node, "domain": id("domain"), "otherDomain": id("second-domain"), "generation": id("generation"), "preset": id("browser-recovery-preset"), "config": config, "futureConfig": future, "observedUnix": view.ObservedUnix, "pendingCommand": pending, "cloudTarget": id("browser-cloud-target"), "pendingTarget": id("browser-pending-target"), "cloudVerifiedUnix": view.ObservedUnix - 300, "otherTarget": cfg.Targets[1].ID}
 	meta["maintenancePermit"], meta["maintenanceOperation"] = permit, operation
 	meta["otherPermit"] = other
+	meta["routeConfig"] = routeConfig
 	raw, e = json.Marshal(meta)
 	must(t, e)
 	must(t, os.WriteFile(filepath.Join(dir, "ready.json"), raw, 0600))

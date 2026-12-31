@@ -1661,10 +1661,14 @@
         {
           "path": "internal/worker/placement_recording_linux_test.go",
           "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
+        },
+        {
+          "path": "internal/management/config_routes_linux_test.go",
+          "name": "TestManagementPreviewRoutePermissions"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
-      "remaining": "Installation, long-outage and complete process-level acceptance. A retained-history rule states its scope and recipients. Its total transfer volume is unknown without inventory for all retained generations."
+      "remaining": "Verify the selected operational policy and recipient changes on the admitted topology. The signed route preview identifies changed permissions. Transfer volume for all retained generations remains unknown without the full inventory."
     },
     {
       "id": "REQ-17",
@@ -4298,7 +4302,7 @@
       "id": "REQ-27",
       "workstream": "external",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/storage", "internal/upload"],
+      "implementation": ["internal/storage", "internal/upload", "internal/worker"],
       "checks": [
         {
           "path": "internal/upload/queue_handoff_linux_test.go",
@@ -4551,16 +4555,20 @@
         {
           "path": "internal/storage/traffic_linux_test.go",
           "name": "TestConditionalAdmissionSeparatesReadAndWriteTimeouts"
+        },
+        {
+          "path": "internal/worker/cloud_linux_test.go",
+          "name": "TestWorkerPrefersAvailableUploadTarget"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
-      "remaining": "Actual endpoint capability admission, account-wide and shared-link budgets, adaptive assignment and full wire costs."
+      "remaining": "Measure concurrency, progress and resource costs for the admitted worker, account and link profiles. Target ordering is local and preserves signed assignments. It does not coordinate request budgets across different processes."
     },
     {
       "id": "REQ-28",
       "workstream": "external",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/storage", "internal/upload"],
+      "implementation": ["internal/storage", "internal/upload", "internal/worker"],
       "checks": [
         {
           "path": "internal/upload/body_timeout_linux_test.go",
@@ -4696,13 +4704,13 @@
         }
       ],
       "acceptance": ["AT-16"],
-      "remaining": "Actual endpoint capability admission, account-wide and shared-link budgets, adaptive assignment and full wire costs."
+      "remaining": "Verify the configured endpoint capabilities, size limits, readback semantics, transient failures and full request costs for each admitted S3-compatible or WebDAV target."
     },
     {
       "id": "REQ-29",
       "workstream": "external",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/storage", "internal/upload"],
+      "implementation": ["internal/storage", "internal/upload", "internal/worker"],
       "checks": [
         {
           "path": "internal/upload/queue_handoff_linux_test.go",
@@ -4854,7 +4862,7 @@
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
-      "remaining": "Actual endpoint capability admission, account-wide and shared-link budgets, adaptive assignment and full wire costs."
+      "remaining": "Verify the admitted profile from retained-generation discovery through complete publication, restart, reconciliation and standalone recovery under its resource limits."
     },
     {
       "id": "REQ-30",

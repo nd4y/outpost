@@ -154,6 +154,137 @@ func TestWorkerParallelUploadsShareOneTargetRequestGate(t *testing.T) {
 	stop()
 }
 
+func TestWorkerPrefersAvailableUploadTarget(t *testing.T) {
+	f := newFixture(t)
+	w := f.nodes[0]
+	const operationWindow = 60 * time.Second
+	f.cfg.Limits.Parallel = 2
+	f.cfg.Limits.OperationMillis = operationWindow.Milliseconds()
+	pub, planner := key(t)
+	f.domain.Planner = pub
+	f.domain.Placement.Edges = nil
+	f.domain.Placement.AllowedClasses = append(f.domain.Placement.AllowedClasses, "external")
+
+	// Each target has its own HTTPS endpoint and credentials. Hold A's first
+	// authenticated request until B actually reaches its independent endpoint.
+	aHeld, bReached := make(chan struct{}), make(chan struct{})
+	overlap := make(chan bool, 1)
+	var firstA, firstB sync.Once
+	servers := map[string]*teststore.Server{}
+	target := func(secret string, before teststore.Hook) storage.Profile {
+		t.Helper()
+		server := teststore.New(t, teststore.Options{
+			Kind: "webdav", Namespace: storage.Hash([]byte(f.domain.Trust.Domain + "/" + f.domain.Trust.Repository)),
+			Logins: map[string]teststore.Login{w.node: {Secret: secret}}, Before: before,
+		})
+		p := storage.Profile{Kind: "webdav", Endpoint: server.Endpoint(), Namespace: server.Options.Namespace,
+			MaxObjectBytes: 64 << 10, Concurrency: 1, RequestsPerSecond: 1000, Attempts: 2, TimeoutMillis: 5000,
+			CredentialScope: "namespace", NoDelete: true}
+		servers[p.ID()] = server
+		f.cfg.Targets = append(f.cfg.Targets, control.Target{ID: p.ID(), Profile: p})
+		f.domain.Placement.Targets = append(f.domain.Placement.Targets, p.ID())
+		f.domain.Placement.CloudEdges = append(f.domain.Placement.CloudEdges, policy.CloudEdge{Node: w.node, Target: p.ID()})
+		return p
+	}
+	a := target("isolated-cloud-a", func(_ http.ResponseWriter, r *http.Request, _, _ string, _ []byte) bool {
+		firstA.Do(func() {
+			close(aHeld)
+			select {
+			case <-bReached:
+				overlap <- r.Context().Err() == nil
+			case <-r.Context().Done():
+				overlap <- false
+			}
+		})
+		return false
+	})
+	b := target("isolated-cloud-b", func(http.ResponseWriter, *http.Request, string, string, []byte) bool {
+		firstB.Do(func() { close(bReached) })
+		return false
+	})
+	replica, err := generation.Open(filepath.Join(DomainDirectory(w.dir, f.domain.Trust), "replica"), f.domain.Trust, false)
+	must(t, err)
+	defer replica.Close()
+	worker := upload.Worker{ID: w.node, Class: "trusted", PublicKey: w.cert.PrivateKey.(ed25519.PrivateKey).Public().(ed25519.PublicKey)}
+	job := func(name string, p storage.Profile) control.Job {
+		t.Helper()
+		op := storage.Hash([]byte(name))
+		plan, err := upload.Build(t.Context(), replica, f.generation, upload.Plan{Format: upload.Format, Operation: op,
+			Profile: p, AllowExternal: true, AllowedClasses: []string{"trusted"}, Workers: []upload.Worker{worker},
+			StartMillis: time.Now().UnixMilli(), ExpiresUnix: time.Now().Add(2 * time.Minute).Unix(), SlotMillis: 10000}, planner)
+		must(t, err)
+		return control.Job{Operation: op, Executor: w.node, Kind: "upload", Domain: f.domain.Trust.Domain,
+			Generation: f.generation, Target: p.ID(), Plan: plan}
+	}
+	a1, a2, b1 := job("A1", a), job("A2", a), job("B1", b)
+	jobs := []control.Job{a1, a2, b1}
+
+	// Freeze both initial slots before any HTTP request. Selecting A1 and A2
+	// fails the journal assertion immediately, without a provider timeout.
+	resolved, startA := make(chan struct{}, 2), make(chan struct{})
+	var resolutions atomic.Int32
+	w.resolve = func(ctx context.Context, p storage.Profile) (*storage.Backend, error) {
+		server := servers[p.ID()]
+		if server == nil {
+			return nil, ErrDenied
+		}
+		if resolutions.Add(1) <= 2 {
+			resolved <- struct{}{}
+		}
+		ready := startA
+		if p == b {
+			ready = aHeld
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ready:
+		}
+		return storage.New(p, storage.Credentials{Access: w.node, Secret: server.Options.Logins[w.node].Secret,
+			ExpiresUnix: time.Now().Add(time.Minute).Unix()}, server.Roots)
+	}
+	f.config(t, 0, jobs)
+	stop := start(t, w)
+	defer stop()
+	ctx, cancel := context.WithTimeout(t.Context(), operationWindow)
+	defer cancel()
+	for range 2 {
+		select {
+		case <-resolved:
+		case <-ctx.Done():
+			t.Fatal("two upload slots did not reach local backend preparation")
+		}
+	}
+	status, err := w.Status(ctx)
+	must(t, err)
+	first, queued, independent := status.Jobs[a1.Operation], status.Jobs[a2.Operation], status.Jobs[b1.Operation]
+	if first.Phase != "RUNNING" || independent.Phase != "RUNNING" || first.Attempts != 1 || independent.Attempts != 1 ||
+		queued.Phase != "QUEUED" || queued.Attempts != 0 {
+		t.Fatalf("unexpected first upload slots: A1=%s A2=%s B1=%s", first.Phase, queued.Phase, independent.Phase)
+	}
+	close(startA)
+	select {
+	case ok := <-overlap:
+		if !ok {
+			t.Fatal("A stopped serving its first request before B reached its target")
+		}
+	case <-ctx.Done():
+		t.Fatal("independent target did not receive a request while A was held")
+	}
+	waitFor(t, operationWindow, func() bool {
+		status, err = w.Status(t.Context())
+		return err == nil && status.Jobs[a1.Operation].Phase == "COMPLETE" &&
+			status.Jobs[a2.Operation].Phase == "COMPLETE" && status.Jobs[b1.Operation].Phase == "COMPLETE"
+	})
+	for _, j := range jobs {
+		var receipt upload.Receipt
+		must(t, json.Unmarshal(status.Jobs[j.Operation].Receipt, &receipt))
+		if receipt.Operation != j.Operation || receipt.Target != j.Target || receipt.Generation != f.generation {
+			t.Fatal("upload did not publish its own target receipt")
+		}
+	}
+}
+
 func logCloudTransferBinding(t *testing.T, ctx context.Context, w *Worker, domain control.Domain, window int64, job control.Job, kind string, admittedAt int64) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)

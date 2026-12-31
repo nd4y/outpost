@@ -87,6 +87,8 @@ For the external copy use `restore-external --bootstrap /owner/private/reader.js
 
 ### Save one version for offline recovery
 
+Both `verify-kit` and `restore-kit` require one `--version` with the exact 64-character lowercase hex version ID. Supply absolute paths to `--key` and `--store`. Only `restore-kit` takes a new absolute `--output` path. The optional `--require-isolation` flag is available on both. Repeated, empty or unrelated options stop the command with `INVALID_ARGUMENT` (exit 2) before opening the kit.
+
 While the catalog and data are available, set `VERSION_ID` to the exact `version` from the listing above (64 lowercase hex digits). Keep the same `GENERATION_ID`, `key` and `trust`. Export takes one version with all its names, including hard links. It accepts neither `--input` nor archive storage.
 
 Choose **one** source. Use a new directory under a separate private parent you own (0700). To reserve extra free space beyond the kit, add `--min-free-bytes N` (default 0).

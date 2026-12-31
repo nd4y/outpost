@@ -85,6 +85,19 @@ const words = {
     peerTo: "Receiving node",
     peerMode: "Transfer direction",
     replicationRule: "Replication rule",
+    routePermissions: "Where data may go",
+    routeDomain: "Domain with changed routes",
+    permissionHelp:
+      "This policy changes who may send and receive data. Permission alone does not start a transfer or confirm a copy.",
+    permissionType: "Route type",
+    permissionAdded: "Allowed by this change",
+    permissionRemoved: "Permission removed",
+    peerPermission: "Between nodes",
+    cloudPermission: "External storage",
+    permissionRecipient: "Receiving node or storage target",
+    permissionUpload: "Upload",
+    retainedPermissions:
+      "This request was already submitted. Check its receipt and the saved policy to review the original permissions.",
     noRule: "No rule",
     replicationEpoch: "Epoch",
     peerRevision: "Peer revision",
@@ -355,6 +368,19 @@ const words = {
     peerTo: "Принимающий узел",
     peerMode: "Направление передачи",
     replicationRule: "Правило репликации",
+    routePermissions: "Куда можно передавать данные",
+    routeDomain: "Домен с изменёнными маршрутами",
+    permissionHelp:
+      "Политика меняет разрешения на отправку и приём данных. Само разрешение не запускает передачу и не подтверждает наличие копии.",
+    permissionType: "Тип маршрута",
+    permissionAdded: "Передача разрешена",
+    permissionRemoved: "Разрешение отозвано",
+    peerPermission: "Между нодами",
+    cloudPermission: "Внешнее хранилище",
+    permissionRecipient: "Принимающая нода или хранилище",
+    permissionUpload: "Выгрузка",
+    retainedPermissions:
+      "Запрос уже отправлялся. Исходные разрешения можно сверить по квитанции и сохранённой политике.",
     noRule: "Нет правила",
     replicationEpoch: "Эпоха",
     peerRevision: "Ревизия смежного узла",
@@ -1969,6 +1995,21 @@ async function saveResponse(write) {
     throw new Error("STORAGE_AFTER");
   }
 }
+function watchDisabledFocus(control) {
+  // A disabled control loses keyboard focus. A later reply may restore it
+  // only if the operator has not moved on, even if a new control also lost focus.
+  const keyboard = control.matches(":focus-visible");
+  const watch = new AbortController();
+  const relinquish = () => watch.abort();
+  for (const type of ["focusin", "pointerdown", "keydown"])
+    document.addEventListener(type, relinquish, { capture: true, signal: watch.signal });
+  window.addEventListener("blur", relinquish, { signal: watch.signal });
+  const lostFocus = () => !watch.signal.aborted && document.activeElement === document.body;
+  return { keyboard, lostFocus, relinquish };
+}
+function canApplyConfig() {
+  return state.config && !state.config.reviewingRoutes && !state.busy;
+}
 async function submit(record, configBody) {
   // A scope change during admission also invalidates a journal retry for another domain.
   const epoch = state.epoch;
@@ -1977,7 +2018,8 @@ async function submit(record, configBody) {
     !currentJournal(source, epoch) ||
     record.tenant !== $("tenant").value ||
     (commandInView(record) && commandsBlocked()) ||
-    (record.type === "config" && state.config?.body !== configBody);
+    (record.type === "config" &&
+      (!state.config || state.config.reviewingRoutes || state.config.body !== configBody));
   if (state.busy || interrupted()) return;
   // Old browsers assigned a random ID even for signed permits. Keep their
   // records available for receipt lookup or refusal, never rewrite or resend them.
@@ -1992,16 +2034,8 @@ async function submit(record, configBody) {
     if (permit?.operation !== record.operation) throw new Error("CONFLICT");
     newWindow = permit.window;
   }
-  // A disabled submit button loses keyboard focus. A later reply may restore it
-  // only if the operator has not moved on, even if a new control also lost focus.
   const button = $(record.type === "config" ? "apply-config" : "send-command");
-  const keyboard = button.matches(":focus-visible");
-  const watch = new AbortController();
-  const relinquish = () => watch.abort();
-  for (const type of ["focusin", "pointerdown", "keydown"])
-    document.addEventListener(type, relinquish, { capture: true, signal: watch.signal });
-  window.addEventListener("blur", relinquish, { signal: watch.signal });
-  const lostFocus = () => !watch.signal.aborted && document.activeElement === document.body;
+  const { keyboard, lostFocus, relinquish } = watchDisabledFocus(button);
   state.busy = true;
   $("send-command").disabled = true;
   $("apply-config").disabled = true;
@@ -2057,7 +2091,7 @@ async function submit(record, configBody) {
   } finally {
     state.busy = false;
     $("send-command").disabled = false;
-    $("apply-config").disabled = false;
+    $("apply-config").disabled = !canApplyConfig();
     const restore = keyboard && lostFocus();
     relinquish();
     if (
@@ -2092,10 +2126,7 @@ async function previewConfig() {
     if (state.configAbort === request) state.configAbort = null;
   }
 }
-function replicationRule(fields, node) {
-  if (!Array.isArray(fields)) throw new Error("INVALID");
-  if (!fields.length) return null;
-  const keys = ["mode", "from", "to", "epoch", "peerRevision", "repair", "scope", "estimatedBytes"];
+function previewFields(fields, keys) {
   if (fields.length !== keys.length) throw new Error("INVALID");
   const rule = {};
   for (const [i, key] of keys.entries()) {
@@ -2103,6 +2134,13 @@ function replicationRule(fields, node) {
     if (typeof field !== "string" || !field.startsWith(key + "=")) throw new Error("INVALID");
     rule[key] = field.slice(key.length + 1);
   }
+  return rule;
+}
+function replicationRule(fields, node) {
+  if (!Array.isArray(fields)) throw new Error("INVALID");
+  if (!fields.length) return null;
+  const keys = ["mode", "from", "to", "epoch", "peerRevision", "repair", "scope", "estimatedBytes"];
+  const rule = previewFields(fields, keys);
   // Keep the original decimal strings for display, including values above 2^53.
   if (
     !["push", "pull"].includes(rule.mode) ||
@@ -2138,6 +2176,149 @@ function replicationSummary(rule) {
   ])
     dl.append(localized("dt", name), localized("dd", key));
   return dl;
+}
+// A permission authorizes a data path, not a replication schedule. Match the
+// complete domain diff against the hashes from the original signed preview.
+async function permissionRows(detail, preview, route) {
+  if (
+    detail?.format !== "outpost-management-route-permissions-1" ||
+    detail.node !== preview.node ||
+    detail.domain !== route.domain ||
+    detail.currentRevision !== preview.currentRevision ||
+    detail.candidateRevision !== preview.candidateRevision ||
+    detail.candidateDigest !== preview.candidateDigest ||
+    !Array.isArray(detail.changes) ||
+    !detail.changes.length ||
+    detail.changes.length > 2048
+  )
+    throw new Error("CONFLICT");
+  const old = new Set(route.before),
+    next = new Set(route.after);
+  const added = new Set(route.after.filter((key) => !old.has(key)));
+  const removed = new Set(route.before.filter((key) => !next.has(key)));
+  if (added.size + removed.size !== detail.changes.length) throw new Error("INVALID");
+  return Promise.all(
+    detail.changes.map(async (row) => {
+      const peer = row?.kind === "PEER_ROUTE";
+      if (
+        (!peer && row?.kind !== "CLOUD_ROUTE") ||
+        row.domain !== route.domain ||
+        !Array.isArray(row.before) ||
+        !Array.isArray(row.after) ||
+        Boolean(row.before.length) === Boolean(row.after.length)
+      )
+        throw new Error("INVALID");
+      const grant = row.after.length > 0;
+      const fields = previewFields(
+        grant ? row.after : row.before,
+        peer ? ["mode", "from", "to"] : ["node", "target"],
+      );
+      const edge = peer ? { from: fields.from, to: fields.to, mode: fields.mode } : fields;
+      if (
+        peer
+          ? !ID.test(edge.from) ||
+            !ID.test(edge.to) ||
+            edge.from === edge.to ||
+            !["push", "pull"].includes(edge.mode)
+          : !ID.test(edge.node) || !ID.test(edge.target)
+      )
+        throw new Error("INVALID");
+      // Match Go's fixed field order. Identifiers and modes contain only ASCII.
+      const digest = await hash(JSON.stringify(edge));
+      if (!(grant ? added : removed).delete(digest)) throw new Error("INVALID");
+      return [
+        () => localized("span", grant ? "permissionAdded" : "permissionRemoved"),
+        () => localized("span", peer ? "peerPermission" : "cloudPermission"),
+        peer ? edge.from : edge.node,
+        peer ? edge.to : edge.target,
+        peer ? edge.mode : () => localized("span", "permissionUpload"),
+      ];
+    }),
+  );
+}
+
+async function routeReview(s, mutation, preview, replay, current, signal) {
+  const routes = preview.changes.filter((change) => change.kind === "ROUTE");
+  if (!routes.length) return null;
+  if (replay) return localized("p", "retainedPermissions");
+  const domains = new Set();
+  for (const route of routes) {
+    if (
+      typeof route.domain !== "string" ||
+      !ID.test(route.domain) ||
+      domains.has(route.domain) ||
+      ![route.before, route.after].every(
+        (ids) =>
+          Array.isArray(ids) &&
+          ids.length <= 1024 &&
+          ids.every((id) => typeof id === "string" && ID.test(id)) &&
+          new Set(ids).size === ids.length,
+      )
+    )
+      throw new Error("INVALID");
+    domains.add(route.domain);
+  }
+  // Request one domain at a time. Never attach the expanded result to the
+  // durable operation journal, and never refetch on a language change.
+  const section = el("section"),
+    content = el("div");
+  section.append(localized("h3", "routePermissions"), localized("p", "permissionHelp"));
+  async function display(route) {
+    const response = await api(`${nodePath(s)}/configuration/preview?routeDomain=${route.domain}`, {
+      signal,
+      method: "POST",
+      body: mutation,
+    });
+    if (!current()) return;
+    const rows = await permissionRows(response, preview, route);
+    if (!current()) return;
+    const grid = el("div");
+    table(grid, ["change", "permissionType", "peerFrom", "permissionRecipient", "mode"], rows);
+    content.replaceChildren(el("code", route.domain), grid);
+  }
+  if (routes.length > 1) {
+    const label = el("label"),
+      choice = el("select");
+    label.append(localized("span", "routeDomain"), choice);
+    for (const domain of domains) choice.append(el("option", domain));
+    choice.addEventListener("change", async () => {
+      if (!current() || !section.isConnected || choice.disabled) return;
+      if (state.busy) {
+        choice.value = content.firstChild.textContent;
+        return;
+      }
+      const config = state.config;
+      if (!config || config.reviewingRoutes) return;
+      const { keyboard, lostFocus, relinquish } = watchDisabledFocus(choice);
+      config.reviewingRoutes = true;
+      choice.disabled = true;
+      $("apply-config").disabled = true;
+      content.replaceChildren(localized("p", "loading"));
+      try {
+        await display(routes[choice.selectedIndex]);
+      } catch (e) {
+        if (current()) {
+          const restore = lostFocus();
+          invalidateConfigPreview();
+          showError(e);
+          if (restore) $("config-file").focus();
+        }
+      } finally {
+        config.reviewingRoutes = false;
+        choice.disabled = false;
+        const restore = keyboard && lostFocus();
+        relinquish();
+        if (current() && state.config === config) {
+          $("apply-config").disabled = !canApplyConfig();
+          if (restore) choice.focus();
+        }
+      }
+    });
+    section.append(label);
+  }
+  section.append(content);
+  await display(routes[0]);
+  return section;
 }
 function configurationChange(c, node) {
   if (c.kind !== "REPLICATION") return [c.kind, c.domain, c.before.join(", "), c.after.join(", ")];
@@ -2215,6 +2396,7 @@ async function prepareConfigPreview(s, signal, current) {
     }
   }
   if (!current()) return;
+  const replay = Boolean(preview);
   let uploadVolumes = [],
     peerVolume;
   if (!preview) {
@@ -2281,9 +2463,11 @@ async function prepareConfigPreview(s, signal, current) {
     throw new Error("CONFLICT");
   // Validate every page before making any part of the preview actionable.
   const changes = preview.changes.map((c) => configurationChange(c, s.node));
+  const routes = await routeReview(s, { ...body }, preview, replay, current, signal);
+  if (!current()) return;
   body.previewDigest = digest;
   record.preview = preview;
-  state.config = { record, body };
+  state.config = { record, body, reviewingRoutes: false };
   const box = $("config-changes");
   box.replaceChildren();
   pairs(box, [
@@ -2294,6 +2478,7 @@ async function prepareConfigPreview(s, signal, current) {
     ["capacity", preview.capacityState],
     ["bytes", preview.estimatedBytes],
   ]);
+  if (routes) box.append(routes);
   const list = el("div");
   table(list, ["change", "domain", "before", "after"], changes);
   box.append(list);
@@ -2343,6 +2528,7 @@ async function prepareConfigPreview(s, signal, current) {
   } else if (catalog) {
     box.append(localized("p", "retainedPeerVolume"));
   }
+  $("apply-config").disabled = !canApplyConfig();
   $("config-preview").hidden = false;
   $("apply-config").focus();
   notice("configReady");
@@ -2688,7 +2874,7 @@ for (const id of ["config-file", "peer-catalog", "peer-operation"]) {
 }
 on("config-form", "submit", previewConfig);
 on("apply-config", "click", () =>
-  state.config ? submit(state.config.record, state.config.body) : null,
+  canApplyConfig() ? submit(state.config.record, state.config.body) : null,
 );
 on("confirm-resolution", "click", submitResolution);
 on("cancel-resolution", "click", closeResolution);

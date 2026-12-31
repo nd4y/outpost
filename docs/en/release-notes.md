@@ -23,6 +23,8 @@ Whole-product acceptance remains open. In particular, full-scale distributed tim
 
 ## First use
 
+- The owner can review changed routes before publication. Workers give preference to ready targets with spare request capacity. `verify-kit` and `restore-kit` now refuse duplicate flags, including repeated versions.
+
 - Use `outpost signing-keygen` for the [first owner and planner key pairs](worker-install.md#first-signing-keys-and-receiver-policy). The [source walkthrough](worker-install.md#prepare-the-first-source) ends with an offline restore of a sample file.
 
 Run `outpost`, `outpost help` or `outpost --help` for the same JSON response. `result.about.en` and `result.about.ru` explain what Outpost does and how to check the installed build. The first command, `outpost version`, needs no configuration and leaves backups untouched. The full command list remains in `result.commands`.

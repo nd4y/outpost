@@ -39,9 +39,11 @@ type PeerVolumePreview struct {
 }
 
 type configPreviewDetails struct {
-	uploadVolumes []DeclaredUploadVolume
-	peer          *PeerVolumeRequest
-	peerVolume    DeclaredPeerVolume
+	uploadVolumes    []DeclaredUploadVolume
+	peer             *PeerVolumeRequest
+	peerVolume       DeclaredPeerVolume
+	routeDomain      string
+	routePermissions []Change
 }
 
 type peerVolumeAdmission struct {
