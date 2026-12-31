@@ -18,6 +18,8 @@ Keep both keys separate from the kit. A newly generated key cannot recover an ex
 
 If you have the recovery key and a trusted generation ID but have lost the file version ID, [find it by name](docs/en/owner-recovery-package.md#find-a-version-by-name) on a replica or in online storage. Keep the resulting list private. [Save the selected version as an encrypted kit](docs/en/owner-recovery-package.md#save-one-version-for-offline-recovery) to restore it later without the replica, cloud storage or catalog.
 
+If you interrupt a [restore](docs/en/owner-recovery-package.md#cancel-a-file-restore), check the destination before retrying. An interrupt can arrive after the restored directory becomes visible.
+
 ## Connect nodes
 
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.

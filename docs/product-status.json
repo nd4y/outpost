@@ -6149,6 +6149,10 @@
         {
           "path": "internal/recovery/admission_linux_test.go",
           "name": "TestRecoveryAdmissionBtrfsSpace"
+        },
+        {
+          "path": "internal/filekit/cancel_publication_linux_test.go",
+          "name": "TestRestoreCancellationBeforePublication"
         }
       ],
       "acceptance": ["AT-24"],
@@ -11173,7 +11177,8 @@
         "scripts/verify-release.py",
         "scripts/package-browser-evidence.py",
         "scripts/browser/check.mjs",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "internal/filekit"
       ],
       "checks": [
         {
@@ -11543,6 +11548,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner checks generation coverage against all policy targets and rejects mismatched replies"
+        },
+        {
+          "path": "internal/filekit/cancel_publication_linux_test.go",
+          "name": "TestRestoreCancellationBeforePublication"
         }
       ],
       "acceptance": ["AT-31"],

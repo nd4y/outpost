@@ -600,6 +600,11 @@ const requiredFlows = [
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
   [
+    ["REQ-36", "REQ-49"],
+    "internal/filekit/cancel_publication_linux_test.go",
+    "TestRestoreCancellationBeforePublication",
+  ],
+  [
     ["REQ-50", "REQ-51"],
     "cmd/outpost/preindex_resume_linux_test.go",
     "TestSelectedCLIResumesHistoricalMigration",

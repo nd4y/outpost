@@ -417,6 +417,9 @@ func (s *Store) restoreDescriptor(ctx context.Context, d Descriptor, dest string
 	}
 	defer out.Close()
 	for _, n := range d.Names {
+		if err = ctx.Err(); err != nil {
+			return d, err
+		}
 		if err = out.MkdirAll(path.Dir(n), 0700); err != nil {
 			return d, err
 		}
@@ -432,6 +435,9 @@ func (s *Store) restoreDescriptor(ctx context.Context, d Descriptor, dest string
 	// Persist all created directory entries from leaves to the staging root.
 	for _, n := range d.Names {
 		for dir := path.Dir(n); ; dir = path.Dir(dir) {
+			if err = ctx.Err(); err != nil {
+				return d, err
+			}
 			f, e := out.Open(dir)
 			if e != nil {
 				return d, e
@@ -460,6 +466,10 @@ func (s *Store) restoreDescriptor(ctx context.Context, d Descriptor, dest string
 		return d, err
 	}
 	defer p.Close()
+	// After the rename the result is visible. Finish syncing it even if interrupted.
+	if err = ctx.Err(); err != nil {
+		return d, err
+	}
 	if err = unix.Renameat2(int(p.Fd()), tmp, int(p.Fd()), name, unix.RENAME_NOREPLACE); err != nil {
 		return d, err
 	}
@@ -486,6 +496,9 @@ func (s *Store) restoreRegular(ctx context.Context, out *os.Root, d Descriptor) 
 		return ce
 	}
 	for _, n := range d.Names[1:] {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
 		if err = out.Link(d.Names[0], n); err != nil {
 			return err
 		}

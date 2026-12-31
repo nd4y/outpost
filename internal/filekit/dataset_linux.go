@@ -346,14 +346,15 @@ func (s *Store) restoreSetAt(ctx context.Context, ds []Descriptor, parent *os.Ro
 	if err = s.checkpoint("restore-verified"); err != nil {
 		return summary, err
 	}
-	if err = ctx.Err(); err != nil {
-		return summary, err
-	}
 	p, err := parent.Open(".")
 	if err != nil {
 		return summary, err
 	}
 	defer p.Close()
+	// After the rename the result is visible. Finish syncing it even if interrupted.
+	if err = ctx.Err(); err != nil {
+		return summary, err
+	}
 	if err = unix.Renameat2(int(p.Fd()), tmp, int(p.Fd()), name, unix.RENAME_NOREPLACE); err != nil {
 		return summary, err
 	}

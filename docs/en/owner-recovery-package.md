@@ -81,6 +81,12 @@ Before loading the key or fetching any objects, Outpost persists `<operationId>.
 
 A completed attempt replaces the admission with `COMPLETE` or `FAILED`. Failures include a bounded `failureCode`. An interrupted operation may remain `ADMITTED`. If the final entry cannot be confirmed, the CLI returns `AUDIT_UNCONFIRMED` (exit 7) even when output already exists. In either case inspect the destination, confirm the expected version and verify its data and attributes before deciding whether to try again. Preserve the original record. A new attempt requires a new ID and a new destination.
 
+### Cancel a file restore
+
+Press Ctrl+C once and wait for the command to exit. The commands `outpost-kit restore`, `outpost-kit restore-store` and `outpost restore-kit` check for cancellation again just before renaming the verified directory. If they observe the interrupt by that check, they discard the temporary output and leave the destination untouched. You can retry with the same unused path. With auditing enabled, choose a fresh operation ID.
+
+If the rename wins the race, the directory is already visible. The reader completes the parent directory sync. Check the exit status and any audit record before deciding whether to retry. Keep an existing result and use a new path for another attempt.
+
 ### Find a version by name
 
 Use a verified checkpoint kept separately from the replica. If `recovery-package-inspect` reports `checkpointPresent=true`, check the domain, repository, epoch and sequence before setting `GENERATION_ID` to `generation`. Otherwise obtain the ID from another trusted checkpoint. `verifiedUnix` records copy verification. `snapshotUnix` dates the source snapshot. Switch to a newer generation only after explicitly checking and selecting its checkpoint.
