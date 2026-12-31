@@ -89,7 +89,24 @@ func checkWorkerTrustedRecovery(t *testing.T, interrupt bool) {
 	must(t, os.RemoveAll(filepath.Join(f.base, "source-kit")))
 	must(t, os.Remove(filepath.Join(f.base, "input")))
 	var injected atomic.Bool
+	var retries, results atomic.Int32
+	var reordered atomic.Bool
 	if interrupt {
+		w.Fault = func(point string) error {
+			switch point {
+			case "worker-command-work-requeued-durable":
+				if results.Load() != 0 {
+					reordered.Store(true)
+				}
+				retries.Add(1)
+			case "worker-command-work-result-durable":
+				if retries.Load() == 0 {
+					reordered.Store(true)
+				}
+				results.Add(1)
+			}
+			return nil
+		}
 		x.Fault = func(point string) error {
 			if point == "recovery-prepared-durable" && injected.CompareAndSwap(false, true) {
 				return context.DeadlineExceeded
@@ -103,6 +120,9 @@ func checkWorkerTrustedRecovery(t *testing.T, interrupt bool) {
 		return len(op.Ack) > 0
 	})
 	stop()
+	if interrupt && (reordered.Load() || retries.Load() < 1 || results.Load() != 1) {
+		t.Fatalf("want deferred attempts followed by one signed result, got %d deferrals and %d results", retries.Load(), results.Load())
+	}
 	if interrupt && (!injected.Load() || op.Work.Attempts < 2) {
 		t.Fatal("prepared restore did not retry after the deadline", op.Work)
 	}
@@ -240,6 +260,7 @@ func TestWorkerRecoverySIGKILLBetweenBundleAndSignedResult(t *testing.T) {
 	for _, point := range []string{"recovery-bundle-durable", "recovery-before-pin-release", "worker-command-work-result-durable"} {
 		t.Run(point, func(t *testing.T) {
 			f := newFixture(t)
+			f.cfg.Limits.OperationMillis = (75 * time.Second).Milliseconds()
 			f.endpoint(t, nil)
 			_, makeCommand := workerCommandFixture(t, f, 0, nil)
 			w := f.nodes[0]
@@ -251,9 +272,12 @@ func TestWorkerRecoverySIGKILLBetweenBundleAndSignedResult(t *testing.T) {
 			must(t, e)
 			file := filepath.Join(f.base, "recovery-child.json")
 			must(t, os.WriteFile(file, raw, 0600))
-			bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+			// Leave time for durable writes within the 120-second command window.
+			// A timeout SIGKILL is always a failure below.
+			bounded, cancel := context.WithTimeout(ctx, 90*time.Second)
 			defer cancel()
 			child := exec.CommandContext(bounded, os.Args[0], "-test.run=^TestWorkerCommandSIGKILLChild$")
+			child.WaitDelay = 5 * time.Second
 			child.Env = append(os.Environ(), "OUTPOST_WORKER_COMMAND_CHILD="+file)
 			output, e := child.CombinedOutput()
 			exit, ok := e.(*exec.ExitError)
@@ -273,7 +297,7 @@ func TestWorkerRecoverySIGKILLBetweenBundleAndSignedResult(t *testing.T) {
 			}
 			beforeRecord := actionRecord(t, w, envelope)
 			if (len(beforeRecord.Ack) > 0) != (point == "worker-command-work-result-durable") {
-				t.Fatal("wrong durable boundary")
+				t.Fatalf("wrong durable boundary at %s: phase=%s ack=%t", point, beforeRecord.Work.Phase, len(beforeRecord.Ack) > 0)
 			}
 			must(t, os.Remove(p.Presets[0].OwnerFile))
 			other, e := Open(Options{Directory: w.dir, Node: w.node, Owner: w.owner, Certificate: w.cert, Roots: w.roots, Recovery: x})

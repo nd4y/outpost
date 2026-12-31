@@ -217,6 +217,9 @@ func (w *Worker) executeAction(ctx context.Context, v *view, env command.Envelop
 }
 
 func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) error {
+	// An interrupted attempt can persist a retry without a terminal receipt.
+	// Keep the signed-result crash boundary exclusive to a saved ACK.
+	boundary := "worker-command-work-requeued-durable"
 	e := w.update(ctx, func(s *Status) error {
 		id := out.envelope.Request.Operation
 		op, ok := s.Controls.Operations[id]
@@ -287,11 +290,12 @@ func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) e
 			op.Result = nil
 		}
 		op.Ack = ack
+		boundary = "worker-command-work-result-durable"
 		s.Controls.Operations[id] = op
 		return nil
 	})
 	if e != nil {
 		return e
 	}
-	return w.point("worker-command-work-result-durable")
+	return w.point(boundary)
 }
