@@ -53,6 +53,25 @@ For a complete materialized replica, use the extracted keys, an explicit retaine
 
 For a separately exported file kit, use `restore-kit --key ... --store ... --version VERSION_ID --output ...`. Verify selected-file and complete-replica recovery separately. Both use the read-only recovery material.
 
+### Record an offline restore
+
+For an audited restore, provision an existing private directory owned by the account running Outpost (mode `0700`). Keep it separate from the kit or replica, the output tree and the keys. Do not nest the journal and either data tree. Check that the volume has free space and keep the directory stable during recovery. Retain the records privately according to your audit policy. No server, signing key or write access to the backup is needed for this journal.
+
+Append the following three arguments together to `restore-kit`, `restore-replica` or `restore-external`. Use a fresh opaque operation ID consisting of 64 lowercase hexadecimal digits, independent of the file name. Use absolute paths. For example, for a drill with a detached kit run
+
+```sh
+/owner/tools/outpost restore-kit --store /ciphertext/kit \
+  --key /owner/private/unpacked-001/recovery-owner.json \
+  --version "$VERSION_ID" --output /restore/drill \
+  --audit-dir /owner/restore-audit --operation "$OPERATION_ID" --reason RECOVERY_DRILL
+```
+
+Other reasons are `OPERATOR_REQUEST` and `INCIDENT_RESPONSE`. Partial, repeated or invalid arguments are refused. Without these three flags, the standalone reader retains its previous behavior and produces no local audit record. Use all three whenever an audit is required.
+
+Before loading the key or fetching any objects, Outpost persists `<operationId>.json` with `result=ADMITTED`. If admission fails, recovery does not start. A used ID in that directory cannot be replayed, even for a different destination. The journal stores the effective process UID (`actorUID`), command, reason, operation ID, opaque version or generation ID, scope (`KIT`, `WHOLE` or `SELECTED`) and Unix times in seconds. A shared account identifies only that account. The record omits names, paths, selection contents, credentials and raw error text. It is local evidence under the operator's control.
+
+A completed attempt replaces the admission with `COMPLETE` or `FAILED`. Failures include a bounded `failureCode`. An interrupted operation may remain `ADMITTED`. If the final entry cannot be confirmed, the CLI returns `AUDIT_UNCONFIRMED` (exit 7) even when output already exists. In either case inspect the destination, confirm the expected version and verify its data and attributes before deciding whether to try again. Preserve the original record. A new attempt requires a new ID and a new destination.
+
 ### Find a version by name
 
 Use a verified checkpoint kept separately from the replica. If `recovery-package-inspect` reports `checkpointPresent=true`, check the domain, repository, epoch and sequence before setting `GENERATION_ID` to `generation`. Otherwise obtain the ID from another trusted checkpoint. `verifiedUnix` records copy verification. `snapshotUnix` dates the source snapshot. Switch to a newer generation only after explicitly checking and selecting its checkpoint.

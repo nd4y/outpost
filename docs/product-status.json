@@ -8739,6 +8739,38 @@
         {
           "path": "internal/management/command_retry_linux_test.go",
           "name": "TestOperatorRetryKeepsSinglePauseReceipt"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_cli_linux_test.go",
+          "name": "TestCLIRecoveryAuditRequiresCompleteFlags"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_cli_linux_test.go",
+          "name": "TestCLIRecoveryAuditDetachedKitAndReplay"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_cli_linux_test.go",
+          "name": "TestCLIRecoveryAuditWholeAndSelectedReplica"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_root_linux_test.go",
+          "name": "TestRecoveryAuditRootRejectsOverlapBeforeWrites"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_root_linux_test.go",
+          "name": "TestRecoveryAuditRootAllowsSiblingAndPinsHandle"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_root_linux_test.go",
+          "name": "TestRecoveryAuditRootRequiresPrivateDirectory"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_linux_test.go",
+          "name": "TestRecoveryAuditAdmissionCancelAndInterruptedReplay"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_linux_test.go",
+          "name": "TestRecoveryAuditRefusesMissingOrAlteredRecord"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],

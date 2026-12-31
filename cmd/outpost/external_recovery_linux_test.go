@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -52,6 +53,11 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			must(err)
 			trust := generation.Trust{Domain: owner.Domain, Repository: storage.Hash([]byte("external-recovery-repository")), Epoch: 1, Writer: writer, Maintenance: maintenance}
 			namespace := storage.Hash([]byte(trust.Domain + "/" + trust.Repository))
+			auditDir := filepath.Join(root, "restore-audit")
+			operation := storage.Hash([]byte(protocol + "/selected-restore"))
+			eventPath := filepath.Join(auditDir, operation+".json")
+			var observeAdmission atomic.Bool
+			atFirstGET := make(chan []byte, 1)
 			var invalidWrite atomic.Bool
 			var raceArmed atomic.Bool
 			var temporaryFault atomic.Bool
@@ -67,6 +73,11 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 					invalidWrite.Store(true)
 					w.WriteHeader(http.StatusForbidden)
 					return true
+				}
+				if actor == "fixture-reader" && observeAdmission.CompareAndSwap(true, false) {
+					// Capture the file before returning any bytes. Check it on the test goroutine.
+					event, _ := os.ReadFile(eventPath)
+					atFirstGET <- event
 				}
 				if actor == "fixture-reader" && temporaryFault.Load() {
 					w.WriteHeader(http.StatusServiceUnavailable)
@@ -429,13 +440,60 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			if missing.ExpectedObjects == nil || missing.VerifiedObjects >= *missing.ExpectedObjects || missing.FailedObject != unrelatedRoot || missing.FailureStage != "DEPENDENCY" {
 				t.Fatal("audit did not isolate the missing dependency", missing)
 			}
+			var selectedReads int
 			for i, id := range checkpoints {
 				dest := filepath.Join(root, "selected-"+id)
+				before = server.Snapshot().Requests
 				result, code = invoke(id, dest, "--version", listed[i])
+				selectedReads = server.Snapshot().Requests - before
 				if code != 0 || !result.CheckpointMatch || result.Restored.Files != 1 || result.Generation != id {
 					t.Fatal("selected recovery needed unrelated object", code, result)
 				}
 				verify(dest, i)
+			}
+			// Compare against the last unaudited read while the unrelated root is still missing.
+			must(os.Mkdir(auditDir, 0700))
+			auditedDest := filepath.Join(root, "audited-selected")
+			auditedArgs := append([]string{"--version", listed[1]}, recoveryAuditArgs(auditDir, operation)...)
+			before = server.Snapshot().Requests
+			observeAdmission.Store(true)
+			result, code = invoke(checkpoints[1], auditedDest, auditedArgs...)
+			if code != 0 || !result.CheckpointMatch || result.Generation != checkpoints[1] || result.Restored.Files != 1 {
+				t.Fatal("audited external recovery failed", code, result)
+			}
+			if reads := server.Snapshot().Requests - before; selectedReads <= 0 || reads != selectedReads {
+				t.Fatal("local restore audit changed cloud request count", reads, selectedReads)
+			}
+			verify(auditedDest, 1)
+			event := readRecoveryAuditEvent(t, auditDir, ownerFile, operation, "restore-external", checkpoints[1], "SELECTED", "COMPLETE",
+				listed[1], "private/", "outside-alias", "other/file", "fixture-reader", "synthetic-read-secret", server.Endpoint())
+			var admitted, finished map[string]any
+			select {
+			case captured := <-atFirstGET:
+				must(json.Unmarshal(captured, &admitted))
+			default:
+				t.Fatal("no admission observation at first cloud GET")
+			}
+			must(json.Unmarshal(event, &finished))
+			if admitted["result"] != "ADMITTED" || (admitted["completedUnix"] != nil && admitted["completedUnix"] != float64(0)) {
+				t.Fatal("first cloud GET was not preceded by an open audit event")
+			}
+			delete(admitted, "completedUnix")
+			delete(finished, "completedUnix")
+			admitted["result"] = "COMPLETE"
+			if !reflect.DeepEqual(admitted, finished) {
+				t.Fatal("restore operation identity changed after admission")
+			}
+			// A fresh output path isolates operation replay from ordinary no-overwrite checks.
+			replayDest := filepath.Join(root, "replayed-selected")
+			before = server.Snapshot().Requests
+			if _, code = invoke(checkpoints[1], replayDest, auditedArgs...); code != 5 || server.Snapshot().Requests != before {
+				t.Fatal("replayed restore was not rejected before cloud access", code)
+			}
+			retained, err := os.ReadFile(eventPath)
+			must(err)
+			if _, err := os.Lstat(replayDest); !errors.Is(err, os.ErrNotExist) || !bytes.Equal(retained, event) {
+				t.Fatal("replayed restore changed the output or existing audit event")
 			}
 			// The selected kit must be exportable without the other file's root.
 			kit := filepath.Join(private, "kit")

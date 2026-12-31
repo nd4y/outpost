@@ -956,6 +956,46 @@ const requiredFlows = [
   [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptMetricValidation"],
   [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptOTLPUnknownAndZero"],
   [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptOTLPFrameBounds"],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_cli_linux_test.go",
+    "TestCLIRecoveryAuditRequiresCompleteFlags",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_cli_linux_test.go",
+    "TestCLIRecoveryAuditDetachedKitAndReplay",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_cli_linux_test.go",
+    "TestCLIRecoveryAuditWholeAndSelectedReplica",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_root_linux_test.go",
+    "TestRecoveryAuditRootRejectsOverlapBeforeWrites",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_root_linux_test.go",
+    "TestRecoveryAuditRootAllowsSiblingAndPinsHandle",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_root_linux_test.go",
+    "TestRecoveryAuditRootRequiresPrivateDirectory",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_linux_test.go",
+    "TestRecoveryAuditAdmissionCancelAndInterruptedReplay",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/recovery_audit_linux_test.go",
+    "TestRecoveryAuditRefusesMissingOrAlteredRecord",
+  ],
   [["REQ-42"], "internal/telemetry/publication_metrics_test.go", "TestPublicationMetricValidation"],
   [["REQ-42"], "internal/telemetry/publication_metrics_test.go", "TestPublicationMetricEncoding"],
   [
@@ -1136,7 +1176,7 @@ const requiredFlows = [
     "TestCLIRestoresMaterializedReplicaWithoutIndexOrSource",
   ],
   [
-    ["REQ-10", "REQ-36"],
+    ["REQ-10", "REQ-36", "REQ-43"],
     "cmd/outpost/external_recovery_linux_test.go",
     "TestCLIExternalRestoreReadsOnlySelectedCloudDependencies",
   ],
