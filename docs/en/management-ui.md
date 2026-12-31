@@ -4,7 +4,7 @@
 
 The domain view shows the effective deadline and the transfer authority observed when the policy was fetched. An open tab also warns when its device clock reaches that time. Refresh the policy after a signed renewal. If the service omits both fields, the interface marks the domain window as unknown and uses the existing command grants. See [domain deadlines](management-api.md).
 
-The management service serves its embedded interface at `/`, with `/ui/app.js`, `/ui/journal.js`, `/ui/recovery-list.js` and `/ui/app.css`. These are exact, authenticated GET routes on the configured management origin. The same client-certificate identity and local role/scope assignments apply to the interface and API. No external scripts, fonts, analytics, payload proxy or decryption keys are involved. Direct API authorization remains authoritative.
+The management service serves its embedded interface at `/`, with `/ui/app.js`, `/ui/journal.js`, `/ui/recovery-list.js`, `/ui/retention.js`, `/ui/retention-panel.js` and `/ui/app.css`. These are exact, authenticated GET routes on the configured management origin. The same client-certificate identity and local role/scope assignments apply to the interface and API. No external scripts, fonts, analytics, payload proxy or decryption keys are involved. Direct API authorization remains authoritative.
 
 Choose an enrolled node and domain to inspect sources, placement, routes, storage targets, signed reports, generations, queues and space. A report's original observation time remains visible. Missing values mean unknown, not zero. The job table can show part bytes confirmed by the reporting worker against the full signed external upload plan. Copy readiness is shown by the job phase and separate target evidence. A completed transfer is not proof of target readback or trusted restore. Refresh after an outage; changing scope clears the previous view.
 
@@ -91,6 +91,15 @@ Choose pause, resume or retry. When the current report lists eligible jobs, pres
 Leave **Job identifier** empty to pause or resume the selected domain on the selected node. Enter a job identifier to affect only that job. In the review, compare the node, domain and any job identifier with the intended target. The Submit button has an accessible description of this scope. To make a correction, press Tab and Enter to return to the operation selector.
 
 Resuming a domain leaves individual job pauses in effect. Resuming a job while its domain is paused leaves the job waiting until the domain resumes. Both actions still depend on current policy. In the offline exercise, try each scope as the owner. Final submission is disabled.
+
+## Review a retention plan and its signed steps
+
+Choose the tenant, node and domain with an owner certificate. Under **Retention plans**, use **Load plans**. The list includes plans for the full selected domain. Check the retiring node before selecting a plan. The status shows the generations, the requested window, missing evidence and any closure or release proofs. The plan and step receipts must describe the same registry revision. A newer consistent pair can replace the listing's older observation. If the registry changes between reads, reload.
+
+1. Prepare the [signed request](management-api.md) outside the browser. Use the original compact UTF-8 `outpost-retention-step-request-1` JSON in field order, up to 96 KiB, with at most one final LF. Do not select a signing key. Keep the approved file until the receipt is checked.
+2. Select **Signed request**, then **Review step**. Compare the actor, command ID, node, configuration revision, generations, expiry and digest. A `HOLD` protects a survivor. The signed retirement permit is separate. A `CLOSE` can wait for an outcome or expiry. For `RELEASE` also compare the exact outstanding hold and closure digests. One node can have several holds.
+3. Confirm only the reviewed action. **Store reviewed step** authorizes subsequent automatic execution under the worker's checks. You can cancel review until dispatch. After dispatch, wait for the receipt. Registration and storage alone do not prove execution.
+4. If the reply is lost, the page reads the index once without repeating the submission. A matching actor, command, plan, target and digest establishes storage. If the result remains uncertain, reload the plan and compare the original file and receipt. Do not issue a replacement command on that basis alone. The local review does not verify signatures. The registry performs that check.
 
 ## Review a maintenance permit
 

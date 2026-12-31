@@ -318,6 +318,68 @@
             </button>
           </div>
         </div>
+        <div id="retention-owner" role="group" aria-labelledby="retention-title" hidden>
+          <h3 id="retention-title" data-retention="heading">Retention plans</h3>
+          <p data-retention="intro">
+            Check registered plans across the selected domain. A registration or staging receipt
+            cannot confirm deletion.
+          </p>
+          <div class="actions">
+            <button type="button" id="retention-load" data-retention="load">Load plans</button>
+            <label for="retention-plan"
+              ><span data-retention="choosePlan">Plan and retiring node</span
+              ><select id="retention-plan" disabled></select
+            ></label>
+          </div>
+          <p id="retention-message" role="status"></p>
+          <div id="retention-details" hidden>
+            <h4 data-retention="current">Current plan</h4>
+            <div id="retention-info"></div>
+            <h4 data-retention="stageTitle">Staging receipts</h4>
+            <div id="retention-staged"></div>
+            <fieldset id="retention-file-group">
+              <legend data-retention="stepTitle">Review a signed step</legend>
+              <p data-retention="help">
+                Choose a signed step request, up to 96 KiB. Sign outside this browser. The service
+                verifies signatures and the worker checks execution conditions.
+              </p>
+              <label for="retention-step-file"
+                ><span data-retention="file">Signed request</span
+                ><input
+                  id="retention-step-file"
+                  type="file"
+                  accept=".json,application/json"
+                  autocomplete="off"
+                  disabled
+              /></label>
+              <div class="actions">
+                <button type="button" id="retention-step-review" data-retention="inspect" disabled>
+                  Review step
+                </button>
+              </div>
+              <div id="retention-review" hidden>
+                <h4 id="retention-action" tabindex="-1"></h4>
+                <div id="retention-summary"></div>
+                <label for="retention-confirm" class="retention-confirm"
+                  ><input id="retention-confirm" type="checkbox" autocomplete="off" /><span
+                    data-retention="consent"
+                    >I checked this plan, the affected generations and the exact signed action.
+                    Store this step for automatic execution.</span
+                  ></label
+                >
+                <div class="actions">
+                  <button type="button" id="retention-send" data-retention="submit" disabled>
+                    Store reviewed step
+                  </button>
+                  <button type="button" id="retention-cancel" data-retention="cancel">
+                    Cancel review
+                  </button>
+                </div>
+              </div>
+            </fieldset>
+            <p id="retention-result" role="status"></p>
+          </div>
+        </div>
       </section>
       <section id="configuration" aria-labelledby="configuration-title">
         <h2 id="configuration-title" data-i18n="configuration">Policy</h2>

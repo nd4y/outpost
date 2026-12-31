@@ -12,11 +12,13 @@ func TestManagementUIUsesAuthenticatedExactRoutesAndRestrictiveBrowserHeaders(t 
 	h := newHTTPFixture(t)
 	h.f.enroll(t)
 	for path, media := range map[string]string{
-		"/":                    "text/html",
-		"/ui/app.js":           "text/javascript",
-		"/ui/journal.js":       "text/javascript",
-		"/ui/recovery-list.js": "text/javascript",
-		"/ui/app.css":          "text/css",
+		"/":                      "text/html",
+		"/ui/app.js":             "text/javascript",
+		"/ui/journal.js":         "text/javascript",
+		"/ui/recovery-list.js":   "text/javascript",
+		"/ui/retention.js":       "text/javascript",
+		"/ui/retention-panel.js": "text/javascript",
+		"/ui/app.css":            "text/css",
 	} {
 		file := strings.TrimPrefix(path, "/")
 		if path == "/" {
@@ -60,7 +62,7 @@ func TestManagementUIUsesAuthenticatedExactRoutesAndRestrictiveBrowserHeaders(t 
 			t.Fatal("static mutation accepted", path, status)
 		}
 	}
-	for _, path := range []string{"/index.html", "/ui/", "/ui/%61pp.js", "/ui/../app.js", "/ui/not-found.js", "/ui/recovery%2Dlist.js", "/ui/recovery-list.js.map"} {
+	for _, path := range []string{"/index.html", "/ui/", "/ui/%61pp.js", "/ui/../app.js", "/ui/not-found.js", "/ui/recovery%2Dlist.js", "/ui/recovery-list.js.map", "/ui/retention.js.map", "/ui/retention%2Dpanel.js"} {
 		status, _ := h.request(t, h.owner, "GET", path, nil)
 		if status == 200 || status >= 300 && status < 400 {
 			t.Fatal("static directory/alias/redirect exposed", path, status)

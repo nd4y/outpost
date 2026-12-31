@@ -8,6 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { observeSessionReply } from "./session-observation.mjs";
 import { checkCommandProgress } from "./command-progress.mjs";
 import { assertRestoreScope, checkRestoreChoice } from "./restore-choice.mjs";
+import { checkOwnerRetention } from "./retention-owner.mjs";
 import { checkMaintenanceForm } from "./maintenance-form.mjs";
 import { checkMaintenanceJournal } from "./maintenance-journal.mjs";
 import { checkCellPaint } from "./cell-paint.mjs";
@@ -1517,6 +1518,18 @@ try {
       }
     }
     assert.equal(actors.size, 2);
+  });
+  await test("owner discovers retention plans and reconciles an interrupted step in the same scope", async () => {
+    for (const locale of ["en", "ru"]) {
+      const isolated = await context("owner");
+      try {
+        const view = await isolated.newPage();
+        observePage(view);
+        await checkOwnerRetention(view, meta, locale, selectScope);
+      } finally {
+        await isolated.close();
+      }
+    }
   });
   await test("owner source schedule checks direct grants, stale scope and lost replies", async () => {
     const view = await owner.newPage();

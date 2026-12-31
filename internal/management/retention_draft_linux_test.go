@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -133,6 +134,15 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 	if status, _ = h.request(t, h.owner, "POST", planPath, planInput); status != 503 {
 		t.Fatal("expected simulated lost response", status)
 	}
+	var registrations RetentionPlanIndex
+	status, raw = h.request(t, h.owner, "GET", planPath, nil)
+	if status != 200 {
+		t.Fatal("cannot discover plan after lost registration reply", status)
+	}
+	must(t, json.Unmarshal(raw, &registrations))
+	if len(registrations.Plans) != 1 || registrations.Plans[0].Operation != op {
+		t.Fatal("lost plan not discoverable")
+	}
 	var waiting RetentionPlanStatus
 	status, raw = h.request(t, h.owner, "GET", planPath+"/"+op, nil)
 	if status != 200 {
@@ -164,6 +174,17 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 	if staged.Operation != closeReq.Operation || staged.Plan != op {
 		t.Fatal(staged)
 	}
+	requireRetentionIndexJSON(t, h, planPath+"/"+op+"/steps", map[string]any{
+		"format": "outpost-retention-step-index-1", "authorization": "NONE",
+		"tenant": f.e.Tenant, "domain": trust.Domain, "registryRevision": staged.StagingRevision,
+		"planOperationId": op, "steps": []any{map[string]any{
+			"node": f.e.Node, "kind": "retention", "receipt": map[string]any{
+				"format": "outpost-retention-step-1", "planOperationId": op, "operationId": staged.Operation,
+				"actor": staged.Actor, "requestDigest": staged.RequestDigest, "stagedUnix": staged.StagedUnix,
+				"stagingRevision": staged.StagingRevision,
+			},
+		}},
+	})
 	status, raw = h.request(t, h.owner, "GET", "/api/v1/tenants/"+f.e.Tenant+"/audit", nil)
 	if status != 200 {
 		t.Fatalf("owner audit status %d", status)
@@ -223,6 +244,16 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 	if replay := stage(f, closeReq); replay != staged {
 		t.Fatal("stage replay changed original receipt", replay)
 	}
+	expectedSteps := []RetentionStepIndexItem{{Node: f.e.Node, Kind: "retention", Receipt: staged}}
+	checkSteps := func(t *testing.T) {
+		t.Helper()
+		index, e := f.r.ListRetentionPlanSteps(ctx, f.p, f.e.Tenant, trust.Domain, op)
+		must(t, e)
+		if !slices.Equal(index.Steps, expectedSteps) {
+			t.Fatal("original staging order or receipts changed")
+		}
+	}
+	checkSteps(t)
 	wantStage := Audit{
 		Sequence: staged.StagingRevision, Actor: staged.Actor, Tenant: f.e.Tenant, Domain: trust.Domain,
 		Operation: closeReq.Operation, Reason: closeReq.Reason, Action: "STAGE_RETENTION_STEP",
@@ -336,6 +367,7 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 	}
 	f.reopen(t)
 	stagedHold := stage(a, a1Req)
+	expectedSteps = append(expectedSteps, RetentionStepIndexItem{Node: a.e.Node, Kind: "retention", Receipt: stagedHold})
 	requireReconcile(t, nil, a1Req.Operation, "BLOCKED")
 	requireReconcile(t, []Principal{f.p}, a1Req.Operation, "PUBLISHED")
 	a1, ack, node := queue(a, ra, a1Req)
@@ -414,7 +446,8 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 		t.Fatal("planned operation accepted a different replica revision", e)
 	}
 	req.MaintenancePermit = signed
-	stage(f, req)
+	expectedSteps = append(expectedSteps, RetentionStepIndexItem{Node: f.e.Node, Kind: "maintenance", Receipt: stage(f, req)})
+	checkSteps(t)
 	f.r.Fault = func(point string) error {
 		if point == "management-command-intent-durable" {
 			return lost
@@ -505,7 +538,7 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 	}
 	releasedA = append(releasedA, fenced)
 	releaseB := releaseRequest(b, authorityB, b1)
-	stage(b, releaseB)
+	expectedSteps = append(expectedSteps, RetentionStepIndexItem{Node: b.e.Node, Kind: "retention", Receipt: stage(b, releaseB)})
 	requireReconcile(t, []Principal{f.p}, releaseB.Operation, "PUBLISHED")
 	c, ack, node := queue(b, rb, releaseB)
 	observe(a, 3, releasedA...)
@@ -525,6 +558,12 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 	must(t, e)
 	f.reopen(t)
 	settled := checkPlan("SETTLED", false)
+	checkSteps(t)
+	history, e := f.r.ListRetentionPlans(ctx, f.p, f.e.Tenant, trust.Domain)
+	must(t, e)
+	if history.RegistryRevision != settled.RegistryRevision || !slices.Equal(history.Plans, registrations.Plans) {
+		t.Fatal("settled registration missing or changed")
+	}
 	for _, h := range settled.Holds {
 		if h.State != "RELEASED" || h.Release == nil {
 			t.Fatal("hold settled without its release", settled)
@@ -618,6 +657,7 @@ func TestManagementRetentionPlanDispatchesSignedStepsAndReconcilesReleases(t *te
 			RetentionStepRequest{Format: RetentionStepRequestFormat, Node: f.e.Node, Command: close})
 		must(t, e)
 		requireReconcile(t, []Principal{f.p}, close.Operation, "PUBLISHED")
+		checkSteps(t)
 		items, _, e := f.r.Commands(ctx, targetNode, f.e.Tenant, f.e.Node, 0, 32)
 		must(t, e)
 		if len(items) != 1 {

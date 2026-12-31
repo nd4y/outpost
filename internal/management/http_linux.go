@@ -410,6 +410,25 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) >= 8 && parts[4] == "domains" && parts[6] == "retention" && parts[7] == "plans" {
+		if r.Method == http.MethodGet && (len(parts) == 8 || len(parts) == 10 && parts[9] == "steps") {
+			if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+				failHTTP(w, ErrInvalid)
+				return
+			}
+			var out any
+			var e error
+			if len(parts) == 8 {
+				out, e = h.registry.ListRetentionPlans(ctx, p, tenant, parts[5])
+			} else {
+				out, e = h.registry.ListRetentionPlanSteps(ctx, p, tenant, parts[5], parts[8])
+			}
+			if e != nil {
+				failHTTP(w, e)
+				return
+			}
+			writeHTTP(w, 200, out)
+			return
+		}
 		if len(parts) == 8 && r.Method == http.MethodPost {
 			var input RetentionDraftRequest
 			if e := readHTTP(w, r, &input, 16<<10); e != nil {

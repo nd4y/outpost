@@ -124,11 +124,20 @@ func (r *Registry) StageRetentionStep(ctx context.Context, p Principal, tenant, 
 		if cmdUsed || enrollUsed || configUsed || resolutionID(s, req.Operation) {
 			return ErrConflict
 		}
-		if _, e = retentionStepBinding(plan, input); e != nil {
+		grant, e := retentionStepBinding(plan, input)
+		if e != nil {
 			return e
 		}
 		if _, _, e = r.admitCommandPolicy(ctx, s, p, tenant, input.Node, req); e != nil {
 			return e
+		}
+		if grant.Action != "HOLD" && slices.Contains(plan.Plan.Request.HoldCommands, req.Operation) {
+			return ErrConflict
+		}
+		if grant.Action == "RELEASE" {
+			if e = r.checkNewRetentionRelease(ctx, s, plan, grant, storage.Hash(req.RetentionGrant)); e != nil {
+				return e
+			}
 		}
 		count := 0
 		for _, step := range s.RetentionSteps {
@@ -154,6 +163,102 @@ func (r *Registry) StageRetentionStep(ctx context.Context, p Principal, tenant, 
 		return RetentionStepReceipt{}, e
 	}
 	return out, nil
+}
+
+// A release may arrive before its prerequisites. Reject contradictions only
+// on first admission, preserving readback of steps staged by older versions.
+func (r *Registry) checkNewRetentionRelease(ctx context.Context, s registryState, plan retentionPlanRecord, release generation.RetentionProtection, digest string) error {
+	actions, e := r.planActions(s, plan)
+	if e != nil {
+		return e
+	}
+	closure, _ := json.Marshal(release.Closure)
+	closureDigest := storage.Hash(closure)
+	closing := hasPlannedClose(s, plan.Plan.Tenant, plan.Plan.Request.Preview)
+	matched, occupied := false, false
+	checkHold := func(node string, raw []byte) error {
+		hold, e := generation.VerifyRetentionProtection(raw, plan.Trust, node)
+		if e != nil {
+			return e
+		}
+		if hold.Action != "HOLD" || hold.Retirement == nil || *hold.Retirement != *release.Retirement {
+			return nil
+		}
+		samePin := node == release.Node && hold.Operation == release.Operation
+		occupied = occupied || samePin
+		if storage.Hash(raw) == release.HoldDigest {
+			if !samePin || hold.Generation != release.Generation {
+				return ErrConflict
+			}
+			matched = true
+		}
+		return nil
+	}
+	for _, a := range actions {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		switch a.link.Action {
+		case "HOLD":
+			// Once fenced, the exact digest must already be indexed. Avoid
+			// reading unrelated command files on the normal release path.
+			if matched || a.link.HoldDigest != release.HoldDigest && (closing || a.op.Node != release.Node) {
+				continue
+			}
+			req, _, e := r.commandRequest(a.op)
+			if e != nil {
+				return e
+			}
+			if e = checkHold(a.op.Node, req.RetentionGrant); e != nil {
+				return e
+			}
+		case "CLOSE":
+			if a.op.Receipt.State == "COMPLETE" {
+				ack, e := r.retentionActionAck(a.op)
+				if e != nil {
+					return e
+				}
+				if ack.State != "COMPLETE" || ack.ResultDigest != closureDigest || a.link.GrantDigest != release.Closure.GrantDigest {
+					return ErrConflict
+				}
+			}
+		case "RELEASE":
+			if a.op.Node == release.Node && a.link.HoldDigest == release.HoldDigest &&
+				a.op.Receipt.State == "COMPLETE" && a.link.GrantDigest != digest {
+				ack, e := r.retentionActionAck(a.op)
+				if e != nil {
+					return e
+				}
+				if ack.State == "COMPLETE" {
+					return ErrConflict
+				}
+			}
+		}
+	}
+	if matched {
+		return nil
+	}
+	// Once a CLOSE intent exists, admission of a new hold is fenced.
+	// A staged CLOSE alone does not impose that fence.
+	if closing {
+		return ErrConflict
+	}
+	for _, id := range plan.Plan.Request.HoldCommands {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		step, ok := s.RetentionSteps[id]
+		if !ok || step.Receipt.Plan != plan.Plan.Request.Preview.Operation || step.Input.Command.Kind != "retention" {
+			continue
+		}
+		if e := checkHold(step.Input.Node, step.Input.Command.RetentionGrant); e != nil {
+			return e
+		}
+	}
+	if occupied && !matched {
+		return ErrConflict
+	}
+	return nil
 }
 
 func retentionStepBinding(plan retentionPlanRecord, input RetentionStepRequest) (generation.RetentionProtection, error) {
@@ -232,11 +337,7 @@ func (r *Registry) admitStagedRetentionRelease(s registryState, plan retentionPl
 		if a.link.Action != "CLOSE" || a.op.Receipt.State != "COMPLETE" {
 			continue
 		}
-		envelope, _, e := r.readCommand(a.op)
-		if e != nil {
-			return e
-		}
-		ack, e := command.VerifyAck(a.op.Acknowledgement, envelope, r.owner, a.op.NodeKey, time.Now())
+		ack, e := r.retentionActionAck(a.op)
 		if e != nil {
 			return e
 		}
@@ -246,4 +347,12 @@ func (r *Registry) admitStagedRetentionRelease(s registryState, plan retentionPl
 		return errRetentionStepWaiting
 	}
 	return nil
+}
+
+func (r *Registry) retentionActionAck(o commandOperation) (command.Ack, error) {
+	envelope, _, e := r.readCommand(o)
+	if e != nil {
+		return command.Ack{}, e
+	}
+	return command.VerifyAck(o.Acknowledgement, envelope, r.owner, o.NodeKey, time.Now())
 }

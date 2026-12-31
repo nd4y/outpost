@@ -144,10 +144,16 @@ export async function makeReview(folder) {
     source[name] = sha(data);
     return data;
   }
-  const [html, css, app, journal, recoveryList] = await Promise.all(
-    ["index.html", "app.css", "app.js", "journal.js", "recovery-list.js"].map((n) =>
-      read("internal/management/ui/" + n),
-    ),
+  const [html, css, app, journal, recoveryList, retention, retentionPanel] = await Promise.all(
+    [
+      "index.html",
+      "app.css",
+      "app.js",
+      "journal.js",
+      "recovery-list.js",
+      "retention.js",
+      "retention-panel.js",
+    ].map((n) => read("internal/management/ui/" + n)),
   );
   for (const name of ["review-sample.mjs", "review-data.mjs"])
     await read("scripts/browser/" + name);
@@ -171,6 +177,9 @@ export async function makeReview(folder) {
   const map = JSON.stringify({
     imports: {
       "./journal.js": "data:text/javascript;base64," + Buffer.from(journal).toString("base64"),
+      "./retention.js": "data:text/javascript;base64," + Buffer.from(retention).toString("base64"),
+      "./retention-panel.js":
+        "data:text/javascript;base64," + Buffer.from(retentionPanel).toString("base64"),
       "./recovery-list.js":
         "data:text/javascript;base64," + Buffer.from(recoveryList).toString("base64"),
     },

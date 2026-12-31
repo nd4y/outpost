@@ -53,6 +53,31 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-31", "REQ-32", "REQ-37", "REQ-48"],
+    "internal/management/retention_index_linux_test.go",
+    "TestManagementRetentionIndexesHTTPS",
+  ],
+  [
+    ["REQ-37", "REQ-48"],
+    "internal/management/retention_index_linux_test.go",
+    "TestManagementRetentionIndexesRevisionFence",
+  ],
+  [
+    ["REQ-37", "REQ-48"],
+    "internal/management/retention_index_linux_test.go",
+    "TestManagementRetentionPlanIndexBoundedOrdering",
+  ],
+  [
+    ["REQ-31", "REQ-32", "REQ-33", "REQ-48"],
+    "internal/management/retention_admission_linux_test.go",
+    "TestManagementRetentionStepAdmissionRejectsKnownConflicts",
+  ],
+  [
+    ["REQ-31", "REQ-32", "REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner discovers retention plans and reconciles an interrupted step in the same scope",
+  ],
+  [
     ["REQ-37", "REQ-49", "REQ-48"],
     "scripts/browser/check.mjs",
     "owner selects restore versions locally and confirms whole generation explicitly",

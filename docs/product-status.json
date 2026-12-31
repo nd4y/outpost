@@ -5436,7 +5436,15 @@
       "id": "REQ-31",
       "workstream": "generations",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/generation", "internal/peer", "internal/upload"],
+      "implementation": [
+        "internal/generation",
+        "internal/peer",
+        "internal/upload",
+        "internal/management/retention_index_linux.go",
+        "internal/management/retention_dispatch_linux.go",
+        "internal/management/ui/retention.js",
+        "internal/management/ui/retention-panel.js"
+      ],
       "checks": [
         {
           "path": "internal/generation/maintenance_restore_linux_test.go",
@@ -5605,6 +5613,18 @@
         {
           "path": "internal/generation/retention_preview_linux_test.go",
           "name": "TestRetentionPreviewRejectsClosedAndUsedOperations"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionIndexesHTTPS"
+        },
+        {
+          "path": "internal/management/retention_admission_linux_test.go",
+          "name": "TestManagementRetentionStepAdmissionRejectsKnownConflicts"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-18"],
@@ -5614,7 +5634,15 @@
       "id": "REQ-32",
       "workstream": "generations",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/generation", "internal/peer", "internal/upload"],
+      "implementation": [
+        "internal/generation",
+        "internal/peer",
+        "internal/upload",
+        "internal/management/retention_index_linux.go",
+        "internal/management/retention_dispatch_linux.go",
+        "internal/management/ui/retention.js",
+        "internal/management/ui/retention-panel.js"
+      ],
       "checks": [
         {
           "path": "internal/generation/maintenance_restore_linux_test.go",
@@ -5707,6 +5735,18 @@
         {
           "path": "internal/generation/receiving_retention_linux_test.go",
           "name": "TestMaintenanceProtectsActiveReceiveAcrossRestart"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionIndexesHTTPS"
+        },
+        {
+          "path": "internal/management/retention_admission_linux_test.go",
+          "name": "TestManagementRetentionStepAdmissionRejectsKnownConflicts"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -5721,7 +5761,8 @@
         "internal/peer",
         "internal/upload",
         "internal/worker",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/management/retention_dispatch_linux.go"
       ],
       "checks": [
         {
@@ -5899,6 +5940,10 @@
         {
           "path": "internal/peer/cleanup_linux_test.go",
           "name": "TestRetryCleanupPush"
+        },
+        {
+          "path": "internal/management/retention_admission_linux_test.go",
+          "name": "TestManagementRetentionStepAdmissionRejectsKnownConflicts"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -6587,7 +6632,10 @@
         "internal/management/source_schedule_http_linux.go",
         "internal/management/ui/app.js",
         "scripts/source_dispatch.py",
-        "internal/management/ui/recovery-list.js"
+        "internal/management/ui/recovery-list.js",
+        "internal/management/retention_index_linux.go",
+        "internal/management/ui/retention.js",
+        "internal/management/ui/retention-panel.js"
       ],
       "checks": [
         {
@@ -7265,6 +7313,22 @@
         {
           "path": "scripts/test_management_socket.py",
           "name": "test_native_routes_and_safe_headers"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionIndexesHTTPS"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionIndexesRevisionFence"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionPlanIndexBoundedOrdering"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -10843,7 +10907,10 @@
         "internal/command/history.go",
         "internal/worker/controls_linux.go",
         "internal/management/commands_linux.go",
-        "internal/management/ui/recovery-list.js"
+        "internal/management/ui/recovery-list.js",
+        "internal/management/retention_index_linux.go",
+        "internal/management/retention_dispatch_linux.go",
+        "internal/management/ui/retention.js"
       ],
       "checks": [
         {
@@ -11981,6 +12048,22 @@
         {
           "path": "scripts/test_management_socket.py",
           "name": "test_invalid_paths_origins_and_methods_never_forward"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionIndexesHTTPS"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionIndexesRevisionFence"
+        },
+        {
+          "path": "internal/management/retention_index_linux_test.go",
+          "name": "TestManagementRetentionPlanIndexBoundedOrdering"
+        },
+        {
+          "path": "internal/management/retention_admission_linux_test.go",
+          "name": "TestManagementRetentionStepAdmissionRejectsKnownConflicts"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -12019,7 +12102,8 @@
         "internal/recovery/executor_linux.go",
         "internal/worker/recovery_linux.go",
         "internal/management/command_observation.go",
-        "internal/management/ui/recovery-list.js"
+        "internal/management/ui/recovery-list.js",
+        "internal/management/ui/retention-panel.js"
       ],
       "checks": [
         {
@@ -12525,6 +12609,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner selects restore versions locally and confirms whole generation explicitly"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
         }
       ],
       "acceptance": ["AT-31"],

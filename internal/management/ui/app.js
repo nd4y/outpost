@@ -1,5 +1,11 @@
 import { OperationJournal, hash, retainedMaintenance, terminal } from "./journal.js";
 import { MAX_LIST_BYTES, readRecoveryList } from "./recovery-list.js";
+import {
+  readRetentionStep,
+  matchesRetentionReceipt,
+  matchesRetentionRelease,
+} from "./retention.js";
+import { createRetentionPanel } from "./retention-panel.js";
 const $ = (id) => document.getElementById(id);
 const ID = /^[a-f0-9]{64}$/;
 const words = {
@@ -1026,7 +1032,7 @@ async function currentAuthority(record, signal) {
   renderOperations();
   if (!recordAllowed(record)) throw new Error("DENIED");
   if (
-    ["config", "report-pull", "source-schedule"].includes(record.type) &&
+    ["config", "report-pull", "source-schedule", "retention-step"].includes(record.type) &&
     !session.roles.includes("owner")
   )
     throw new Error("DENIED");
@@ -1970,6 +1976,7 @@ async function loadDomain(pull = null) {
   invalidateCommand();
   invalidateConfigPreview();
   state.loading = true;
+  retentionPanel.sync();
   state.pull = pull;
   state.schedule = null;
   renderSchedule();
@@ -2084,6 +2091,7 @@ function checkDomainDeadline() {
   if (!warning.textContent) warning.textContent = tr("deadlineReached");
   if (state.deadlineReached) return;
   state.deadlineReached = true;
+  retentionPanel.sync();
   renderSchedule();
   const moveFocus = document.activeElement?.closest(
     "#command-fields, #command-review, #generations tbody",
@@ -2098,6 +2106,7 @@ function checkDomainDeadline() {
 }
 document.addEventListener("visibilitychange", checkDomainDeadline);
 function renderPolicy() {
+  retentionPanel.sync();
   clearTimeout(domainTimer);
   renderSchedule();
   renderCoverage();
@@ -4574,5 +4583,17 @@ on("receipt-form", "submit", () =>
 );
 on("audit-refresh", "click", () => loadAudit());
 on("audit-more", "click", () => loadAudit(true));
+const retentionPanel = createRetentionPanel({
+  api,
+  scope,
+  state,
+  language: () => lang,
+  blocked: commandsBlocked,
+  currentAuthority,
+  journal: () => journal,
+  readRetentionStep,
+  matchesRetentionReceipt,
+  matchesRetentionRelease,
+});
 translate();
 loadSession();

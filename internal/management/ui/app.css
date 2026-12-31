@@ -186,6 +186,49 @@ label > span {
 #restore-list-status[data-state="invalid"] {
   color: #963000;
 }
+#retention-owner {
+  margin-top: 1.5rem;
+  border-top: 1px solid #c3ced6;
+}
+#retention-owner :is(fieldset, label, input, select, dl, dd) {
+  min-width: 0;
+  max-width: 100%;
+}
+#retention-owner select {
+  width: min(42rem, 100%);
+}
+#retention-owner :is(summary, dd, code) {
+  overflow-wrap: anywhere;
+}
+#retention-owner summary {
+  cursor: pointer;
+  padding-block: 0.6rem;
+  min-height: 44px;
+}
+#retention-owner .retention-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  max-width: 76ch;
+}
+#retention-owner input[type="checkbox"] {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+}
+#retention-staged {
+  max-height: 24rem;
+  overflow: auto;
+}
+#retention-owner [data-level="error"] {
+  color: #8d201b;
+}
+#retention-action {
+  border-inline-start: 0.35rem solid #a34a08;
+  padding: 0.7rem;
+  background: #fff3dc;
+}
+
 #scope-ids summary {
   cursor: pointer;
   padding-block: 0.6rem;
