@@ -38,7 +38,7 @@ func (ext externalCoverage) observe(report Report, digest, selected string, now 
 			Target: copy.Target, Class: "external", State: "HISTORICAL", Verification: "NONE",
 			Observer: report.Node, ReportDigest: digest, ObservedUnix: report.ObservedUnix, VerifiedUnix: copy.VerifiedUnix,
 		}
-		if a := copy.Audit; a != nil && report.Format == ExternalAuditReportFormat && a.valid(report.ObservedUnix) &&
+		if a := copy.Audit; a != nil && oneOf(report.Format, ExternalAuditReportFormat, PeerDiscoveryReportFormat) && a.valid(report.ObservedUnix) &&
 			a.ObservedUnix >= copy.VerifiedUnix && window.current(a, now) {
 			item.VerifiedUnix, item.ExpiresUnix = a.ObservedUnix, a.ExpiresUnix
 			switch a.State {

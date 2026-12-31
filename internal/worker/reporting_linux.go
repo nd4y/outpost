@@ -273,6 +273,7 @@ func (w *Worker) ManagementSnapshot(ctx context.Context, enrollment []byte, doma
 		w.observeUploadProgress(active, cfg, d, status, out.Jobs)
 		expire()
 	}
+	out.PeerDiscoveryState, out.PeerDiscovery = w.peerDiscoverySnapshot(ctx, cfg, d)
 	latest, e := w.cache.Raw(ctx)
 	if e != nil {
 		return out, e

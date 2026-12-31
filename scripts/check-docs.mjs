@@ -53,6 +53,66 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-45", "REQ-48"],
+    "internal/management/peer_discovery_linux_test.go",
+    "TestPeerDiscoveryObservationPhases",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-48"],
+    "internal/management/peer_discovery_linux_test.go",
+    "TestPeerDiscoveryReportScopeAndBounds",
+  ],
+  [
+    ["REQ-45", "REQ-19"],
+    "internal/management/peer_discovery_linux_test.go",
+    "TestPeerDiscoveryLegacyPendingReplayAndUpgrade",
+  ],
+  [
+    ["REQ-15", "REQ-37", "REQ-48"],
+    "internal/management/peer_discovery_view_linux_test.go",
+    "TestManagementPeerDiscoveryHTTPSBindsCompleteRuleSet",
+  ],
+  [
+    ["REQ-25", "REQ-37"],
+    "internal/management/peer_discovery_view_linux_test.go",
+    "TestManagementPeerDiscoveryDeliveryAcrossPolicyChanges",
+  ],
+  [
+    ["REQ-37", "REQ-48"],
+    "internal/management/peer_discovery_view_linux_test.go",
+    "TestManagementPeerDiscoveryUnboundReplay",
+  ],
+  [
+    ["REQ-15", "REQ-37", "REQ-48"],
+    "internal/management/peer_discovery_view_linux_test.go",
+    "TestManagementPeerDiscoveryHidesAllRoutesOnLostAuthority",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/management/peer_discovery_view_linux_test.go",
+    "TestManagementPeerDiscoveryReportPagesAndExternalAudit",
+  ],
+  [
+    ["REQ-15", "REQ-25", "REQ-37"],
+    "internal/worker/report_discovery_linux_test.go",
+    "TestWorkerPeerDiscoveryScopedRulesAndLegacyReport",
+  ],
+  [
+    ["REQ-25", "REQ-37"],
+    "internal/worker/report_discovery_linux_test.go",
+    "TestWorkerPeerDiscoveryUnavailableJournalAndRevision",
+  ],
+  [
+    ["REQ-25", "REQ-26", "REQ-37"],
+    "internal/worker/report_discovery_linux_test.go",
+    "TestWorkerPeerDiscoveryRecoversWithEmptyQueue",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "peer discovery explains empty queues without certifying a copy",
+  ],
+  [
     ["REQ-31", "REQ-32", "REQ-37", "REQ-48"],
     "internal/management/retention_index_linux_test.go",
     "TestManagementRetentionIndexesHTTPS",

@@ -1422,7 +1422,8 @@
         "internal/worker",
         "internal/peer",
         "internal/observation",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/management/peer_discovery_view_linux.go"
       ],
       "checks": [
         {
@@ -1500,6 +1501,18 @@
         {
           "path": "cmd/outpost/external_pins_linux_test.go",
           "name": "TestCLIExternalPinsRequiresSpecificPermittedTarget"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryHTTPSBindsCompleteRuleSet"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryHidesAllRoutesOnLostAuthority"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryScopedRulesAndLegacyReport"
         }
       ],
       "acceptance": ["AT-06", "AT-07", "AT-08", "AT-19", "AT-27"],
@@ -3403,6 +3416,10 @@
         {
           "path": "internal/worker/restore_progress_linux_test.go",
           "name": "TestWorkerRestoreProgressRestartRequeuesInterruptedAttempt"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryLegacyPendingReplayAndUpgrade"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -4645,7 +4662,8 @@
         "cmd/outpost",
         "internal/ingress",
         "internal/sourceagent",
-        "internal/generation"
+        "internal/generation",
+        "internal/worker/report_discovery_linux.go"
       ],
       "checks": [
         {
@@ -4767,6 +4785,22 @@
         {
           "path": "internal/worker/ingress_linux_test.go",
           "name": "TestWorkerFinishesRelayedCaptureOfflineAfterRestart"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryDeliveryAcrossPolicyChanges"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryScopedRulesAndLegacyReport"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryUnavailableJournalAndRevision"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryRecoversWithEmptyQueue"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
@@ -4784,7 +4818,8 @@
         "internal/peer",
         "internal/observation",
         "cmd/outpost",
-        "internal/management"
+        "internal/management",
+        "internal/worker/report_discovery_linux.go"
       ],
       "checks": [
         {
@@ -4830,6 +4865,10 @@
         {
           "path": "internal/worker/peer_resume_linux_test.go",
           "name": "TestWorkerPeerPushResumesAfterReceiverPause"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryRecoversWithEmptyQueue"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -6635,7 +6674,10 @@
         "internal/management/ui/recovery-list.js",
         "internal/management/retention_index_linux.go",
         "internal/management/ui/retention.js",
-        "internal/management/ui/retention-panel.js"
+        "internal/management/ui/retention-panel.js",
+        "internal/management/peer_discovery.go",
+        "internal/management/peer_discovery_view_linux.go",
+        "internal/worker/report_discovery_linux.go"
       ],
       "checks": [
         {
@@ -7329,6 +7371,50 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryObservationPhases"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryReportScopeAndBounds"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryHTTPSBindsCompleteRuleSet"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryDeliveryAcrossPolicyChanges"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryUnboundReplay"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryHidesAllRoutesOnLostAuthority"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryReportPagesAndExternalAudit"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryScopedRulesAndLegacyReport"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryUnavailableJournalAndRevision"
+        },
+        {
+          "path": "internal/worker/report_discovery_linux_test.go",
+          "name": "TestWorkerPeerDiscoveryRecoversWithEmptyQueue"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "peer discovery explains empty queues without certifying a copy"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -10211,7 +10297,8 @@
         "scripts/report_setup.py",
         "scripts/management_socket.py",
         "internal/sourceorder",
-        "internal/management/source_schedule_http_linux.go"
+        "internal/management/source_schedule_http_linux.go",
+        "internal/management/peer_discovery.go"
       ],
       "checks": [
         {
@@ -10737,6 +10824,22 @@
         {
           "path": "scripts/test_source_control.py",
           "name": "test_schedule_rejects_noncanonical_base64_and_bad_envelopes"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryObservationPhases"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryReportScopeAndBounds"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryLegacyPendingReplayAndUpgrade"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryReportPagesAndExternalAudit"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -10910,7 +11013,9 @@
         "internal/management/ui/recovery-list.js",
         "internal/management/retention_index_linux.go",
         "internal/management/retention_dispatch_linux.go",
-        "internal/management/ui/retention.js"
+        "internal/management/ui/retention.js",
+        "internal/management/peer_discovery.go",
+        "internal/management/peer_discovery_view_linux.go"
       ],
       "checks": [
         {
@@ -12064,6 +12169,26 @@
         {
           "path": "internal/management/retention_admission_linux_test.go",
           "name": "TestManagementRetentionStepAdmissionRejectsKnownConflicts"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryObservationPhases"
+        },
+        {
+          "path": "internal/management/peer_discovery_linux_test.go",
+          "name": "TestPeerDiscoveryReportScopeAndBounds"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryHTTPSBindsCompleteRuleSet"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryUnboundReplay"
+        },
+        {
+          "path": "internal/management/peer_discovery_view_linux_test.go",
+          "name": "TestManagementPeerDiscoveryHidesAllRoutesOnLostAuthority"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -12613,6 +12738,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "peer discovery explains empty queues without certifying a copy"
         }
       ],
       "acceptance": ["AT-31"],

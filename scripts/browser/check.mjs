@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import { observeSessionReply } from "./session-observation.mjs";
+import { checkPeerDiscovery } from "./peer-observation.mjs";
 import { checkCommandProgress } from "./command-progress.mjs";
 import { assertRestoreScope, checkRestoreChoice } from "./restore-choice.mjs";
 import { checkOwnerRetention } from "./retention-owner.mjs";
@@ -1529,6 +1530,16 @@ try {
       } finally {
         await isolated.close();
       }
+    }
+  });
+  await test("peer discovery explains empty queues without certifying a copy", async () => {
+    const isolated = await context("viewer", { viewport: { width: 360, height: 800 } });
+    const view = await isolated.newPage();
+    observePage(view);
+    try {
+      await checkPeerDiscovery(view, meta, domainURL, selectScope);
+    } finally {
+      await isolated.close();
     }
   });
   await test("owner source schedule checks direct grants, stale scope and lost replies", async () => {

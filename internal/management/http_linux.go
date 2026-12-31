@@ -859,7 +859,8 @@ func (h *httpService) reportPage(p Principal, r *http.Request, view ReportView, 
 	}
 	if kind == "generations" {
 		format := "outpost-management-generations-1"
-		if view.Format == "outpost-management-report-view-4" {
+		if oneOf(view.Format, "outpost-management-report-view-4", "outpost-management-report-view-5",
+			"outpost-management-report-view-6", "outpost-management-report-view-7") {
 			format = "outpost-management-generations-2"
 		}
 		return struct {
@@ -874,7 +875,8 @@ func (h *httpService) reportPage(p Principal, r *http.Request, view ReportView, 
 	}
 	if kind == "command-status" {
 		format := "outpost-management-command-status-1"
-		if view.Format == "outpost-management-report-view-3" || view.Format == "outpost-management-report-view-4" {
+		if oneOf(view.Format, "outpost-management-report-view-3", "outpost-management-report-view-4",
+			"outpost-management-report-view-5", "outpost-management-report-view-6", "outpost-management-report-view-7") {
 			format = "outpost-management-command-status-2"
 		}
 		items := view.Commands[offset:end]

@@ -21,6 +21,7 @@ const RecoveryReportFormat = "outpost-management-report-3"
 const CatalogReportFormat = "outpost-management-report-4"
 const ExternalReportFormat = "outpost-management-report-5"
 const ExternalAuditReportFormat = "outpost-management-report-6"
+const PeerDiscoveryReportFormat = "outpost-management-report-7"
 const CommandFormat = "outpost-management-command-1"
 const MaxEnrollment = 65536
 const MaxReport = 8 << 20
@@ -263,22 +264,24 @@ func (a ExternalAuditObservation) valid(at int64) bool {
 }
 
 type Report struct {
-	Format                string               `json:"format"`
-	Node                  string               `json:"node"`
-	Tenant                string               `json:"tenant"`
-	Domain                string               `json:"domain"`
-	EnrollmentRevision    uint64               `json:"enrollmentRevision"`
-	Sequence              uint64               `json:"sequence"`
-	ConfigurationRevision uint64               `json:"configurationRevision"`
-	ObservedUnix          int64                `json:"observedUnix"`
-	InventoryState        string               `json:"inventoryState,omitempty"`
-	Generations           []Generation         `json:"generations"`
-	Jobs                  []Job                `json:"jobs"`
-	Commands              []CommandObservation `json:"commands,omitempty"`
-	Space                 Space                `json:"space"`
-	ExternalState         string               `json:"externalState,omitempty"`
-	ExternalCopies        []ExternalCopy       `json:"externalCopies,omitempty"`
-	Signature             []byte               `json:"signature,omitempty"`
+	Format                string                     `json:"format"`
+	Node                  string                     `json:"node"`
+	Tenant                string                     `json:"tenant"`
+	Domain                string                     `json:"domain"`
+	EnrollmentRevision    uint64                     `json:"enrollmentRevision"`
+	Sequence              uint64                     `json:"sequence"`
+	ConfigurationRevision uint64                     `json:"configurationRevision"`
+	ObservedUnix          int64                      `json:"observedUnix"`
+	InventoryState        string                     `json:"inventoryState,omitempty"`
+	Generations           []Generation               `json:"generations"`
+	Jobs                  []Job                      `json:"jobs"`
+	Commands              []CommandObservation       `json:"commands,omitempty"`
+	Space                 Space                      `json:"space"`
+	ExternalState         string                     `json:"externalState,omitempty"`
+	ExternalCopies        []ExternalCopy             `json:"externalCopies,omitempty"`
+	PeerDiscoveryState    string                     `json:"peerDiscoveryState,omitempty"`
+	PeerDiscovery         []PeerDiscoveryObservation `json:"peerDiscovery,omitempty"`
+	Signature             []byte                     `json:"signature,omitempty"`
 }
 
 func stableCode(code string) bool {
@@ -293,13 +296,17 @@ func stableCode(code string) bool {
 	return true
 }
 func (r Report) Validate(e Enrollment, now time.Time) error {
-	hasExternal := r.Format == ExternalReportFormat || r.Format == ExternalAuditReportFormat
+	hasAudit := r.Format == ExternalAuditReportFormat || r.Format == PeerDiscoveryReportFormat
+	hasExternal := r.Format == ExternalReportFormat || hasAudit
 	hasCatalog := hasExternal || r.Format == CatalogReportFormat
 	if e.Validate() != nil || (!hasCatalog && r.Format != ReportFormat && r.Format != CommandReportFormat && r.Format != RecoveryReportFormat) || r.Node != e.Node || r.Tenant != e.Tenant || r.EnrollmentRevision != e.Revision || r.Sequence == 0 || !safe(r.Sequence) || !safe(r.ConfigurationRevision) || !validTime(r.ObservedUnix) || r.ObservedUnix > now.Unix() || r.ObservedUnix < e.NotBefore || r.ObservedUnix >= e.ExpiresUnix || r.Generations == nil || r.Jobs == nil || len(r.Generations) > 256 || len(r.Jobs) > 4096 || !r.Space.valid(r.ObservedUnix) || !oneOf(r.InventoryState, "", "UNKNOWN", "OBSERVED", "UNAVAILABLE") || r.InventoryState == "UNAVAILABLE" && len(r.Generations) != 0 {
 		return ErrInvalid
 	}
 	if _, ok := e.Domain(r.Domain); !ok {
 		return ErrDenied
+	}
+	if !r.validPeerDiscovery() {
+		return ErrInvalid
 	}
 	seen := map[string]bool{}
 	if len(r.Commands) > 2048 || r.Format == ReportFormat && len(r.Commands) > 0 {
@@ -372,7 +379,7 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 				return ErrInvalid
 			}
 			if a := copy.Audit; a != nil {
-				if r.Format != ExternalAuditReportFormat || copy.State != "OBSERVED_COMPLETE" || j.Phase != "COMPLETE" ||
+				if !hasAudit || copy.State != "OBSERVED_COMPLETE" || j.Phase != "COMPLETE" ||
 					audits[copy.Target] || len(audits) >= 128 || a.ObservedUnix < copy.VerifiedUnix || !a.valid(r.ObservedUnix) {
 					return ErrInvalid
 				}

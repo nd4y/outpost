@@ -21,6 +21,8 @@ const maxReporter = 12 << 20
 type Snapshot struct {
 	ExternalState         string
 	ExternalCopies        []ExternalCopy
+	PeerDiscoveryState    string                     `json:"peerDiscoveryState,omitempty"`
+	PeerDiscovery         []PeerDiscoveryObservation `json:"peerDiscovery,omitempty"`
 	EnrollmentRevision    uint64
 	ConfigurationRevision uint64
 	ObservedUnix          int64
@@ -279,6 +281,11 @@ func (r *Reporter) enqueue(ctx context.Context, in Snapshot, check func(reporter
 					break
 				}
 			}
+		}
+		if in.PeerDiscoveryState != "" || in.PeerDiscovery != nil {
+			report.Format = PeerDiscoveryReportFormat
+			report.PeerDiscoveryState = in.PeerDiscoveryState
+			report.PeerDiscovery = in.PeerDiscovery
 		}
 		raw, e := SignReport(report, grant, r.signer, time.Now())
 		if e != nil {

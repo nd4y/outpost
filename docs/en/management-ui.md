@@ -51,6 +51,12 @@ An operator can still read a receipt if the policy request succeeds but the node
 
 Under **Copies**, an owner can [request a receiver report or change its schedule](report-pull.md) when a collector is installed for the selected scope. The last delivery time describes the exchange. Use the original observation time to judge freshness. A failed delivery leaves the previous signed report visible. Refresh after an interrupted request before deciding whether to retry.
 
+## Before a transfer enters the queue
+
+Select a worker and a domain. Under **Peer discovery**, look for the peer and direction on each replication rule. PUSH sends to that peer. PULL receives from it. The time is the last check saved by the worker. A pending rule has no check time or count yet. A retry or a blocked check shows the reason and may include generations found before the error. A successful scan can find zero generations.
+
+An empty queue can mean the scan has yet to finish. Check the jobs for transfers and check complete copies for the generation you need. A discovery count certifies neither. The console hides routes when the report and policy no longer match. Missing or older reports and unavailable journals leave discovery unknown. Refresh a stale report before using the historical rows to decide what to do.
+
 ## Why an upload stopped
 
 Check the observation time, then the job’s error column. For `TARGET_CREDENTIALS_MISSING`, configure credentials locally on the worker assigned to that target. For `TARGET_AUTH`, check permissions. For `TARGET_CAPACITY`, check the target quota and object size limit before changing local storage. For conflicts or failed integrity checks, keep the existing copies and verify which objects the plan requires. The code remains visible alongside the explanation when you change languages. A queued retry clears the old error. Only a later observation can confirm completion.

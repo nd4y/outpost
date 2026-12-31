@@ -124,6 +124,40 @@ const words = {
     noCheck: "No current verification",
     ciphertextCheck: "Ciphertext verified",
     decryptedCheck: "Decrypted content verified",
+    discovery: "Peer discovery",
+    discoveryChoose: "Choose a node and domain to inspect discovery before a transfer is queued.",
+    discoveryLegacy:
+      "This report has no peer discovery section. An empty queue alone cannot show whether peers were checked.",
+    discoveryAbsent: "No discovery observation is available for this node and domain.",
+    discoveryUnknown:
+      "Peer checks could not be verified against current policy. Refresh the view and check the node policy.",
+    discoveryHistory:
+      "Historical observation only. The report is stale. Refresh before relying on these checks.",
+    discoveryHint:
+      "The time is from the last saved check. The count can include generations seen before an error. Check jobs and complete copies separately.",
+    discoveryRule: "Replication rule",
+    discoveryChecked: "Last saved check",
+    discoveryFound: "Generations seen",
+    discoveryReason: "Reason and next step",
+    discoverySend: "Send to peer",
+    discoveryReceive: "Receive from peer",
+    discoveryPeer: "Peer",
+    discoveryPending: "Awaiting first check",
+    discoveryListed: "Check succeeded",
+    discoveryRetry: "Waiting to retry",
+    discoveryBlocked: "Blocked",
+    discoveryWait: "Wait for the first observation.",
+    discoverySuccess: "Check the queue and copy status.",
+    discoveryCanceled: "The check was interrupted. Check whether transfers are paused.",
+    discoveryDeadline: "The time limit was reached. Check the connection.",
+    discoveryPolicyExpired:
+      "The authorization window ended. Check the policy and its validity period.",
+    discoveryRetryNeeded: "The worker will try again. Check peer availability if this persists.",
+    discoveryCapacity: "Check available space and the queue limit.",
+    discoveryPolicy: "Check the allowed route and the peer's authorization.",
+    discoveryConflict: "Resolve the reported conflict before retrying.",
+    discoveryIncomplete: "Check the peer's complete generation inventory.",
+    discoveryUpgrade: "Check reader compatibility before retrying.",
     jobs: "Queue",
     commandResults: "Worker results",
     commandHelp:
@@ -530,6 +564,40 @@ const words = {
     noCheck: "Нет действующей проверки",
     ciphertextCheck: "Проверены зашифрованные данные",
     decryptedCheck: "Проверено расшифрованное содержимое",
+    discovery: "Поиск поколений на соседних узлах",
+    discoveryChoose: "Выберите узел и домен для проверки поиска до появления задания в очереди.",
+    discoveryLegacy:
+      "В этой версии отчёта нет сведений о поиске. Пустая очередь сама по себе не подтверждает, что воркер проверил соседние узлы.",
+    discoveryAbsent: "Для этого узла и домена нет сведений о поиске.",
+    discoveryUnknown:
+      "Не удалось сверить результаты поиска с текущей политикой. Обновите представление и проверьте политику узла.",
+    discoveryHistory:
+      "Это исторические сведения. Отчёт устарел. Перед принятием решения обновите данные.",
+    discoveryHint:
+      "Время относится к последней сохранённой проверке. В число поколений могут входить обнаруженные до ошибки. Сверьте задания и полные копии отдельно.",
+    discoveryRule: "Правило репликации",
+    discoveryChecked: "Последняя сохранённая проверка",
+    discoveryFound: "Найдено поколений",
+    discoveryReason: "Причина и следующий шаг",
+    discoverySend: "Передача соседу",
+    discoveryReceive: "Получение от соседа",
+    discoveryPeer: "Соседний узел",
+    discoveryPending: "Ожидает первой проверки",
+    discoveryListed: "Проверка успешна",
+    discoveryRetry: "Ожидает повтора",
+    discoveryBlocked: "Заблокировано",
+    discoveryWait: "Дождитесь первой проверки.",
+    discoverySuccess: "Проверьте очередь и состояние копий.",
+    discoveryCanceled: "Проверка прервана. Уточните, приостановлена ли передача.",
+    discoveryDeadline: "Превышено время ожидания. Проверьте соединение.",
+    discoveryPolicyExpired: "Срок полномочий истёк. Проверьте политику и срок её действия.",
+    discoveryRetryNeeded:
+      "Воркер повторит попытку. Если ошибка повторяется, проверьте доступность соседнего узла.",
+    discoveryCapacity: "Проверьте свободное место и лимит очереди.",
+    discoveryPolicy: "Проверьте разрешённый маршрут и полномочия соседнего узла.",
+    discoveryConflict: "Устраните зарегистрированный конфликт перед повтором.",
+    discoveryIncomplete: "Проверьте список полных поколений на соседнем узле.",
+    discoveryUpgrade: "Проверьте совместимость версий перед повтором.",
     jobs: "Очередь",
     commandResults: "Результаты воркера",
     commandHelp:
@@ -1977,6 +2045,7 @@ async function loadDomain(pull = null) {
   invalidateConfigPreview();
   state.loading = true;
   retentionPanel.sync();
+  renderDiscovery();
   state.pull = pull;
   state.schedule = null;
   renderSchedule();
@@ -2034,9 +2103,10 @@ async function loadDomain(pull = null) {
       !Array.isArray(r.jobs) ||
       r.jobs.length > 4096 ||
       (r.commands !== undefined && (!Array.isArray(r.commands) || r.commands.length > 2048)) ||
-      !/^outpost-management-report-view-[1-6]$/.test(r.format) ||
+      !/^outpost-management-report-view-[1-7]$/.test(r.format) ||
+      !validDiscovery(r) ||
       (r.externalState !== undefined &&
-        (!/^outpost-management-report-view-[56]$/.test(r.format) ||
+        (!/^outpost-management-report-view-[567]$/.test(r.format) ||
           r.externalState !== "OBSERVED")) ||
       (r.externalCopies !== undefined &&
         (!Array.isArray(r.externalCopies) ||
@@ -2092,6 +2162,7 @@ function checkDomainDeadline() {
   if (state.deadlineReached) return;
   state.deadlineReached = true;
   retentionPanel.sync();
+  renderDiscovery();
   renderSchedule();
   const moveFocus = document.activeElement?.closest(
     "#command-fields, #command-review, #generations tbody",
@@ -2447,10 +2518,163 @@ const externalAuditLabels = new Map([
   ["UNAVAILABLE", "auditUnavailable"],
 ]);
 
+const discoveryReasons = new Map([
+  ["CANCELED", ["RETRY_WAIT", "discoveryCanceled"]],
+  ["DEADLINE", ["RETRY_WAIT", "discoveryDeadline"]],
+  ["POLICY_EXPIRED", ["RETRY_WAIT", "discoveryPolicyExpired"]],
+  ["RETRY_REQUIRED", ["RETRY_WAIT", "discoveryRetryNeeded"]],
+  ["CAPACITY_BLOCKED", ["BLOCKED", "discoveryCapacity"]],
+  ["POLICY_BLOCKED", ["BLOCKED", "discoveryPolicy"]],
+  ["CONFLICT", ["BLOCKED", "discoveryConflict"]],
+  ["DATA_INCOMPLETE", ["BLOCKED", "discoveryIncomplete"]],
+  ["UPGRADE_REQUIRED", ["BLOCKED", "discoveryUpgrade"]],
+]);
+const discoveryPhases = new Map([
+  ["PENDING", "discoveryPending"],
+  ["DISCOVERED", "discoveryListed"],
+  ["RETRY_WAIT", "discoveryRetry"],
+  ["BLOCKED", "discoveryBlocked"],
+]);
+
+function validDiscovery(report) {
+  if (report.format !== "outpost-management-report-view-7") {
+    return report.peerDiscoveryState === undefined && report.peerDiscovery === undefined;
+  }
+  if (
+    !Number.isSafeInteger(report.configurationRevision) ||
+    report.configurationRevision <= 0 ||
+    !["CURRENT", "STALE"].includes(report.state) ||
+    !Number.isSafeInteger(report.observedUnix) ||
+    report.observedUnix <= 0 ||
+    report.observedUnix > 2 ** 40 ||
+    report.externalState !== "OBSERVED"
+  )
+    return false;
+  if (report.peerDiscoveryState === "UNAVAILABLE") return report.peerDiscovery === undefined;
+  const rows = report.peerDiscovery;
+  if (
+    report.peerDiscoveryState !== "OBSERVED" ||
+    !Array.isArray(rows) ||
+    !rows.length ||
+    rows.length > 128
+  )
+    return false;
+  const seen = new Set();
+  let prior = "";
+  for (const row of rows) {
+    if (
+      !row ||
+      !discoveryPhases.has(row.phase) ||
+      typeof row.ruleId !== "string" ||
+      !ID.test(row.ruleId) ||
+      prior >= row.ruleId ||
+      typeof row.peer !== "string" ||
+      !ID.test(row.peer) ||
+      row.peer === report.node ||
+      !["push", "pull"].includes(row.mode) ||
+      seen.has(row.mode + row.peer) ||
+      !Number.isSafeInteger(row.generations) ||
+      row.generations < 0 ||
+      row.generations > 256 ||
+      !Number.isSafeInteger(row.checkedUnix) ||
+      row.checkedUnix < 0 ||
+      row.checkedUnix > report.observedUnix ||
+      Object.keys(row).some(
+        (k) =>
+          !["ruleId", "peer", "mode", "phase", "checkedUnix", "generations", "errorCode"].includes(
+            k,
+          ),
+      )
+    )
+      return false;
+    if (
+      row.phase === "PENDING"
+        ? row.checkedUnix !== 0 || row.generations !== 0
+        : row.checkedUnix === 0
+    )
+      return false;
+    if (row.phase === "RETRY_WAIT" || row.phase === "BLOCKED") {
+      if (discoveryReasons.get(row.errorCode)?.[0] !== row.phase) return false;
+    } else if (row.errorCode !== undefined) return false;
+    prior = row.ruleId;
+    seen.add(row.mode + row.peer);
+  }
+  return true;
+}
+
+function visiblePeer(row, policy) {
+  if (!policy.nodes.some((n) => n?.id === row.peer)) return false;
+  const [from, to] = row.mode === "push" ? [policy.node, row.peer] : [row.peer, policy.node];
+  return policy.placement.edges.some(
+    (edge) => edge?.mode === row.mode && edge.from === from && edge.to === to,
+  );
+}
+
+function renderDiscovery() {
+  const message = $("discovery-state"),
+    grid = $("discovery-rows");
+  grid.replaceChildren();
+  const r = state.report,
+    p = state.policy;
+  const tell = (key) => {
+    message.dataset.state = key;
+    message.textContent = tr(key);
+  };
+  if (state.loading) return tell("loading");
+  if (state.reportIssue === "failed") return tell("discoveryUnknown");
+  if (state.reportIssue === "missing") return tell("discoveryAbsent");
+  if (!r) return tell("discoveryChoose");
+  if (r.peerDiscoveryState === undefined) return tell("discoveryLegacy");
+  if (
+    !p ||
+    commandsBlocked() ||
+    r.peerDiscoveryState !== "OBSERVED" ||
+    p.configurationRevision !== r.configurationRevision ||
+    p.node !== r.node ||
+    p.domain !== r.domain ||
+    p.tenant !== r.tenant ||
+    !Array.isArray(p.placement?.edges) ||
+    !r.peerDiscovery.every((row) => visiblePeer(row, p))
+  )
+    return tell("discoveryUnknown");
+  tell(r.state === "STALE" ? "discoveryHistory" : "discoveryHint");
+  if (r.state === "STALE") message.textContent += " " + tr("discoveryHint");
+  table(
+    grid,
+    [
+      "discoveryPeer",
+      "mode",
+      "status",
+      "discoveryChecked",
+      "discoveryFound",
+      "discoveryReason",
+      "discoveryRule",
+    ],
+    r.peerDiscovery.map((row) => {
+      const pending = row.phase === "PENDING";
+      const hint = row.errorCode
+        ? tr(discoveryReasons.get(row.errorCode)[1]) + " (" + row.errorCode + ")"
+        : tr(pending ? "discoveryWait" : "discoverySuccess");
+      return [
+        row.peer,
+        tr(row.mode === "push" ? "discoverySend" : "discoveryReceive") +
+          " (" +
+          row.mode.toUpperCase() +
+          ")",
+        tr(discoveryPhases.get(row.phase)),
+        date(row.checkedUnix),
+        pending ? tr("unknown") : row.generations,
+        hint,
+        row.ruleId,
+      ];
+    }),
+  );
+}
+
 function validExternalAudit(copy, report) {
   const a = copy.audit;
   return (
-    report.format === "outpost-management-report-view-6" &&
+    /^outpost-management-report-view-[67]$/.test(report.format) &&
     copy.state === "OBSERVED_COMPLETE" &&
     a &&
     externalAuditLabels.has(a.state) &&
@@ -2748,6 +2972,7 @@ function commandProgress(c, report) {
 
 function renderReport() {
   renderReportPull();
+  renderDiscovery();
   const r = state.report;
   $("report-state").textContent = r
     ? `${tr("reportState")}: ${label(r.state)}${state.reportIssue ? ` · ${tr("lastKnown")}` : ""}`
