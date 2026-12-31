@@ -422,12 +422,11 @@ async function checkSourceSchedule(view, meta, domainURL) {
   try {
     await view.goto(meta.url);
     await lang.selectOption("en");
-    const [initial, direct] = await Promise.all([
-      view.waitForResponse(url),
-      readReply(view, policyURL, "GET", 200, () => selectScope(view, meta)),
-    ]);
-    assert.equal(initial.status(), 404);
-    assert.equal(await sessionDeadline(initial.finished()), null);
+    let direct;
+    const initial = await readReply(view, url, "GET", 404, async () => {
+      direct = await readReply(view, policyURL, "GET", 200, () => selectScope(view, meta));
+    });
+    assert.deepEqual(initial, unavailableError);
     await panel.waitFor({ state: "hidden" });
     assert.deepEqual(requests, [[url, "GET"]]);
     assert.equal(direct.tenant, meta.tenant);
@@ -475,9 +474,10 @@ async function checkSourceSchedule(view, meta, domainURL) {
       assert.equal(writes.length, 0);
     }
     missingReply = { status: 404, json: unavailableError };
-    const [missing] = await Promise.all([view.waitForResponse(url), refresh.click()]);
-    assert.equal(await sessionDeadline(missing.finished()), null);
-    assert.equal(missing.status(), 404);
+    assert.deepEqual(
+      await readReply(view, url, "GET", 404, () => refresh.click()),
+      unavailableError,
+    );
     await panel.waitFor({ state: "hidden" });
     await contains(view, "#report-state", "STALE");
     status = {
@@ -528,27 +528,33 @@ async function checkSourceSchedule(view, meta, domainURL) {
     await mode.selectOption("enable");
     await minutes.fill("15");
     await confirm.check();
-    await send.press("Enter");
-    await sessionDeadline(pending.promise);
-    assert(await send.isDisabled());
-    await send.evaluate((button) => button.click());
-    const beforeSwitch = requests.length;
-    const [other] = await Promise.all([
-      view.waitForResponse(otherURL),
-      view.locator("#domain").selectOption(meta.otherDomain),
-    ]);
-    assert.equal(other.request().method(), "GET");
-    assert.equal(other.status(), 404);
-    assert.equal(await sessionDeadline(other.finished()), null);
-    await panel.waitFor({ state: "hidden" });
-    assert.deepEqual(requests.slice(beforeSwitch), [[otherURL, "GET"]]);
-    await contains(view, "#report-state", "No signed report");
-    assert(await panel.isHidden());
-    const posted = view.waitForResponse(
-      (response) => response.url() === url && response.request().method() === "POST",
+    const posted = await readReply(
+      view,
+      url,
+      "POST",
+      200,
+      async () => {
+        try {
+          await send.press("Enter");
+          await sessionDeadline(pending.promise);
+          assert(await send.isDisabled());
+          await send.evaluate((button) => button.click());
+          const beforeSwitch = requests.length;
+          const other = await readReply(view, otherURL, "GET", 404, () =>
+            view.locator("#domain").selectOption(meta.otherDomain),
+          );
+          assert.deepEqual(other, unavailableError);
+          await panel.waitFor({ state: "hidden" });
+          assert.deepEqual(requests.slice(beforeSwitch), [[otherURL, "GET"]]);
+          await contains(view, "#report-state", "No signed report");
+          assert(await panel.isHidden());
+        } finally {
+          release.resolve();
+        }
+      },
+      (request) => assert.deepEqual(request.postDataJSON(), writes[0].body),
     );
-    release.resolve();
-    assert.equal(await sessionDeadline((await posted).finished()), null);
+    assert.deepEqual(posted, status);
     assert(await panel.isHidden());
     assert.equal(await view.locator("#schedule-details").textContent(), "");
     await view.locator("#domain").selectOption(meta.domain);
@@ -653,12 +659,13 @@ async function checkSourceScheduleExpiry(view, meta, domainURL) {
   });
   await view.goto(meta.url);
   await language.selectOption("en");
-  const [unavailable, policy] = await Promise.all([
-    view.waitForResponse(url),
-    readReply(view, domainURL + "/policy", "GET", 200, () => selectScope(view, meta)),
-  ]);
-  assert.equal(unavailable.status(), 404);
-  assert.equal(await sessionDeadline(unavailable.finished()), null);
+  let policy;
+  const unavailable = await readReply(view, url, "GET", 404, async () => {
+    policy = await readReply(view, domainURL + "/policy", "GET", 200, () =>
+      selectScope(view, meta),
+    );
+  });
+  assert.deepEqual(unavailable, unavailableError);
   assert(await view.locator("#source-schedule").isHidden());
   await checkOtherControls();
   const now = Math.floor((await view.evaluate(() => Date.now())) / 1000);
@@ -763,7 +770,9 @@ async function sessionDeadline(pending) {
     return await Promise.race([
       pending,
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Delayed session timed out")), 5000);
+        // Capture the specific wait site even if the timeout fires later.
+        const timeout = new Error("Delayed response timed out");
+        timer = setTimeout(() => reject(timeout), 5000);
       }),
     ]);
   } finally {
@@ -1247,9 +1256,10 @@ async function readReply(view, url, method, status, action, checkPost) {
       action(),
     ]);
     assert.equal(response.status(), status);
-    assert.equal(await response.finished(), null);
     if (method === "POST") checkPost(response.request());
-    return await probe.evaluate((item) => item.read());
+    // Chromium can omit the final network event for an intercepted no-store
+    // response. Read the same fetch to EOF and validate its complete JSON.
+    return await sessionDeadline(probe.evaluate((item) => item.read()));
   } finally {
     await probe.evaluate((item) => item.restore());
     await probe.dispose();
