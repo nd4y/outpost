@@ -77,6 +77,7 @@ type Service struct {
 	budget       *diskbudget.Budget
 	state, lease *statefile.Store
 	registry     *management.Registry
+	pull         *reportPull
 	tls          *tls.Config
 	signer       ed25519.PrivateKey
 	// SnapshotFault is a local process-interruption hook, never profile input.
@@ -265,6 +266,9 @@ func open(ctx context.Context, p Profile, initialize bool, underLease func(*Serv
 }
 func (s *Service) Close() error {
 	var e error
+	if s.pull != nil {
+		s.pull.client.Close()
+	}
 	if s.registry != nil {
 		e = errors.Join(e, s.registry.Close())
 	}
@@ -409,7 +413,14 @@ func (s *Service) Run(ctx context.Context) error {
 		if e := s.budget.Reconcile(ctx, s.p.Limits); e != nil {
 			return e
 		}
-		handler, e := management.Handler(s.registry, s.p.options())
+		options := s.p.options()
+		if s.pull != nil {
+			if e := s.pull.prepare(); e != nil {
+				return e
+			}
+			options.ReportPull = s.pull.handle
+		}
+		handler, e := management.Handler(s.registry, options)
 		if e != nil {
 			return e
 		}
@@ -420,6 +431,11 @@ func (s *Service) Run(ctx context.Context) error {
 		defer listener.Close()
 		run, cancel := context.WithCancelCause(ctx)
 		defer cancel(context.Canceled)
+		if s.pull != nil {
+			finished := make(chan struct{})
+			go s.pull.run(run, finished)
+			defer func() { cancel(context.Canceled); <-finished }()
+		}
 		requests := &drainingHandler{handler: handler}
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: time.Duration(s.p.TimeoutMillis)*time.Millisecond + time.Second, WriteTimeout: time.Duration(s.p.TimeoutMillis)*time.Millisecond + time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: s.tls, ErrorLog: log.New(io.Discard, "", 0), BaseContext: func(net.Listener) context.Context { return run }}
 		server.Handler = requests

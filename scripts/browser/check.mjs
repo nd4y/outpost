@@ -259,6 +259,109 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
+async function checkReportPull(page, meta, domainURL) {
+  const url = domainURL + "/report-pull";
+  const panel = page.locator("#report-pull");
+  const collect = page.locator("#pull-collect");
+  const toggle = page.locator("#pull-toggle");
+  const refresh = page.locator("#refresh");
+  const observed = async () =>
+    (await page.locator("#report-age").innerText()).split(" · View retrieved")[0];
+  const original = await observed();
+  const writes = [];
+  let status = {
+    format: "outpost-report-pull-status-1",
+    tenant: meta.tenant,
+    node: meta.node,
+    domain: meta.domain,
+    revision: 3,
+    enabled: false,
+    intervalSeconds: 120,
+    phase: "IDLE",
+    lastAttemptUnix: 0,
+    lastSuccessUnix: 0,
+    errorCode: "",
+  };
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const handle = async (route) => {
+    const request = route.request();
+    if (request.method() === "GET")
+      return route.fulfill(status ? { json: status } : { status: 404, json: unavailableError });
+    const body = request.postDataJSON();
+    writes.push([request.method(), request.headers()["x-outpost-request"], body]);
+    if (body.action === "collect") {
+      await held;
+      status = {
+        ...status,
+        phase: "FAILED",
+        errorCode: "BUSY",
+        lastAttemptUnix: meta.observedUnix,
+      };
+    } else {
+      status = { ...status, enabled: body.action === "enable" };
+    }
+    status.revision++;
+    await route.fulfill({ json: status });
+  };
+  await page.route(url, handle);
+  try {
+    await refresh.click();
+    await panel.waitFor();
+    await contains(page, "#pull-schedule", "120 s");
+    await contains(page, "#pull-times", "Unknown");
+    assert.deepEqual(writes, []);
+    await toggle.press("Enter");
+    await contains(page, "#pull-toggle", "Disable automatic collection");
+    await page.locator("#language").selectOption("ru");
+    await contains(page, "#pull-toggle", "Отключить автоматическое получение");
+    await toggle.click();
+    await contains(page, "#pull-toggle", "Включить автоматическое получение");
+    await contains(page, "#pull-collect", "Запросить отчёт");
+    await page.locator("#language").selectOption("en");
+    const [post] = await Promise.all([
+      page.waitForRequest((req) => req.url() === url && req.method() === "POST"),
+      collect.press("Enter"),
+    ]);
+    assert.equal(post.postDataJSON().action, "collect");
+    assert(await collect.isDisabled());
+    assert(await toggle.isDisabled());
+    await collect.evaluate((button) => button.click());
+    await toggle.evaluate((button) => button.click());
+    const refreshed = page.waitForResponse(domainURL + "/report");
+    release();
+    await refreshed;
+    await contains(page, "#notice", "View loaded");
+    await contains(page, "#pull-status", "BUSY");
+    assert.equal(await observed(), original);
+    assert.deepEqual(
+      writes,
+      ["enable", "disable", "collect"].map((action, index) => [
+        "POST",
+        "1",
+        { format: "outpost-report-pull-control-1", action, expectedRevision: 3 + index },
+      ]),
+    );
+    // Drop a mismatched reply without suppressing the ordinary signed report.
+    status = { ...status, domain: meta.otherDomain, phase: "DELIVERED", errorCode: "" };
+    const [wrong] = await Promise.all([page.waitForResponse(url), refresh.click()]);
+    await wrong.finished();
+    await contains(page, "#notice", "View loaded");
+    assert(await panel.isHidden());
+    assert.equal(await observed(), original);
+    status = null;
+    const [missing] = await Promise.all([page.waitForResponse(url), refresh.click()]);
+    assert.equal(missing.status(), 404);
+    await missing.finished();
+    assert(await panel.isHidden());
+    assert.equal(await observed(), original);
+    assert.equal(writes.length, 3);
+  } finally {
+    release();
+    await page.unroute(url, handle);
+    await page.locator("#language").selectOption("en");
+  }
+}
 async function sessionDeadline(pending) {
   let timer;
   try {
@@ -887,6 +990,7 @@ try {
         const writes = [];
         view.on("request", (req) => {
           if (req.method() !== "GET") writes.push(req.method());
+          if (req.url().endsWith("/report-pull")) writes.push("owner-only report control");
         });
         const principal = await readStartupSession(view, meta.url);
         assert.deepEqual(principal.roles, [role]);
@@ -1006,6 +1110,7 @@ try {
     assert.equal(await page.locator("#generations tbody tr").count(), 1);
     assert.match(await page.locator("#space").innerText(), /Unknown/);
     assert.match(await page.locator("#generations").innerText(), /No verified restore reported/);
+    await checkReportPull(page, meta, domainURL);
     const original = await page.locator("#report-age").innerText();
     await page.locator("#refresh").click();
     await contains(page, "#notice", "View loaded");

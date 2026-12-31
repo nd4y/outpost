@@ -21,6 +21,28 @@ const words = {
     refresh: "Refresh",
     moreNodes: "More nodes",
     coverage: "Copies",
+    pullHeading: "Report collection",
+    pullHelp: "Requesting a report does not start a backup or change the observation time.",
+    pullCollect: "Request report",
+    pullEnable: "Enable automatic collection",
+    pullDisable: "Disable automatic collection",
+    pullEnabled: "Automatic collection on",
+    pullDisabled: "Automatic collection off",
+    pullInterval: "Interval",
+    pullAttempt: "Last attempt",
+    pullSuccess: "Last successful delivery",
+    pullIdle: "Waiting for a request",
+    pullActive: "Collecting the report",
+    pullDelivered: "Report delivered",
+    pullFailed: "Could not collect the report",
+    pullPending: "Sending request…",
+    pullUnknown: "Request outcome unknown. Refresh before trying again.",
+    pullUnavailable: "The service is unavailable.",
+    pullDenied: "Access denied. Check the permissions for this node and domain.",
+    pullConflict: "The settings changed. Refresh the view.",
+    pullCapacity: "The service has insufficient capacity.",
+    pullInvalid: "The request or response is invalid.",
+    pullBusy: "The service is busy. Try again later.",
     placement: "Placement",
     commands: "Operations",
     configuration: "Policy",
@@ -347,6 +369,28 @@ const words = {
     refresh: "Обновить",
     moreNodes: "Ещё ноды",
     coverage: "Копии",
+    pullHeading: "Получение отчётов",
+    pullHelp: "Запрос отчёта не запускает резервное копирование и не меняет время наблюдения.",
+    pullCollect: "Запросить отчёт",
+    pullEnable: "Включить автоматическое получение",
+    pullDisable: "Отключить автоматическое получение",
+    pullEnabled: "Автоматическое получение включено",
+    pullDisabled: "Автоматическое получение отключено",
+    pullInterval: "Интервал",
+    pullAttempt: "Последняя попытка",
+    pullSuccess: "Последняя успешная доставка",
+    pullIdle: "Ожидается запрос",
+    pullActive: "Идёт получение отчёта",
+    pullDelivered: "Отчёт доставлен",
+    pullFailed: "Не удалось получить отчёт",
+    pullPending: "Отправляем запрос…",
+    pullUnknown: "Результат запроса неизвестен. Обновите данные перед повтором.",
+    pullUnavailable: "Сервис недоступен.",
+    pullDenied: "Проверьте права доступа к этой ноде и домену.",
+    pullConflict: "Настройки изменились. Обновите данные.",
+    pullCapacity: "Сервису не хватает ресурсов.",
+    pullInvalid: "Некорректный запрос или ответ.",
+    pullBusy: "Сервис занят. Повторите попытку позже.",
     placement: "Размещение",
     commands: "Операции",
     configuration: "Политика",
@@ -765,6 +809,7 @@ const state = {
   deadlineReached: false,
   report: null,
   reportIssue: null,
+  pull: null,
   coverage: null,
   retrieved: 0,
   epoch: 0,
@@ -864,7 +909,8 @@ async function currentAuthority(record, signal) {
   }
   renderOperations();
   if (!recordAllowed(record)) throw new Error("DENIED");
-  if (record.type === "config" && !session.roles.includes("owner")) throw new Error("DENIED");
+  if (["config", "report-pull"].includes(record.type) && !session.roles.includes("owner"))
+    throw new Error("DENIED");
   if (record.type === "command") {
     const roles = ["restore"].includes(record.body.kind)
       ? ["owner", "recovery"]
@@ -1137,6 +1183,7 @@ function resetView() {
   state.policy = null;
   state.report = null;
   state.reportIssue = null;
+  state.pull = null;
   state.retrieved = 0;
   state.resolution = null;
   $("resolution-review").hidden = true;
@@ -1280,7 +1327,141 @@ async function selectNode() {
   if ($("domain").value) await loadDomain();
   else notice("selectScope");
 }
-async function loadDomain() {
+const pullPhases = {
+  IDLE: "pullIdle",
+  ACTIVE: "pullActive",
+  DELIVERED: "pullDelivered",
+  FAILED: "pullFailed",
+};
+const pullErrors = {
+  UNAVAILABLE: "pullUnavailable",
+  DENIED: "pullDenied",
+  CONFLICT: "pullConflict",
+  CAPACITY: "pullCapacity",
+  INVALID: "pullInvalid",
+  BUSY: "pullBusy",
+};
+const pullWrites = new Map();
+function ownsReports(s) {
+  return (
+    state.session?.roles.includes("owner") &&
+    state.session.scopes.some((v) => v.tenant === s.tenant && v.domain === s.domain)
+  );
+}
+function samePullScope(status, s) {
+  return status.tenant === s.tenant && status.node === s.node && status.domain === s.domain;
+}
+function checkedPull(status, s) {
+  if (
+    status.format !== "outpost-report-pull-status-1" ||
+    !samePullScope(status, s) ||
+    !Number.isSafeInteger(status.revision) ||
+    status.revision < 1 ||
+    typeof status.enabled !== "boolean" ||
+    !Number.isSafeInteger(status.intervalSeconds) ||
+    status.intervalSeconds < 30 ||
+    status.intervalSeconds > 86400 ||
+    typeof status.phase !== "string" ||
+    !Object.hasOwn(pullPhases, status.phase) ||
+    ![status.lastAttemptUnix, status.lastSuccessUnix].every(
+      (v) => Number.isSafeInteger(v) && v >= 0 && v <= 2 ** 40,
+    ) ||
+    typeof status.errorCode !== "string" ||
+    (status.errorCode !== "" && !Object.hasOwn(pullErrors, status.errorCode))
+  )
+    throw new Error("INVALID");
+  return status;
+}
+async function loadReportPull(s, signal) {
+  // A refresh may race an already submitted write. Never replay it or read past it.
+  const key = JSON.stringify(s);
+  if (pullWrites.has(key)) await pullWrites.get(key);
+  if (signal.aborted || key !== scopeKey() || !ownsReports(s)) return;
+  try {
+    const status = checkedPull(await api(`${domainPath(s)}/report-pull`, { signal }), s);
+    if (signal.aborted || key !== scopeKey() || !ownsReports(s)) return;
+    state.pull = { status };
+    renderReportPull();
+  } catch {
+    // Older services and unconfigured domains have no report collector.
+    // This optional read must never replace a report, its age or its error.
+  }
+}
+function renderReportPull() {
+  const pull = state.pull;
+  const s = scope();
+  const box = $("report-pull");
+  box.hidden = !pull || !ownsReports(s) || !samePullScope(pull.status, s);
+  if (box.hidden) {
+    for (const id of ["pull-schedule", "pull-times", "pull-toggle", "pull-status"])
+      $(id).textContent = "";
+    return;
+  }
+  const p = pull.status;
+  $("pull-schedule").textContent =
+    `${tr(p.enabled ? "pullEnabled" : "pullDisabled")} · ` +
+    `${tr("pullInterval")} ${p.intervalSeconds} ${tr("secondUnit")}`;
+  $("pull-times").textContent =
+    `${tr("pullAttempt")} · ${date(p.lastAttemptUnix)} · ` +
+    `${tr("pullSuccess")} · ${date(p.lastSuccessUnix)}`;
+  $("pull-toggle").textContent = tr(p.enabled ? "pullDisable" : "pullEnable");
+  // Preserve keyboard focus while the write and subsequent report reload are in flight.
+  for (const id of ["pull-collect", "pull-toggle"]) {
+    $(id).setAttribute("aria-disabled", String(pullBlocked(pull)));
+  }
+  const status = $("pull-status");
+  const error = pull.error || p.errorCode;
+  const phase = tr(pull.error ? "pullUnknown" : pullPhases[p.phase]);
+  const detail = Object.hasOwn(pullErrors, error) ? ` · ${tr(pullErrors[error])} (${error})` : "";
+  status.dataset.level = !pull.pending && (error || p.phase === "FAILED") ? "error" : "info";
+  status.textContent = pull.pending ? tr("pullPending") : phase + detail;
+}
+function pullBlocked(pull) {
+  return Boolean(state.loading || pull.pending || pull.error || pull.status.phase === "ACTIVE");
+}
+async function controlReportPull(choice) {
+  const s = scope();
+  const pull = state.pull;
+  if (!pull || !ownsReports(s) || !samePullScope(pull.status, s) || pullBlocked(pull)) return;
+  const key = scopeKey();
+  const signal = state.abort.signal;
+  const current = () =>
+    !signal.aborted && state.pull === pull && key === scopeKey() && ownsReports(s);
+  const action = choice === "collect" ? "collect" : pull.status.enabled ? "disable" : "enable";
+  const body = {
+    format: "outpost-report-pull-control-1",
+    action,
+    expectedRevision: pull.status.revision,
+  };
+  pull.pending = true;
+  renderReportPull();
+  const send = async () => {
+    try {
+      await currentAuthority(
+        { type: "report-pull", tenant: s.tenant, accessDomains: [s.domain] },
+        signal,
+      );
+      if (!current()) return;
+      const result = await api(`${domainPath(s)}/report-pull`, { method: "POST", body });
+      if (!current()) return;
+      const status = checkedPull(result, s);
+      if (status.revision < body.expectedRevision) throw new Error("INVALID");
+      pull.status = status;
+    } catch (e) {
+      if (current()) pull.error = e.message || "INVALID";
+    }
+  };
+  const write = send();
+  pullWrites.set(key, write);
+  await write;
+  pullWrites.delete(key);
+  if (!current()) return;
+  pull.pending = false;
+  // Keep the command outcome separate from the reload's own notice.
+  if (action === "collect") await loadDomain(pull);
+  else renderReportPull();
+}
+async function loadDomain(pull = null) {
   if (!ID.test($("node").value) || !ID.test($("domain").value)) {
     notice("selectScope");
     return;
@@ -1291,6 +1472,8 @@ async function loadDomain() {
   invalidateCommand();
   invalidateConfigPreview();
   state.loading = true;
+  state.pull = pull;
+  renderReportPull();
   clearCoverage();
   renderCoverage();
   state.abort?.abort();
@@ -1377,6 +1560,7 @@ async function loadDomain() {
   renderOperations();
   if (error) showError(error);
   else notice("loaded");
+  if (!pull && ownsReports(s)) void loadReportPull(s, signal);
 }
 let domainTimer;
 function checkDomainDeadline() {
@@ -2015,6 +2199,7 @@ function commandProgress(c, report) {
 }
 
 function renderReport() {
+  renderReportPull();
   const r = state.report;
   $("report-state").textContent = r
     ? `${tr("reportState")}: ${label(r.state)}${state.reportIssue ? ` · ${tr("lastKnown")}` : ""}`
@@ -3399,6 +3584,8 @@ on("refresh", "click", () =>
   !state.session ? loadSession() : $("domain").value ? loadDomain() : loadNodes(),
 );
 on("nodes-more", "click", () => loadNodes(true));
+on("pull-collect", "click", () => controlReportPull("collect"));
+on("pull-toggle", "click", () => controlReportPull("toggle"));
 $("coverage-generation").addEventListener("input", clearCoverage);
 on("generation-coverage", "submit", checkCopies);
 on("kind", "change", () => {

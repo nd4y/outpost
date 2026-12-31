@@ -342,3 +342,9 @@ Owner-only POST `/api/v1/tenants/{tenant}/operations/{operation}/refusal-preview
 ## Pause under load
 
 `TestWorkerPauseCompletesThroughBusyManagementAPI` holds both ordinary request slots open during a peer upload. Ordinary queries must return HTTP 429 before and after the command. The owner submits `pause` through the management API. The worker must cancel the active PUT, apply the pause and acknowledge that exact operation. After releasing the two slots, compare the final receipt with the worker's signed acknowledgement. HTTP 202 alone only confirms admission.
+
+## Receiver report collection
+
+The optional owner route `/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/report-pull` reads local status with GET. POST accepts `outpost-report-pull-control-1` with `expectedRevision` and one action, `collect`, `enable` or `disable`. A stale revision or active attempt returns 409. A completed exchange can return HTTP 200 with phase `FAILED`. Check the phase before treating delivery as successful. Neither request accepts a destination or credentials. See [report collection](report-pull.md) and [the OpenAPI contract](../management.openapi.json).
+
+For a local retention preview use a new operation ID. A closed retirement, an existing maintenance record or an already frozen plan prevents reuse of the ID. Resume the original operation with its original permit if needed.

@@ -5214,6 +5214,10 @@
         {
           "path": "internal/generation/crash_linux_test.go",
           "name": "TestReplicaSIGKILLMissingDependencyBlocksPublication"
+        },
+        {
+          "path": "internal/generation/retention_preview_linux_test.go",
+          "name": "TestRetentionPreviewRejectsClosedAndUsedOperations"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-18"],
@@ -6674,6 +6678,26 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_setup_escapes_tree_and_includes_form_fields"
+        },
+        {
+          "path": "internal/worker/report_pull_linux_test.go",
+          "name": "TestReportPullRequiresInitializedPausedProfileAndCollectorMTLS"
+        },
+        {
+          "path": "internal/management/report_pull_client_linux_test.go",
+          "name": "TestCollectReportLostAcknowledgementReplaysDurableObservation"
+        },
+        {
+          "path": "internal/management/report_pull_http_linux_test.go",
+          "name": "TestReportPullHTTPReadAndRevisionBoundControl"
+        },
+        {
+          "path": "internal/managementservice/report_pull_linux_test.go",
+          "name": "TestReportPullServiceOwnerControlsAndDurableReplay"
+        },
+        {
+          "path": "internal/managementservice/report_pull_linux_test.go",
+          "name": "TestReportPullScheduleRestartsAndSerializesWithOwner"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -7039,6 +7063,26 @@
         {
           "path": "internal/management/generation_coverage_linux_test.go",
           "name": "TestManagementGenerationCoverageHTTPSUsesAssignedScope"
+        },
+        {
+          "path": "internal/worker/report_pull_linux_test.go",
+          "name": "TestReportPullRequiresInitializedPausedProfileAndCollectorMTLS"
+        },
+        {
+          "path": "internal/management/report_pull_client_linux_test.go",
+          "name": "TestCollectReportRechecksEnrollmentBeforePublication"
+        },
+        {
+          "path": "internal/management/report_pull_http_linux_test.go",
+          "name": "TestReportPullHTTPOwnerScopeAndOptionalRoute"
+        },
+        {
+          "path": "internal/managementservice/report_pull_linux_test.go",
+          "name": "TestReportPullBindingRejectsRedirectionAndRecoversInterruptedIntent"
+        },
+        {
+          "path": "internal/managementservice/report_pull_linux_test.go",
+          "name": "TestReportPullProfileIsolation"
         }
       ],
       "acceptance": ["AT-27"],
@@ -9980,6 +10024,26 @@
         {
           "path": "internal/worker/retry_linux_test.go",
           "name": "TestWorkerUploadBlockedCauseFollowsCurrentAttempt"
+        },
+        {
+          "path": "internal/worker/report_pull_linux_test.go",
+          "name": "TestReportPullRequiresInitializedPausedProfileAndCollectorMTLS"
+        },
+        {
+          "path": "internal/management/report_pull_client_linux_test.go",
+          "name": "TestCollectReportLostAcknowledgementReplaysDurableObservation"
+        },
+        {
+          "path": "internal/management/report_pull_client_linux_test.go",
+          "name": "TestCollectReportRechecksEnrollmentBeforePublication"
+        },
+        {
+          "path": "internal/management/report_pull_http_linux_test.go",
+          "name": "TestReportPullHTTPReadAndRevisionBoundControl"
+        },
+        {
+          "path": "internal/management/report_pull_http_linux_test.go",
+          "name": "TestReportPullHTTPStrictControlDocument"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],

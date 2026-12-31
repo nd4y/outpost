@@ -4,6 +4,8 @@
 
 The Linux management process serves the [operator API](management-api.md) over mutual TLS and reconciles admitted registry operations after restart. It uses an explicitly enrolled local volume, shared persistent quota and a process lease. It does not need a data-decryption key. The embedded browser interface has isolated journey checks; packaged installation and full product acceptance remain open.
 
+A receiver that accepts incoming connections can [serve signed reports](report-pull.md) on its existing mTLS listener. Install a separate client certificate on management. The local profile fixes one destination and one scope. Automatic collection starts only after the owner enables it. A change to the service profile or collector binding resets the schedule to disabled. Keep the local settings and signed state on private storage.
+
 ## Local enrollment
 
 Prepare a private `outpost-management-service-1` JSON profile, readable only by its owner. `local` uses the worker bootstrap2 fields for the runtime directory, volume binding, service identity, owner public key and certificate/key/CA files. Its control endpoint, worker listener, storage CA and storage credentials must be absent. The service certificate key is Ed25519 and signs the management journal; it must differ from the owner configuration-signing key. The certificate chain and server name must validate against the configured origin and CA.

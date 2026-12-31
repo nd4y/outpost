@@ -216,6 +216,10 @@ func (r *Reporter) save(s reporterState) error {
 // Enqueue refuses to overwrite a pending observation. Network I/O never holds
 // the queue lock, so a slow management service cannot block local status/renewal.
 func (r *Reporter) Enqueue(ctx context.Context, in Snapshot) ([]byte, error) {
+	return r.enqueue(ctx, in, nil)
+}
+
+func (r *Reporter) enqueue(ctx context.Context, in Snapshot, check func(reporterState) error) ([]byte, error) {
 	var out []byte
 	e := r.store.WithLock(ctx, func() error {
 		if e := r.check(ctx); e != nil {
@@ -227,6 +231,11 @@ func (r *Reporter) Enqueue(ctx context.Context, in Snapshot) ([]byte, error) {
 		}
 		if !grant.Active(time.Now()) {
 			return ErrDenied
+		}
+		if check != nil {
+			if e = check(s); e != nil {
+				return e
+			}
 		}
 		if in.EnrollmentRevision != grant.Revision {
 			return ErrConflict
@@ -296,6 +305,83 @@ func (r *Reporter) Pending(ctx context.Context) ([]byte, error) {
 		return e
 	})
 	return out, e
+}
+
+// Check the exact locally admitted, paused schedule and signed grant under the
+// same lock as the queue operation. SetDispatch and Renew also take this lock.
+func (r *Reporter) checkPull(s reporterState, enrollment []byte, schedule DispatchConfig) error {
+	if schedule.Enabled || !bytes.Equal(s.Enrollment, enrollment) {
+		return ErrDenied
+	}
+	dispatch, e := r.loadDispatch()
+	if e != nil {
+		return e
+	}
+	if dispatch.Config != schedule || dispatch.Phase != "PAUSED" {
+		return ErrDenied
+	}
+	return nil
+}
+
+func (r *Reporter) withPull(ctx context.Context, enrollment []byte, schedule DispatchConfig, fn func(reporterState) error) error {
+	return r.store.WithLock(ctx, func() error {
+		if e := r.check(ctx); e != nil {
+			return e
+		}
+		s, grant, e := r.load()
+		if e != nil {
+			return e
+		}
+		if !grant.Active(time.Now()) {
+			return ErrDenied
+		}
+		if e = r.checkPull(s, enrollment, schedule); e != nil {
+			return e
+		}
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		return fn(s)
+	})
+}
+
+// PullPending returns the original signed bytes even after an outage.
+func (r *Reporter) PullPending(ctx context.Context, enrollment []byte, schedule DispatchConfig) ([]byte, error) {
+	var pending []byte
+	e := r.withPull(ctx, enrollment, schedule, func(s reporterState) error {
+		pending = s.Pending
+		return nil
+	})
+	return pending, e
+}
+
+// EnqueuePull rechecks the local binding after sampling outside the queue lock.
+func (r *Reporter) EnqueuePull(ctx context.Context, enrollment []byte, schedule DispatchConfig, in Snapshot) ([]byte, error) {
+	return r.enqueue(ctx, in, func(s reporterState) error {
+		return r.checkPull(s, enrollment, schedule)
+	})
+}
+
+// AcknowledgePull is called only after authenticating the pinned collector.
+// The receipt is deterministic, not a credential. Never clear a newer pending
+// observation when a collector retries the last successful acknowledgement.
+func (r *Reporter) AcknowledgePull(ctx context.Context, enrollment []byte, schedule DispatchConfig, receipt Receipt) error {
+	return r.delivery.WithLock(ctx, func() error {
+		return r.withPull(ctx, enrollment, schedule, func(s reporterState) error {
+			if s.Acknowledged != nil && *s.Acknowledged == receipt {
+				return nil
+			}
+			if s.Pending == nil || reportReceipt(s.Pending, s.ObservedUnix) != receipt {
+				return ErrConflict
+			}
+			s.Pending = nil
+			s.Acknowledged = &receipt
+			if e := r.save(s); e != nil {
+				return e
+			}
+			return r.point("management-reporter-ack-durable")
+		})
+	})
 }
 
 type ReportQueueStatus struct {

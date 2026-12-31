@@ -97,7 +97,8 @@ button {
 button:hover {
   background: #064568;
 }
-button:disabled {
+button:disabled,
+#report-pull button[aria-disabled="true"] {
   background: #e5ebef;
   color: #465765;
   cursor: default;
@@ -176,6 +177,19 @@ legend {
 }
 #refresh {
   scroll-margin-block: 8px;
+}
+#report-pull {
+  padding: 1rem;
+  background: #f3f6f8;
+  border-radius: 0.4rem;
+  overflow-wrap: anywhere;
+}
+#report-pull :is(h3, p, .actions) {
+  margin: 0.5rem 0;
+}
+#pull-status[data-level="error"] {
+  color: #962819;
+  font-weight: 600;
 }
 #notice:not(:empty) {
   padding: 0.9rem;

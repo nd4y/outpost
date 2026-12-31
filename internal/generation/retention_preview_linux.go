@@ -3,6 +3,7 @@ package generation
 import (
 	"context"
 	"errors"
+	"os"
 	"sort"
 	"time"
 )
@@ -36,11 +37,25 @@ func (r *Replica) PreviewRetention(ctx context.Context, node string, selection R
 		if s.Conflict != nil {
 			return ErrConflict
 		}
-		if _, _, e = r.retention(&s); e != nil {
+		ledger, _, e := r.retention(&s)
+		if e != nil {
 			return e
 		}
 		if len(s.CatalogDamage) > 0 {
 			return ErrCatalogUnavailable
+		}
+		if _, closed := s.RetentionClosures[p.Operation]; closed {
+			return ErrRetirementClosed
+		}
+		// The verified ledger covers every receipt. A crash can also leave
+		// just the frozen plan, which already binds the original permit.
+		if _, used := ledger.Records[p.Operation]; used {
+			return ErrConflict
+		}
+		if _, err := r.root.Lstat(gcName(p.Operation)); err == nil {
+			return ErrConflict
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 		complete := make([]string, 0, len(s.Generations))
 		for id, item := range s.Generations {

@@ -83,6 +83,19 @@
         <h2 id="coverage-title" data-i18n="coverage">Copies</h2>
         <p id="report-state"></p>
         <p id="report-age" class="muted"></p>
+        <div id="report-pull" role="group" aria-labelledby="pull-heading" hidden>
+          <h3 id="pull-heading" data-i18n="pullHeading">Report collection</h3>
+          <p id="pull-help" data-i18n="pullHelp">
+            Requesting a report does not start a backup or change the observation time.
+          </p>
+          <p id="pull-schedule"></p>
+          <p id="pull-times" class="muted"></p>
+          <div class="actions">
+            <button type="button" id="pull-collect" data-i18n="pullCollect">Request report</button>
+            <button type="button" id="pull-toggle"></button>
+          </div>
+          <p id="pull-status" role="status" aria-atomic="true"></p>
+        </div>
         <p data-i18n="evidenceHelp">
           Backup creation, target readback and verified restore are separate observations. Unknown
           values are not zero.

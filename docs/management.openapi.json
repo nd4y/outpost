@@ -1106,6 +1106,237 @@
         }
       }
     },
+    "/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/report-pull": {
+      "get": {
+        "operationId": "reportPullStatus",
+        "summary": "Read the report collector status",
+        "description": "Read the status for the selected tenant, node and domain in the owner UI. Reading status never contacts the receiver, starts collection or changes the schedule.",
+        "x-required-roles": ["owner"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current collector status without a new observation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportPullStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role and permission for this scope are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Report collection is unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "controlReportPull",
+        "summary": "Collect one report or enable or disable scheduled collection",
+        "description": "The owner can use the management UI to request one collection with collect or change the schedule with enable or disable. Supply the revision from the current status. The receiver address and interval come from local configuration.",
+        "x-required-roles": ["owner"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "X-Outpost-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Browser requests must use the configured public origin."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current collector status. A transport failure returns phase FAILED and an errorCode.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportPullStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role and permission for this scope are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Report collection is unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The expected revision differs from the current revision. Read the status again before submitting another action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1024 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "description": "A JSON control request of at most 1024 bytes.",
+          "x-max-body-bytes": 1024,
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportPullControl"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/generations": {
       "get": {
         "operationId": "generations",
@@ -4901,6 +5132,85 @@
           "changes",
           "capacityState",
           "estimatedBytes"
+        ]
+      },
+      "ReportPullControl": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "const": "outpost-report-pull-control-1"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["collect", "enable", "disable"]
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["format", "action", "expectedRevision"]
+      },
+      "ReportPullStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "const": "outpost-report-pull-status-1"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "intervalSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 86400
+          },
+          "phase": {
+            "type": "string",
+            "enum": ["IDLE", "ACTIVE", "DELIVERED", "FAILED"]
+          },
+          "lastAttemptUnix": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastSuccessUnix": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": ["", "UNAVAILABLE", "DENIED", "CONFLICT", "CAPACITY", "INVALID", "BUSY"]
+          }
+        },
+        "required": [
+          "format",
+          "tenant",
+          "node",
+          "domain",
+          "revision",
+          "enabled",
+          "intervalSeconds",
+          "phase",
+          "lastAttemptUnix",
+          "lastSuccessUnix",
+          "errorCode"
         ]
       },
       "SignedReport": {

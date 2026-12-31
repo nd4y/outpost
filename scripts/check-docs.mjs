@@ -43,6 +43,61 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // A lower-level library symbol alone cannot cover the same scenario.
 const requiredFlows = [
   [
+    ["REQ-31"],
+    "internal/generation/retention_preview_linux_test.go",
+    "TestRetentionPreviewRejectsClosedAndUsedOperations",
+  ],
+  [
+    ["REQ-37", "REQ-38", "REQ-45"],
+    "internal/worker/report_pull_linux_test.go",
+    "TestReportPullRequiresInitializedPausedProfileAndCollectorMTLS",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/management/report_pull_client_linux_test.go",
+    "TestCollectReportLostAcknowledgementReplaysDurableObservation",
+  ],
+  [
+    ["REQ-38", "REQ-45"],
+    "internal/management/report_pull_client_linux_test.go",
+    "TestCollectReportRechecksEnrollmentBeforePublication",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/management/report_pull_http_linux_test.go",
+    "TestReportPullHTTPReadAndRevisionBoundControl",
+  ],
+  [
+    ["REQ-38"],
+    "internal/management/report_pull_http_linux_test.go",
+    "TestReportPullHTTPOwnerScopeAndOptionalRoute",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/report_pull_http_linux_test.go",
+    "TestReportPullHTTPStrictControlDocument",
+  ],
+  [
+    ["REQ-37"],
+    "internal/managementservice/report_pull_linux_test.go",
+    "TestReportPullServiceOwnerControlsAndDurableReplay",
+  ],
+  [
+    ["REQ-37"],
+    "internal/managementservice/report_pull_linux_test.go",
+    "TestReportPullScheduleRestartsAndSerializesWithOwner",
+  ],
+  [
+    ["REQ-38"],
+    "internal/managementservice/report_pull_linux_test.go",
+    "TestReportPullBindingRejectsRedirectionAndRecoversInterruptedIntent",
+  ],
+  [
+    ["REQ-38"],
+    "internal/managementservice/report_pull_linux_test.go",
+    "TestReportPullProfileIsolation",
+  ],
+  [
     ["REQ-19", "REQ-33", "REQ-38"],
     "internal/management/maintenance_admission_linux_test.go",
     "TestManagementDirectMaintenanceAdmissionAndReplay",

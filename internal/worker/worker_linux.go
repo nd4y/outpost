@@ -104,6 +104,7 @@ type Worker struct {
 	requestGates map[string]*storage.RequestGate
 	mu           sync.Mutex
 	active       *view
+	reportPull   *reportPull
 	budget       *diskbudget.Budget
 	owner        ed25519.PublicKey
 	recovery     *recovery.Executor
@@ -179,6 +180,9 @@ func Open(o Options) (*Worker, error) {
 // Close is called only after Run and the serving HTTP server have stopped.
 func (w *Worker) Close() error {
 	var e error
+	if w.reportPull != nil {
+		e = errors.Join(e, w.reportPull.reporter.Close())
+	}
 	if w.cache != nil {
 		e = errors.Join(e, w.cache.Close())
 	}
@@ -848,6 +852,10 @@ func (w *Worker) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(r.URL.Path, "/")
+	if len(parts) >= 4 && parts[1] == "v1" && parts[3] == "management-report" {
+		w.serveReportPull(out, r)
+		return
+	}
 	if len(parts) >= 4 && parts[1] == "v1" && parts[3] == "observations" {
 		w.serveObservations(out, r, parts)
 		return

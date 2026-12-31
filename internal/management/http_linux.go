@@ -29,8 +29,10 @@ type HTTPOptions struct {
 	Concurrency  int
 	Timeout      time.Duration
 	ReportMaxAge time.Duration
+	ReportPull   ReportPullHandler
 }
 type httpService struct {
+	reportPull                              ReportPullHandler
 	registry                                *Registry
 	principals                              map[string]Principal
 	relays                                  map[string]map[string]bool
@@ -48,7 +50,7 @@ func Handler(r *Registry, o HTTPOptions) (http.Handler, error) {
 	// command admission, and worker command delivery.
 	h := &httpService{
 		registry: r, principals: map[string]Principal{}, relays: map[string]map[string]bool{},
-		origin: o.Origin, timeout: o.Timeout, maxAge: o.ReportMaxAge,
+		origin: o.Origin, timeout: o.Timeout, maxAge: o.ReportMaxAge, reportPull: o.ReportPull,
 		slots: make(chan struct{}, o.Concurrency), large: make(chan struct{}, 1),
 		controls: make(chan struct{}, 1), commandDelivery: make(chan struct{}, 1),
 	}
@@ -274,6 +276,10 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slots := h.slots
 	if strings.HasPrefix(r.URL.Path, "/v1/config/") || strings.Contains(r.URL.Path, "/configuration") || strings.Contains(r.URL.Path, "/domains/") || strings.HasSuffix(r.URL.Path, "/reports") {
 		slots = h.large
+	}
+	// A slow manual collection must not occupy the only large response slot.
+	if len(parts) == 9 && parts[6] == "domains" && parts[8] == "report-pull" {
+		slots = h.slots
 	}
 	commandRoute := len(parts) >= 7 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "tenants" &&
 		storage.ID(parts[3]) && parts[4] == "nodes" && storage.ID(parts[5]) && parts[6] == "commands"
@@ -550,6 +556,10 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	node := parts[5]
 	action := parts[6]
+	if len(parts) == 9 && action == "domains" && parts[8] == "report-pull" {
+		h.serveReportPull(w, r, p, tenant, node, parts[7])
+		return
+	}
 	if len(parts) == 7 && (action == "enrollment" || action == "revocation") && r.Method == http.MethodPut && r.URL.RawQuery == "" {
 		var input SignedMutation
 		if e := readHTTP(w, r, &input, 2*MaxEnrollment); e != nil {

@@ -168,6 +168,8 @@ Owners can read the original report time for a complete generation on an assigne
 
 In the [operation journal](docs/en/management-ui.md#interactive-keyboard-review), an abandonment review starts at its heading. Closing the review returns keyboard focus to Activity when focus was still in the review.
 
+Owners can [collect signed reports](docs/en/report-pull.md) from a receiver that cannot connect back to management. The interface shows delivery attempts separately from the age of the receiver's observations.
+
 The [node picker](docs/en/management-ui.md) keeps the selected node while loading further pages.
 
 Keyboard navigation between table pages moves focus to the new page. The audit view ignores late replies from older requests.
