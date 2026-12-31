@@ -2,11 +2,31 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"time"
 
 	"github.com/nd4y/outpost/internal/management"
 	"github.com/nd4y/outpost/internal/worker"
 )
+
+// Report transport is an independent opt-in. An unavailable reporter must not
+// prevent workers from fetching fresh authority after an extended disconnection.
+func enableWorkerReports(ctx context.Context, w *worker.Worker, file string) error {
+	profile, e := worker.LoadReportProfile(file)
+	if e != nil {
+		return e
+	}
+	raw, e := worker.ReadPrivate(profile.EnrollmentFile, management.MaxEnrollment)
+	if e != nil {
+		return e
+	}
+	return w.EnableReportPull(ctx, profile, raw)
+}
+
+func reportPullWarning() {
+	fmt.Fprintln(os.Stderr, `{"format":"outpost-cli-1","warning":{"code":"REPORT_PULL_UNAVAILABLE"}}`)
+}
 
 func runReporting(ctx context.Context, command, bootstrap, input string) (any, error) {
 	b, e := worker.LoadBootstrap(bootstrap)

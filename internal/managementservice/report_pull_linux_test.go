@@ -323,6 +323,28 @@ func TestReportPullBindingRejectsRedirectionAndRecoversInterruptedIntent(t *test
 	}
 }
 
+func TestReportPullBrokenJournalLeavesOnlyTheReportChannelOffline(t *testing.T) {
+	x := newPullFixture(t)
+	s := x.init(t, x.server.URL)
+	defer s.Close()
+	unreadable := []byte("{}")
+	must(t, s.state.Write(pullFile, unreadable))
+	var failures atomic.Int32
+	s.ReportPullUnavailable = func() { failures.Add(1) }
+	cancel, done := start(t, s, x.client)
+	defer stop(t, cancel, done)
+	x.change(t, "", 0, 404)
+	x.change(t, "collect", 1, 404)
+	raw, e := s.state.Read(pullFile)
+	must(t, e)
+	if !bytes.Equal(raw, unreadable) || failures.Load() != 1 || x.seen.Load() != 0 {
+		t.Fatal("failed report journal was reused")
+	}
+	if _, e := s.Status(t.Context()); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func TestReportPullProfileIsolation(t *testing.T) {
 	x := newPullFixture(t)
 	s, e := Open(t.Context(), x.p, true)

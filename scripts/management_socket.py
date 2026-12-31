@@ -155,6 +155,9 @@ class Request(BaseHTTPRequestHandler):
 
     def dispatch(self):
         setup = self.server.inbox is not None and self.path in SETUP and self.command in ("GET", "POST")
+        setup_only = getattr(self.server, "setup_only", None)
+        if setup_only is not None and not setup:
+            return self.reply(404)
         if not (setup or self.command == "GET" and self.path in ASSETS or API.fullmatch(self.path)):
             return self.reply(404)
         # Extension-initiated top-level navigation can arrive as cross-site.
@@ -176,7 +179,10 @@ class Request(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(403)
         try:
-            if setup:
+            if setup_only is not None:
+                status, data = setup_only(self.command, body, SETUP[self.path])
+                media, policy = HTML, SETUP_CSP
+            elif setup:
                 import management_setup
                 status, page = management_setup.handle(self.command, body, SETUP[self.path], self.server.inbox,
                                                        self.server.management.request)

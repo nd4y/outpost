@@ -82,6 +82,8 @@ type Service struct {
 	signer       ed25519.PrivateKey
 	// SnapshotFault is a local process-interruption hook, never profile input.
 	SnapshotFault func(string) error
+	// ReportPullUnavailable receives no private details of the failed binding.
+	ReportPullUnavailable func()
 }
 
 func Open(ctx context.Context, p Profile, initialize bool) (*Service, error) {
@@ -415,10 +417,18 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 		options := s.p.options()
 		if s.pull != nil {
-			if e := s.pull.prepare(); e != nil {
-				return e
+			if e := s.pull.prepare(); e == nil {
+				options.ReportPull = s.pull.handle
+			} else {
+				// Fail closed for this optional channel. The management profile,
+				// storage and registry remain mandatory for the whole service.
+				if _, fatal := s.loadProfile(true); fatal != nil {
+					return fatal
+				}
+				if s.ReportPullUnavailable != nil {
+					s.ReportPullUnavailable()
+				}
 			}
-			options.ReportPull = s.pull.handle
 		}
 		handler, e := management.Handler(s.registry, options)
 		if e != nil {
@@ -431,7 +441,7 @@ func (s *Service) Run(ctx context.Context) error {
 		defer listener.Close()
 		run, cancel := context.WithCancelCause(ctx)
 		defer cancel(context.Canceled)
-		if s.pull != nil {
+		if options.ReportPull != nil {
 			finished := make(chan struct{})
 			go s.pull.run(run, finished)
 			defer func() { cancel(context.Canceled); <-finished }()

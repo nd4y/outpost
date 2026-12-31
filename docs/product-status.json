@@ -2389,6 +2389,10 @@
         },
         {
           "path": "internal/worker/recovery_linux_test.go",
+          "name": "TestWorkerRecoveryRetriesAfterDurablePreparationDeadline"
+        },
+        {
+          "path": "internal/worker/recovery_linux_test.go",
           "name": "TestWorkerRecoveryPauseBeforePublicationJoinsAndResumes"
         },
         {
@@ -5976,6 +5980,10 @@
         },
         {
           "path": "internal/worker/recovery_linux_test.go",
+          "name": "TestWorkerRecoveryRetriesAfterDurablePreparationDeadline"
+        },
+        {
+          "path": "internal/worker/recovery_linux_test.go",
           "name": "TestWorkerRecoveryPauseBeforePublicationJoinsAndResumes"
         },
         {
@@ -6180,7 +6188,9 @@
         "scripts/source_console.py",
         "scripts/source_console_ui.py",
         "scripts/source_console_agent.py",
-        "scripts/test_source_console.py"
+        "scripts/test_source_console.py",
+        "scripts/report_setup.py",
+        "scripts/management_socket.py"
       ],
       "checks": [
         {
@@ -6684,6 +6694,10 @@
           "name": "TestReportPullRequiresInitializedPausedProfileAndCollectorMTLS"
         },
         {
+          "path": "internal/worker/report_pull_linux_test.go",
+          "name": "TestReportPullStartupHonorsQueueLockDeadlineAndPreservesPending"
+        },
+        {
           "path": "internal/management/report_pull_client_linux_test.go",
           "name": "TestCollectReportLostAcknowledgementReplaysDurableObservation"
         },
@@ -6698,6 +6712,18 @@
         {
           "path": "internal/managementservice/report_pull_linux_test.go",
           "name": "TestReportPullScheduleRestartsAndSerializesWithOwner"
+        },
+        {
+          "path": "scripts/test_report_setup.py",
+          "name": "test_owner_get_is_read_only_and_identical_post_preserves_both_files"
+        },
+        {
+          "path": "scripts/test_report_setup.py",
+          "name": "test_prior_report_or_uncertain_history_blocks_new_counter"
+        },
+        {
+          "path": "internal/managementservice/report_pull_linux_test.go",
+          "name": "TestReportPullBrokenJournalLeavesOnlyTheReportChannelOffline"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -6717,7 +6743,9 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "scripts/report_setup.py",
+        "scripts/management_socket.py"
       ],
       "checks": [
         {
@@ -7069,6 +7097,10 @@
           "name": "TestReportPullRequiresInitializedPausedProfileAndCollectorMTLS"
         },
         {
+          "path": "internal/worker/report_pull_linux_test.go",
+          "name": "TestReportPullStartupHonorsQueueLockDeadlineAndPreservesPending"
+        },
+        {
           "path": "internal/management/report_pull_client_linux_test.go",
           "name": "TestCollectReportRechecksEnrollmentBeforePublication"
         },
@@ -7083,6 +7115,30 @@
         {
           "path": "internal/managementservice/report_pull_linux_test.go",
           "name": "TestReportPullProfileIsolation"
+        },
+        {
+          "path": "scripts/test_report_setup.py",
+          "name": "test_owner_get_is_read_only_and_identical_post_preserves_both_files"
+        },
+        {
+          "path": "scripts/test_report_setup.py",
+          "name": "test_live_owner_scope_and_policy_are_rechecked_before_creation"
+        },
+        {
+          "path": "scripts/test_report_setup.py",
+          "name": "test_review_binds_staged_inputs_even_if_new_policy_is_published"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_report_setup_listener_rejects_all_unrelated_routes"
+        },
+        {
+          "path": "scripts/test_report_setup.py",
+          "name": "test_prior_report_or_uncertain_history_blocks_new_counter"
+        },
+        {
+          "path": "internal/managementservice/report_pull_linux_test.go",
+          "name": "TestReportPullBrokenJournalLeavesOnlyTheReportChannelOffline"
         }
       ],
       "acceptance": ["AT-27"],
@@ -9546,7 +9602,9 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "scripts/report_setup.py",
+        "scripts/management_socket.py"
       ],
       "checks": [
         {
@@ -10044,6 +10102,10 @@
         {
           "path": "internal/management/report_pull_http_linux_test.go",
           "name": "TestReportPullHTTPStrictControlDocument"
+        },
+        {
+          "path": "scripts/test_report_setup.py",
+          "name": "test_live_owner_scope_and_policy_are_rechecked_before_creation"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],

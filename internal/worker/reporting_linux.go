@@ -111,7 +111,7 @@ func (w *Worker) OpenReporter(ctx context.Context, target, domain string, enroll
 	if !initialize {
 		raw = nil
 	}
-	r, e := management.OpenReporter(management.ReporterOptions{Root: w.root, Directory: relative, Owner: w.owner, Signer: w.cert.PrivateKey.(ed25519.PrivateKey), Target: target, Domain: domain, Enrollment: raw, Initialize: initialize, Guard: w.check, Admission: budget.Admission(relative)})
+	r, e := management.OpenReporterContext(ctx, management.ReporterOptions{Root: w.root, Directory: relative, Owner: w.owner, Signer: w.cert.PrivateKey.(ed25519.PrivateKey), Target: target, Domain: domain, Enrollment: raw, Initialize: initialize, Guard: w.check, Admission: budget.Admission(relative)})
 	if e != nil {
 		if owned {
 			budget.Close()

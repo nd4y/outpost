@@ -318,4 +318,51 @@ func TestCLIReportingOwnerEnrollmentScheduleStatusAndExplicitRenew(t *testing.T)
 		must(r.VerifyComplete(ctx, id))
 	}
 	checkCLICommands(t, base, bootstrap, ownerFile, cfg, ownerKey)
+
+	// A grant can expire while a worker is offline. The reporting opt-in
+	// must stay closed without blocking admission of a valid worker policy.
+	independent, e := worker.LoadBootstrap(bootstrap)
+	must(e)
+	independent.Directory = filepath.Join(root, "independent")
+	other := put("independent.json", independent)
+	_, e = run(ctx, []string{"worker-init", "--bootstrap", other})
+	must(e)
+	_, e = run(ctx, []string{"config-apply", "--bootstrap", other, "--input", configFile})
+	must(e)
+	running, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, e := run(running, []string{"worker-run", "--bootstrap", other, "--report-pull", profileFile})
+		done <- e
+	}()
+	ready := false
+	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
+		select {
+		case failure := <-done:
+			t.Fatalf("primary worker stopped with reporting unavailable: %v", failure)
+		default:
+		}
+		status, e := run(ctx, []string{"worker-status", "--bootstrap", other})
+		if e == nil {
+			if state, ok := status.(worker.Status); ok && state.Phase == "ACTIVE" && state.Revision == cfg.Revision {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	stop()
+	select {
+	case e := <-done:
+		must(e)
+	case <-time.After(8 * time.Second):
+		t.Fatal("worker did not join")
+	}
+	if !ready {
+		t.Fatal("revoked reporting grant blocked the primary worker")
+	}
+	if _, e := run(ctx, []string{"worker-report-status", "--bootstrap", other, "--input", profileFile}); e == nil {
+		t.Fatal("worker initialized a missing queue")
+	}
 }

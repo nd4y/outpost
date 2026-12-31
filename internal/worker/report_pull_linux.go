@@ -26,6 +26,9 @@ type reportPull struct {
 // EnableReportPull is a local, pre-Run opt-in. The collector has its own mTLS
 // identity. Neither a peer job nor an ingress grant grants access to reports.
 func (w *Worker) EnableReportPull(ctx context.Context, profile ReportProfile, enrollment []byte) error {
+	// A busy optional queue must not indefinitely delay the main listener.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	if profile.Format != ReportProfileFormat || !policy.Endpoint(profile.Endpoint) ||
 		!storage.ID(profile.Identity) || !storage.ID(profile.Domain) || !filepath.IsAbs(profile.EnrollmentFile) ||
 		profile.Schedule.Validate() != nil || profile.Schedule.Enabled {
@@ -53,6 +56,9 @@ func (w *Worker) EnableReportPull(ctx context.Context, profile ReportProfile, en
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, reporter.Close())
+	}
 	if w.active != nil || w.reportPull != nil {
 		return errors.Join(ErrDenied, reporter.Close())
 	}

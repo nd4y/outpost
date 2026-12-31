@@ -6,15 +6,70 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nd4y/outpost/internal/management"
 	"github.com/nd4y/outpost/internal/storage"
 )
+
+func TestReportPullStartupHonorsQueueLockDeadlineAndPreservesPending(t *testing.T) {
+	f := newFixture(t)
+	f.endpoint(t, nil)
+	w := f.nodes[1]
+	ctx := t.Context()
+	cfg := f.config(t, 1, nil)
+	must(t, w.admit(ctx, cfg))
+	grant := workerEnrollment(t, f, 1)
+	_, collector := f.ca.node(t)
+	profile := ReportProfile{
+		Format: ReportProfileFormat, Identity: collector, Endpoint: "https://collector.invalid", Domain: f.domain.Trust.Domain,
+		EnrollmentFile: filepath.Join(f.base, "enrollment.json"),
+		Schedule:       management.DispatchConfig{Format: management.DispatchFormat, Revision: 1, IntervalSeconds: 60, RetrySeconds: 10, AttemptSeconds: 5},
+	}
+	reporter, err := w.OpenReporter(ctx, collector, profile.Domain, grant, true)
+	must(t, err)
+	must(t, reporter.SetDispatch(ctx, profile.Schedule))
+	snapshot, err := w.ManagementSnapshot(ctx, grant, profile.Domain)
+	must(t, err)
+	pending, err := reporter.Enqueue(ctx, snapshot)
+	must(t, err)
+	must(t, reporter.Close())
+
+	// An independent descriptor holds the same kernel lock as a separate
+	// reporter process. Keep a watchdog so a regression cannot hang the suite.
+	dir := filepath.Join(w.dir, "telemetry", "management", storage.Hash([]byte(collector+"/"+profile.Domain)))
+	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR, 0)
+	must(t, err)
+	defer lock.Close()
+	must(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+	short, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- w.EnableReportPull(short, profile, grant) }()
+	select {
+	case err = <-done:
+		if !errors.Is(err, context.DeadlineExceeded) || w.reportPull != nil {
+			t.Fatal("busy queue did not respect caller deadline", err)
+		}
+	case <-time.After(3 * time.Second):
+		must(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+		t.Fatal("queue open ignored cancellation", <-done)
+	}
+	must(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+	must(t, w.EnableReportPull(ctx, profile, grant))
+	status, err := w.reportPull.reporter.Status(ctx)
+	must(t, err)
+	if status.Sequence != 1 || status.PendingDigest != storage.Hash(pending) || status.Acknowledged != nil {
+		t.Fatal("retry changed the pending observation")
+	}
+}
 
 func TestReportPullRequiresInitializedPausedProfileAndCollectorMTLS(t *testing.T) {
 	f := newFixture(t)

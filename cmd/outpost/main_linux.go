@@ -449,8 +449,9 @@ func run(ctx context.Context, args []string) (any, error) {
 		switch args[0] {
 		case "management-run":
 			if pullFile != "" {
-				if e = service.EnableReportPull(pullFile); e != nil {
-					return nil, e
+				service.ReportPullUnavailable = reportPullWarning
+				if e := service.EnableReportPull(pullFile); e != nil {
+					reportPullWarning()
 				}
 			}
 			return map[string]any{"service": profile.Local.Node, "stopped": true}, service.Run(ctx)
@@ -1322,18 +1323,8 @@ func run(ctx context.Context, args []string) (any, error) {
 			e = w.Accept(ctx, raw)
 			return map[string]any{"node": b.Node, "configurationAccepted": e == nil}, e
 		case "worker-run":
-			if pullFile != "" {
-				profile, e := worker.LoadReportProfile(pullFile)
-				if e != nil {
-					return nil, e
-				}
-				raw, e := worker.ReadPrivate(profile.EnrollmentFile, management.MaxEnrollment)
-				if e != nil {
-					return nil, e
-				}
-				if e = w.EnableReportPull(ctx, profile, raw); e != nil {
-					return nil, e
-				}
+			if pullFile != "" && enableWorkerReports(ctx, w, pullFile) != nil {
+				reportPullWarning()
 			}
 			return map[string]any{"node": b.Node, "stopped": true}, serveWorker(ctx, b, w)
 		case "worker-ingress-receipt-recover":

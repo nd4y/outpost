@@ -71,11 +71,17 @@ type Reporter struct {
 }
 
 func OpenReporter(o ReporterOptions) (*Reporter, error) {
+	return OpenReporterContext(context.Background(), o)
+}
+
+// OpenReporterContext limits the initial guard and queue lock wait. The
+// returned reporter uses the context of each operation independently.
+func OpenReporterContext(ctx context.Context, o ReporterOptions) (*Reporter, error) {
 	if len(o.Owner) != 32 || len(o.Signer) != 64 || !storage.ID(o.Target) || !storage.ID(o.Domain) || bytes.Equal(o.Owner, o.Signer.Public().(ed25519.PublicKey)) || !o.Initialize && o.Enrollment != nil {
 		return nil, ErrInvalid
 	}
 	r := &Reporter{owner: append(ed25519.PublicKey(nil), o.Owner...), signer: append(ed25519.PrivateKey(nil), o.Signer...), target: o.Target, domain: o.Domain, node: identity(o.Signer.Public().(ed25519.PublicKey)), guard: o.Guard}
-	if e := r.check(context.Background()); e != nil {
+	if e := r.check(ctx); e != nil {
 		return nil, e
 	}
 	if o.Initialize {
@@ -110,7 +116,7 @@ func OpenReporter(o ReporterOptions) (*Reporter, error) {
 		r.delivery.Close()
 		return nil, e
 	}
-	e = r.store.WithLock(context.Background(), func() error {
+	e = r.store.WithLock(ctx, func() error {
 		_, _, e := r.load()
 		if !o.Initialize {
 			return e

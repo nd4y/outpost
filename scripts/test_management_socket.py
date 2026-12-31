@@ -58,6 +58,24 @@ class Requests(unittest.TestCase):
             self.assertEqual(self.send("/", headers=headers, host="example.org")[0], 403)
         self.forward.assert_not_called()
 
+    def test_report_setup_listener_rejects_all_unrelated_routes(self):
+        self.app.inbox = Path("/inbox")
+        self.app.setup_only = mock.Mock(return_value=(200, b"review"))
+        for path in ("/", "/ui/app.js", API, "/api/v1/session", "/setup?lang=fr"):
+            self.assertEqual(self.send(path)[0], 404)
+        self.assertEqual(self.send("/setup", "PUT", CHANGE, b"{}")[0], 404)
+        self.assertEqual(self.send("/setup", "POST", CHANGE, b"{}")[0], 403)
+        self.app.setup_only.assert_not_called()
+        status, headers, body = self.send("/setup?lang=ru")
+        self.assertEqual((status, body), (200, b"review"))
+        self.assertEqual(headers["Content-Security-Policy"], adapter.SETUP_CSP)
+        self.app.setup_only.assert_called_once_with("GET", b"", "ru")
+        headers = ["Origin: " + ORIGIN, "Sec-Fetch-Site: same-origin",
+                   "Content-Type: application/x-www-form-urlencoded", "Content-Length: 3"]
+        self.assertEqual(self.send("/setup?lang=en", "POST", headers, b"a=b")[0], 200)
+        self.app.setup_only.assert_called_with("POST", b"a=b", "en")
+        self.forward.assert_not_called()
+
     def test_native_routes_and_safe_headers(self):
         self.assertEqual(set(adapter.ASSETS), {"/", "/ui/app.js", "/ui/app.css", "/ui/journal.js"})
         for path, media in adapter.ASSETS.items():

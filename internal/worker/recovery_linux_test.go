@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -43,7 +44,19 @@ func recoveryFixture(t *testing.T, f *fixture) (*recovery.Executor, recovery.Pro
 	return x, p
 }
 func TestWorkerRecoveryKeylessAdmissionTrustedRuntimeAndOriginalReport(t *testing.T) {
+	checkWorkerTrustedRecovery(t, false)
+}
+
+func TestWorkerRecoveryRetriesAfterDurablePreparationDeadline(t *testing.T) {
+	checkWorkerTrustedRecovery(t, true)
+}
+
+func checkWorkerTrustedRecovery(t *testing.T, interrupt bool) {
+	t.Helper()
 	f := newFixture(t)
+	// A restore spans several fsyncs and verification of the full file.
+	// Keep the RPC timeout independent of the signed operation budget.
+	f.cfg.Limits.OperationMillis = (45 * time.Second).Milliseconds()
 	f.endpoint(t, nil)
 	_, makeCommand := workerCommandFixture(t, f, 0, nil)
 	w := f.nodes[0]
@@ -74,9 +87,24 @@ func TestWorkerRecoveryKeylessAdmissionTrustedRuntimeAndOriginalReport(t *testin
 	w.recovery = x
 	must(t, os.RemoveAll(filepath.Join(f.base, "source-kit")))
 	must(t, os.Remove(filepath.Join(f.base, "input")))
+	var injected atomic.Bool
+	if interrupt {
+		x.Fault = func(point string) error {
+			if point == "recovery-prepared-durable" && injected.CompareAndSwap(false, true) {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}
+	}
 	stop = start(t, w)
-	op = waitAction(t, w, raw)
+	waitFor(t, 75*time.Second, func() bool {
+		op = actionRecord(t, w, raw)
+		return len(op.Ack) > 0
+	})
 	stop()
+	if interrupt && (!injected.Load() || op.Work.Attempts < 2) {
+		t.Fatal("prepared restore did not retry after the deadline", op.Work)
+	}
 	a := verifyWorkerAck(t, w, raw, op.Ack)
 	if a.State != "COMPLETE" || op.Work.CleanupPending {
 		t.Fatal(a, op.Work)

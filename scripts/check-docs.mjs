@@ -43,6 +43,46 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // A lower-level library symbol alone cannot cover the same scenario.
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-38"],
+    "internal/worker/report_pull_linux_test.go",
+    "TestReportPullStartupHonorsQueueLockDeadlineAndPreservesPending",
+  ],
+  [
+    ["REQ-19", "REQ-36"],
+    "internal/worker/recovery_linux_test.go",
+    "TestWorkerRecoveryRetriesAfterDurablePreparationDeadline",
+  ],
+  [
+    ["REQ-37", "REQ-38"],
+    "scripts/test_report_setup.py",
+    "test_prior_report_or_uncertain_history_blocks_new_counter",
+  ],
+  [
+    ["REQ-37", "REQ-38"],
+    "internal/managementservice/report_pull_linux_test.go",
+    "TestReportPullBrokenJournalLeavesOnlyTheReportChannelOffline",
+  ],
+  [
+    ["REQ-37", "REQ-38"],
+    "scripts/test_report_setup.py",
+    "test_owner_get_is_read_only_and_identical_post_preserves_both_files",
+  ],
+  [
+    ["REQ-38", "REQ-45"],
+    "scripts/test_report_setup.py",
+    "test_live_owner_scope_and_policy_are_rechecked_before_creation",
+  ],
+  [
+    ["REQ-38"],
+    "scripts/test_report_setup.py",
+    "test_review_binds_staged_inputs_even_if_new_policy_is_published",
+  ],
+  [
+    ["REQ-38"],
+    "scripts/test_management_socket.py",
+    "test_report_setup_listener_rejects_all_unrelated_routes",
+  ],
+  [
     ["REQ-31"],
     "internal/generation/retention_preview_linux_test.go",
     "TestRetentionPreviewRejectsClosedAndUsedOperations",
@@ -1677,6 +1717,8 @@ for (const item of product.requirements) {
         "scripts/test_monitoring_delivery.py",
         "scripts/test_sbom.py",
         "scripts/test_source_console.py",
+        "scripts/test_report_setup.py",
+        "scripts/test_management_socket.py",
       ].includes(check.path)
     ) {
       const suite = {
@@ -1684,6 +1726,8 @@ for (const item of product.requirements) {
           /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u,
         "scripts/test_guest_storage.py": /^class GuestStorageTests\(unittest\.TestCase\):/u,
         "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
+        "scripts/test_report_setup.py": /^class ReportSetupTests\(unittest\.TestCase\):/u,
+        "scripts/test_management_socket.py": /^class Requests\(unittest\.TestCase\):/u,
         "scripts/test_source_console.py": /^class SourceConsoleTests\(unittest\.TestCase\):/u,
         "scripts/test_sbom.py": /^class SBOMInventoryTests\(unittest\.TestCase\):/u,
         "scripts/test_monitoring_delivery.py":

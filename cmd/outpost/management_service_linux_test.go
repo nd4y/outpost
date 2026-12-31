@@ -155,7 +155,11 @@ func TestCLIManagementPrivateEnrollmentProfileRevisionAndTLSRun(t *testing.T) {
 	running, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, e := run(running, []string{"management-run", "--input", file}); done <- e }()
+	// A missing optional collector cannot block primary enrollment and policy APIs.
+	go func() {
+		_, e := run(running, []string{"management-run", "--input", file, "--report-pull", filepath.Join(filepath.Dir(file), "missing-collector.json")})
+		done <- e
+	}()
 	ready := false
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
