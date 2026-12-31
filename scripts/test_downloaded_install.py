@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Check candidate download identity and ZIP contents without network access."""
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import warnings
 import zipfile
 
@@ -137,6 +140,68 @@ class DownloadedInstallTests(unittest.TestCase):
             return checks.selected_reader_notes(root, selection)
 
         return root, entries, select
+
+    def cli(self, selection, metadata, *options):
+        root = self.artifact.parent
+        receipt, details = root / "selection.json", root / "metadata.json"
+        receipt.write_text(json.dumps(selection), encoding="utf-8")
+        details.write_text(json.dumps(metadata), encoding="utf-8")
+        argv = ["check-downloaded-install.py", "--selection", str(receipt), "--metadata", str(details),
+                "--artifact", str(self.artifact), "--work", str(root / "проверка ZIP"), *options]
+        with (mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output,
+              mock.patch.object(checks.subprocess, "Popen", side_effect=AssertionError("unexpected process"))):
+            checks.main()
+        return output.getvalue()
+
+    def test_verify_only_checks_selected_download_without_native_execution(self):
+        selection, metadata = self.package("arm64")
+        root, entries, select = self.selected_notes(selection)
+        _, notes = select()
+
+        # Keep the actual ZIP and reader checks. Substitute only the inner build.
+        def extract(archive, output, expected, selected):
+            self.assertEqual(archive.read_bytes(), ARCHIVE)
+            self.assertEqual(expected, selection["manifestSHA256"])
+            self.assertEqual(selected, checks.selection_fields(selection))
+            root.rename(output)
+            return dict(selected, format=selection["kind"], state="VERIFIED_CANDIDATE_BYTES",
+                        runtimeAcceptance=False, manifestSHA256=expected, distributionManifestSHA256="c" * 64,
+                        bootstrapScriptSHA256=entries[checks.candidate.BOOTSTRAP]["sha256"],
+                        workerGuideSHA256={k: entries[k]["sha256"] for k in checks.candidate.GUIDES})
+
+        with (mock.patch.object(checks.platform, "machine", return_value="x86_64"),
+              mock.patch.object(checks.candidate, "extract", side_effect=extract)):
+            result = self.cli(selection, metadata, "--verify-only")
+        marker, payload = result.split(" ", 1)
+        self.assertEqual(marker, "DOWNLOADED_CANDIDATE_VERIFIED")
+        proof = json.loads(payload)
+        self.assertEqual(proof["state"], "VERIFIED_CANDIDATE_BYTES")
+        self.assertIs(proof["runtimeAcceptance"], False)
+        self.assertEqual(proof["notesSHA256"], notes)
+        for key in ("commit", "nativeArchitecture", "artifactId", "artifactSHA256", "archiveSHA256", "manifestSHA256"):
+            self.assertEqual(proof[key], selection[key])
+        selected = Path(proof["selectedRoot"])
+        self.assertTrue(selected.is_absolute())
+        self.assertEqual(sha256((selected / "candidate.json").read_bytes()), selection["manifestSHA256"])
+
+    def test_cli_rejects_mixed_and_incomplete_install_options_before_unpacking(self):
+        selection, metadata = self.package()
+        install = ["--previous-root", "previous", "--previous-manifest-sha256", "d" * 64, "--fixture-binary", "fixture"]
+        cases = [[], ["--verify-only", *install]]
+        for i in range(0, len(install), 2):
+            cases.extend([["--verify-only", *install[i:i + 2]], install[:i] + install[i + 2:]])
+        with mock.patch.object(checks, "unpack_download", side_effect=AssertionError("unexpected ZIP access")):
+            for options in cases:
+                with self.subTest(options=options), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as error:
+                        self.cli(selection, metadata, *options)
+                    self.assertEqual(error.exception.code, 2)
+
+    def test_verify_only_rejects_wrong_metadata_before_candidate_extraction(self):
+        selection, metadata = self.package()
+        with (mock.patch.object(checks.candidate, "extract", side_effect=AssertionError("unexpected extraction")),
+              self.assertRaises(ValueError)):
+            self.cli(selection, dict(metadata, id=metadata["id"] + 1), "--verify-only")
 
     def test_selected_notes_match_each_other_and_the_manifest(self):
         selection, _ = self.package()

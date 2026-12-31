@@ -430,6 +430,29 @@ jobs:
             sleep "$wait"
           done
           exit 1
+      - name: Verify the selected download offline before installation
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/check-downloaded-install.py --verify-only \
+            --selection "$RUNNER_TEMP/download-selection.json" --metadata "$RUNNER_TEMP/selected-artifact.json" \
+            --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/verified-download" \
+            | tee "$RUNNER_TEMP/download-verification.log"
+          python3 -I -B - <<'PY'
+          import json, os
+          from pathlib import Path
+          base = Path(os.environ["RUNNER_TEMP"])
+          selection = json.loads((base / "download-selection.json").read_bytes())
+          line, = (base / "download-verification.log").read_text().splitlines()
+          label, raw = line.split(" ", 1)
+          proof = json.loads(raw)
+          assert label == "DOWNLOADED_CANDIDATE_VERIFIED"
+          assert proof["state"] == "VERIFIED_CANDIDATE_BYTES" and proof["runtimeAcceptance"] is False
+          for key in ("commit", "nativeArchitecture", "artifactId", "artifactSHA256", "archiveSHA256", "manifestSHA256"):
+              assert proof[key] == selection[key]
+          work = base / "verified-download"
+          assert proof["selectedRoot"] == str(work / "selected") and (work / "selected/candidate.json").is_file()
+          assert not (work / "native").exists()
+          PY
       - name: Install and restore the downloaded distribution on another fresh volume
         run: |
           previous_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/previous-receipt.json"))["manifestSHA256"])')

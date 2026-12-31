@@ -10,7 +10,7 @@ Outpost encrypts files at the source so you can restore an earlier version from 
 
 Try `outpost-kit` with a test file on one Linux machine. You need no running services. This is a development candidate for amd64 and arm64.
 
-1. **[Verify the download](docs/en/distribution.md#downloadable-ci-candidates).** Match the selected commit, CI run, architecture and checksums against the independent job receipt before running the binary.
+1. **[Verify the download](docs/en/distribution.md#downloadable-ci-candidates).** Use `--verify-only` for the CI ZIP. It checks the commit, architecture and digests against the independent job receipt and artifact metadata, then leaves the verified files in `selected/`.
 2. **[Back up two versions](docs/en/worker-install.md#first-file-backup).** Follow the example to create an owner key and encrypt a file. Save the file and version IDs, edit the file and use those IDs with `--file` and `--previous` for the second backup.
 3. **[Restore the first version offline](docs/en/file-kit-format.md#standalone-recovery).** Create a recovery key with `recovery-key` and export the first version with `export`. Run `restore` with that kit, the recovery key and the saved first version ID. Compare the restored bytes with the original contents.
 

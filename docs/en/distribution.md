@@ -158,9 +158,23 @@ Format `outpost-ci-candidate-2` includes `install/bootstrap-worker.py` and `note
 
 A successful native distribution job preserves one allowlisted candidate for seven days. Its artifact name binds the source commit, native architecture, Actions run and attempt. Both architectures have separate native execution evidence. The candidate contains the exact distribution, checksums/licenses, binary-bound CycloneDX files, both language versions of the candidate release notes and `candidate.json`. It includes no fixture data, recovery keys or owner journals. A candidate is not a GitHub Release or an accepted production deployment.
 
-Select the commit and successful job independently. Retain its `CANDIDATE_SELECTION` log record or job-summary receipt outside the download: repository, run/attempt, architecture, candidate-manifest SHA-256, inner archive SHA-256, artifact ID and the Actions artifact SHA-256. Match the authenticated Actions API metadata and download digest. Checksums taken only from the downloaded archive do not establish that selection. CI checks out the exact source head and embeds that commit in the candidate binaries.
+To verify the complete `outpost-ci-candidate-2` ZIP, independently select the commit and a successful native job. Keep both JSON files outside the archive.
 
-Using the verifier from an independently trusted checkout of that source, run on an isolated Linux host:
+1. Save only the JSON after `CANDIDATE_SELECTION` in the job log as `selection.json`. The job summary contains the same JSON block. Keep all fields, including `format`, `kind`, `repository`, `commit`, `runId`, `runAttempt`, `nativeArchitecture`, `artifactId` and `artifactURL`. The three SHA-256 values bind the ZIP (`artifactSHA256`), its inner tar archive (`archiveSHA256`) and the candidate manifest (`manifestSHA256`).
+2. Save the authenticated Actions API response for `GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}` as `metadata.json`. Use the selected `artifactId`. Download the same endpoint with `/zip` appended and keep the original bytes as `candidate.zip`.
+
+Transfer all three files to an isolated Linux host. Run the verifier from a separately trusted checkout of the selected commit. Choose a new absolute path for `work` under an existing directory without symbolic links. The verifier creates `work`.
+
+```sh
+work=/verification/candidate-check-01
+python3 -I -B scripts/check-downloaded-install.py --verify-only \
+  --selection /downloads/selection.json --metadata /downloads/metadata.json \
+  --artifact /downloads/candidate.zip --work "$work"
+```
+
+On success, `DOWNLOADED_CANDIDATE_VERIFIED` reports `state=VERIFIED_CANDIDATE_BYTES` and `runtimeAcceptance=false`. The verified files are in `$work/selected`. This check runs no programs from the archive and needs neither Docker nor a previous package. The host architecture may differ from the selected architecture.
+
+To check the inner tar archive separately, use the same trusted checkout and the independently recorded manifest digest.
 
 ```sh
 python3 scripts/verify-candidate-release.py \

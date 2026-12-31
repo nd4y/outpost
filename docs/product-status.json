@@ -10068,6 +10068,10 @@
         {
           "path": "scripts/check-downloaded-install.py",
           "name": "test_downloaded_candidate_install"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_verification"
         }
       ],
       "acceptance": ["AT-30", "AT-34"],
@@ -11879,6 +11883,10 @@
         {
           "path": "scripts/test_sbom.py",
           "name": "test_purls_must_agree_before_architecture_correction"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_verification"
         }
       ],
       "acceptance": ["AT-34"],

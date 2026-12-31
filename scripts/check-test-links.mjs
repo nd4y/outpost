@@ -552,6 +552,8 @@ try {
       ["REQ-21", "test_branch_state_requires_current_reader"],
       ["REQ-50", "test_branch_state_requires_current_reader"],
       ["REQ-51", "test_branch_state_requires_current_reader"],
+      ["REQ-47", "test_downloaded_candidate_verification"],
+      ["REQ-51", "test_downloaded_candidate_verification"],
       ["REQ-47", "test_downloaded_candidate_install"],
       ["REQ-50", "test_downloaded_candidate_install"],
       ["REQ-51", "test_downloaded_candidate_install"],

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the independently selected ZIP, install its native payload and check the receipt."""
+"""Verify the independently selected ZIP offline, or install and check its native payload."""
 import argparse
 import hashlib
 import importlib.util
@@ -144,23 +144,42 @@ def selected_reader_notes(root, selection):
     return contracts["notes/en/release-notes.md"], digests
 
 
-def test_downloaded_candidate_install(args):
+def verified_download(args, *, require_native):
     _, selection = candidate.document(args.selection)
     _, metadata = candidate.document(args.metadata)
     selected = selection_fields(selection)
-    native = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
-    if native != selected["nativeArchitecture"] or not __debug__:
-        raise ValueError("a native runner with assertions enabled is required")
+    if not __debug__:
+        raise ValueError("candidate verification requires assertions enabled")
+    if require_native:
+        native = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
+        if native != selected["nativeArchitecture"]:
+            raise ValueError("a native runner is required for installation")
     if not args.work.is_absolute() or args.work.parent.resolve(strict=True) != args.work.parent:
         raise ValueError("a new absolute work directory is required")
     args.work.mkdir(mode=0o700)
     archive, root = args.work / "download.tar.gz", args.work / "selected"
     unpack_download(selection, metadata, args.artifact, archive)
     checked = candidate.extract(archive, root, selection["manifestSHA256"], selected)
-    if checked["state"] != "VERIFIED_CANDIDATE_BYTES" or checked["manifestSHA256"] != selection["manifestSHA256"]:
+    if (checked["state"] != "VERIFIED_CANDIDATE_BYTES" or checked["runtimeAcceptance"] is not False
+            or checked["manifestSHA256"] != selection["manifestSHA256"]):
         raise ValueError("candidate verification did not complete")
-    script_digest, _ = worker_materials(selection, checked)
-    reader_notes = selected_reader_notes(root, selection)
+    worker_materials(selection, checked)
+    return selection, root, checked, selected_reader_notes(root, selection)
+
+
+def test_downloaded_candidate_verification(args):
+    selection, root, checked, (_, notes) = verified_download(args, require_native=False)
+    proof = {**checked, "selectedRoot": str(root), "notesSHA256": notes}
+    for key in ("artifactId", "artifactSHA256", "archiveSHA256"):
+        proof[key] = selection[key]
+    print("DOWNLOADED_CANDIDATE_VERIFIED " + json.dumps(proof, sort_keys=True), flush=True)
+
+
+def test_downloaded_candidate_install(args):
+    selection, root, checked, reader_notes = verified_download(args, require_native=True)
+    selected = selection_fields(selection)
+    native = selected["nativeArchitecture"]
+    script_digest = checked["bootstrapScriptSHA256"]
     install = args.work / "native"
     subprocess.run([sys.executable, "-I", "-B", str(HERE / "check-container.py"),
                     "--root", str(root / "distribution"), "--manifest-sha256", checked["distributionManifestSHA256"],
@@ -262,17 +281,29 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
                 fullProductAcceptance=False, coldHostBootVerified=False)
 
 
-TESTS = [test_downloaded_candidate_install]
+TESTS = [test_downloaded_candidate_verification, test_downloaded_candidate_install]
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("selection", "metadata", "artifact", "work", "previous-root", "fixture-binary"):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    for name in ("selection", "metadata", "artifact", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--previous-manifest-sha256", required=True)
+    parser.add_argument("--verify-only", action="store_true",
+                        help="check the ZIP and write WORK/selected without running the downloaded software")
+    parser.add_argument("--previous-root", type=Path)
+    parser.add_argument("--fixture-binary", type=Path)
+    parser.add_argument("--previous-manifest-sha256")
     args = parser.parse_args()
-    for test in TESTS:
-        test(args)
+    native_inputs = (args.previous_root, args.fixture_binary, args.previous_manifest_sha256)
+    if args.verify_only and any(value is not None for value in native_inputs):
+        parser.error("--verify-only does not accept installation arguments")
+    if not args.verify_only and not all(native_inputs):
+        parser.error("installation requires --previous-root, --fixture-binary and --previous-manifest-sha256")
+    verify, install = TESTS
+    if args.verify_only:
+        verify(args)
+    else:
+        install(args)
 
 
 if __name__ == "__main__":

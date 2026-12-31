@@ -600,6 +600,11 @@ const requiredFlows = [
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
   [
+    ["REQ-47", "REQ-51"],
+    "scripts/check-downloaded-install.py",
+    "test_downloaded_candidate_verification",
+  ],
+  [
     ["REQ-05", "REQ-25"],
     "internal/sourceagent/asymmetric_pull_linux_test.go",
     "TestAsymmetricFollowerRequestTiming",
