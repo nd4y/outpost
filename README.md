@@ -276,6 +276,8 @@ The [registry compatibility check](docs/en/management-snapshots.md) uses the sam
 
 The [private management snapshot](docs/en/management-snapshots.md) preserves administrative history and independently verifies a selected checkpoint without activating historical commands.
 
+The [retention API](docs/en/management-api.md) lets an owner find registered plans in a domain and check which signed steps the service has stored after an interruption. Check the plan status for the actual outcome.
+
 The [owner audit](docs/en/management-api.md) also records the original admission of staged retention steps, including steps still waiting to publish.
 
 The interface now shows [external-copy observations](docs/en/external-copy-reporting.md) with their original verification time and explicit unknown state.
