@@ -72,7 +72,7 @@ func (b PreparedTrust) validate() error {
 			return ErrInvalid
 		}
 	}
-	if b.SnapshotOrigin != "" && (b.Method != BtrfsSnapshotMethod || !btrfsUUID(b.SnapshotOrigin)) {
+	if b.Consistency() == "" {
 		return ErrInvalid
 	}
 	return nil
@@ -80,11 +80,17 @@ func (b PreparedTrust) validate() error {
 
 func (b PreparedTrust) Validate() error { return b.validate() }
 
+// An incompatible method and origin have no consistency level. In particular,
+// an omitted origin cannot turn a Btrfs snapshot into an application export.
 func (b PreparedTrust) Consistency() string {
-	if b.SnapshotOrigin != "" {
+	switch {
+	case b.Method == BtrfsSnapshotMethod && btrfsUUID(b.SnapshotOrigin):
 		return "filesystem"
+	case b.Method != BtrfsSnapshotMethod && b.SnapshotOrigin == "":
+		return "application"
+	default:
+		return ""
 	}
-	return "application"
 }
 
 func (m PreparedExport) validate(b PreparedTrust, now time.Time) error {

@@ -237,7 +237,7 @@ func newServer(s *Session, cert tls.Certificate, roots *x509.CertPool, limits pe
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = limits.Bodies.Send.WriteBody(ctx, w, raw)
+			_ = limits.Bodies.Send.WriteIngressBody(ctx, w, raw)
 			return
 		}
 		if !strings.HasPrefix(resource, "objects/") {
@@ -278,7 +278,7 @@ func newServer(s *Session, cert tls.Certificate, roots *x509.CertPool, limits pe
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-			_ = limits.Bodies.Send.WriteBody(ctx, w, b)
+			_ = limits.Bodies.Send.WriteIngressBody(ctx, w, b)
 		case http.MethodHead:
 			if e := s.Check(ctx, ref); e != nil {
 				fail(w, e)

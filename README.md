@@ -26,6 +26,8 @@ With [two full copies](docs/en/asymmetric-source.md#waiting-for-the-second-recei
 
 With split coverage, a receiver checks its assigned blocks again before returning a receipt, including on retries. A lost block or a missing pin on a reused generation prevents that receipt from authorizing snapshot release.
 
+When two transfers share a worker’s outgoing limit, ready capture data gets the next allowance ahead of a background replica. A blocked external upload shows its cause in the job list when the worker can verify it.
+
 [Check one generation](docs/en/management-ui.md#which-destinations-have-this-generation) to see which holders and external targets have a confirmed copy. A recent report alone does not establish that the node has caught up.
 
 For a new test domain, [create independent signing keys and the first receiver policy](docs/en/worker-install.md#first-signing-keys-and-receiver-policy). Then [enroll a source and restore a sample](docs/en/worker-install.md#prepare-the-first-source). If you use central management, [configure the service](docs/en/management-service.md#first-service-profile) and [register the node](docs/en/management-api.md#enroll-the-first-node) separately.

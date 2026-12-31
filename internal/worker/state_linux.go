@@ -209,6 +209,10 @@ func errorCode(e error) string {
 	case peer.IsConflict(e), errors.Is(e, upload.ErrConflict):
 		return "CONFLICT"
 	case errors.Is(e, upload.ErrBlocked):
+		var cause targetBlock
+		if errors.As(e, &cause) {
+			return string(cause)
+		}
 		return "TARGET_BLOCKED"
 	case errors.Is(e, generation.ErrUpgradeRequired):
 		return "UPGRADE_REQUIRED"
@@ -218,8 +222,19 @@ func errorCode(e error) string {
 		return "RETRY_REQUIRED"
 	}
 }
+func targetQueueCode(code string) bool {
+	switch code {
+	case "TARGET_AUTH", "TARGET_CAPACITY", "TARGET_INTEGRITY", "TARGET_CONFLICT", "TARGET_UNSUPPORTED", "TARGET_LOCAL":
+		return true
+	}
+	return false
+}
 func blocked(code string) bool {
-	return code == "CAPACITY_BLOCKED" || code == "POLICY_BLOCKED" || code == "CONFLICT" || code == "TARGET_BLOCKED" || code == "DATA_INCOMPLETE" || code == "UPGRADE_REQUIRED"
+	switch code {
+	case "CAPACITY_BLOCKED", "POLICY_BLOCKED", "CONFLICT", "TARGET_BLOCKED", "TARGET_CREDENTIALS_MISSING", "DATA_INCOMPLETE", "UPGRADE_REQUIRED":
+		return true
+	}
+	return targetQueueCode(code)
 }
 func (w *Worker) initState(initialize bool) error {
 	return w.state.WithLock(context.Background(), func() error {

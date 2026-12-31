@@ -18,6 +18,12 @@ A and B can reach the end of catalog verification on different requests. Once A 
 
 `TestParallelCheckWaitsForBothReceivers` checks overlapping requests and error handling. `TestParallelIngressRetainsPrimaryReceiptWhileCompanionPublishes` checks request counts and the generation binding while B finishes.
 
+## Sharing the worker’s outgoing link
+
+A worker can still be sending the previous generation to C when B requests staged objects for the next snapshot. Under the same configured outgoing limit, a ready response to an authorized staging request or a source readback takes the next allowance of up to 32 KiB before background traffic. Both transfers spend the same budget. An incoming request cannot select its own priority.
+
+During disk reads or a blocked socket write, background traffic may use the link. Cancellation releases waiting transfers. This scheduler cannot reclaim bytes already granted or buffered by the network. The comparison below pauses C during capture. The concurrent case is checked separately by `TestHTTPBodyBudgetPrioritizesReadyIngress`.
+
 ## Reusing a block for early release
 
 A block can disappear after the source has checked it. Before saving a coverage receipt, the receiver checks its assigned files. For blocks from a previous generation it also checks the session pin, catalog membership, file lengths and the recorded health of that complete generation under one replica lock. It repeats the check after saving and on each retry. Once publication has finished, the pin on the new generation takes over.

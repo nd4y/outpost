@@ -190,6 +190,10 @@
         {
           "path": "internal/sourceagent/btrfs_pressure_linux_test.go",
           "name": "TestBtrfsReceiverOutageRetainsMeasuredSnapshot"
+        },
+        {
+          "path": "internal/capture/prepared_linux_test.go",
+          "name": "TestPreparedExportBindsBtrfsMethodToSnapshotOrigin"
         }
       ],
       "acceptance": ["AT-02", "AT-23", "AT-30"],
@@ -462,7 +466,8 @@
         "internal/ingress",
         "internal/observation",
         "internal/policy",
-        "internal/generation"
+        "internal/generation",
+        "internal/storage"
       ],
       "checks": [
         {
@@ -700,6 +705,10 @@
         {
           "path": "internal/ingress/coverage_base_linux_test.go",
           "name": "TestIngressCoverageRequiresIntactPinnedBase"
+        },
+        {
+          "path": "internal/storage/body_budget_test.go",
+          "name": "TestHTTPBodyBudgetPrioritizesReadyIngress"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -2985,6 +2994,10 @@
         {
           "path": "internal/sourceagent/operational_follower_linux_test.go",
           "name": "TestFollowerCompletionWaitsForLeaseRelease"
+        },
+        {
+          "path": "internal/worker/retry_linux_test.go",
+          "name": "TestWorkerUploadBlockedCauseFollowsCurrentAttempt"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -3581,7 +3594,8 @@
         "internal/peer",
         "internal/upload",
         "internal/sourceagent",
-        "internal/management"
+        "internal/management",
+        "internal/worker"
       ],
       "checks": [
         {
@@ -4007,6 +4021,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner checks generation coverage against all policy targets and rejects mismatched replies"
+        },
+        {
+          "path": "internal/worker/retry_linux_test.go",
+          "name": "TestWorkerUploadBlockedCauseFollowsCurrentAttempt"
         }
       ],
       "acceptance": ["AT-01", "AT-24"],
@@ -6500,6 +6518,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner checks generation coverage against all policy targets and rejects mismatched replies"
+        },
+        {
+          "path": "internal/worker/retry_linux_test.go",
+          "name": "TestWorkerUploadBlockedCauseFollowsCurrentAttempt"
+        },
+        {
+          "path": "internal/worker/retry_linux_test.go",
+          "name": "TestWorkerLocalRetryRecoversQueueCommitAndDoesNotRepeat"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -9631,6 +9657,10 @@
         {
           "path": "internal/management/domain_offline_linux_test.go",
           "name": "TestManagementDomainDeadlineDuringCommandPublication"
+        },
+        {
+          "path": "internal/worker/retry_linux_test.go",
+          "name": "TestWorkerUploadBlockedCauseFollowsCurrentAttempt"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],

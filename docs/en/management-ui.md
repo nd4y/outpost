@@ -47,6 +47,10 @@ When you switch languages in an open configuration preview, the labels, table he
 
 An operator can still read a receipt if the policy request succeeds but the node report fails. While the report is loading or unavailable, the interface disables new commands and retries for the selected tenant, node and domain. Refresh the view after connectivity returns. A delayed permission response cannot dispatch a command from the previous view. A successful read restores the actions allowed by the policy. A missing report and a report marked `STALE` remain distinct from a failed read. Only HTTP 404 with `format: outpost-management-error-1` and `code: UNAVAILABLE` confirms absence. An unrecognized error page, an incomplete JSON response or a different status keeps the selected commands blocked.
 
+## Why an upload stopped
+
+Check the observation time, then the job’s error column. For `TARGET_CREDENTIALS_MISSING`, configure credentials locally on the worker assigned to that target. For `TARGET_AUTH`, check permissions. For `TARGET_CAPACITY`, check the target quota and object size limit before changing local storage. For conflicts or failed integrity checks, keep the existing copies and verify which objects the plan requires. The code remains visible alongside the explanation when you change languages. A queued retry clears the old error. Only a later observation can confirm completion.
+
 ## Which local copy is the latest?
 
 Read **Latest known complete version** for the selected trusted node. The panel shows the highest complete generation number, its ID, snapshot time and original report time. Two snapshots can have the same timestamp. A later scrub of an older copy or an unfinished transfer cannot move the number forward.

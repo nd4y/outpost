@@ -997,7 +997,15 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 		}
 		return w.check(ctx)
 	}
+	// Each worker queue runs one operation serially. Run joins its attempts
+	// before returning, even when the optional HTTP observation cannot be saved.
+	var last upload.HTTPAttempt
+	var missing bool
 	queue.ObserveHTTPAttempt = func(ctx context.Context, attempt upload.HTTPAttempt) {
+		last = attempt
+		if attempt.Outcome == "STARTED" {
+			missing = false
+		}
 		_ = w.writeExternalHTTPAttempt(ctx, attempt)
 	}
 	if j.MissingRepair == nil {
@@ -1020,6 +1028,7 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 	e = queue.Run(ctx, local.replica, func(ctx context.Context, profile storage.Profile) (*storage.Backend, error) {
 		backend, err := w.resolve(ctx, profile)
 		if err != nil {
+			missing = errors.Is(err, errCredentialBindingMissing)
 			return backend, err
 		}
 		bound, err := backend.WithRequestGate(gate)
@@ -1028,6 +1037,11 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job) (json.RawM
 		}
 		return bound, err
 	}, w.cert.PrivateKey.(ed25519.PrivateKey))
+	if errors.Is(e, upload.ErrBlocked) {
+		if status, err := queue.Status(ctx); err == nil {
+			return nil, uploadBlockReason(j, last, missing, status)
+		}
+	}
 	if e != nil {
 		return nil, e
 	}

@@ -64,6 +64,84 @@ func TestPreparedExportVerifiesClosedBytesAndPreservesProducerAge(t *testing.T) 
 	}
 }
 
+func TestPreparedExportBindsBtrfsMethodToSnapshotOrigin(t *testing.T) {
+	base, parent, app, export, key, signed := preparedFixture(t)
+	ctx, now := t.Context(), time.Now()
+	claim := PreparedClaim{Sequence: export.Sequence, SnapshotUnix: export.SnapshotUnix, CompletedUnix: export.CompletedUnix, Root: export.Root}
+	created, err := CreatePreparedExport(ctx, parent, app, claim, key, now)
+	must(t, err)
+	if app.Consistency() != "application" || !bytes.Equal(created, signed) {
+		t.Fatal("ordinary application export changed")
+	}
+
+	// Check the filesystem attestation alone. Opening a real snapshot also
+	// requires the kernel proof covered by the native Btrfs fixture.
+	snapshot, fs := export, app
+	snapshot.Method, fs.Method = BtrfsSnapshotMethod, BtrfsSnapshotMethod
+	fs.SnapshotOrigin = "0123456789abcdef0123456789abcdef"
+	snapshot.SnapshotID = "abcdef0123456789abcdef0123456789"
+	snapshotRaw, err := SignPreparedExport(snapshot, fs, key, now)
+	must(t, err)
+	verified, err := VerifyPreparedExport(snapshotRaw, fs, now)
+	must(t, err)
+	if fs.Consistency() != "filesystem" || verified.SnapshotID != snapshot.SnapshotID {
+		t.Fatal("valid snapshot attestation lost its identity")
+	}
+
+	// Reproduce a previously signable manifest with the reserved method but
+	// neither UUID. Its signature and inventory are otherwise authentic.
+	legacy := snapshot
+	legacy.SnapshotID = ""
+	unsigned, err := json.Marshal(legacy)
+	must(t, err)
+	legacy.Signature = ed25519.Sign(key, append([]byte(PreparedExportFormat+"\x00"), unsigned...))
+	legacyRaw, err := json.Marshal(legacy)
+	must(t, err)
+	for _, tc := range []struct {
+		name, origin string
+		manifest     PreparedExport
+		raw          []byte
+	}{
+		{"missing-origin", "", legacy, legacyRaw},
+		{"zero-origin", "00000000000000000000000000000000", snapshot, snapshotRaw},
+		{"noncanonical-origin", "0123456789ABCDEF0123456789ABCDEF", snapshot, snapshotRaw},
+		{"application-with-origin", fs.SnapshotOrigin, export, signed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trust := app
+			trust.Method, trust.SnapshotOrigin = tc.manifest.Method, tc.origin
+			if trust.Validate() != ErrInvalid || trust.Consistency() != "" {
+				t.Fatal("ambiguous producer profile admitted")
+			}
+			if raw, err := CreatePreparedExport(ctx, parent, trust, claim, key, now); err != ErrInvalid || raw != nil {
+				t.Fatal("invalid profile produced an export", err)
+			}
+			if raw, err := SignPreparedExport(tc.manifest, trust, key, now); err != ErrInvalid || raw != nil {
+				t.Fatal("invalid profile produced a signature", err)
+			}
+			if got, err := VerifyPreparedExport(tc.raw, trust, now); err != ErrInvalid || got.Format != "" || len(got.Files) != 0 {
+				t.Fatal("invalid profile accepted a signed manifest", err)
+			}
+			root, plan, err := OpenPreparedExport(ctx, parent, tc.raw, trust, now)
+			if root != nil {
+				root.Close()
+				t.Fatal("invalid profile exposed a root")
+			}
+			if err != ErrInvalid || len(plan.Entries) != 0 || plan.SourceBytes != 0 {
+				t.Fatal("invalid profile exposed a source plan", err)
+			}
+		})
+	}
+	entries, err := os.ReadDir(base)
+	must(t, err)
+	if len(entries) != 1 || entries[0].Name() != export.Root {
+		t.Fatal("refusal left artifacts in the producer directory")
+	}
+	root, _, err := OpenPreparedExport(ctx, parent, signed, app, now)
+	must(t, err)
+	must(t, root.Close())
+}
+
 func TestPreparedExportRejectsAmbiguousClaimsAndTrustSubstitution(t *testing.T) {
 	_, _, b, m, key, raw := preparedFixture(t)
 	for _, kind := range []string{"profile", "origin", "method", "producer", "capacity", "file-limit", "future", "reversed-time", "sequence", "escape", "file-escape", "duplicate", "order", "ancestor", "oversize", "checksum"} {

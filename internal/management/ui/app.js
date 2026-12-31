@@ -181,6 +181,14 @@ const words = {
     retrieved: "View retrieved",
     progress: "Measured progress",
     uploadProgress: "Parts confirmed by this worker",
+    TARGET_CREDENTIALS_MISSING: "No credentials configured for this target on this worker",
+    TARGET_AUTH: "Check access to the target",
+    TARGET_CAPACITY: "Check the target quota and object size limit",
+    TARGET_INTEGRITY: "Data verification failed",
+    TARGET_CONFLICT: "Target data conflicts with the upload",
+    TARGET_UNSUPPORTED: "The target does not support this operation",
+    TARGET_LOCAL: "Check the local configuration and files",
+    TARGET_BLOCKED: "Upload blocked without a confirmed cause",
     error: "Error",
     source: "Source",
     profile: "Profile",
@@ -493,6 +501,14 @@ const words = {
     retrieved: "Представление получено",
     progress: "Измеренный прогресс",
     uploadProgress: "Части, подтверждённые этим воркером",
+    TARGET_CREDENTIALS_MISSING: "На этом воркере не заданы реквизиты для цели",
+    TARGET_AUTH: "Проверьте доступ к цели",
+    TARGET_CAPACITY: "Проверьте квоту цели и ограничение размера объекта",
+    TARGET_INTEGRITY: "Данные не прошли проверку",
+    TARGET_CONFLICT: "Данные на цели расходятся с загружаемыми",
+    TARGET_UNSUPPORTED: "Цель не поддерживает эту операцию",
+    TARGET_LOCAL: "Проверьте локальные настройки и файлы",
+    TARGET_BLOCKED: "Выгрузка заблокирована, причина не подтверждена",
     error: "Ошибка",
     source: "Источник",
     profile: "Профиль",
@@ -695,6 +711,20 @@ try {
 }
 const tr = (key) => words[lang][key] || words.en[key] || key;
 const label = (value) => stateNames[lang][value] || value || tr("unknown");
+function jobError(job) {
+  const code = job.errorCode;
+  if (!code) return "-";
+  if (
+    job.kind === "UPLOAD" &&
+    job.phase === "BLOCKED" &&
+    typeof code === "string" &&
+    code.startsWith("TARGET_") &&
+    Object.hasOwn(words[lang], code)
+  ) {
+    return tr(code) + " (" + code + ")";
+  }
+  return code;
+}
 const missing = (value) => value === null || value === undefined || value === "";
 const text = (value) => (missing(value) ? tr("unknown") : String(value));
 const rowLabel = (key, index) => `${tr(key)}, ${tr("row")} ${index + 1}`;
@@ -2016,7 +2046,7 @@ function renderReport() {
           : ""
       }`,
       date(j.updatedUnix),
-      j.errorCode || "-",
+      jobError(j),
     ]),
   );
   table(

@@ -563,6 +563,27 @@ const requiredFlows = [
   ],
   [["REQ-36"], "cmd/outpost-kit/main_linux_test.go", "TestKitRejectsRepeatedVersion"],
   [
+    ["REQ-02"],
+    "internal/capture/prepared_linux_test.go",
+    "TestPreparedExportBindsBtrfsMethodToSnapshotOrigin",
+  ],
+  [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
+  [
+    ["REQ-19", "REQ-23", "REQ-37", "REQ-45"],
+    "internal/worker/retry_linux_test.go",
+    "TestWorkerUploadBlockedCauseFollowsCurrentAttempt",
+  ],
+  [
+    ["REQ-37"],
+    "internal/worker/retry_linux_test.go",
+    "TestWorkerLocalRetryRecoversQueueCommitAndDoesNotRepeat",
+  ],
+  [
+    ["REQ-37"],
+    "scripts/browser/check.mjs",
+    "bounded table pages preserve measured unknown progress",
+  ],
+  [
     ["REQ-26", "REQ-37"],
     "scripts/browser/check.mjs",
     "authenticated coverage retains original report age and unknown space",

@@ -19,6 +19,8 @@ type HTTPBodyBudget struct {
 	bytesPerSecond int64
 	mu             sync.Mutex
 	next           time.Time
+	waitingIngress int
+	resume         chan struct{} // created only while ordinary traffic is waiting
 }
 
 func NewHTTPBodyBudget(bytesPerSecond int64) (*HTTPBodyBudget, error) {
@@ -38,7 +40,23 @@ func (b *Backend) WithHTTPBodyBudget(budget *HTTPBodyBudget) (*Backend, error) {
 	return &bound, nil
 }
 
-func (b *HTTPBodyBudget) wait(ctx context.Context, size int) error {
+func (b *HTTPBodyBudget) wait(ctx context.Context, size int, ingress bool) error {
+	// Only a ready quantum has priority. No slot is held while a handler
+	// reads from disk or waits for the previous write to reach its socket.
+	if ingress {
+		b.mu.Lock()
+		b.waitingIngress++
+		b.mu.Unlock()
+		defer func() {
+			b.mu.Lock()
+			b.waitingIngress--
+			if b.waitingIngress == 0 && b.resume != nil {
+				close(b.resume)
+				b.resume = nil
+			}
+			b.mu.Unlock()
+		}()
+	}
 	// Reserve one bounded allowance without accumulating unused time globally.
 	duration := time.Duration((int64(size)*int64(time.Second) + b.bytesPerSecond - 1) / b.bytesPerSecond)
 	for {
@@ -46,6 +64,19 @@ func (b *HTTPBodyBudget) wait(ctx context.Context, size int) error {
 			return err
 		}
 		b.mu.Lock()
+		if !ingress && b.waitingIngress != 0 {
+			if b.resume == nil {
+				b.resume = make(chan struct{})
+			}
+			resume := b.resume
+			b.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-resume:
+				continue // recheck priority and the same aggregate schedule
+			}
+		}
 		now := time.Now()
 		delay := b.next.Sub(now)
 		if delay <= 0 {
@@ -64,6 +95,7 @@ type pacedReader struct {
 	ctx       context.Context
 	source    io.Reader
 	budget    *HTTPBodyBudget
+	ingress   bool
 	remaining int64 // -1 for responses whose reads remain governed by net/http
 	prepaid   int   // unused bytes in this reader's most recent allowance
 }
@@ -83,7 +115,7 @@ func (r *pacedReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	if r.prepaid == 0 {
-		if err := r.budget.wait(r.ctx, size); err != nil {
+		if err := r.budget.wait(r.ctx, size, r.ingress); err != nil {
 			return 0, err
 		}
 		r.prepaid = size
@@ -144,11 +176,22 @@ func (b *HTTPBodyBudget) PaceResponse(ctx context.Context, body io.Reader) io.Re
 // WriteBody paces one already verified outbound body without changing framing.
 // The caller retains responsibility for write deadlines and closing on error.
 func (b *HTTPBodyBudget) WriteBody(ctx context.Context, out io.Writer, body []byte) error {
+	return b.writeBody(ctx, out, body, false)
+}
+
+// WriteIngressBody gives an authorized capture readback or staged handoff
+// the next available allowance ahead of ordinary replication on this link.
+// It cannot preempt bytes already granted or increase the configured rate.
+func (b *HTTPBodyBudget) WriteIngressBody(ctx context.Context, out io.Writer, body []byte) error {
+	return b.writeBody(ctx, out, body, true)
+}
+
+func (b *HTTPBodyBudget) writeBody(ctx context.Context, out io.Writer, body []byte, ingress bool) error {
 	if b == nil {
 		_, err := out.Write(body)
 		return err
 	}
-	reader := &pacedReader{ctx: ctx, source: bytes.NewReader(body), budget: b, remaining: int64(len(body))}
+	reader := &pacedReader{ctx: ctx, source: bytes.NewReader(body), budget: b, ingress: ingress, remaining: int64(len(body))}
 	_, err := io.Copy(out, reader)
 	return err
 }

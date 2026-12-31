@@ -173,6 +173,8 @@ func TestManagementBrowserFixture(t *testing.T) {
 		view.Jobs[i].Kind = "UPLOAD"
 	}
 	view.Jobs[0].Phase = "COMPLETE"
+	view.Jobs[1].Phase = "BLOCKED"
+	view.Jobs[1].ErrorCode = "TARGET_CREDENTIALS_MISSING"
 	view.ExternalCopies = []ExternalCopy{
 		{Operation: view.Jobs[0].Operation, Generation: view.Jobs[0].Generation, Target: id("browser-cloud-target"), State: "OBSERVED_COMPLETE", Verification: "cached-target-readback", VerifiedUnix: view.ObservedUnix - 300, ReceiptDigest: id("browser-cloud-receipt"),
 			Audit: &ExternalAuditObservation{State: "MISSING", ObservedUnix: view.ObservedUnix - 1, FinishedUnix: view.ObservedUnix - 1, ExpiresUnix: view.ObservedUnix + 600}},

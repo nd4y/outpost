@@ -1188,6 +1188,12 @@ try {
       ["en", "Page", "Next page", "Previous page"],
     ]) {
       await page.locator("#language").selectOption(locale);
+      const problem = jobs.locator("tbody tr").nth(1).locator("td").last();
+      const reason =
+        locale === "ru"
+          ? "На этом воркере не заданы реквизиты для цели"
+          : "No credentials configured for this target on this worker";
+      assert.equal(await problem.innerText(), reason + " (TARGET_CREDENTIALS_MISSING)");
       const forward = jobs.getByRole("button", { name: next, exact: true });
       const previous = jobs.getByRole("button", { name: back, exact: true });
       const focused = jobs.locator(".table-wrap:focus-visible");
@@ -1923,6 +1929,7 @@ try {
                 body.state = "CURRENT";
                 body.sequence += step;
                 body.observedUnix += step;
+                delete body.jobs[1].errorCode;
                 Object.assign(body.jobs[1], {
                   phase: "RUNNING",
                   completedBytes: step * 8,
@@ -1944,6 +1951,7 @@ try {
             assert(!(await view.locator("#report-state").innerText()).includes(lastKnown));
             assert.equal(await job.locator("td").first().innerText(), id);
             assert((await job.innerText()).includes(`${step * 8} / 32`));
+            assert.equal(await job.locator("td").last().innerText(), "-");
             assert.equal(await view.locator("#refresh:focus-visible").count(), 1);
             if (ru) await releaseSession();
           },

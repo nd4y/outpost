@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -359,6 +360,9 @@ func (b Bootstrap) storageResolver() (func(context.Context, storage.Profile) (*s
 	}
 	return func(ctx context.Context, p storage.Profile) (*storage.Backend, error) {
 		id := p.ID()
+		if _, ok := b.Credentials[id]; !ok && ctx.Err() == nil {
+			return nil, errCredentialBindingMissing
+		}
 		gate, link := gates[id], links[id]
 		if (gates != nil && gate == nil) || (links != nil && link == nil) {
 			return nil, ErrDenied
@@ -387,13 +391,15 @@ func (b Bootstrap) storageResolver() (func(context.Context, storage.Profile) (*s
 	}, nil
 }
 
+var errCredentialBindingMissing = fmt.Errorf("%w: external credential binding missing", ErrDenied)
+
 func (b Bootstrap) Resolve(ctx context.Context, p storage.Profile) (*storage.Backend, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
 	file, ok := b.Credentials[p.ID()]
 	if !ok {
-		return nil, ErrDenied
+		return nil, errCredentialBindingMissing
 	}
 	raw, e := ReadPrivate(file, 65536)
 	if e != nil {
