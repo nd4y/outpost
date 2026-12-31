@@ -121,7 +121,10 @@ func (r *Registry) validateResolutions(s registryState) error {
 		}
 		return nil
 	}
-	if !oneOf(s.Format, resolutionFormat, unseenFormat) || !storage.ID(s.LegacyCheckpoint) || s.Format == resolutionFormat && len(s.Resolutions) == 0 || len(s.Resolutions) > maxOperations {
+	// Each resolution closes one existing intent, including an unpublished
+	// pause from the reserve. It never grants another admission slot.
+	targets := len(s.Operations) + len(s.ConfigOperations) + len(s.CommandOperations)
+	if !oneOf(s.Format, resolutionFormat, unseenFormat) || !storage.ID(s.LegacyCheckpoint) || s.Format == resolutionFormat && len(s.Resolutions) == 0 || len(s.Resolutions) > targets {
 		return ErrInvalid
 	}
 	ids := map[string]bool{}

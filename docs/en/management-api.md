@@ -134,6 +134,14 @@ The command-admission slot is reserved for the canonical command POST from a con
 
 `TestManagementEmergencyPauseUnderMTLSLoad` holds two enrollment requests and a configuration preview at the request body after HTTP 100 Continue. Ordinary and large reads must return 429 while command admission and node delivery stay available. The node receives the signed pause before an earlier scrub. Four replays keep the same receipt and queue revision. A conflicting request fails, a duplicate signed acknowledgement leaves the scrub in place and the held requests release their slots after rejection. This scenario uses an isolated mTLS client to acknowledge the pause. It does not measure when a running worker stops.
 
+### Emergency pause at the history limit
+
+The management registry admits up to 2048 ordinary operations, including configuration and enrollment. Each worker tracks up to 2048 ordinary command records. After reaching its own limit, either journal accepts up to 32 further records exclusively for `pause`. This bound matches a full page of commands. Each journal has its own count. Control requests still require the appropriate authenticated identity, scope, current policy and sequence.
+
+- `resume` and ordinary work cannot use the reserve. A signed negative receipt for an expired pause consumes a record and cannot establish that the node stopped. If the reply was lost, retry the same operation without changing its body. A recorded result can be read again even at the hard limit.
+- Continue to check the worker receipt. A management intent, an expired request and a local source schedule hold describe different events. If either journal is full, a control request is still in flight, or the worker cannot be reached, follow the independent local stop procedure. Preserve evidence and resolve the capacity issue before resuming.
+- The reserve adds no disk capacity or authority. Existing byte, deadline and concurrency limits remain in force. A fully occupied legacy journal remains readable. Once the reserve is used, earlier versions may reject the larger journal. Preserve compatible readers and consistent snapshots. Never discard historical commands to bypass the limit.
+
 ## Reports and UI
 
 Signed reports identify node, tenant, configuration revision, sequence and original observation time. A higher report sequence cannot move observation time backwards. Equal sequence with equal bytes is idempotent; changed bytes or an older sequence is a conflict. The service preserves a last-known report through an outage and labels its age. Epoch reset requires explicit owner admission, never automatic sequence reset.
@@ -232,7 +240,7 @@ Enrollment and configuration changes retain an admitted audit intent before thei
 
 Seven process-kill boundaries cover enrollment, reports and configuration; three more cover the worker reporting journal, four cover command publication/acknowledgement, and seven cover worker command execution/format migration. Short race checks include tenant/role isolation, lost/false replies, quota, stale policy/cursors, invalid HTTP input and a reserved command lane under report/inventory congestion. The pause test joins an active TLS transfer while the controller fetch is blocked. These checks do not accept a production installation, UI accessibility or large-scale metadata costs. [Automatic registry reconciliation](management-service.md#pending-operations) has separate bounded restart checks.
 
-Current admission bounds are 128 enrolled nodes, 128 retained domain fences, 2048 audited configuration/enrollment/command operations, 256 generations and 4096 jobs per report, and 8 MiB per signed report. Configuration retains its 32 MiB limit. Command pages contain at most 32 envelopes and 5 MiB of signed payload, keeping the encoded response below 8 MiB. Large configuration/report requests and command requests have separate slots. Preview capacity remains unknown without a matching volume estimate. Audit export/retention, larger inventories and journal-loss recovery remain open.
+Current admission bounds are 128 enrolled nodes, 128 retained domain fences, 2048 ordinary audited operations plus a bounded reserve of 32 pauses, 256 generations and 4096 jobs per report, and 8 MiB per signed report. Configuration retains its 32 MiB limit. Command pages contain at most 32 envelopes and 5 MiB of signed payload, keeping the encoded response below 8 MiB. Large configuration/report requests and command requests have separate slots. Preview capacity remains unknown without a matching volume estimate. Audit export/retention, larger inventories and journal-loss recovery remain open.
 
 ## Durable worker reports
 

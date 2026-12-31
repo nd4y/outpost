@@ -62,6 +62,12 @@ func (r *Registry) commandBlob(kind, digest string, raw []byte) error {
 	}
 	return r.blobs.Write(name, raw)
 }
+func (o commandOperation) matchesRequest(input command.Request) bool {
+	return input.Operation == o.Receipt.Operation && input.Tenant == o.Audit.Tenant &&
+		input.Domain == o.Audit.Domain && input.Reason == o.Audit.Reason &&
+		"COMMAND_"+strings.ToUpper(input.Kind) == o.Audit.Action &&
+		commandRequestDigest(Principal{Actor: o.Audit.Actor}, o.Node, input) == o.Receipt.RequestDigest
+}
 func (r *Registry) commandRequest(o commandOperation) (command.Request, command.Authority, error) {
 	var input command.Request
 	raw, e := r.blobs.Read("command-request-" + o.Request + ".json")
@@ -72,7 +78,7 @@ func (r *Registry) commandRequest(o commandOperation) (command.Request, command.
 		return input, command.Authority{}, ErrInvalid
 	}
 	a, e := command.VerifyAuthority(input.Authority, r.owner)
-	if e != nil || input.Validate(a) != nil || a.Node != o.Node || command.Identity(a.Service) != identity(r.signer.Public().(ed25519.PublicKey)) || input.Operation != o.Receipt.Operation || input.Tenant != o.Audit.Tenant || input.Domain != o.Audit.Domain || input.Reason != o.Audit.Reason || "COMMAND_"+strings.ToUpper(input.Kind) != o.Audit.Action || commandRequestDigest(Principal{Actor: o.Audit.Actor}, o.Node, input) != o.Receipt.RequestDigest {
+	if e != nil || input.Validate(a) != nil || a.Node != o.Node || command.Identity(a.Service) != identity(r.signer.Public().(ed25519.PublicKey)) || !o.matchesRequest(input) {
 		return input, a, ErrInvalid
 	}
 	return input, a, nil
@@ -87,17 +93,23 @@ func (r *Registry) readCommand(o commandOperation) ([]byte, command.Envelope, er
 		return nil, envelope, e
 	}
 	envelope, _, e = command.VerifyEnvelope(raw, r.owner)
-	if e != nil || storage.Hash(raw) != o.Envelope || envelope.Node != o.Node || envelope.Actor != o.Audit.Actor || envelope.ConfigurationDigest != o.Configuration || envelope.Sequence != o.Audit.Sequence || envelope.AdmittedUnix != o.Audit.ObservedUnix || envelope.Request.Digest() != o.Request {
+	if e != nil || storage.Hash(raw) != o.Envelope || envelope.Node != o.Node || envelope.Actor != o.Audit.Actor || envelope.ConfigurationDigest != o.Configuration || envelope.Sequence != o.Audit.Sequence || envelope.AdmittedUnix != o.Audit.ObservedUnix || envelope.Request.Digest() != o.Request || !o.matchesRequest(envelope.Request) {
 		return nil, envelope, ErrInvalid
 	}
 	return raw, envelope, nil
 }
 func (r *Registry) validateCommandState(s registryState) error {
+	pauses := 0
 	for id, o := range s.CommandOperations {
 		_, enrollment := s.Operations[id]
 		_, configuration := s.ConfigOperations[id]
 		if enrollment || configuration || !storage.ID(id) || id != o.Receipt.Operation || id != o.Audit.Operation || !storage.ID(o.Node) || command.Identity(o.NodeKey) != o.Node || !storage.ID(o.Request) || !storage.ID(o.Configuration) || o.Envelope != "" && !storage.ID(o.Envelope) || o.Receipt.Format != "outpost-management-receipt-1" || !oneOf(o.Receipt.State, "ADMITTED", "COMPLETE", "FAILED") || o.Audit.State != o.Receipt.State || !storage.ID(o.Receipt.RequestDigest) || o.Audit.RequestDigest != o.Receipt.RequestDigest || !storage.ID(o.Audit.Actor) || !storage.ID(o.Audit.Tenant) || !storage.ID(o.Audit.Domain) || !command.Reason(o.Audit.Reason) || !strings.HasPrefix(o.Audit.Action, "COMMAND_") || !command.Kind(strings.ToLower(strings.TrimPrefix(o.Audit.Action, "COMMAND_"))) || o.Audit.Sequence == 0 || o.Audit.Sequence > s.Revision || !validTime(o.Audit.ObservedUnix) || o.Audit.ObservedUnix > s.ObservedUnix || !validTime(o.Receipt.ObservedUnix) || o.Receipt.ObservedUnix < o.Audit.ObservedUnix || o.Receipt.ObservedUnix > s.ObservedUnix || len(o.Acknowledgement) > command.MaxAck {
 			return ErrInvalid
+		}
+		// The signed audit action is available even before publication.
+		// Acknowledgement or abandonment does not free a history slot.
+		if o.Audit.Action == "COMMAND_PAUSE" {
+			pauses++
 		}
 		if o.Retention != nil && !o.Retention.valid(o) {
 			return ErrInvalid
@@ -109,6 +121,9 @@ func (r *Registry) validateCommandState(s registryState) error {
 		} else if o.Envelope == "" || len(o.Acknowledgement) == 0 || o.Receipt.ResultDigest != storage.Hash(o.Acknowledgement) || o.Audit.ResultDigest != o.Receipt.ResultDigest || o.Receipt.State == "COMPLETE" && o.Receipt.ErrorCode != "" || o.Receipt.State == "FAILED" && (o.Receipt.ErrorCode == "" || !stableCode(o.Receipt.ErrorCode)) {
 			return ErrInvalid
 		}
+	}
+	if !command.ValidHistory(registryIntentCount(s), pauses, maxOperations) {
+		return ErrInvalid
 	}
 	return nil
 }
@@ -267,7 +282,7 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 			publishUntil = min(publishUntil, directWindowEnd)
 		}
 		if !exists {
-			if registryIntentCount(s) >= maxOperations {
+			if !command.CanAdmitHistory(input.Kind, registryIntentCount(s), maxOperations) {
 				return ErrCapacity
 			}
 			request, _ := json.Marshal(input)

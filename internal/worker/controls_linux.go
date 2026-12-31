@@ -80,7 +80,7 @@ func (w *Worker) signControls(c *Controls) error {
 	return nil
 }
 func (w *Worker) validateControls(c *Controls) error {
-	if c == nil || c.Format != controlsFormat || c.Node != w.node || c.Revision == 0 || c.Revision > command.MaxSafeInteger || c.Applied > c.Revision || c.Domains == nil || len(c.Domains) > 128 || c.Jobs == nil || len(c.Jobs) > MaxJobs || c.Sequences == nil || len(c.Sequences) > 256 || c.Operations == nil || len(c.Operations) > maxCommands {
+	if c == nil || c.Format != controlsFormat || c.Node != w.node || c.Revision == 0 || c.Revision > command.MaxSafeInteger || c.Applied > c.Revision || c.Domains == nil || len(c.Domains) > 128 || c.Jobs == nil || len(c.Jobs) > MaxJobs || c.Sequences == nil || len(c.Sequences) > 256 || c.Operations == nil || len(c.Operations) > maxCommands+command.EmergencyPauseSlots {
 		return ErrDenied
 	}
 	for id, pause := range c.Domains {
@@ -98,7 +98,7 @@ func (w *Worker) validateControls(c *Controls) error {
 			return ErrDenied
 		}
 	}
-	pendingControl, pendingWork := 0, 0
+	pendingControl, pendingWork, pauses := 0, 0, 0
 	for id, op := range c.Operations {
 		if !storage.ID(id) || !storage.ID(op.Envelope) || !storage.ID(op.Service) || op.Sequence == 0 || op.Sequence > c.Sequences[command.SequenceScope(op.Service, op.Kind)] || !storage.ID(op.Domain) || !command.Kind(op.Kind) || op.Job != "" && !storage.ID(op.Job) || op.StartedUnix < 0 || op.StartedUnix > time.Now().Unix() || op.Revision > c.Revision || len(op.Ack) > command.MaxAck {
 			return ErrDenied
@@ -138,6 +138,11 @@ func (w *Worker) validateControls(c *Controls) error {
 				return ErrDenied
 			}
 		}
+		// Expired or denied pauses retain their negative acknowledgements.
+		// They count towards history even though they never set a hold.
+		if op.Kind == "pause" {
+			pauses++
+		}
 		if len(op.Ack) == 0 {
 			if command.Control(op.Kind) {
 				pendingControl++
@@ -146,7 +151,7 @@ func (w *Worker) validateControls(c *Controls) error {
 			}
 		}
 	}
-	if pendingControl > 1 || pendingWork > 32 {
+	if !command.ValidHistory(len(c.Operations), pauses, maxCommands) || pendingControl > 1 || pendingWork > 32 {
 		return ErrDenied
 	}
 	if c.Delivery != nil && c.Delivery.validate() != nil {

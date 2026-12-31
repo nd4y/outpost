@@ -52,6 +52,33 @@ assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProce
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [["REQ-48"], "internal/command/history_test.go", "TestEmergencyPauseHistoryBounds"],
+  [["REQ-48"], "internal/command/history_test.go", "TestEmergencyPauseHistoryReadback"],
+  [
+    ["REQ-19", "REQ-48"],
+    "internal/management/pause_reserve_linux_test.go",
+    "TestManagementPauseReserveJournalRecoveryAndAudit",
+  ],
+  [
+    ["REQ-48"],
+    "internal/management/pause_reserve_linux_test.go",
+    "TestManagementPauseReserveHistoryBounds",
+  ],
+  [
+    ["REQ-19", "REQ-48"],
+    "internal/management/pause_reserve_linux_test.go",
+    "TestManagementPauseReserveSnapshotRejectsRelabeledResume",
+  ],
+  [
+    ["REQ-19", "REQ-48"],
+    "internal/worker/pause_reserve_linux_test.go",
+    "TestWorkerPauseReserveExpiredThenCurrentAcrossRestart",
+  ],
+  [
+    ["REQ-48"],
+    "internal/worker/pause_reserve_linux_test.go",
+    "TestWorkerPauseReserveLastSlotAndSignedHistoryBounds",
+  ],
   [
     ["REQ-18", "REQ-37"],
     "scripts/test_source_dispatch.py",

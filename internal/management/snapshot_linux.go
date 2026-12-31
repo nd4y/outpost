@@ -183,7 +183,7 @@ func checkSnapshotDependency(s registryState, ref snapshotRef, raw []byte) error
 			return ErrInvalid
 		}
 		op, ok := s.CommandOperations[request.Operation]
-		if !ok || op.Request != storage.Hash(raw) || request.Tenant != op.Audit.Tenant || request.Domain != op.Audit.Domain || request.Reason != op.Audit.Reason || commandRequestDigest(Principal{Actor: op.Audit.Actor}, op.Node, request) != op.Receipt.RequestDigest {
+		if !ok || op.Request != storage.Hash(raw) || !op.matchesRequest(request) {
 			return ErrInvalid
 		}
 	case "envelope":
@@ -192,7 +192,7 @@ func checkSnapshotDependency(s registryState, ref snapshotRef, raw []byte) error
 			return e
 		}
 		op, ok := s.CommandOperations[env.Request.Operation]
-		if !ok || op.Envelope != storage.Hash(raw) || env.Node != op.Node || env.Actor != op.Audit.Actor || env.ConfigurationDigest != op.Configuration || env.Sequence != op.Audit.Sequence || env.AdmittedUnix != op.Audit.ObservedUnix || env.Request.Digest() != op.Request {
+		if !ok || op.Envelope != storage.Hash(raw) || env.Node != op.Node || env.Actor != op.Audit.Actor || env.ConfigurationDigest != op.Configuration || env.Sequence != op.Audit.Sequence || env.AdmittedUnix != op.Audit.ObservedUnix || env.Request.Digest() != op.Request || !op.matchesRequest(env.Request) {
 			return ErrInvalid
 		}
 	case "cache":

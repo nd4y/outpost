@@ -109,7 +109,9 @@ func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error)
 				return nil
 			}
 		} else {
-			if len(s.Controls.Operations) >= maxCommands {
+			// Replays and pending intents already own their slots. Only a
+			// new signed pause may consume one beyond the ordinary limit.
+			if !command.CanAdmitHistory(env.Request.Kind, len(s.Controls.Operations), maxCommands) {
 				return ErrCapacity
 			}
 			if env.Sequence <= s.Controls.Sequences[scope] {

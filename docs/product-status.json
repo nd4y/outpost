@@ -3379,6 +3379,18 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_release_cannot_record_an_unverified_revision"
+        },
+        {
+          "path": "internal/management/pause_reserve_linux_test.go",
+          "name": "TestManagementPauseReserveJournalRecoveryAndAudit"
+        },
+        {
+          "path": "internal/management/pause_reserve_linux_test.go",
+          "name": "TestManagementPauseReserveSnapshotRejectsRelabeledResume"
+        },
+        {
+          "path": "internal/worker/pause_reserve_linux_test.go",
+          "name": "TestWorkerPauseReserveExpiredThenCurrentAcrossRestart"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -10794,7 +10806,10 @@
         "internal/worker",
         "internal/sourceorder",
         "internal/management/source_schedule_http_linux.go",
-        "scripts/source_control.py"
+        "scripts/source_control.py",
+        "internal/command/history.go",
+        "internal/worker/controls_linux.go",
+        "internal/management/commands_linux.go"
       ],
       "checks": [
         {
@@ -11892,10 +11907,38 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_assignment_metadata_is_an_atomic_group"
+        },
+        {
+          "path": "internal/command/history_test.go",
+          "name": "TestEmergencyPauseHistoryBounds"
+        },
+        {
+          "path": "internal/command/history_test.go",
+          "name": "TestEmergencyPauseHistoryReadback"
+        },
+        {
+          "path": "internal/management/pause_reserve_linux_test.go",
+          "name": "TestManagementPauseReserveJournalRecoveryAndAudit"
+        },
+        {
+          "path": "internal/management/pause_reserve_linux_test.go",
+          "name": "TestManagementPauseReserveHistoryBounds"
+        },
+        {
+          "path": "internal/management/pause_reserve_linux_test.go",
+          "name": "TestManagementPauseReserveSnapshotRejectsRelabeledResume"
+        },
+        {
+          "path": "internal/worker/pause_reserve_linux_test.go",
+          "name": "TestWorkerPauseReserveExpiredThenCurrentAcrossRestart"
+        },
+        {
+          "path": "internal/worker/pause_reserve_linux_test.go",
+          "name": "TestWorkerPauseReserveLastSlotAndSignedHistoryBounds"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
-      "remaining": "Integrated security/compatibility checks, release evidence and final admitted-scale cost/RPO/RTO measurements. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
+      "remaining": "A 32-record emergency reserve is limited to authenticated pause at the 2048-operation history boundary. Both journals retain prior results and byte ceilings. Exhaustion of the reserve, persistent storage loss and network isolation require an independent local stop. Integrated security/compatibility checks, release evidence and final admitted-scale cost/RPO/RTO measurements. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
     },
     {
       "id": "REQ-49",

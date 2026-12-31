@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/nd4y/outpost/internal/command"
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/localfs"
 	"github.com/nd4y/outpost/internal/statefile"
@@ -306,7 +307,7 @@ func validateRegistry(raw []byte, owner, signer ed25519.PublicKey) (registryStat
 			return s, ErrInvalid
 		}
 	}
-	if s.Configurations == nil || s.ConfigOperations == nil || len(s.Configurations) > 128 || registryIntentCount(s) > maxOperations {
+	if s.Configurations == nil || s.ConfigOperations == nil || len(s.Configurations) > 128 || registryIntentCount(s) > maxOperations+command.EmergencyPauseSlots {
 		return s, ErrInvalid
 	}
 	if e := r.validateConfigState(s); e != nil {
