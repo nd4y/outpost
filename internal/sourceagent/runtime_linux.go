@@ -63,7 +63,8 @@ func (b Bootstrap) validIngressSettings() bool {
 	rate := b.IngressBodyBytesPerSecond
 	return (rate == 0 || rate >= peer.MinBodyBytesPerSecond && rate <= 1<<30) &&
 		b.Local.PeerReceiveBodyBytesPerSecond == 0 && b.Local.PeerSendBodyBytesPerSecond == 0 &&
-		!b.Local.ObserveIngressObjectBodies && !b.Local.ObservePeerObjectBodies
+		!b.Local.ObserveIngressObjectBodies && !b.Local.ObservePeerObjectBodies &&
+		!b.Local.ObservePeerAttempts && !b.Local.ObserveLocalPublication
 }
 
 func Load(path string) (Bootstrap, error) {

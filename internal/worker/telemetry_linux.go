@@ -34,6 +34,7 @@ type TelemetryProfile struct {
 	ObserveRestoreFailures        bool `json:"observeRestoreFailures,omitempty"`
 	ObserveLatestCompleteSnapshot bool `json:"observeLatestCompleteSnapshot,omitempty"`
 	ObservePeerAttempts           bool `json:"observePeerAttempts,omitempty"`
+	ObserveLocalPublication       bool `json:"observeLocalPublication,omitempty"`
 }
 
 func (p TelemetryProfile) Validate() error {
@@ -211,16 +212,22 @@ func telemetryRecord(s management.Snapshot, node string, observeLocalDamage bool
 // The frame keeps the observation time so delayed delivery cannot renew it.
 func latestCompleteSnapshotMetric(s management.Snapshot, node string) telemetry.Metric {
 	m := telemetry.Metric{Name: "latest_complete_snapshot_timestamp_seconds"}
+	if latest, ok := latestObservedComplete(s, node); ok {
+		m.Value = &latest.CreatedUnix
+	}
+	return m
+}
+
+func latestObservedComplete(s management.Snapshot, node string) (management.Generation, bool) {
 	if s.InventoryState != "OBSERVED" || !storage.ID(node) {
-		return m
+		return management.Generation{}, false
 	}
 	ids := make(map[string]bool, len(s.Generations))
 	sequences := make(map[uint64]bool, len(s.Generations))
-	var latest uint64
-	var created int64
+	var latest management.Generation
 	for _, g := range s.Generations {
 		if g.Target != node || !storage.ID(g.Generation) || g.Sequence == 0 || ids[g.Generation] || sequences[g.Sequence] {
-			return m
+			return management.Generation{}, false
 		}
 		ids[g.Generation], sequences[g.Sequence] = true, true
 		switch g.Status {
@@ -228,19 +235,16 @@ func latestCompleteSnapshotMetric(s management.Snapshot, node string) telemetry.
 			continue
 		case "COMPLETE":
 			if g.MetadataState != "" || g.CreatedUnix <= 0 || g.CreatedUnix > s.ObservedUnix {
-				return m
+				return management.Generation{}, false
 			}
-			if g.Sequence > latest {
-				latest, created = g.Sequence, g.CreatedUnix
+			if g.Sequence > latest.Sequence {
+				latest = g
 			}
 		default:
-			return m
+			return management.Generation{}, false
 		}
 	}
-	if latest > 0 {
-		m.Value = &created
-	}
-	return m
+	return latest, latest.Sequence > 0
 }
 
 type TelemetryStep struct {
@@ -276,8 +280,14 @@ func (w *Worker) TelemetryOnce(ctx context.Context, p TelemetryProfile, q *Telem
 	if p.ObserveLatestCompleteSnapshot {
 		record.Metrics = append(record.Metrics, latestCompleteSnapshotMetric(snapshot, w.node))
 	}
+	if p.ObserveLocalPublication {
+		record.Metrics = append(record.Metrics, w.localPublicationMetrics(ctx, p.Domain, snapshot)...)
+	}
 	if p.ObservePeerAttempts && w.addPeerAttemptMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record) {
 		w.addExternalHTTPPage(ctx, p.Domain, p.IntervalSeconds, snapshot, &record, peerMetricPage)
+	} else if p.ObserveLocalPublication {
+		// Reserve space for the two local gauges and their known markers.
+		w.addExternalHTTPPage(ctx, p.Domain, p.IntervalSeconds, snapshot, &record, publicationExternalPage)
 	} else {
 		w.addExternalHTTPMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record)
 	}

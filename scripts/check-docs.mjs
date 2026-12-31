@@ -956,6 +956,38 @@ const requiredFlows = [
   [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptMetricValidation"],
   [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptOTLPUnknownAndZero"],
   [["REQ-42"], "internal/telemetry/peer_metrics_test.go", "TestPeerAttemptOTLPFrameBounds"],
+  [["REQ-42"], "internal/telemetry/publication_metrics_test.go", "TestPublicationMetricValidation"],
+  [["REQ-42"], "internal/telemetry/publication_metrics_test.go", "TestPublicationMetricEncoding"],
+  [
+    ["REQ-42"],
+    "internal/telemetry/publication_metrics_test.go",
+    "TestPublicationMetricFrameBounds",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/publication_observer_linux_test.go",
+    "TestWorkerPublicationObserverScopeAndPressure",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/publication_linux_test.go",
+    "TestLocalPublicationKeepsFirstObservationAndTelemetryBudget",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/publication_linux_test.go",
+    "TestLocalPublicationRejectsWrongScopeAndAlteredTime",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/publication_linux_test.go",
+    "TestLocalPublicationMatchesExactCompleteGeneration",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/publication_flow_linux_test.go",
+    "TestWorkerLocalPublicationAfterPeerPushAndReopen",
+  ],
   [
     ["REQ-42"],
     "internal/worker/peer_attempt_store_linux_test.go",

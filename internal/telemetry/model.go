@@ -48,14 +48,20 @@ type Message struct {
 	Digest string `json:"digest"`
 }
 
+const (
+	snapshotTimestamp    = "latest_complete_snapshot_timestamp_seconds"
+	publicationTimestamp = "latest_complete_publication_timestamp_seconds"
+	replicationLag       = "latest_complete_replication_lag_seconds"
+)
+
 var metricNames = map[string]bool{
 	"report_observed_timestamp_seconds": true, "configuration_revision": true,
 	"jobs_queued": true, "jobs_running": true, "jobs_retry_wait": true, "jobs_blocked": true,
 	"space_physical_bytes": true, "space_free_bytes": true, "space_accounted_bytes": true, "space_reserved_bytes": true,
 	"inventory_available": true, "complete_generations": true, "latest_generation_sequence": true,
-	"damaged_local_generations":                  true,
-	"latest_complete_snapshot_timestamp_seconds": true,
-	"restore_command_failures_retained":          true, "restore_last_failure_timestamp_seconds": true,
+	"damaged_local_generations": true,
+	snapshotTimestamp:           true, publicationTimestamp: true, replicationLag: true,
+	"restore_command_failures_retained": true, "restore_last_failure_timestamp_seconds": true,
 	"copy_verified_timestamp_seconds": true,
 	"external_http_targets_in_scope":  true, "external_http_targets_selected": true,
 	"external_http_attempt_requests": true, "external_http_attempt_request_body_bytes": true,
@@ -112,6 +118,7 @@ func (r Record) Validate() error {
 	if r.ObservedUnix < 1 || r.ObservedUnix > math.MaxInt64/1000000000 || len(r.Metrics)+len(r.Events) < 1 || len(r.Metrics) > MaxRecords || len(r.Events) > MaxRecords {
 		return ErrInvalid
 	}
+	var snapshot, published, lag *int64
 	seen := map[string]bool{}
 	for _, m := range r.Metrics {
 		key := m.Name + "/" + m.Target
@@ -124,13 +131,37 @@ func (r Record) Validate() error {
 		if m.Target != "" && member(m.Name, "damaged_local_generations", "restore_command_failures_retained", "restore_last_failure_timestamp_seconds") {
 			return ErrInvalid
 		}
-		if m.Name == "latest_complete_snapshot_timestamp_seconds" && (m.Target != "" || m.Value != nil && (*m.Value <= 0 || *m.Value > r.ObservedUnix)) {
-			return ErrInvalid
+		switch m.Name {
+		case snapshotTimestamp, publicationTimestamp:
+			if m.Target != "" || m.Value != nil && (*m.Value <= 0 || *m.Value > r.ObservedUnix) {
+				return ErrInvalid
+			}
+			if m.Name == snapshotTimestamp {
+				snapshot = m.Value
+			} else {
+				published = m.Value
+			}
+		case replicationLag:
+			if m.Target != "" || m.Value != nil && *m.Value >= r.ObservedUnix {
+				return ErrInvalid
+			}
+			lag = m.Value
 		}
 		if m.Name == "external_audit_result" && (m.Target == "" || m.Value != nil && (*m.Value < 1 || *m.Value > 4)) {
 			return ErrInvalid
 		}
 		seen[key] = true
+	}
+	// Omission preserves old frames. A sampled pair has either two unknown
+	// markers or two values describing the same complete generation.
+	if seen[publicationTimestamp+"/"] != seen[replicationLag+"/"] || (published == nil) != (lag == nil) {
+		return ErrInvalid
+	}
+	if published != nil {
+		created := *published - *lag
+		if created < 1 || seen[snapshotTimestamp+"/"] && (snapshot == nil || *snapshot != created) {
+			return ErrInvalid
+		}
 	}
 	for _, e := range r.Events {
 		if !member(e.Kind, "STATE_CHANGED", "DELIVERY_BLOCKED", "RECOVERED", "SOURCE_STALE", "CAPACITY_BLOCKED") || !member(e.State, "UNKNOWN", "READY", "QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED", "COMPLETE", "UNAVAILABLE", "PAUSED", "WITHDRAWN", "OBSERVED") || !optionalID(e.Operation) || !optionalID(e.Target) || !member(e.Code, "", "UNAVAILABLE", "DENIED", "INVALID", "CONFLICT", "CAPACITY", "DEADLINE", "CANCELED", "PARTIAL_REJECTION", "PERMANENT_REJECTION") {

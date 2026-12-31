@@ -32,8 +32,8 @@ func TestReplicaPublicationObserver(t *testing.T) {
 				}
 				return nil
 			}
-			r.OnPublished = func(generationID string) {
-				if !durable || generationID != id {
+			r.OnPublished = func(generationID string, sequence uint64) {
+				if !durable || generationID != id || sequence != 1 {
 					t.Fatal("publication reported before successful persistence or for the wrong generation")
 				}
 				// A second file description must still be excluded at observation.

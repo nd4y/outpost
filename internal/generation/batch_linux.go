@@ -327,7 +327,7 @@ func (r *Replica) publishComplete(s *state, id string, c Catalog) error {
 		return err
 	}
 	if r.OnPublished != nil {
-		r.OnPublished(id)
+		r.OnPublished(id, c.Sequence)
 	}
 	return nil
 }

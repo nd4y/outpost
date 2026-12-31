@@ -46,6 +46,7 @@ type Options struct {
 	ObserveIngressObjectBodies bool
 	ObservePeerObjectBodies    bool
 	ObservePeerAttempts        bool
+	ObserveLocalPublication    bool
 	// Resolve is local, bounded and context-aware. No secrets enter shared state.
 	Resolve func(context.Context, storage.Profile) (*storage.Backend, error)
 }
@@ -75,6 +76,7 @@ type view struct {
 	ingressBodies         chan IngressObjectBodyObservation
 	peerObjectBodies      chan peerObjectBodyEvent
 	peerAttempts          chan peerAttempt
+	publications          chan publicationSample
 }
 type Worker struct {
 	// OnReplicaPublished is a local test observer set before Run. It must
@@ -97,6 +99,7 @@ type Worker struct {
 	observeIngressObjectBodies bool
 	observePeerObjectBodies    bool
 	observePeerAttempts        bool
+	observeLocalPublication    bool
 	// Only the execution lease owner replaces this map. Each view reads its own map.
 	requestGates map[string]*storage.RequestGate
 	mu           sync.Mutex
@@ -122,7 +125,7 @@ func Open(o Options) (*Worker, error) {
 	if !ok || !publicOK || len(private) != ed25519.PrivateKeySize || !bytes.Equal(public, private.Public().(ed25519.PublicKey)) {
 		return nil, ErrDenied
 	}
-	w := &Worker{recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts}
+	w := &Worker{recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts, observeLocalPublication: o.ObserveLocalPublication}
 	if e = w.check(context.Background()); e != nil {
 		return nil, e
 	}
@@ -396,6 +399,9 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 	if w.observePeerAttempts {
 		v.peerAttempts = make(chan peerAttempt, 16)
 	}
+	if w.observeLocalPublication {
+		v.publications = make(chan publicationSample, 16)
+	}
 	var compileError error
 	v.autonomy, compileError = c.CompileAutonomy()
 	if compileError != nil {
@@ -453,7 +459,7 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 		if e != nil {
 			return fail(e)
 		}
-		local.replica.OnPublished = w.OnReplicaPublished
+		local.replica.OnPublished = w.publicationObserver(v, d)
 		e = w.createOrOpen(ctx, filepath.Join(dir, "peer"), func(init bool) error {
 			var e error
 			local.journal, e = peer.OpenJournalAt(w.root, w.relative(filepath.Join(dir, "peer")), w.node, d.Trust, init)
@@ -569,16 +575,20 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 		} else {
 			close(bodyObservations)
 		}
-		var attempts sync.WaitGroup
+		var writers sync.WaitGroup
 		if v.peerAttempts != nil {
-			attempts.Add(1)
-			go func() { defer attempts.Done(); w.recordPeerAttempts(v) }()
+			writers.Add(1)
+			go func() { defer writers.Done(); w.recordPeerAttempts(v) }()
+		}
+		if v.publications != nil {
+			writers.Add(1)
+			go func() { defer writers.Done(); w.recordPublications(v) }()
 		}
 		v.err = w.jobs(v)
 		v.cancel()
 		v.err = errors.Join(v.err, <-discovery, <-observations)
 		<-bodyObservations
-		attempts.Wait()
+		writers.Wait()
 		close(v.done)
 	}()
 	return v, nil

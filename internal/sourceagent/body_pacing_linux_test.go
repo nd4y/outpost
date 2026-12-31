@@ -92,6 +92,8 @@ func TestSourceBootstrapRejectsWorkerObjectObservers(t *testing.T) {
 	}{
 		{"observeIngressObjectBodies", func(b *Bootstrap) { b.Local.ObserveIngressObjectBodies = true }},
 		{"observePeerObjectBodies", func(b *Bootstrap) { b.Local.ObservePeerObjectBodies = true }},
+		{"observePeerAttempts", func(b *Bootstrap) { b.Local.ObservePeerAttempts = true }},
+		{"observeLocalPublication", func(b *Bootstrap) { b.Local.ObserveLocalPublication = true }},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			explicitFalse := bytes.Replace(original, []byte(localPrefix), []byte(localPrefix+`"`+tc.field+`":false,`), 1)

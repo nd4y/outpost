@@ -8370,10 +8370,42 @@
         {
           "path": "internal/worker/peer_attempt_observation_linux_test.go",
           "name": "TestPeerAttemptUnknownRateAndWideProduct"
+        },
+        {
+          "path": "internal/telemetry/publication_metrics_test.go",
+          "name": "TestPublicationMetricValidation"
+        },
+        {
+          "path": "internal/telemetry/publication_metrics_test.go",
+          "name": "TestPublicationMetricEncoding"
+        },
+        {
+          "path": "internal/telemetry/publication_metrics_test.go",
+          "name": "TestPublicationMetricFrameBounds"
+        },
+        {
+          "path": "internal/worker/publication_observer_linux_test.go",
+          "name": "TestWorkerPublicationObserverScopeAndPressure"
+        },
+        {
+          "path": "internal/worker/publication_linux_test.go",
+          "name": "TestLocalPublicationKeepsFirstObservationAndTelemetryBudget"
+        },
+        {
+          "path": "internal/worker/publication_linux_test.go",
+          "name": "TestLocalPublicationRejectsWrongScopeAndAlteredTime"
+        },
+        {
+          "path": "internal/worker/publication_linux_test.go",
+          "name": "TestLocalPublicationMatchesExactCompleteGeneration"
+        },
+        {
+          "path": "internal/worker/publication_flow_linux_test.go",
+          "name": "TestWorkerLocalPublicationAfterPeerPushAndReopen"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. Source status exposes the durable provider-release observation and ciphertext verification times from the signed checkpoint. The management API can project the earliest retained authenticated whole restore per node and generation. Owners can also read the original retained COMPLETE time for a selected assigned trusted holder. The view does not maintain first-observation history. Full-scale snapshot retention, globally first independent restore and continuous readiness timing for every assigned replica remain open. The in-process asymmetric fixture separates the verification times of serial full restores from ciphertext receipts and follower completion. Deferred fresh processes and earlier runs have no such timing record. Opt-in per-attempt PUSH and PULL measurements have a bounded implementation. Network framing, traffic across separate jobs, and a lifetime aggregate still require separate evidence."
+      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. Source status exposes the durable provider-release observation and ciphertext verification times from the signed checkpoint. The management API can project the earliest retained authenticated whole restore per node and generation. Owners can also read the original retained COMPLETE time for a selected assigned trusted holder. The view does not maintain first-observation history. Full-scale snapshot retention, globally first independent restore and continuous readiness timing for every assigned replica remain open. The in-process asymmetric fixture separates the verification times of serial full restores from ciphertext receipts and follower completion. Deferred fresh processes and earlier runs have no such timing record. Opt-in per-attempt PUSH and PULL measurements have a bounded implementation. Network framing, traffic across separate jobs, and a lifetime aggregate still require separate evidence. Opt-in local publication time and lag cover the highest complete sequence with a matching observation. Historical publication times for every generation and cross-holder time alignment remain unverified."
     },
     {
       "id": "REQ-43",
