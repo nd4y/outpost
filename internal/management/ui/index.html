@@ -90,6 +90,27 @@
         <div id="space"></div>
         <h3 data-i18n="generations">Generations</h3>
         <div id="generations"></div>
+        <form id="generation-coverage" aria-labelledby="coverage-heading" hidden>
+          <h3 id="coverage-heading" data-i18n="coverageHeading">Copies of one generation</h3>
+          <p id="coverage-help" data-i18n="coverageHelp">
+            The count covers this policy's assignments at evaluation time. Age runs from the check
+            or, if there was none, the report. Check current availability and restore separately.
+          </p>
+          <label for="coverage-generation"
+            ><span data-i18n="coverageInput">Generation ID to check</span>
+            <input
+              id="coverage-generation"
+              list="generation-list"
+              maxlength="64"
+              pattern="[a-f0-9]{64}"
+              autocomplete="off"
+              aria-describedby="coverage-help"
+              required
+          /></label>
+          <button type="submit" id="coverage-check" data-i18n="checkCopies">Check copies</button>
+          <p id="coverage-summary" role="status" aria-atomic="true"></p>
+          <div id="coverage-results"></div>
+        </form>
         <h3 data-i18n="externalCopies">External target observations</h3>
         <p id="external-state" class="muted"></p>
         <div id="external-copies"></div>

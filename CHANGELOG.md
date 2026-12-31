@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Owners can check one generation against every assigned holder and external target, see which copy is older, and distinguish current evidence from a historical upload.
+
 - Show newly allowed and revoked routes in the owner preview. Prefer another ready upload target when the first target has no spare request slot. Reject duplicate version selectors for offline file kits.
 
 - Create separate owner and planner signing keys offline with `outpost signing-keygen`. The two installation guides now cover the first domain, signed receiver policy, source enrollment and independent restore.

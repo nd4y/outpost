@@ -3563,7 +3563,8 @@
         "internal/generation",
         "internal/peer",
         "internal/upload",
-        "internal/sourceagent"
+        "internal/sourceagent",
+        "internal/management"
       ],
       "checks": [
         {
@@ -3969,10 +3970,30 @@
         {
           "path": "internal/sourceagent/ingress_scale_resume_linux_test.go",
           "name": "TestIngressScaleResumeLogBindingsRejectAmbiguousCounters"
+        },
+        {
+          "path": "internal/management/generation_coverage_linux_test.go",
+          "name": "TestManagementGenerationCoverageDistinguishesLaggingAndUnknownHolders"
+        },
+        {
+          "path": "internal/management/generation_coverage_linux_test.go",
+          "name": "TestManagementGenerationCoverageHTTPSUsesAssignedScope"
+        },
+        {
+          "path": "internal/management/generation_coverage_linux_test.go",
+          "name": "TestManagementGenerationCoverageBindsAuditToActivePolicy"
+        },
+        {
+          "path": "internal/management/generation_external_coverage_linux_test.go",
+          "name": "TestGenerationExternalCoverage"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner checks generation coverage against all policy targets and rejects mismatched replies"
         }
       ],
       "acceptance": ["AT-01", "AT-24"],
-      "remaining": "Maintenance scheduling/epoch workflow, recovery after journal loss and full product target-readiness reporting. Paired capture keeps independent readiness and the existing signed two-copy release threshold. Distributed coverage and full timing acceptance remain open. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
+      "remaining": "The owner view compares each generation with assignments under a selected active policy. Confirm behavior across the admitted topology during maintenance, epoch transitions and recovery after journal loss. Paired capture keeps independent readiness and the existing signed two-copy release threshold. Distributed coverage and full timing acceptance remain open. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
     },
     {
       "id": "REQ-24",
@@ -6431,6 +6452,22 @@
         {
           "path": "internal/management/domain_offline_linux_test.go",
           "name": "TestManagementDomainPolicyShowsIndependentOfflineWindow"
+        },
+        {
+          "path": "internal/management/generation_coverage_linux_test.go",
+          "name": "TestManagementGenerationCoverageDistinguishesLaggingAndUnknownHolders"
+        },
+        {
+          "path": "internal/management/generation_coverage_linux_test.go",
+          "name": "TestManagementGenerationCoverageHTTPSUsesAssignedScope"
+        },
+        {
+          "path": "internal/management/generation_coverage_linux_test.go",
+          "name": "TestManagementGenerationCoverageBindsAuditToActivePolicy"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner checks generation coverage against all policy targets and rejects mismatched replies"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -6792,6 +6829,10 @@
         {
           "path": "internal/worker/recorded_conflict_linux_test.go",
           "name": "TestWorkerReplicaConflictStatusIsScopedAndReadOnly"
+        },
+        {
+          "path": "internal/management/generation_coverage_linux_test.go",
+          "name": "TestManagementGenerationCoverageHTTPSUsesAssignedScope"
         }
       ],
       "acceptance": ["AT-27"],
@@ -11161,6 +11202,10 @@
         {
           "path": "cmd/outpost-kit/help_linux_test.go",
           "name": "TestKitHelpExplainsFirstStep"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner checks generation coverage against all policy targets and rejects mismatched replies"
         }
       ],
       "acceptance": ["AT-31"],

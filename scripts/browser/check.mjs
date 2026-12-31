@@ -1180,7 +1180,10 @@ try {
             await contains(page, "#notice", ru ? "Выберите контур." : "Select a tenant.");
           },
         );
-        await page.locator("#apply-config:enabled").waitFor({ state: "attached", timeout: 5000 });
+        // The outstanding submission has settled. Its preview was invalidated,
+        // so the hidden Apply control must remain unavailable.
+        await page.locator("#send-command:enabled").waitFor({ state: "attached", timeout: 5000 });
+        assert(await page.locator("#apply-config").isDisabled());
         assert.equal(writes, 0);
         for (const russian of [ru, !ru]) {
           if (russian !== ru) await language.selectOption(russian ? "ru" : "en");
@@ -1246,6 +1249,74 @@ try {
     await summary.press("Enter");
     assert.equal(await page.locator("#scope-ids[open]").count(), 0);
     await page.setViewportSize({ width: 1280, height: 900 });
+  });
+  await test("owner checks generation coverage against all policy targets and rejects mismatched replies", async () => {
+    const form = page.locator("#generation-coverage");
+    const id = page.locator("#coverage-generation");
+    const check = page.locator("#coverage-check");
+    const rows = page.locator("#coverage-results tbody tr");
+    const path = "/generations/" + meta.generation + "/coverage";
+    const seen = [];
+    const count = (request) => {
+      if (request.url().endsWith(path)) seen.push(request.method());
+    };
+    page.on("request", count);
+    try {
+      await page.locator("#language").selectOption("en");
+      await form.waitFor({ state: "visible" });
+      await id.fill(meta.generation);
+      const reply = page.waitForResponse((response) => response.url().endsWith(path));
+      await check.press("Enter");
+      const response = await reply;
+      assert.equal(response.status(), 200);
+      const actual = await response.json();
+      // The signed report is deliberately older than this fixture's 5 s window.
+      // Transit is not a third assignment and stale evidence cannot become current.
+      assert.equal(actual.assigned, 2);
+      assert.equal(actual.confirmed, 0);
+      assert.deepEqual(
+        actual.items.map((row) => row.class),
+        ["trusted", "external"],
+      );
+      assert(actual.items.every((item) => item.state === "UNKNOWN"));
+      await contains(page, "#coverage-summary", "Confirmed copies 0/2");
+      assert.equal(await rows.count(), 2);
+      assert.equal(await rows.first().getByRole("cell").first().innerText(), meta.node);
+      // Exercise translation and consistency checks on a current observation.
+      const current = structuredClone(actual);
+      current.confirmed = 1;
+      Object.assign(current.items[0], {
+        state: "COMPLETE",
+        observer: meta.node,
+        observedUnix: current.evaluatedUnix - 1,
+        reportDigest: "b".repeat(64),
+      });
+      await page.route(response.url(), (route) => route.fulfill({ json: current }), { times: 1 });
+      await check.press("Enter");
+      await contains(page, "#coverage-summary", "Confirmed copies 1/2");
+      assert.equal(await rows.first().getByRole("cell").nth(8).innerText(), "1");
+      await page.locator("#language").selectOption("ru");
+      await contains(page, "#coverage-summary", "Подтверждённые копии 1/2");
+      assert.equal(await rows.first().getByRole("cell").nth(2).innerText(), "Подтверждена");
+      await page.locator("#language").selectOption("en");
+      assert.deepEqual(seen, ["GET", "GET"]);
+      for (const invalid of [
+        { ...current, configurationDigest: "0".repeat(64) },
+        { ...current, items: [current.items[0], current.items[0]], confirmed: 2 },
+        { ...current, confirmed: 2 },
+      ]) {
+        await page.route(response.url(), (route) => route.fulfill({ json: invalid }), { times: 1 });
+        await check.press("Enter");
+        await contains(page, "#coverage-summary", "Could not match this result");
+        assert.equal(await rows.count(), 0);
+      }
+      assert.equal(seen.length, 5);
+      await id.clear();
+      assert.equal(await page.locator("#coverage-summary").innerText(), "");
+    } finally {
+      page.off("request", count);
+      await page.locator("#language").selectOption("en");
+    }
   });
   await test("320px reflow and 200 percent text size retain operable controls", async () => {
     await page.setViewportSize({ width: 320, height: 800 });

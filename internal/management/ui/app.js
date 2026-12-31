@@ -44,6 +44,31 @@ const words = {
     currentAssignment: "Assigned",
     historicalAssignment: "Historical or unknown",
     generations: "Generations",
+    coverageHeading: "Copies of one generation",
+    coverageInput: "Generation ID to check",
+    checkCopies: "Check copies",
+    coverageHelp:
+      "The count covers this policy's assignments at evaluation time. Age runs from the check or, if there was none, the report. Check current availability and restore separately.",
+    confirmedCopies: "Confirmed copies",
+    evaluated: "Evaluated",
+    registryRevision: "Registry revision",
+    resultTime: "Check or original receipt time",
+    observer: "Reporting node",
+    coverageAge: "Age at evaluation (s)",
+    reportDigest: "Report digest",
+    coverageInvalid: "Could not match this result to the generation and policy. Refresh and retry.",
+    copyConfirmed: "Confirmed",
+    copyIncomplete: "Incomplete",
+    copyCorrupt: "Corrupt",
+    copyStale: "Older copy",
+    copyConflict: "Conflicting evidence",
+    copyReported: "Reported only",
+    copyHistorical: "Historical receipt only",
+    copyMissing: "Missing",
+    copyUnavailable: "Check unavailable",
+    noCheck: "No current verification",
+    ciphertextCheck: "Ciphertext verified",
+    decryptedCheck: "Decrypted content verified",
     jobs: "Queue",
     commandResults: "Worker results",
     commandHelp:
@@ -327,6 +352,32 @@ const words = {
     currentAssignment: "Назначено",
     historicalAssignment: "Историческое или неизвестное",
     generations: "Поколения",
+    coverageHeading: "Копии одного поколения",
+    coverageInput: "ID поколения для проверки",
+    checkCopies: "Проверить копии",
+    coverageHelp:
+      "Сводка учитывает назначения этой политики на момент оценки. Возраст отсчитан от проверки или, если её нет, от отчёта. Можно ли сейчас вернуть данные, нужно проверить отдельно.",
+    confirmedCopies: "Подтверждённые копии",
+    evaluated: "Время оценки",
+    registryRevision: "Ревизия реестра",
+    resultTime: "Время проверки или исходной квитанции",
+    observer: "Нода, приславшая отчёт",
+    coverageAge: "Возраст при оценке (с)",
+    reportDigest: "Хеш отчёта",
+    coverageInvalid:
+      "Ответ не соответствует поколению или политике. Обновите данные и повторите проверку.",
+    copyConfirmed: "Подтверждена",
+    copyIncomplete: "Неполная",
+    copyCorrupt: "Повреждена",
+    copyStale: "Устаревшая копия",
+    copyConflict: "Противоречивые данные",
+    copyReported: "Только по отчёту ноды",
+    copyHistorical: "Только старая квитанция",
+    copyMissing: "Отсутствует",
+    copyUnavailable: "Проверка недоступна",
+    noCheck: "Нет действующей проверки",
+    ciphertextCheck: "Проверены зашифрованные данные",
+    decryptedCheck: "Проверено расшифрованное содержимое",
     jobs: "Очередь",
     commandResults: "Результаты воркера",
     commandHelp:
@@ -664,6 +715,7 @@ const state = {
   deadlineReached: false,
   report: null,
   reportIssue: null,
+  coverage: null,
   retrieved: 0,
   epoch: 0,
   edit: 0,
@@ -1027,6 +1079,7 @@ function button(key, action) {
 }
 function resetView() {
   state.loading = false;
+  clearCoverage();
   invalidateCommand();
   invalidateConfigPreview();
   state.epoch++;
@@ -1044,6 +1097,7 @@ function resetView() {
   $("receipt-result").textContent = "";
   for (const id of [
     "generation",
+    "coverage-generation",
     "job",
     "preset",
     "versions",
@@ -1188,6 +1242,8 @@ async function loadDomain() {
   invalidateCommand();
   invalidateConfigPreview();
   state.loading = true;
+  clearCoverage();
+  renderCoverage();
   state.abort?.abort();
   state.abort = new AbortController();
   const signal = state.abort.signal;
@@ -1298,6 +1354,7 @@ function checkDomainDeadline() {
 document.addEventListener("visibilitychange", checkDomainDeadline);
 function renderPolicy() {
   clearTimeout(domainTimer);
+  renderCoverage();
   const p = state.policy,
     box = $("policy-details");
   box.replaceChildren();
@@ -1388,6 +1445,245 @@ function renderPolicy() {
   $("command-fields").disabled = commandsBlocked() || !kinds.length;
   commandFields();
 }
+const coverageStates = {
+  trusted: ["COMPLETE", "INCOMPLETE", "CORRUPT", "STALE", "UNKNOWN", "CONFLICT", "UNAVAILABLE"],
+  untrusted: ["REPORTED_COMPLETE", "UNKNOWN"],
+  external: ["COMPLETE", "HISTORICAL", "MISSING", "CORRUPT", "UNAVAILABLE", "UNKNOWN", "CONFLICT"],
+};
+const coverageLabels = {
+  COMPLETE: "copyConfirmed",
+  INCOMPLETE: "copyIncomplete",
+  CORRUPT: "copyCorrupt",
+  STALE: "copyStale",
+  UNKNOWN: "unknown",
+  CONFLICT: "copyConflict",
+  REPORTED_COMPLETE: "copyReported",
+  HISTORICAL: "copyHistorical",
+  MISSING: "copyMissing",
+  UNAVAILABLE: "copyUnavailable",
+  NONE: "noCheck",
+  CIPHERTEXT: "ciphertextCheck",
+  DECRYPTED: "decryptedCheck",
+};
+const coverageID = (id) => typeof id === "string" && ID.test(id);
+const positiveInteger = (v) => Number.isSafeInteger(v) && v > 0;
+const coverageTime = (v) => positiveInteger(v) && v <= 2 ** 40;
+
+function validCoverageItem(item, evaluated) {
+  const {
+    target,
+    state,
+    verification,
+    observer,
+    reportDigest,
+    observedUnix,
+    verifiedUnix,
+    expiresUnix,
+  } = item;
+  const external = item.class === "external";
+  if (
+    !coverageID(target) ||
+    typeof item.class !== "string" ||
+    !Object.hasOwn(coverageStates, item.class) ||
+    !coverageStates[item.class].includes(state) ||
+    !["NONE", "CIPHERTEXT", "DECRYPTED"].includes(verification)
+  )
+    return false;
+  if (state === "UNKNOWN" || (external && state === "CONFLICT"))
+    return (
+      verification === "NONE" &&
+      [observer, reportDigest, observedUnix, verifiedUnix, expiresUnix].every(
+        (v) => v === undefined,
+      )
+    );
+  if (
+    !coverageID(observer) ||
+    !coverageID(reportDigest) ||
+    !coverageTime(observedUnix) ||
+    observedUnix > evaluated ||
+    (verifiedUnix !== undefined && (!coverageTime(verifiedUnix) || verifiedUnix > observedUnix))
+  )
+    return false;
+  if (external) {
+    // A failed audit has a time too. A historical receipt never renews it.
+    if (verification !== (state === "COMPLETE" ? "CIPHERTEXT" : "NONE")) return false;
+    return (
+      verifiedUnix !== undefined &&
+      (state === "HISTORICAL"
+        ? expiresUnix === undefined
+        : coverageTime(expiresUnix) && expiresUnix > evaluated)
+    );
+  }
+  return (
+    observer === target &&
+    expiresUnix === undefined &&
+    (verification === "NONE"
+      ? verifiedUnix === undefined
+      : state === "COMPLETE" && verifiedUnix !== undefined)
+  );
+}
+
+function validCoverage(data, policy, generation) {
+  if (
+    data.format !== "outpost-management-generation-coverage-1" ||
+    data.generation !== generation ||
+    !["tenant", "node", "domain", "repository", "configurationDigest"].every(
+      (key) => coverageID(data[key]) && data[key] === policy[key],
+    ) ||
+    !positiveInteger(data.writerEpoch) ||
+    data.writerEpoch !== policy.writerEpoch ||
+    !positiveInteger(data.configurationRevision) ||
+    data.configurationRevision !== policy.configurationRevision ||
+    !positiveInteger(data.registryRevision) ||
+    !coverageTime(data.evaluatedUnix) ||
+    !Array.isArray(data.items) ||
+    data.items.length < 1 ||
+    data.items.length > 256 ||
+    data.items.length !== data.assigned ||
+    data.assigned !== policy.placement.holders.length + policy.targets.length
+  )
+    return false;
+  const classes = new Map(policy.nodes.map((node) => [node.id, node.class]));
+  const expected = new Set(policy.placement.holders.map((id) => classes.get(id) + "/" + id));
+  for (const target of policy.targets) expected.add("external/" + target.id);
+  const observers = new Set(
+    policy.placement.cloudEdges
+      .filter((edge) => classes.get(edge.node) === "trusted")
+      .map((edge) => edge.node + "/" + edge.target),
+  );
+  let confirmed = 0;
+  for (const item of data.items) {
+    if (
+      !item ||
+      !validCoverageItem(item, data.evaluatedUnix) ||
+      (item.class === "external" &&
+        item.observer &&
+        !observers.has(item.observer + "/" + item.target)) ||
+      !expected.delete(item.class + "/" + item.target)
+    )
+      return false;
+    if (item.state === "COMPLETE") confirmed++;
+  }
+  return !expected.size && confirmed === data.confirmed;
+}
+
+function clearCoverage() {
+  state.coverage?.controller.abort();
+  state.coverage = null;
+  $("coverage-summary").textContent = "";
+  $("coverage-results").replaceChildren();
+  $("coverage-check").removeAttribute("aria-disabled");
+}
+
+function renderCoverage() {
+  const form = $("generation-coverage");
+  // The standalone review page has no registry and must never offer a live lookup.
+  form.hidden =
+    location.protocol === "file:" ||
+    !state.session?.roles.includes("owner") ||
+    !state.policy ||
+    state.loading;
+  const current = state.coverage;
+  if (form.hidden || !current) return;
+  const summary = $("coverage-summary");
+  const data = current.data;
+  if (!data) {
+    summary.textContent = tr(current.error || "loading");
+    return;
+  }
+  const count = `${tr("confirmedCopies")} ${data.confirmed}/${data.assigned}`;
+  summary.textContent = `${count} · ${tr("evaluated")} ${date(data.evaluatedUnix)}`;
+  const results = $("coverage-results");
+  const page = parseInt(results.querySelector(".table-wrap")?.dataset.page, 10) || 1;
+  results.replaceChildren();
+  pairs(results, [
+    ["generation", data.generation],
+    ["revision", data.configurationRevision],
+    ["registryRevision", data.registryRevision],
+  ]);
+  const grid = el("div");
+  results.append(grid);
+  table(
+    grid,
+    [
+      "target",
+      "class",
+      "status",
+      "verification",
+      "resultTime",
+      "observer",
+      "observed",
+      "expires",
+      "coverageAge",
+      "reportDigest",
+    ],
+    data.items.map((item) => {
+      const time = item.verifiedUnix ?? item.observedUnix;
+      return [
+        item.target,
+        label(item.class),
+        tr(coverageLabels[item.state]),
+        tr(coverageLabels[item.verification]),
+        date(item.verifiedUnix),
+        item.observer,
+        date(item.observedUnix),
+        date(item.expiresUnix),
+        time ? data.evaluatedUnix - time : null,
+        item.reportDigest,
+      ];
+    }),
+    (page - 1) * 50,
+  );
+}
+
+async function checkCopies() {
+  const generation = $("coverage-generation").value;
+  const policy = state.policy;
+  const s = scope();
+  const key = scopeKey();
+  const actor = state.session?.actor;
+  if (
+    $("generation-coverage").hidden ||
+    $("coverage-check").hasAttribute("aria-disabled") ||
+    !state.session?.roles.includes("owner") ||
+    !policy ||
+    state.loading ||
+    !["tenant", "node", "domain"].every((key) => policy[key] === s[key]) ||
+    !coverageID(generation)
+  )
+    return;
+  clearCoverage();
+  const request = { controller: new AbortController() };
+  state.coverage = request;
+  const current = () =>
+    state.coverage === request &&
+    state.policy === policy &&
+    state.session?.actor === actor &&
+    state.session?.roles.includes("owner") &&
+    scopeKey() === key &&
+    $("coverage-generation").value === generation;
+  $("coverage-check").setAttribute("aria-disabled", "true");
+  renderCoverage();
+  try {
+    const data = await api(`${domainPath(s)}/generations/${generation}/coverage`, {
+      signal: request.controller.signal,
+    });
+    if (!current()) return;
+    if (!validCoverage(data, policy, generation)) throw new Error("INVALID");
+    request.data = data;
+  } catch (e) {
+    if (!current()) return;
+    request.error =
+      { DENIED: "denied", OFFLINE: "offline", UNAVAILABLE: "unavailable" }[e.message] ||
+      "coverageInvalid";
+  } finally {
+    if (current()) {
+      $("coverage-check").removeAttribute("aria-disabled");
+      renderCoverage();
+    }
+  }
+}
+
 const externalAuditLabels = new Map([
   ["VERIFIED_CIPHERTEXT", "auditVerified"],
   ["MISSING", "auditMissing"],
@@ -1635,6 +1931,10 @@ function renderReport() {
         const b = button("selectedGeneration", () => {
           const generation = $("generation");
           generation.value = g.generation;
+          if (!$("generation-coverage").hidden && $("coverage-generation").value !== g.generation) {
+            clearCoverage();
+            $("coverage-generation").value = g.generation;
+          }
           invalidateCommand();
           $("commands").scrollIntoView();
           (generation.matches(":disabled") ? $("commands-title") : generation).focus();
@@ -2086,7 +2386,10 @@ async function submit(record, configBody) {
         else showError(e);
         return;
       }
-      if (currentJournal(source, epoch)) notice("admitted");
+      if (currentJournal(source, epoch)) {
+        if (record.type === "config") clearCoverage();
+        notice("admitted");
+      }
     });
   } finally {
     state.busy = false;
@@ -2107,6 +2410,7 @@ function invalidateConfigPreview() {
   state.configAbort?.abort();
   state.configAbort = null;
   state.config = null;
+  $("apply-config").disabled = true;
   $("config-preview").hidden = true;
 }
 async function previewConfig() {
@@ -2658,6 +2962,7 @@ async function submitResolution() {
   const source = journal;
   const current = () => state.resolution === review && currentJournal(source, epoch);
   state.busy = true;
+  $("apply-config").disabled = true;
   $("confirm-resolution").disabled = true;
   try {
     await source.dispatch(async () => {
@@ -2700,6 +3005,7 @@ async function submitResolution() {
     });
   } finally {
     state.busy = false;
+    $("apply-config").disabled = !canApplyConfig();
     $("confirm-resolution").disabled = !state.resolution?.allowed;
   }
 }
@@ -2839,6 +3145,8 @@ on("refresh", "click", () =>
   !state.session ? loadSession() : $("domain").value ? loadDomain() : loadNodes(),
 );
 on("nodes-more", "click", () => loadNodes(true));
+$("coverage-generation").addEventListener("input", clearCoverage);
+on("generation-coverage", "submit", checkCopies);
 on("kind", "change", () => {
   invalidateCommand();
   commandFields();

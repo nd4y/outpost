@@ -154,6 +154,18 @@ Add `?include=earliest-retained-whole-restore` to request `earliestRetainedWhole
 
 Compare the response's `documentDigest` to the digest of the displayed report before applying the summary. An empty summary means there is no matching evidence in the selected report and journal. Read target completeness and ciphertext verification from the report.
 
+### Check the assignments of one generation
+
+An owner can request `GET /api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/generations/{generation}/coverage`. Use the selected node's active, signed domain policy as the reference. The server reads retained reports at one registry revision and does not contact the destinations. A concurrent registry change can return `409`. Refresh the policy before retrying.
+
+In `outpost-management-generation-coverage-1`, `assigned` counts all configured holders and external targets once each. Transit alone is excluded. Rows are ordered by class (trusted, untrusted, external) and target ID. `confirmed` counts only `COMPLETE` rows. Check `configurationDigest`, `registryRevision` and `evaluatedUnix` when comparing observations.
+
+- A fresh inventory from an assigned trusted holder identifies its exact generation. A complete copy may have no additional verification yet. `STALE` requires an older complete copy and a known newer sequence from a trusted inventory. A missing, outdated or ineligible report leaves the assignment `UNKNOWN`.
+- An untrusted holder can report `REPORTED_COMPLETE`. It cannot confirm its own copy. A conflicting identity at the same sequence prevents confirmation of the disputed generation.
+- A trusted observer must be allowed to read the external target under both policies. An upload receipt by itself is `HISTORICAL`. Only a valid, unexpired ciphertext audit of the selected generation can confirm that target. Missing data, corrupt content, unavailable reads and contradictory current audits remain separate outcomes.
+
+`observedUnix` is the signed report time. For external targets, `verifiedUnix` records the audit observation, including a failed result, or the original receipt time for a historical upload. `expiresUnix` is the audit limit. Where present, `observer` and `reportDigest` identify the evidence. This view cannot release a snapshot, authorize deletion or establish a successful restore.
+
 ### Retention coverage preview
 
 `POST /api/v1/tenants/{tenant}/domains/{domain}/retention/preview` accepts an `outpost-retention-coverage-request-1` from an owner or operator scoped to the domain. Supply sorted unique `nodes`, their `retiringNodes` subset, `generations`, and a `minimumCopies` threshold. One request evaluates up to eight nodes and 64 generations at one registry revision. The usual `X-Outpost-Request` header applies.

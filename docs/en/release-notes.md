@@ -23,6 +23,8 @@ Whole-product acceptance remains open. In particular, full-scale distributed tim
 
 ## First use
 
+- Owners can check one generation against every assigned holder and external target, see which copy is older, and distinguish current evidence from a historical upload.
+
 - The owner can review changed routes before publication. Workers give preference to ready targets with spare request capacity. `verify-kit` and `restore-kit` now refuse duplicate flags, including repeated versions.
 
 - Use `outpost signing-keygen` for the [first owner and planner key pairs](worker-install.md#first-signing-keys-and-receiver-policy). The [source walkthrough](worker-install.md#prepare-the-first-source) ends with an offline restore of a sample file.

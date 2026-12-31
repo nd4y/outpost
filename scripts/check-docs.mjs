@@ -993,6 +993,31 @@ const requiredFlows = [
     "TestManagementPreviewRoutePermissions",
   ],
   [["REQ-27"], "internal/worker/cloud_linux_test.go", "TestWorkerPrefersAvailableUploadTarget"],
+  [
+    ["REQ-23", "REQ-37"],
+    "internal/management/generation_coverage_linux_test.go",
+    "TestManagementGenerationCoverageDistinguishesLaggingAndUnknownHolders",
+  ],
+  [
+    ["REQ-23", "REQ-37", "REQ-38"],
+    "internal/management/generation_coverage_linux_test.go",
+    "TestManagementGenerationCoverageHTTPSUsesAssignedScope",
+  ],
+  [
+    ["REQ-23", "REQ-37"],
+    "internal/management/generation_coverage_linux_test.go",
+    "TestManagementGenerationCoverageBindsAuditToActivePolicy",
+  ],
+  [
+    ["REQ-23"],
+    "internal/management/generation_external_coverage_linux_test.go",
+    "TestGenerationExternalCoverage",
+  ],
+  [
+    ["REQ-23", "REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner checks generation coverage against all policy targets and rejects mismatched replies",
+  ],
   [["REQ-39", "REQ-51"], "scripts/check-container.py", "test_current_clean_installation"],
   [
     ["REQ-39", "REQ-51"],

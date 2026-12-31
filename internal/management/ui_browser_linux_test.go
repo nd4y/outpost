@@ -167,6 +167,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 		view.Jobs = append(view.Jobs, Job{Operation: id(fmt.Sprint("browser-job-", i)), Domain: view.Domain, Generation: id("generation"), Kind: "PEER", Phase: "QUEUED", UpdatedUnix: view.ObservedUnix})
 	}
 	view.Format = ExternalAuditReportFormat
+	view.InventoryState = "OBSERVED"
 	view.ExternalState = "OBSERVED"
 	for i := 0; i < 2; i++ {
 		view.Jobs[i].Kind = "UPLOAD"
