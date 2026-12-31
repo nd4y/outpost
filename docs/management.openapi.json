@@ -6732,11 +6732,13 @@
             "maximum": 9007199254740991
           },
           "verifiedObjects": {
+            "description": "Scrub counts checked ciphertext objects. A running restore counts authenticated data blocks fully written to staging in this attempt. Repeated block occurrences count separately. A full count does not prove publication or verification of the whole result.",
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
           },
           "totalObjects": {
+            "description": "For a restore, a positive total (up to 2147483648) counts planned data block occurrences in the validated selection. Only RUNNING with an active attempt, cleanup pending, no retry time and no error or result can expose this progress. Other restore phases use zero for both counts. Zero total gives no fraction.",
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991

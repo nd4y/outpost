@@ -288,6 +288,8 @@ The [monitoring rules](docs/en/telemetry.md#monitoring-rules-and-independent-wat
 
 With `observeLocalReplicaDamage` enabled, `OutpostLocalReplicaCorrupt` reports damage recorded in the latest known local inventory. The worker keeps damage unknown when the inventory cannot be read.
 
+[Restore progress](docs/en/management-api.md) counts verified data blocks written to staging during the current attempt. A full counter can still be waiting for publication. Check the completion receipt for the restored byte count. Update the management reader before the recovery workers.
+
 The opt-in `observeRestoreFailures` measurement shows retained terminal failures of managed restore commands and their latest original finish time.
 
 The [owner recovery package](docs/en/owner-recovery-package.md) keeps read-only decryption material, original checkpoint age and selected offline tools in private owner storage. The [key epoch preparation](docs/en/owner-recovery-package.md#prepare-a-new-key-epoch) creates a separate domain and records the authenticated prior package and checkpoint. Activation, retirement and full-scale acceptance have separate gates.
