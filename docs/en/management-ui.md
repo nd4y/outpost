@@ -65,6 +65,8 @@ For two assigned holders, **Confirmed copies 1/2** means one confirmation is mis
 
 ## Check the scope before pausing or resuming
 
+Choose pause, resume or retry. When the current report lists eligible jobs, press Tab to reach the queue selector. Use the arrow keys to select a job. Compare its identifier with the row in the queue. Press Tab to review or edit the full **Job identifier**. Changing the selection discards a previous review. A selection does not submit a command. You can also enter the identifier directly.
+
 Leave **Job identifier** empty to pause or resume the selected domain on the selected node. Enter a job identifier to affect only that job. In the review, compare the node, domain and any job identifier with the intended target. The Submit button has an accessible description of this scope. To make a correction, press Tab and Enter to return to the operation selector.
 
 Resuming a domain leaves individual job pauses in effect. Resuming a job while its domain is paused leaves the job waiting until the domain resumes. Both actions still depend on current policy. In the offline exercise, try each scope as the owner. Final submission is disabled.

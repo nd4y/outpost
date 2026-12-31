@@ -95,6 +95,154 @@ async function checkConfigAccess(view, disabled) {
   }
 }
 
+async function checkQueueUnavailable(view) {
+  const selector = view.locator("#queue-job");
+  assert(await selector.isHidden());
+  assert(await selector.isDisabled());
+}
+
+// The service fixture intentionally starts stale. Project freshness separately
+// from role and policy, keeping the server's original tasks and their order.
+async function projectQueueReport(view, revisionOffset = 0) {
+  await view.route(
+    "**/domains/**/report",
+    async (route) => {
+      const response = await route.fetch();
+      const report = await response.json();
+      report.state = "CURRENT";
+      report.configurationRevision += revisionOffset;
+      await route.fulfill({ response, json: report });
+    },
+    { times: 1 },
+  );
+}
+
+async function checkQueueSelection(view, role) {
+  const kind = view.locator("#kind");
+  const job = view.locator("#job");
+  const key = (name) => view.keyboard.press(name);
+  const focus = (id) => view.locator("#" + id + ":focus-visible").waitFor();
+  const refresh = async (offset) => {
+    await projectQueueReport(view, offset);
+    const [policy, report] = await Promise.all([
+      view.waitForResponse("**/domains/**/policy"),
+      view.waitForResponse("**/domains/**/report"),
+      view.locator("#refresh").press("Enter"),
+    ]);
+    const body = await report.json();
+    assert.equal(body.configurationRevision, (await policy.json()).configurationRevision + offset);
+    await contains(view, "#notice", "View loaded");
+    await contains(view, "#report-state", "Current when retrieved");
+    return body.jobs;
+  };
+  await view.locator("#language").selectOption("en");
+  await checkQueueUnavailable(view);
+  if (role === "operator") {
+    await kind.selectOption("pause");
+    await refresh(1);
+    await checkQueueUnavailable(view);
+  }
+  const jobs = await refresh(0);
+  assert.equal(jobs.length, 61);
+  const ids = jobs.map((item) => item.operationId);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) assert.match(id, /^[0-9a-f]{64}$/);
+  for (const locale of ["en", "ru"]) {
+    const ru = locale === "ru";
+    await view.locator("#language").selectOption(locale);
+    if (role === "recovery") {
+      assert.equal(await kind.inputValue(), "restore");
+      await checkQueueUnavailable(view);
+      continue;
+    }
+    const choice = view.getByRole("combobox", {
+      name: ru ? "Задание из очереди" : "Job from queue",
+      exact: true,
+    });
+    const options = () =>
+      choice.locator("option").evaluateAll((items) => items.map((o) => o.value));
+    const review = async (action, id) => {
+      await focus("job");
+      assert(await job.isEditable());
+      await key("Tab");
+      assert(
+        await view
+          .locator("#command-form button[type=submit]")
+          .evaluate((b) => b.matches(":focus-visible")),
+      );
+      await key("Enter");
+      await focus("send-command");
+      const summary = JSON.parse(await view.locator("#command-summary").innerText());
+      assert.equal(summary.kind, action);
+      assert.equal(summary.job, id);
+    };
+    await kind.selectOption("retry");
+    await job.clear();
+    await kind.press("Tab");
+    await focus("queue-job");
+    assert.deepEqual(await options(), ["", ids[1]]);
+    assert.equal(
+      await choice.locator("option").nth(1).textContent(),
+      `2 · ${ru ? "Выгрузка · Заблокировано" : "Upload · BLOCKED"} · ${ids[1]}`,
+    );
+    await key("ArrowDown");
+    await focus("queue-job");
+    assert.equal(await job.inputValue(), ids[1]);
+    await key("Tab");
+    await review("retry", ids[1]);
+    await kind.selectOption("pause");
+    assert(await view.locator("#command-review").isHidden());
+    assert.deepEqual(await options(), ["", ...ids.slice(1)]);
+    assert.equal(await choice.inputValue(), ids[1]);
+    await kind.press("Tab");
+    await focus("queue-job");
+    await key("Tab");
+    await review("pause", ids[1]);
+
+    // Paging must not add a focus stop per row or renumber the queue.
+    const table = view.locator("#jobs");
+    await table
+      .getByRole("button", { name: ru ? "Следующая страница" : "Next page", exact: true })
+      .press("Enter");
+    await table.locator(".table-wrap:focus-visible").waitFor();
+    await key("Tab");
+    assert(
+      await table
+        .getByRole("button", { name: ru ? "Предыдущая страница" : "Previous page", exact: true })
+        .evaluate((b) => b.matches(":focus-visible")),
+    );
+    assert.equal(await table.locator("tbody tr").last().locator("td").first().innerText(), ids[60]);
+    await kind.press("Tab");
+    await focus("queue-job");
+    await key("End");
+    await focus("queue-job");
+    assert.equal(await job.inputValue(), ids[60]);
+    assert.equal(await kind.inputValue(), "pause");
+    assert(await view.locator("#command-review").isHidden());
+    assert.equal(await table.locator("tbody tr").count(), 11);
+    assert.equal(
+      await choice.locator("option").last().textContent(),
+      `61 · ${ru ? "Обмен между нодами · В очереди" : "Peer transfer · QUEUED"} · ${ids[60]}`,
+    );
+    await key("Tab");
+    await review("pause", ids[60]);
+    await choice.press("Home");
+    assert.equal(await choice.inputValue(), "");
+    assert.equal(await job.inputValue(), ids[60]);
+    await key("Tab");
+    await focus("job");
+    await job.fill(ids[2].slice(0, 63));
+    assert.equal(await choice.inputValue(), "");
+    assert(await view.locator("#command-review").isHidden());
+    await job.fill(ids[2]);
+    assert.equal(await choice.inputValue(), ids[2]);
+    await kind.selectOption("resume");
+    assert.equal(await choice.inputValue(), ids[2]);
+    await kind.selectOption("scrub");
+    await checkQueueUnavailable(view);
+  }
+}
+
 async function selectScope(page, meta) {
   await page.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
   await page.locator("#node").selectOption(meta.node);
@@ -812,6 +960,7 @@ try {
             await absent();
           }
         }
+        await checkQueueSelection(view, role);
         assert.deepEqual(writes, []);
       } finally {
         await session.close();
@@ -1694,6 +1843,8 @@ try {
     }
     await contains(page, "#notice", "View loaded");
     await contains(page, "#report-state", "No signed report");
+    await checkQueueUnavailable(page);
+    assert.equal(await page.locator("#job").inputValue(), "");
     assert.equal(await page.locator("#generations tbody tr").count(), 0);
     const copies = page.locator("#external-copies tbody tr");
     assert.equal(await copies.count(), 1);
@@ -1902,6 +2053,7 @@ try {
               );
               assert(await review.isDisabled());
               assert(await retry(russian).isDisabled());
+              await checkQueueUnavailable(view);
               assert(await view.locator("#generations tbody button").first().isDisabled());
               assert(await receipt(russian).isEnabled());
               assert(await abandon(russian).isEnabled());
@@ -1962,6 +2114,7 @@ try {
         assert.equal(posts, 0);
         await view.locator("#kind").selectOption("pause");
         await view.locator("#job").fill(id);
+        assert.equal(await view.locator("#queue-job").inputValue(), id);
         await review.press("Enter");
         await view.locator("#send-command:focus-visible").waitFor();
         assert.equal(JSON.parse(await view.locator("#command-summary").innerText()).job, id);
@@ -2014,11 +2167,14 @@ try {
       assert.equal(await detail(authority), "Inactive");
       assert(await review.isDisabled());
       assert(await retry(false).isDisabled());
+      await projectQueueReport(view);
       await project(until, "ACTIVE");
       assert.equal(await detail(authority), "Active");
       assert(await retry(false).isEnabled());
       await view.locator("#kind").selectOption("pause");
       await view.locator("#job").fill(id);
+      assert(await view.locator("#queue-job").isVisible());
+      assert.equal(await view.locator("#queue-job").inputValue(), id);
       await review.press("Enter");
       await view.locator("#send-command:focus-visible").waitFor();
       assert.equal(
@@ -2030,6 +2186,7 @@ try {
       assert.equal(await detail(authority), "Active");
       assert(await view.locator("#command-review").isHidden());
       assert.equal(await view.locator("#commands-title:focus").count(), 1);
+      await checkQueueUnavailable(view);
       await view.locator("#language").selectOption("ru");
       assert.equal(await detail("Срок автономной работы домена"), await displayed("ru"));
       assert.equal(await detail("Полномочия на передачу при получении политики"), "Действовали");
@@ -2060,6 +2217,7 @@ try {
     await contains(page, "#notice", "Access denied");
     assert.equal(await page.locator("#generations tbody tr").count(), 0);
     assert.equal(await page.locator("#external-copies tbody tr").count(), 0);
+    await checkQueueUnavailable(page);
     assert.equal(await page.locator("#command-form button[type=submit]").isDisabled(), true);
     await page.unroute("**/domains/**");
     await page.locator("#refresh").click();
@@ -3589,6 +3747,7 @@ try {
     await selectScope(view, meta);
     assert.equal(await view.locator("#command-form button[type=submit]").isDisabled(), true);
     assert.equal(await view.locator("#config-form button[type=submit]").isDisabled(), true);
+    await checkQueueUnavailable(view);
     const response = await viewer.request.get(`${meta.url}/api/v1/tenants/${"0".repeat(64)}/nodes`);
     assert.equal(response.status(), 403);
     await viewer.close();

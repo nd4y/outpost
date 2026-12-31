@@ -77,6 +77,10 @@ const words = {
     kind: "Operation",
     generation: "Exact generation",
     job: "Job identifier",
+    queueJob: "Job from queue",
+    manualJob: "Use the ID field below",
+    peerJob: "Peer transfer",
+    uploadJob: "Upload",
     preset: "Local recovery preset",
     versions: "File-version identifiers, one per line (empty: whole generation)",
     permit: "Signed maintenance permit",
@@ -398,6 +402,10 @@ const words = {
     kind: "Операция",
     generation: "Точное поколение",
     job: "Идентификатор задания",
+    queueJob: "Задание из очереди",
+    manualJob: "Использовать поле идентификатора ниже",
+    peerJob: "Обмен между нодами",
+    uploadJob: "Выгрузка",
     preset: "Локальный профиль восстановления",
     versions: "Идентификаторы версий файлов, по одному в строке (пусто: всё поколение)",
     permit: "Подписанный допуск обслуживания",
@@ -948,7 +956,6 @@ function translate() {
   renderReport();
   renderOperations();
   renderAudit();
-  commandFields();
   if (state.noticeKey) notice(state.noticeKey, state.noticeLevel);
 }
 async function api(path, options = {}) {
@@ -1288,6 +1295,7 @@ async function loadDomain() {
   state.resolution = null;
   $("resolution-review").hidden = true;
   $("command-fields").disabled = true;
+  renderQueueJobs();
   $("config-fields").disabled = true;
   renderOperations();
   notice("loading");
@@ -1385,6 +1393,7 @@ function checkDomainDeadline() {
   );
   invalidateCommand();
   $("command-fields").disabled = true;
+  renderQueueJobs();
   for (const button of $("generations").querySelectorAll("tbody button")) button.disabled = true;
   renderOperations();
   if (moveFocus) $("commands-title").focus();
@@ -1407,6 +1416,7 @@ function renderPolicy() {
   if (!p) {
     options("kind", []);
     $("command-fields").disabled = true;
+    commandFields();
     return;
   }
   const until = domainDeadline(p);
@@ -2083,6 +2093,103 @@ function renderReport() {
     ]),
   );
 }
+function commandCapability(policy, kind) {
+  return policy.capabilities.find(
+    (c) => c.kinds.includes(kind) && c.expiresUnix > Math.floor(Date.now() / 1000) + 5,
+  );
+}
+
+// The picker is a shortcut for the editable ID field. Never clear that field
+// when a report or grant changes: a blank pause or resume targets the domain.
+function queueJobDeadline(kind) {
+  const r = state.report,
+    p = state.policy,
+    s = scope();
+  if (
+    !["pause", "resume", "retry"].includes(kind) ||
+    commandsBlocked() ||
+    $("command-fields").disabled ||
+    state.reportIssue ||
+    r?.state !== "CURRENT" ||
+    r.tenant !== s.tenant ||
+    r.domain !== s.domain ||
+    r.node !== s.node ||
+    p.tenant !== s.tenant ||
+    p.domain !== s.domain ||
+    p.node !== s.node ||
+    !positiveInteger(p.configurationRevision) ||
+    p.configurationRevision !== r.configurationRevision ||
+    !state.session?.roles.some((role) => role === "owner" || role === "operator") ||
+    !state.session.scopes.some((item) => item.tenant === s.tenant && item.domain === s.domain)
+  )
+    return 0;
+  const grant = commandCapability(p, kind);
+  if (!grant || !positiveInteger(grant.expiresUnix) || !positiveInteger(p.expiresUnix)) return 0;
+  return Math.min(grant.expiresUnix - 5, p.expiresUnix, domainDeadline(p) ?? p.expiresUnix) * 1000;
+}
+function selectableJob(j, kind, domain) {
+  return (
+    j.domain === domain &&
+    typeof j.operationId === "string" &&
+    ID.test(j.operationId) &&
+    ["PEER", "UPLOAD"].includes(j.kind) &&
+    (kind === "retry"
+      ? j.phase === "BLOCKED"
+      : ["QUEUED", "RUNNING", "RETRY_WAIT", "PAUSED", "BLOCKED"].includes(j.phase))
+  );
+}
+function syncQueueJob() {
+  const pick = $("queue-job");
+  pick.value = $("job").value;
+  if (pick.selectedIndex < 0) pick.selectedIndex = 0;
+}
+let queueJobTimer;
+function renderQueueJobs() {
+  clearTimeout(queueJobTimer);
+  const pick = $("queue-job"),
+    kind = $("kind").value,
+    report = state.report;
+  const deadline = queueJobDeadline(kind);
+  const choices = document.createDocumentFragment();
+  if (deadline > Date.now()) {
+    report.jobs.forEach((j, i) => {
+      if (!selectableJob(j, kind, report.domain)) return;
+      const type = tr(j.kind === "PEER" ? "peerJob" : "uploadJob");
+      choices.append(
+        new Option(`${i + 1} · ${type} · ${label(j.phase)} · ${j.operationId}`, j.operationId),
+      );
+    });
+  }
+  const hide = !choices.childElementCount;
+  if (hide && document.activeElement === pick)
+    ($("kind").matches(":disabled") ? $("commands-title") : $("kind")).focus();
+  pick.disabled = hide;
+  pick.closest("label").hidden = hide;
+  if (hide) {
+    pick.replaceChildren();
+    return;
+  }
+  pick.replaceChildren(new Option(tr("manualJob"), ""), choices);
+  syncQueueJob();
+  queueJobTimer = setTimeout(renderQueueJobs, Math.min(2147483647, deadline - Date.now()));
+}
+function chooseQueueJob() {
+  const id = $("queue-job").value,
+    kind = $("kind").value;
+  if (!id) return;
+  if (
+    state.busy ||
+    queueJobDeadline(kind) <= Date.now() ||
+    !state.report.jobs.some(
+      (j) => j.operationId === id && selectableJob(j, kind, state.report.domain),
+    )
+  ) {
+    renderQueueJobs();
+    return;
+  }
+  invalidateCommand();
+  $("job").value = id;
+}
 function commandFields() {
   const kind = $("kind").value;
   for (const [id, enabled, required] of [
@@ -2113,6 +2220,7 @@ function commandFields() {
               ? "retryHelp"
               : "pausedHelp",
   );
+  renderQueueJobs();
 }
 function renderPauseScope(record) {
   const send = $("send-command");
@@ -2265,9 +2373,7 @@ async function reviewCommand() {
     edit === state.edit &&
     !commandsBlocked();
   if (!p || p.configurationState !== "ACTIVE") throw new Error("DENIED");
-  const capability = p.capabilities.find(
-    (c) => c.kinds.includes(kind) && c.expiresUnix > Math.floor(Date.now() / 1000) + 5,
-  );
+  const capability = commandCapability(p, kind);
   if (!capability) throw new Error("DENIED");
   const body = {
     reason: kind === "maintenance" ? "OWNER_MAINTENANCE" : "OPERATOR_REQUEST",
@@ -3236,8 +3342,12 @@ on("kind", "change", () => {
   invalidateCommand();
   commandFields();
 });
-for (const id of ["generation", "job", "preset", "versions", "permit"])
-  on(id, "input", invalidateCommand);
+on("queue-job", "change", chooseQueueJob);
+on("job", "input", () => {
+  invalidateCommand();
+  syncQueueJob();
+});
+for (const id of ["generation", "preset", "versions", "permit"]) on(id, "input", invalidateCommand);
 on("command-form", "submit", reviewCommand);
 on("send-command", "click", () => (state.command ? submit(state.command) : null));
 on("cancel-review", "click", () => {

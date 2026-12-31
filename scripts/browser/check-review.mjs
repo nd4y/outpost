@@ -367,8 +367,18 @@ try {
       stage = "workflow " + kind + (target ? " job " : " domain ") + locale;
       await el("kind").selectOption(kind);
       await el("kind").press("Tab");
+      await page.locator("#queue-job:focus-visible").waitFor();
+      if (target) {
+        assert.equal(await el("job").inputValue(), "");
+        await page.keyboard.press("ArrowDown");
+        assert.equal(await el("queue-job").inputValue(), target);
+        assert.equal(await el("job").inputValue(), target);
+        assert(await el("command-review").isHidden());
+      }
+      await page.keyboard.press("Tab");
       await page.locator("#job:focus-visible").waitFor();
-      await el("job").fill(target);
+      if (!target) await el("job").fill("");
+      assert.equal(await el("job").inputValue(), target);
       await page.keyboard.press("Tab");
       await page.locator("#command-form button[type=submit]:focus-visible").waitFor();
       await page.keyboard.press("Enter");
@@ -399,6 +409,7 @@ try {
 
     stage = "workflow restore review " + locale;
     await el("kind").selectOption("restore");
+    assert(await el("queue-job").isHidden());
     assert(await el("command-review").isHidden());
     assert.equal(await el("command-scope").count(), 0);
     assert.equal(await el("send-command").getAttribute("aria-describedby"), null);
