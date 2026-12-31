@@ -2240,7 +2240,6 @@ try {
 
     // Hold the return to the original domain. A disabled button and a direct
     // click event must both leave the durable journal and remote policy alone.
-    const gate = Promise.withResolvers();
     const apply = page.locator("#apply-config");
     const retry = page
       .locator("#operations tbody tr")
@@ -2252,10 +2251,13 @@ try {
       puts++;
       return route.abort("failed");
     };
+    // Finish or fail before the application aborts its 12 s request.
+    const deadline = performance.now() + 10000;
+    const remaining = () => Math.max(1, Math.floor(deadline - performance.now()));
     const checkBlocked = async () => {
       assert(await apply.isDisabled());
       assert(
-        await apply.evaluate(async (button) => {
+        await apply.evaluate(async (button, timeout) => {
           const key = Object.keys(localStorage).find((k) => k.startsWith("outpost-operations-2-"));
           const before = localStorage.getItem(key);
           button.click();
@@ -2264,52 +2266,80 @@ try {
           await Promise.resolve();
           await navigator.locks.request(
             key + "-dispatch",
-            { signal: AbortSignal.timeout(3000) },
+            { signal: AbortSignal.timeout(timeout) },
             () => {},
           );
           return before !== null && localStorage.getItem(key) === before;
-        }),
+        }, remaining()),
       );
       assert.equal(puts, 0);
     };
+    const exactReplay = (route) =>
+      route.request().postData() === JSON.stringify(commandBody)
+        ? route.continue()
+        : route.abort("failed");
     await page.route("**/configuration", blockPut);
-    await page.route(
-      response.url(),
-      async (route) => {
-        await gate.promise;
-        await route.continue();
-      },
-      { times: 1 },
-    );
+    await page.route("**/commands", exactReplay);
+    // Pause delivery to the application, not the browser's network route.
+    // The real API has answered before we run the concurrent journal action.
+    const held = await page.evaluateHandle((expected) => {
+      const original = window.fetch;
+      const arrived = Promise.withResolvers();
+      const gate = Promise.withResolvers();
+      let count = 0;
+      window.fetch = function (input, init) {
+        const response = original.call(this, input, init);
+        const url = input instanceof Request ? input.url : new URL(input, location.href).href;
+        if (url !== expected) return response;
+        count++;
+        return response.then(async (result) => {
+          arrived.resolve(result.url === expected && result.status === 200 && !result.redirected);
+          await gate.promise;
+          return result;
+        });
+      };
+      return {
+        ready: () => arrived.promise,
+        restore() {
+          window.fetch = original;
+          gate.resolve();
+          return count;
+        },
+      };
+    }, response.url());
+    let reads;
     try {
-      await Promise.all([
-        page.waitForRequest(response.url(), { timeout: 5000 }),
-        page.keyboard.press("ArrowUp"),
-      ]);
+      await page.keyboard.press("ArrowUp");
+      assert(await sessionDeadline(held.evaluate((item) => item.ready())));
       assert(await choice.isDisabled());
       await checkBlocked();
       // Replay only the previously admitted command. Its submit finally must
       // not enable configuration approval during the outstanding domain read.
-      await page.route(
-        "**/commands",
-        (route) =>
-          route.request().postData() === JSON.stringify(commandBody)
-            ? route.continue()
-            : route.abort("failed"),
-        { times: 1 },
-      );
       const [replay] = await Promise.all([
-        page.waitForResponse("**/commands", { timeout: 5000 }),
-        retry.press("Enter", { timeout: 5000 }),
+        page.waitForResponse("**/commands", { timeout: remaining() }),
+        retry.press("Enter", { timeout: remaining() }),
       ]);
       assert.equal(replay.status(), 202);
-      await contains(page, "#notice", "Receipt received");
-      await page.locator("#send-command:enabled").waitFor({ state: "attached", timeout: 5000 });
+      assert.equal(replay.request().postData(), JSON.stringify(commandBody));
+      await page.waitForFunction(
+        () =>
+          document.querySelector("#notice").textContent.includes("Receipt received") &&
+          document.querySelector("#send-command:enabled") !== null,
+        null,
+        { timeout: remaining() },
+      );
       await checkBlocked();
+      assert(performance.now() < deadline);
     } finally {
-      gate.resolve();
-      await page.unroute("**/configuration", blockPut);
+      try {
+        reads = await held.evaluate((item) => item.restore());
+      } finally {
+        await held.dispose();
+        await page.unroute("**/commands", exactReplay);
+        await page.unroute("**/configuration", blockPut);
+      }
     }
+    assert.equal(reads, 1);
     await contains(page, selected, meta.domain);
     assert.equal(await choice.inputValue(), meta.domain);
     assert.equal(await rows.count(), 2);
