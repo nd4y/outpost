@@ -130,7 +130,7 @@ To see when a holder finished a copy, enable [local publication timing](docs/en/
 
 Enable [per-attempt peer telemetry](docs/en/telemetry.md#traffic-per-peer-transfer-attempt) to separate actual PUSH and PULL body reads, retries and acknowledged objects. The exporter reports a speed only for completed transfers with a complete measurement.
 
-A [bridge outage](docs/en/peer-transfer.md) can leave a new generation pending. The [worker restart test](docs/en/autonomous-replication.md) checks that the original pin survives and a different node at the same address cannot receive requests. See [upload measurements](docs/en/external-upload.md) and [monitoring recovery](docs/en/telemetry.md).
+During a [bridge outage](docs/en/peer-transfer.md), a recipient with an active capture, the signed catalog and all required objects can finish verification after a restart. The recipient waits for the bridge to fetch missing objects and confirm cleanup. The [worker restart test](docs/en/autonomous-replication.md) checks that the original pin survives and a different node at the same address cannot receive requests. See [upload measurements](docs/en/external-upload.md) and [monitoring recovery](docs/en/telemetry.md).
 
 To pause one job, choose Pause in [Operations](docs/en/management-ui.md) and pick the job from the queue. Check its full identifier before submitting. Leaving the identifier empty pauses the whole domain on the selected node. The results table shows the measured object count, restored bytes or elapsed seconds when the worker provides enough information.
 

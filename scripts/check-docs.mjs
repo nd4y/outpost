@@ -600,6 +600,11 @@ const requiredFlows = [
   ],
   [["REQ-05"], "internal/storage/body_budget_test.go", "TestHTTPBodyBudgetPrioritizesReadyIngress"],
   [
+    ["REQ-25"],
+    "internal/worker/ingress_linux_test.go",
+    "TestWorkerFinishesRelayedCaptureOfflineAfterRestart",
+  ],
+  [
     ["REQ-47", "REQ-51"],
     "scripts/check-downloaded-install.py",
     "test_downloaded_candidate_verification",

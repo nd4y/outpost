@@ -4376,6 +4376,10 @@
         {
           "path": "internal/sourceagent/asymmetric_pull_linux_test.go",
           "name": "TestAsymmetricFollowerRequestTiming"
+        },
+        {
+          "path": "internal/worker/ingress_linux_test.go",
+          "name": "TestWorkerFinishesRelayedCaptureOfflineAfterRestart"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],

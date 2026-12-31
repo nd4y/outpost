@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -318,14 +319,18 @@ func TestWorkerAdvancesStagedImportBetweenQueuedTransfers(t *testing.T) {
 }
 
 func TestWorkerPublishesCaptureThroughOfflineBridge(t *testing.T) {
-	testWorkerPublishesCaptureThroughOfflineBridge(t, false)
+	testWorkerPublishesCaptureThroughOfflineBridge(t, false, false)
 }
 
 func TestWorkerPublishesCaptureThroughPacedOfflineBridge(t *testing.T) {
-	testWorkerPublishesCaptureThroughOfflineBridge(t, true)
+	testWorkerPublishesCaptureThroughOfflineBridge(t, true, false)
 }
 
-func testWorkerPublishesCaptureThroughOfflineBridge(t *testing.T, paced bool) {
+func TestWorkerFinishesRelayedCaptureOfflineAfterRestart(t *testing.T) {
+	testWorkerPublishesCaptureThroughOfflineBridge(t, false, true)
+}
+
+func testWorkerPublishesCaptureThroughOfflineBridge(t *testing.T, paced, interrupt bool) {
 	t.Helper()
 	f := newFixture(t)
 	ctx := t.Context()
@@ -490,6 +495,100 @@ func testWorkerPublishesCaptureThroughOfflineBridge(t *testing.T, paced bool) {
 		t.Fatal("bridge served staged bytes outside the verified generation")
 	}
 	stopBridge()
+	replicaDir := filepath.Join(DomainDirectory(target.dir, f.domain.Trust), "replica")
+	restore := func(name string) {
+		t.Helper()
+		out := filepath.Join(f.base, name)
+		_, err := generation.RecoverMaterialized(ctx, replicaDir, receipt.Generation, f.domain.Trust, f.dataOwner, generation.RecoverySelection{}, out)
+		must(t, err)
+		got, err := os.ReadFile(filepath.Join(out, "data"))
+		must(t, err)
+		if !bytes.Equal(got, f.content) {
+			t.Fatalf("%s returned different bytes", name)
+		}
+	}
+	var acknowledged atomic.Bool
+	if interrupt {
+		refs, err := generation.Dependencies(catalog, f.domain.Trust)
+		must(t, err)
+		checkStaged := func() {
+			t.Helper()
+			for _, ref := range refs {
+				b, err := os.ReadFile(filepath.Join(filepath.Dir(path), ref.ID))
+				must(t, err)
+				if len(b) != ref.Bytes || storage.Hash(b) != ref.ID {
+					t.Fatal("recipient lost a staged dependency")
+				}
+			}
+		}
+		// The first window staged only an unrelated object. Every member
+		// of this first signed generation must still cross the bridge.
+		remaining := len(refs)
+		lastWrite := make(chan struct{})
+		target.Fault = func(point string) error {
+			if point != "capture-object-durable" {
+				return nil
+			}
+			remaining--
+			if remaining != 0 {
+				return nil
+			}
+			// Hold the final write until the worker is cancelled. A fast
+			// scheduler cannot enter FinishBatch before the interruption.
+			target.mu.Lock()
+			v := target.active
+			target.mu.Unlock()
+			if v == nil {
+				return context.Canceled
+			}
+			close(lastWrite)
+			<-v.ctx.Done()
+			return v.ctx.Err()
+		}
+		stopBridge = start(t, bridge)
+		stopTarget = start(t, target)
+		select {
+		case <-lastWrite:
+		case <-time.After(160 * time.Second):
+			t.Fatal("recipient did not persist the last catalog dependency")
+		}
+		stopTarget()
+		stopBridge()
+		checkStaged()
+		replica, err := target.openReplicaAt(target.relative(replicaDir), f.domain.Trust, false)
+		must(t, err)
+		before, err := replica.Status(ctx)
+		must(t, replica.Close())
+		must(t, err)
+		if len(before.Complete) != 0 || before.LatestComplete != "" {
+			t.Fatal("recipient exposed the generation before local verification")
+		}
+
+		// Reopen from disk without starting the bridge. The local receipt
+		// must be durable, but only the bridge can authorize cleanup.
+		reopened, err := Open(Options{Directory: target.dir, Node: target.node, Owner: owner, Certificate: target.cert, Roots: f.ca.pool})
+		must(t, err)
+		t.Cleanup(func() { _ = reopened.Close() })
+		target = reopened
+		var verified atomic.Bool
+		target.Fault = func(point string) error {
+			switch point {
+			case "capture-receipt-durable":
+				verified.Store(true)
+			case "capture-ack-durable":
+				acknowledged.Store(true)
+			}
+			return nil
+		}
+		stopTarget = start(t, target)
+		waitFor(t, 90*time.Second, verified.Load)
+		stopTarget()
+		if acknowledged.Load() {
+			t.Fatal("recipient acknowledged the capture without the bridge")
+		}
+		checkStaged()
+		restore("restored-with-bridge-offline")
+	}
 	stopBridge = start(t, bridge)
 	stopTarget = start(t, target)
 	waitFor(t, 160*time.Second, func() bool {
@@ -498,15 +597,10 @@ func testWorkerPublishesCaptureThroughOfflineBridge(t *testing.T, paced bool) {
 	})
 	stopTarget()
 	stopBridge()
-	out := filepath.Join(f.base, "restored-relay")
-	replicaDir := filepath.Join(DomainDirectory(target.dir, f.domain.Trust), "replica")
-	_, err = generation.RecoverMaterialized(ctx, replicaDir, receipt.Generation, f.domain.Trust, f.dataOwner, generation.RecoverySelection{}, out)
-	must(t, err)
-	got, err := os.ReadFile(filepath.Join(out, "data"))
-	must(t, err)
-	if string(got) != string(f.content) {
-		t.Fatal("standalone relay restore returned different bytes")
+	if interrupt && !acknowledged.Load() {
+		t.Fatal("recipient cleaned staging without a durable acknowledgement")
 	}
+	restore("restored-relay")
 
 	// Start a later capture from the published predecessor. The recipient is
 	// absent when the bridge accepts the next offer and first staged object.
@@ -534,12 +628,5 @@ func testWorkerPublishesCaptureThroughOfflineBridge(t *testing.T, paced bool) {
 	stopTarget()
 	stopBridge()
 	bridgeServer.Close()
-	out = filepath.Join(f.base, "restored-during-next-capture")
-	_, err = generation.RecoverMaterialized(ctx, replicaDir, receipt.Generation, f.domain.Trust, f.dataOwner, generation.RecoverySelection{}, out)
-	must(t, err)
-	got, err = os.ReadFile(filepath.Join(out, "data"))
-	must(t, err)
-	if string(got) != string(f.content) {
-		t.Fatal("the next capture changed the previous complete copy")
-	}
+	restore("restored-during-next-capture")
 }

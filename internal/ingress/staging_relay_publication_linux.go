@@ -89,6 +89,26 @@ func (g *Registry) AdvanceRelayedPublication(ctx context.Context, paused func(st
 		g.mu.Unlock()
 		return false, nil
 	}
+	// The recipient already admitted this signed capture and durably recorded
+	// the catalog. A bridge is needed for missing bytes and acknowledgement,
+	// not for verifying bytes that survived a restart. Coverage and renewed
+	// publication still follow their own settlement paths.
+	if !s.state.Complete && len(s.state.Catalog) > 0 && s.state.Coverage == nil && len(s.publishGrant) == 0 {
+		// Counts can rule out a complete set, never establish one. On reopen
+		// catalogRefs is empty until relayDependency validates the catalog.
+		if len(s.refs)+len(s.base) >= len(s.catalogRefs) {
+			missing, err := s.relayDependency(bounded, s.state.Catalog)
+			if err != nil {
+				g.mu.Unlock()
+				return false, err
+			}
+			if missing.ID == "" {
+				defer g.mu.Unlock()
+				_, _, err = s.FinishBatch(bounded, s.state.Catalog, 1, generation.MaxObject)
+				return err == nil, err
+			}
+		}
+	}
 	origin := g.relayOrigins[g.nextRelayOrigin]
 	g.nextRelayOrigin = (g.nextRelayOrigin + 1) % len(g.relayOrigins)
 	intentRaw, catalog := bytes.Clone(g.state.Intent), s.state.Catalog
