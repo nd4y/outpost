@@ -86,6 +86,68 @@ class SourceConsoleTests(unittest.TestCase):
     def form(self, action, **fields):
         return dict(action=action, token=self.app.token(), confirm="yes", lang="en", **fields)
 
+    def upgrade_args(self):
+        self.app.lock.close()
+        return SimpleNamespace(config=None, enroll=self.config.parent, directory=self.app.dir,
+                               op=Path(sys.executable).resolve(), port=18765,
+                               revision="b" * 40, upgrade_from="a" * 40)
+
+    def saved_enrollment(self):
+        args = self.upgrade_args()
+        dest = args.directory / "enrollment"
+        dest.mkdir(mode=0o700)
+        self.config = self.config.rename(dest / "console.json")
+        return args
+
+    def test_upgrade_checks_cli_before_reconcile_and_keeps_enrollment(self):
+        self.app.act(self.form("configure", profile="documents"))
+        self.app.act(self.form("capture"))
+        args = self.saved_enrollment()
+        files = [self.config, self.app.path, *self.app.paths.values()]
+        before = [path.read_bytes() for path in files]
+        self.other._call = mock.Mock(return_value=dict(revision=args.revision))
+        upgraded = console.application(args)
+        self.addCleanup(upgraded.lock.close)
+        self.other._call.assert_called_once_with("version")
+        self.assertEqual(upgraded.view(), dict(self.app.view(), revision=args.revision))
+        self.assertEqual({a.revision for a in upgraded.agents.values()}, {args.revision})
+        self.assertEqual(self.agent.calls, ["initialize", (0, False)])
+        self.assertEqual([path.read_bytes() for path in files], before)
+        upgraded.lock.close()
+        args.revision, args.upgrade_from = args.upgrade_from, None
+        original = console.application(args)
+        self.addCleanup(original.lock.close)
+        self.assertEqual(original.view(), self.app.view())
+        self.other._call.assert_called_once_with("version")
+
+    def test_upgrade_rejects_wrong_binary_without_reconciling(self):
+        self.app.act(self.form("configure", profile="documents"))
+        args = self.saved_enrollment()
+        before = self.app.path.read_bytes()
+        self.other._call = mock.Mock(return_value=dict(revision=args.upgrade_from))
+        with mock.patch.object(console.Console, "reconcile") as reconcile:
+            with self.assertRaises(ValueError):
+                console.application(args)
+            reconcile.assert_not_called()
+        self.assertEqual(self.app.path.read_bytes(), before)
+
+    def test_upgrade_requires_exact_existing_enrollment_and_distinct_pins(self):
+        args = self.saved_enrollment()
+        for change in (dict(upgrade_from=None), dict(upgrade_from=""), dict(upgrade_from="c" * 40),
+                       dict(revision=args.upgrade_from), dict(revision="b" * 39), dict(port=18766),
+                       dict(op=self.config)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                console.application(SimpleNamespace(**dict(vars(args), **change)))
+
+    def test_upgrade_rejects_new_enrollment_and_config_mode(self):
+        args = self.upgrade_args()
+        with mock.patch.object(console, "Enrollment") as fresh, self.assertRaises(ValueError):
+            console.application(args)
+        fresh.assert_not_called()
+        with self.assertRaises(ValueError):
+            console.application(SimpleNamespace(config=self.config, op=None, directory=None, revision=None,
+                                                port=None, upgrade_from=args.upgrade_from))
+
     def enrollment_form(self):
         view = dict(tree='/data/<A & "B">', receiver="b" * 64, target="https://receiver.example",
                     maxMiB=64, revision="a" * 40, expires="2035-01-01T00:00:00+00:00")

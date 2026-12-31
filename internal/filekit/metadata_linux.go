@@ -48,8 +48,12 @@ func readAttributeSet(list func([]byte) (int, error), get func(string, []byte) (
 	if err != nil {
 		return nil, err
 	}
-	b = b[:n]
-	if n == 0 || b[n-1] != 0 {
+	// The sizing call can include names filtered out of the caller's view.
+	// Only the successful data call determines the visible attribute list.
+	if n == 0 {
+		return nil, nil
+	}
+	if n < 0 || n > len(b) || b[n-1] != 0 {
 		return nil, ErrInvalid
 	}
 	names := strings.Split(string(b[:n-1]), "\x00")

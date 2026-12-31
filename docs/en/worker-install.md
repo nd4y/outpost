@@ -454,6 +454,10 @@ python3 -I scripts/source_console.py --enroll /private --directory /console \
   --op /opt/outpost/outpost --revision "$REVISION" --port 18765
 ```
 
+**Updating an enrolled source.** Stop only the source console between actions. Keep its original enrollment, state, port, input mounts and credentials. With a verified compatible binary, add `--upgrade-from ORIGINAL_REVISION` to the enrollment command and pass the new binary commit as `--revision`. Both values are full lowercase commit IDs. Keep this option on subsequent starts. The original pin remains on disk and the console verifies the replacement before reading job status. To roll back to the original compatible image, restore the original command. Resume an interrupted job only when the console offers it.
+
+A successful empty attribute list is valid even when the filesystem initially reports space for hidden names. Errors reading the list or visible values still stop capture.
+
 **Operator.** [Open the console](#open-the-console), select the bound folder and the sole HTTPS address in the signed policy, and name the job and receiver. The wizard allows up to 128 entries. Choose a whole MiB limit up to half the grant, capped at 64 MiB (32 MiB for the example above).
 
 Before transfer, check the address, receiver identity, domain and grant validity against the approved policy. Stop on any mismatch. Confirmation creates `source.json` and `console.json` together in one atomic step under `/console/enrollment`. Select and activate the saved profile separately. Restarting with the same command reopens it.

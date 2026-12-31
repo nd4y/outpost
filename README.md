@@ -22,6 +22,8 @@ If you interrupt a [restore](docs/en/owner-recovery-package.md#cancel-a-file-res
 
 ## Connect nodes
 
+A successful empty attribute list is valid even when the filesystem initially reports space for hidden names. Errors reading the list or visible values still stop capture.
+
 After a trusted administrator prepares the source and grants, open the [first-run wizard](docs/en/worker-install.md#first-run-wizard) over SSH. Choose the folder, check the receiver against its signed policy and set the backup limit. You can also use an existing profile. Confirm setup and each manual backup separately, then check the receipt and test recovery.
 
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.

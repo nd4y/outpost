@@ -65,20 +65,35 @@ def persist(path, value):
 
 
 class Console:
-    def __init__(self, path):
+    def __init__(self, path, *, enrollment=None):
         conf = read(path)
         require(set(conf) == {"format", "port", "op", "revision", "profiles", "directory"})
         require(conf["format"] == "outpost-source-console-1" and re.fullmatch("[0-9a-f]{40}", conf["revision"]))
         require(type(conf["port"]) is int and 1024 <= conf["port"] <= 65535)
+        self.revision = conf["revision"]
+        if enrollment is not None:
+            require((conf["directory"], conf["op"], conf["port"])
+                    == (str(enrollment.directory), str(enrollment.op), enrollment.port))
+            if enrollment.upgrade_from is None:
+                require(self.revision == enrollment.revision)
+            else:
+                require(self.revision == enrollment.upgrade_from and self.revision != enrollment.revision)
+                self.revision = enrollment.revision
         self.host = "127.0.0.1:" + str(conf["port"])
         self.dir = private(Path(conf["directory"]), True)
         self.lock = (self.dir / "console.lock").open("a")
+        try:
+            self._load(conf)
+        except Exception:
+            self.lock.close()
+            raise
+
+    def _load(self, conf):
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.path = self.dir / "state.json"
         self.key = secrets.token_bytes(32)
         self.profiles = []
         self.agents = {}
-        self.revision = conf["revision"]
         op = Path(conf["op"])
         require(op.is_absolute() and op.resolve(strict=True) == op and op.is_file()
                 and os.access(op, os.X_OK) and not op.stat().st_mode & 0o022)
@@ -104,6 +119,9 @@ class Console:
         self.profile_pins = {name: hashlib.sha256(private(Path(item["bootstrap"])).read_bytes()).digest()
                              for name, item in zip(self.agents, conf["profiles"], strict=True)}
         self.paths = {item["id"]: Path(item["bootstrap"]) for item in conf["profiles"]}
+        if self.revision != conf["revision"]:
+            # All profiles share one executable. The adapter also checks the envelope revision.
+            require(next(iter(self.agents.values()))._call("version")["revision"] == self.revision)
         if self.path.is_symlink() or self.path.exists():
             self.state = read(self.path)
             require(self.state["plan"] == self.plan)
@@ -288,7 +306,7 @@ class Enrollment:
 
 def application(args):
     if args.config:
-        require(not any((args.directory, args.op, args.revision, args.port)))
+        require(args.upgrade_from is None and not any((args.directory, args.op, args.revision, args.port)))
         return Console(args.config)
     require(args.directory and args.op and args.revision and args.port and 1024 <= args.port <= 65535)
     require(re.fullmatch("[0-9a-f]{40}", args.revision) and args.op.resolve() == args.op)
@@ -297,10 +315,8 @@ def application(args):
     path = args.directory / "enrollment"
     if path.exists() or path.is_symlink():
         saved = private(path, True) / "console.json"
-        current = read(saved)
-        require((current["directory"], current["op"], current["port"], current["revision"])
-                == (str(args.directory), str(args.op), args.port, args.revision))
-        return Console(saved)
+        return Console(saved, enrollment=args)
+    require(args.upgrade_from is None)
     return Enrollment(args)
 
 
@@ -368,6 +384,8 @@ def main():
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--op", type=Path)
     parser.add_argument("--revision")
+    parser.add_argument("--upgrade-from", metavar="COMMIT",
+                        help="use --revision for this run with an existing enrollment pinned to COMMIT")
     parser.add_argument("--port", type=int)
     os.umask(0o077)
     app = application(parser.parse_args())
