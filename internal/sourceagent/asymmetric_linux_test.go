@@ -438,12 +438,16 @@ func newAsymmetricFixture(t *testing.T, epoch *fixtureEpoch, payload []byte, spl
 }
 
 func checkAsymmetricObservationWindow(sourceBytes, maximumPassBytes, pollSeconds, observationAgeSeconds int64) error {
-	// The observation worker sleeps PollSeconds between passes. This fixture
-	// data is incompressible. The test assumes that each pass can read the
-	// full byte ceiling and ignores hashing, disk I/O and per-pass work.
-	pollingFloor := (sourceBytes - 1) / maximumPassBytes * pollSeconds
-	if observationAgeSeconds <= pollingFloor {
-		return fmt.Errorf("observation age %d seconds cannot fit the %d-second polling floor", observationAgeSeconds, pollingFloor)
+	// Productive verification may use up the interval itself. Even with
+	// incompressible data at the full byte ceiling, the last pass cannot
+	// start before all preceding polling intervals have elapsed.
+	if sourceBytes < 0 || maximumPassBytes <= 0 || pollSeconds <= 0 || observationAgeSeconds <= 0 {
+		return errors.New("invalid observation window inputs")
+	}
+	intervals := max(sourceBytes-1, 0) / maximumPassBytes
+	// Compare without multiplying the two potentially large operands.
+	if intervals > (observationAgeSeconds-1)/pollSeconds {
+		return fmt.Errorf("observation age %d seconds cannot fit %d intervals of %d seconds plus the final pass", observationAgeSeconds, intervals, pollSeconds)
 	}
 	return nil
 }
@@ -458,6 +462,11 @@ func TestAsymmetricObservationPollingFloor(t *testing.T) {
 		{"single pass", maximumPassBytes, maximumPassBytes, 60, 60, false},
 		{"second pass consumes the full age", maximumPassBytes + 1, maximumPassBytes, 60, 60, true},
 		{"second pass has time left for work", maximumPassBytes + 1, maximumPassBytes, 60, 61, false},
+		{"100 GiB final pass at expiry", 100 << 30, maximumPassBytes, 1, 1599, true},
+		{"100 GiB final pass before expiry", 100 << 30, maximumPassBytes, 1, 1600, false},
+		{"zero batch ceiling", 1, 0, 1, 1, true},
+		{"zero polling interval", 1, maximumPassBytes, 0, 1, true},
+		{"large interval count cannot wrap", 1 << 62, 1, 8, 3600, true},
 		{"legacy 100 GiB polling floor exceeds one hour", 100 << 30, generation.MaxObject, 1, 3600, true},
 		{"current 100 GiB polling floor fits the case age", 100 << 30, maximumPassBytes, 1, 96 * 3600, false},
 	} {

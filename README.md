@@ -26,6 +26,8 @@ With [two full copies](docs/en/asymmetric-source.md#waiting-for-the-second-recei
 
 With split coverage, a receiver checks its assigned blocks again before returning a receipt, including on retries. A lost block or a missing pin on a reused generation prevents that receipt from authorizing snapshot release.
 
+When verifying a large replica, the worker [counts useful local reads toward the polling interval](docs/en/asymmetric-source.md). The receiver can also [reuse a decoded checkpoint](docs/en/source-ingress.md) after rereading the file and checking its exact contents.
+
 When two transfers share a worker’s outgoing limit, ready capture data gets the next allowance ahead of a background replica. A blocked external upload shows its cause in the job list when the worker can verify it.
 
 [Check one generation](docs/en/management-ui.md#which-destinations-have-this-generation) to see which holders and external targets have a confirmed copy. A recent report alone does not establish that the node has caught up.

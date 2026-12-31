@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +38,59 @@ type verificationSnapshot struct {
 	state    verificationState
 	stamp    catalogStamp
 	newestAt int64
+}
+
+// One slot for the process. It never keeps a Replica or its signing key alive.
+// A hit only avoids decoding canonical JSON. The next batch must first read
+// the entire file and still validate every dependency and timestamp.
+type savedVerification struct {
+	owner *byte
+	raw   []byte
+	state verificationState
+}
+
+var verificationCache struct {
+	sync.Mutex
+	saved *savedVerification
+}
+
+func (r *Replica) rememberVerification(raw []byte, v verificationState) {
+	if v.CompletedAt != 0 || len(v.Objects) == 0 || len(v.Objects) > 16384 || cap(raw) > 4<<20 {
+		return
+	}
+	// raw is the private json.Marshal result. Copy the map into fresh storage
+	// so neither mutations nor excess capacity from a larger map can survive.
+	objects := make(map[string]objectVerification, len(v.Objects))
+	for key, checked := range v.Objects {
+		objects[key] = checked
+	}
+	v.Objects = objects
+	v.Generation = strings.Clone(v.Generation)
+	v.Window = strings.Clone(v.Window)
+
+	verificationCache.Lock()
+	if r.verificationOwner != nil {
+		verificationCache.saved = &savedVerification{owner: r.verificationOwner, raw: raw, state: v}
+	}
+	verificationCache.Unlock()
+}
+
+func (r *Replica) takeVerification(raw []byte, expected verificationState) (verificationState, bool) {
+	verificationCache.Lock()
+	saved := verificationCache.saved
+	if saved == nil || saved.owner != r.verificationOwner {
+		verificationCache.Unlock()
+		return verificationState{}, false
+	}
+	// Transfer exclusive ownership before the caller can update the map.
+	verificationCache.saved = nil
+	verificationCache.Unlock()
+
+	v := saved.state
+	if v.Generation != expected.Generation || v.Window != expected.Window || v.Trust != expected.Trust || v.Format != expected.Format || !bytes.Equal(saved.raw, raw) {
+		return verificationState{}, false
+	}
+	return v, true
 }
 
 type BatchResult struct {
@@ -176,9 +231,17 @@ func (r *Replica) readVerification(id, window string, refs map[string]Object, sn
 	if e != nil || after != stamp || int64(len(b)) != stamp.Size {
 		return v, false, ErrInvalid
 	}
-	var old verificationState
+	old, cached := r.takeVerification(b, v)
 	now := time.Now().Unix()
-	if canonical(b, &old, MaxState) != nil || old.Format != v.Format || old.Generation != id || old.Trust != v.Trust || old.Window != window || old.Objects == nil || len(old.Objects) > len(refs) || old.CompletedAt < 0 || old.CompletedAt > now || old.CompletedAt > 0 && len(old.Objects) != len(refs) {
+	if !cached {
+		if e = r.point("verification-checkpoint-decode"); e != nil {
+			return v, false, e
+		}
+		if canonical(b, &old, MaxState) != nil {
+			return v, false, ErrInvalid
+		}
+	}
+	if old.Format != v.Format || old.Generation != id || old.Trust != v.Trust || old.Window != window || old.Objects == nil || len(old.Objects) > len(refs) || old.CompletedAt < 0 || old.CompletedAt > now || old.CompletedAt > 0 && len(old.Objects) != len(refs) {
 		return v, false, ErrInvalid
 	}
 	newestAt := old.CompletedAt
@@ -216,7 +279,11 @@ func (r *Replica) saveVerification(v verificationState, hasCheckpoint bool) erro
 	if e = r.write("verification/"+verificationName(v.Generation, v.Window), b); e != nil {
 		return e
 	}
-	return r.point("verification-batch-durable")
+	if e = r.point("verification-batch-durable"); e != nil {
+		return e
+	}
+	r.rememberVerification(b, v)
+	return nil
 }
 func (r *Replica) publishComplete(s *state, id string, c Catalog) error {
 	if s.blocksPublication(id) {

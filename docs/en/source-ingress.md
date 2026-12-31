@@ -66,6 +66,8 @@ A missing candidate, changed digest, multiple request hints or a simultaneous bo
 
 The catalog, JSON replies and durable state formats are unchanged. An older server advertises no hint, so the source continues sending the full catalog. An older client may ignore the header and keep the original full-body requests. A different or ambiguous response hint is ignored. The small TLS regressions force multiple verification batches and check body-byte accounting, reopen, legacy requests and rejected scope substitutions. These checks do not accept the 100 GiB integrated traffic target.
 
+A receiver can retain one unfinished verification checkpoint in memory for the whole process, up to 4 MiB of JSON and 16,384 objects. A later batch on the same open replica still opens and reads the file and checks its identity before and after the read. Matching bytes, generation, trust and verification window allow the receiver to reuse the decoded entries once. It still checks the references, timestamps and object identities, writes each durable checkpoint and verifies the entire set before publication. A different writer, process restart or cache eviction can require a full decode. The saved file remains authoritative.
+
 ## AT-10 interruption checks
 
 - `TestSourcePairedReusesCompanionAfterInterruptedForwarding` interrupts both the early transfer from B to A and admission to A's retry queue. Only B has the staged object. The source reopens the same capture and A imports the bytes from B. Both holders return the original ciphertext. The source sent the object once and neither holder advertises a full generation.

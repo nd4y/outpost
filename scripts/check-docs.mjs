@@ -564,6 +564,26 @@ const requiredFlows = [
   [["REQ-36"], "cmd/outpost-kit/main_linux_test.go", "TestKitRejectsRepeatedVersion"],
   [["REQ-44"], "internal/diskbudget/budget_linux_test.go", "TestBudgetFreeSpaceBtrfs"],
   [
+    ["REQ-23", "REQ-24", "REQ-34"],
+    "internal/worker/observation_window_linux_test.go",
+    "TestObservationPollingCreditsOnlyLocalProgressPerGrant",
+  ],
+  [
+    ["REQ-22"],
+    "internal/generation/batch_linux_test.go",
+    "TestBatchedReceptionReusesOnlyWrittenCheckpointBytes",
+  ],
+  [
+    ["REQ-22"],
+    "internal/generation/batch_linux_test.go",
+    "TestBatchedReceptionDiscardsUnusableCheckpoint",
+  ],
+  [
+    ["REQ-22", "REQ-44"],
+    "internal/generation/batch_linux_test.go",
+    "TestVerificationCacheOwnershipAndBounds",
+  ],
+  [
     ["REQ-36", "REQ-44"],
     "internal/recovery/admission_linux_test.go",
     "TestRecoveryAdmissionInodeMode",

@@ -277,33 +277,38 @@ const (
 // Keep the original per-grant slot and commit each bounded batch separately.
 // Continue only after fresh reads increase the durable checkpoint. Errors and
 // nonprogress return to ordinary polling, including under external damage.
-func verifyObservationBurst(ctx context.Context, verify func(context.Context) (generation.BatchResult, error)) (generation.BatchResult, error) {
+// Only a full burst that still needs another turn earns local verification time.
+func verifyObservationBurst(ctx context.Context, verify func(context.Context) (generation.BatchResult, error)) (generation.BatchResult, time.Duration, error) {
 	var result generation.BatchResult
+	started := time.Now()
 	verified := 0
 	for range observationBurstBatches {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return result, 0, err
 		}
 		next, err := verify(ctx)
 		result = next
 		if err != nil {
-			return result, err
+			return result, 0, err
 		}
 		if err = ctx.Err(); err != nil {
-			return result, err
+			return result, 0, err
 		}
 		if result.Complete {
-			return result, nil
+			return result, 0, nil
 		}
 		if result.ReadBytes <= 0 || result.VerifiedObjects <= verified {
-			break
+			return result, 0, observation.ErrPending
 		}
 		verified = result.VerifiedObjects
 	}
-	return result, observation.ErrPending
+	if result.VerifiedObjects >= result.TotalObjects {
+		return result, 0, observation.ErrPending
+	}
+	return result, time.Since(started), observation.ErrPending
 }
 
-func (w *Worker) observeOne(ctx context.Context, v *view, raw []byte, g observation.Grant, id string) error {
+func (w *Worker) observeOne(ctx context.Context, v *view, raw []byte, g observation.Grant, id string, slot *observationPoll) error {
 	local := v.domains[g.Trust.Domain]
 	if local == nil {
 		return ErrDenied
@@ -348,13 +353,16 @@ func (w *Worker) observeOne(ctx context.Context, v *view, raw []byte, g observat
 			}
 			return verifyCtx.Err()
 		}
-		result, err := verifyObservationBurst(verifyCtx, func(ctx context.Context) (generation.BatchResult, error) {
+		result, work, err := verifyObservationBurst(verifyCtx, func(ctx context.Context) (generation.BatchResult, error) {
 			if err := guard(); err != nil {
 				return generation.BatchResult{}, err
 			}
 			return local.replica.VerifyWindow(ctx, id, window.Window, 8, observationVerificationBatchMaxBytes)
 		})
 		if err != nil {
+			if work > 0 && guard() == nil {
+				slot.work = work
+			}
 			return err
 		}
 		if err = guard(); err != nil {
@@ -387,15 +395,50 @@ func (w *Worker) observeOne(ctx context.Context, v *view, raw []byte, g observat
 	return client.Publish(ctx, proof)
 }
 
+// Each grant has its own cursor and deadline for the lifetime of this view.
+type observationPoll struct {
+	cursor int
+	next   time.Time
+	work   time.Duration
+}
+
+func (p *observationPoll) ready(now time.Time) bool {
+	if now.Before(p.next) {
+		return false
+	}
+	p.next = time.Time{}
+	return true
+}
+
+// Start ordinary waits at the end of the pass. Never move a skipped deadline
+// or give one grant credit for another grant's reads or network requests.
+func nextObservationPoll(slots []observationPoll, end time.Time, interval time.Duration) time.Duration {
+	wait := interval
+	for i := range slots {
+		p := &slots[i]
+		if p.next.IsZero() {
+			p.next = end.Add(max(0, interval-p.work))
+			p.work = 0
+		}
+		wait = min(wait, p.next.Sub(end))
+	}
+	return max(0, wait)
+}
+
 // One bounded generation per grant and pass keeps a failed older copy from
 // starving newer observations. Policy cancellation joins this loop.
 func (w *Worker) observe(v *view) error {
 	if len(v.cfg.Observations) == 0 {
 		return nil
 	}
-	cursors := map[string]int{}
+	slots := make([]observationPoll, len(v.cfg.Observations))
+	interval := time.Duration(v.cfg.Limits.PollSeconds) * time.Second
 	for v.ctx.Err() == nil {
-		for _, raw := range v.cfg.Observations {
+		for i, raw := range v.cfg.Observations {
+			slot := &slots[i]
+			if !slot.ready(time.Now()) {
+				continue
+			}
 			g, e := observation.VerifyGrant(raw, w.owner)
 			if e != nil {
 				v.cancel()
@@ -414,11 +457,10 @@ func (w *Worker) observe(v *view) error {
 				var entries []generation.InventoryEntry
 				entries, e = local.replica.Inventory(ctx)
 				if e == nil && len(entries) > 0 {
-					key := storage.Hash(raw)
-					n := cursors[key] % len(entries)
-					cursors[key] = n + 1
+					n := slot.cursor % len(entries)
+					slot.cursor = n + 1
 					id = entries[n].Generation
-					e = w.observeOne(ctx, v, raw, g, id)
+					e = w.observeOne(ctx, v, raw, g, id, slot)
 				}
 			}
 			cancel()
@@ -434,7 +476,7 @@ func (w *Worker) observe(v *view) error {
 		select {
 		case <-v.ctx.Done():
 			return nil
-		case <-time.After(time.Duration(v.cfg.Limits.PollSeconds) * time.Second):
+		case <-time.After(nextObservationPoll(slots, time.Now(), interval)):
 		}
 	}
 	return nil

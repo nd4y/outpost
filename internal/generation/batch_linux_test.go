@@ -2,12 +2,181 @@ package generation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
+
+type checkpointWork struct {
+	reads, decodes int
+}
+
+func (w *checkpointWork) observe(point string) error {
+	switch point {
+	case "verification-checkpoint-read":
+		w.reads++
+	case "verification-checkpoint-decode":
+		w.decodes++
+	}
+	return nil
+}
+
+func TestBatchedReceptionReusesOnlyWrittenCheckpointBytes(t *testing.T) {
+	tt, key, _ := trust(t)
+	r := openTest(t, filepath.Join(temp(t), "replica"), tt)
+	raw, objects := batchWorkCatalog(t, tt, key, 1, "consecutive", 5)
+	var work checkpointWork
+	r.Fault = work.observe
+	for i := 1; i <= len(objects); i++ {
+		step, err := r.ReceiveBatch(ctx, raw, 1, MaxObject, fetch(objects))
+		ok(t, err)
+		if work.reads != i-1 || work.decodes != 0 || step.VerifiedObjects != i || step.Complete != (i == len(objects)) || step.ReadBytes == 0 || step.ReadBytes != step.WrittenBytes {
+			t.Fatal("expected one verified object and no repeated decoding", i, work, step)
+		}
+	}
+	replay, err := r.ReceiveBatch(ctx, raw, 1, MaxObject, fetch(objects))
+	ok(t, err)
+	if !replay.Complete || replay.ReadBytes != 0 || work.reads != len(objects) || work.decodes != 1 {
+		t.Fatal("completed checkpoint must be read and decoded", work, replay)
+	}
+	ok(t, r.VerifyComplete(ctx, Hash(raw)))
+}
+
+func TestBatchedReceptionDiscardsUnusableCheckpoint(t *testing.T) {
+	for _, mode := range []string{"corrupt", "missing", "second-open", "write-error", "lost-reply"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := filepath.Join(temp(t), "replica")
+			tt, key, _ := trust(t)
+			r := openTest(t, dir, tt)
+			raw, objects := synthetic(t, tt, key, 1, mode)
+			name := "verification/" + Hash(raw)
+			interrupted := errors.New("checkpoint failure")
+			var want error
+			switch mode {
+			case "write-error":
+				// Fail the admission settlement after the bytes have reached disk.
+				want = interrupted
+				r.Admit = func(path string, _ int) (func(bool) error, error) {
+					return func(written bool) error {
+						if written && path == name {
+							return interrupted
+						}
+						return nil
+					}, nil
+				}
+			case "lost-reply":
+				want = interrupted
+				r.Fault = func(point string) error {
+					if point == "verification-batch-durable" {
+						return interrupted
+					}
+					return nil
+				}
+			}
+			first, err := r.ReceiveBatch(ctx, raw, 1, MaxObject, fetch(objects))
+			if !errors.Is(err, want) || first.Complete {
+				t.Fatal("unexpected initial checkpoint", first, err)
+			}
+			r.Admit, r.Fault = nil, nil
+			switch mode {
+			case "corrupt":
+				b, err := os.ReadFile(filepath.Join(dir, name))
+				ok(t, err)
+				b[0] = '['
+				ok(t, os.WriteFile(filepath.Join(dir, name), b, 0600))
+			case "missing":
+				ok(t, os.Remove(filepath.Join(dir, name)))
+			case "second-open":
+				r, err = Open(dir, tt, false)
+				ok(t, err)
+				defer r.Close()
+			}
+			var work checkpointWork
+			r.Fault = work.observe
+			next, err := r.ReceiveBatch(ctx, raw, 1, MaxObject, fetch(objects))
+			if mode == "missing" {
+				ok(t, err)
+				if next.Complete || next.VerifiedObjects != 1 || next.ReadBytes != first.ReadBytes || next.WrittenBytes != 0 || work != (checkpointWork{}) {
+					t.Fatal("missing checkpoint did not restart", next, work)
+				}
+				return
+			}
+			if work.reads != 1 || work.decodes != 1 {
+				t.Fatal("checkpoint was not read and decoded", work)
+			}
+			if mode == "corrupt" {
+				if !errors.Is(err, ErrInvalid) || next.Complete {
+					t.Fatal("changed checkpoint was accepted", next, err)
+				}
+				status, err := r.Status(ctx)
+				ok(t, err)
+				if status.LatestComplete != "" {
+					t.Fatal("published despite invalid checkpoint")
+				}
+			} else if err != nil || !next.Complete || next.VerifiedObjects != 2 {
+				t.Fatal("durable checkpoint lost", next, err)
+			}
+		})
+	}
+}
+
+func TestVerificationCacheOwnershipAndBounds(t *testing.T) {
+	tt, _, _ := trust(t)
+	r := openTest(t, filepath.Join(temp(t), "replica"), tt)
+	other := openTest(t, filepath.Join(temp(t), "other"), tt)
+	v := verificationState{Format: VerificationFormat, Generation: Hash([]byte("generation")), Trust: Hash([]byte("trust")),
+		Objects: map[string]objectVerification{"first": {CheckedUnix: 1}}}
+	raw, err := json.Marshal(v)
+	ok(t, err)
+	r.rememberVerification(raw, v)
+	other.rememberVerification(raw, v)
+	delete(v.Objects, "first")
+	if _, hit := r.takeVerification(raw, v); hit {
+		t.Fatal("retained more than one checkpoint")
+	}
+	saved, hit := other.takeVerification(raw, v)
+	if !hit || saved.Objects["first"].CheckedUnix != 1 {
+		t.Fatal("cache shared the writer's mutable map")
+	}
+	if _, hit := other.takeVerification(raw, v); hit {
+		t.Fatal("shared a mutable map between consumers")
+	}
+	for _, change := range []func(*verificationState){
+		func(s *verificationState) { s.Trust = Hash([]byte("changed")) },
+		func(s *verificationState) { s.Window = Hash([]byte("window")) },
+		func(s *verificationState) { s.Generation = Hash([]byte("other")) },
+		func(s *verificationState) { s.Format = WindowVerificationFormat },
+	} {
+		expected := saved
+		change(&expected)
+		r.rememberVerification(raw, saved)
+		if _, hit := r.takeVerification(raw, expected); hit {
+			t.Fatal("reused checkpoint with changed binding")
+		}
+	}
+	large := make([]byte, len(raw), (4<<20)+1)
+	copy(large, raw)
+	r.rememberVerification(large, saved)
+	if _, hit := r.takeVerification(raw, saved); hit {
+		t.Fatal("retained oversized backing storage")
+	}
+	for i := 0; i < 16384; i++ {
+		saved.Objects[strconv.Itoa(i)] = objectVerification{CheckedUnix: 1}
+	}
+	raw, err = json.Marshal(saved)
+	ok(t, err)
+	if cap(raw) > 4<<20 {
+		t.Fatal("object-count fixture also exceeds byte limit")
+	}
+	r.rememberVerification(raw, saved)
+	if _, hit := r.takeVerification(raw, saved); hit {
+		t.Fatal("retained too many records")
+	}
+}
 
 func TestBatchedReceptionRestartsWithoutRepeatingVerifiedPayload(t *testing.T) {
 	base := temp(t)
@@ -28,13 +197,8 @@ func TestBatchedReceptionRestartsWithoutRepeatingVerifiedPayload(t *testing.T) {
 	r, e = Open(filepath.Join(base, "replica"), trust, false)
 	ok(t, e)
 	defer r.Close()
-	checkpointReads := 0
-	r.Fault = func(point string) error {
-		if point == "verification-checkpoint-read" {
-			checkpointReads++
-		}
-		return nil
-	}
+	var work checkpointWork
+	r.Fault = work.observe
 	second, e := r.ReceiveBatch(ctx, raw, 1, MaxObject, fetch(objects))
 	ok(t, e)
 	if !second.Complete || second.VerifiedObjects != 2 {
@@ -47,8 +211,8 @@ func TestBatchedReceptionRestartsWithoutRepeatingVerifiedPayload(t *testing.T) {
 	if first.ReadBytes+second.ReadBytes != total || first.WrittenBytes+second.WrittenBytes != total {
 		t.Fatal("repeated verified payload", first, second, total)
 	}
-	if checkpointReads != 1 {
-		t.Fatal("unchanged checkpoint was decoded again", checkpointReads)
+	if work.reads != 1 || work.decodes != 1 {
+		t.Fatal("reopened checkpoint must be read and decoded once", work)
 	}
 	ok(t, r.VerifyComplete(ctx, Hash(raw)))
 }
@@ -67,13 +231,9 @@ func TestBatchedReceptionReloadsCheckpointAfterAnotherWriter(t *testing.T) {
 		t.Fatal("fixture unexpectedly complete")
 	}
 	var published BatchResult
-	readCount := 0
-	r.Fault = func(point string) error {
-		if point == "verification-checkpoint-read" {
-			readCount++
-		}
-		return nil
-	}
+	var work, otherWork checkpointWork
+	r.Fault = work.observe
+	other.Fault = otherWork.observe
 	finish, err := r.ReceiveBatch(ctx, raw, 1, MaxObject, func(ref Object) ([]byte, error) {
 		// The first handle is between locks while reading the missing body.
 		// Another handle durably verifies and publishes the same generation.
@@ -82,8 +242,8 @@ func TestBatchedReceptionReloadsCheckpointAfterAnotherWriter(t *testing.T) {
 		return objects[ref.ID], err
 	})
 	ok(t, err)
-	if readCount != 2 || !published.Complete || !finish.Complete || finish.Generation != published.Generation {
-		t.Fatal("replaced checkpoint was not reloaded", readCount, published, finish)
+	if work.reads != 2 || work.decodes != 1 || otherWork.reads != 1 || otherWork.decodes != 1 || !published.Complete || !finish.Complete || finish.Generation != published.Generation {
+		t.Fatal("replaced checkpoint was not reloaded", work, otherWork, published, finish)
 	}
 	ok(t, r.VerifyComplete(ctx, published.Generation))
 }

@@ -69,10 +69,11 @@ type Replica struct {
 	indexKey  ed25519.PrivateKey
 	indexNode string
 	// Fault is a development-test hook; production callers leave it nil.
-	Fault           func(string) error
-	Admit           statefile.Admission
-	pendingCatalogs map[string]bool
-	pendingMu       sync.Mutex
+	Fault             func(string) error
+	Admit             statefile.Admission
+	pendingCatalogs   map[string]bool
+	pendingMu         sync.Mutex
+	verificationOwner *byte // Opaque per-open identity, guarded by verificationCache.
 }
 
 // Open requires an existing directory on an independently admitted filesystem.
@@ -104,7 +105,7 @@ func openAt(parent *os.Root, dir string, t Trust, initialize bool, key ed25519.P
 	if err != nil {
 		return nil, err
 	}
-	p := &Replica{root: r, trust: t}
+	p := &Replica{root: r, trust: t, verificationOwner: new(byte)}
 	if len(key) != 0 {
 		p.setIndexKey(key)
 	}
@@ -153,7 +154,15 @@ func openAt(parent *os.Root, dir string, t Trust, initialize bool, key ed25519.P
 	}
 	return p, nil
 }
-func (r *Replica) Close() error { return r.root.Close() }
+func (r *Replica) Close() error {
+	verificationCache.Lock()
+	if saved := verificationCache.saved; saved != nil && saved.owner == r.verificationOwner {
+		verificationCache.saved = nil
+	}
+	r.verificationOwner = nil
+	verificationCache.Unlock()
+	return r.root.Close()
+}
 func (r *Replica) point(name string) error {
 	if r.Fault != nil {
 		return r.Fault(name)
