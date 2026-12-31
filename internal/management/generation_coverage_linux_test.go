@@ -156,9 +156,9 @@ func TestManagementGenerationCoverageBindsAuditToActivePolicy(t *testing.T) {
 	f := newFixture(t)
 	f.enroll(t)
 	cfg := configFixture(t, f)
-	profile := storage.Profile{Kind: "webdav", Endpoint: "https://target.invalid", Namespace: id("coverage-target"), MaxObjectBytes: 65536, Concurrency: 1, RequestsPerSecond: 1, Attempts: 1, TimeoutMillis: 1000, CredentialScope: "namespace", NoDelete: true}
-	cfg.Targets = []control.Target{{ID: profile.ID(), Profile: profile}}
 	domain := &cfg.Domains[0]
+	profile := storage.Profile{Kind: "webdav", Endpoint: "https://target.invalid", Namespace: id(domain.Trust.Domain + "/" + domain.Trust.Repository), MaxObjectBytes: 65536, Concurrency: 1, RequestsPerSecond: 1, Attempts: 1, TimeoutMillis: 1000, CredentialScope: "namespace", NoDelete: true}
+	cfg.Targets = []control.Target{{ID: profile.ID(), Profile: profile}}
 	domain.ExternalAuditIntervalSeconds = 300
 	domain.Placement.AllowedClasses = append(domain.Placement.AllowedClasses, "external")
 	domain.Placement.Targets = []string{profile.ID()}
