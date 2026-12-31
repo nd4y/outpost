@@ -117,12 +117,17 @@ func TestSourceSchedulePauseAndStatusRemainResponsiveDuringNetworkRead(t *testin
 		return false
 	}
 	c := testSchedule()
+	// Creating the durable source intent and resuming it both require disk
+	// writes. Keep those budgets separate from the control latency below.
+	c.AttemptSeconds = 150
 	must(t, f.a.ConfigureSchedule(ctx, c))
 	done := make(chan error, 1)
 	go func() { done <- f.a.RunSchedule(ctx) }()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case e := <-done:
+		t.Fatal("scheduler exited before blocked object transfer", e)
+	case <-time.After(75 * time.Second):
 		t.Fatal("source did not reach blocked object transfer")
 	}
 	bounded, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
