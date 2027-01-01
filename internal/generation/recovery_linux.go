@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/nd4y/outpost/internal/filekit"
+	"github.com/nd4y/outpost/internal/localfs"
 )
 
 type RecoverySelection struct {
@@ -29,16 +30,33 @@ func RecoverMaterialized(ctx context.Context, dir, expected string, trust Trust,
 	if !validID(expected) || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || owner.Domain != trust.Domain {
 		return result, ErrInvalid
 	}
-	r, e := os.OpenRoot(dir)
+	r, e := localfs.OpenRoot(dir)
 	if e != nil {
 		return result, e
 	}
 	defer r.Close()
+	if !filepath.IsAbs(dest) || filepath.Clean(dest) != dest || dest == "/" {
+		return result, filekit.ErrInvalid
+	}
+	parent, e := localfs.OpenRoot(filepath.Dir(dest))
+	if e != nil {
+		return result, e
+	}
+	defer parent.Close()
+	// Staging and publication use this same parent. A sibling destination
+	// may share the replica's parent, but must never be inside the replica.
+	inside, e := localfs.Contains(ctx, r, parent)
+	if e != nil {
+		return result, e
+	}
+	if inside {
+		return result, ErrInvalid
+	}
 	raw, e := read(r, "catalogs/"+expected, MaxCatalog)
 	if e != nil {
 		return result, e
 	}
-	return RecoverCatalog(ctx, expected, raw, trust, owner, selection, func(ctx context.Context, o Object) ([]byte, error) {
+	return RecoverCatalogAt(ctx, expected, raw, trust, owner, selection, func(ctx context.Context, o Object) ([]byte, error) {
 		if e := ctx.Err(); e != nil {
 			return nil, e
 		}
@@ -46,7 +64,7 @@ func RecoverMaterialized(ctx context.Context, dir, expected string, trust Trust,
 			return nil, ErrInvalid
 		}
 		return read(r, "objects/"+o.ID, MaxObject)
-	}, dest)
+	}, parent, filepath.Base(dest))
 }
 
 // RecoverCatalog also accepts an authenticated external-storage object reader.

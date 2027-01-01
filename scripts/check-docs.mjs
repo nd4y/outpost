@@ -57,6 +57,41 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-22", "REQ-08", "REQ-10"],
+    "internal/filekit/descriptor_budget_linux_test.go",
+    "TestDescriptorBudgetSealAndRecoveryAgree",
+  ],
+  [
+    ["REQ-22", "REQ-08"],
+    "internal/filekit/descriptor_budget_linux_test.go",
+    "TestDescriptorBudgetRejectsRootBeforeObjectRead",
+  ],
+  [
+    ["REQ-22"],
+    "internal/filekit/descriptor_budget_linux_test.go",
+    "TestDescriptorBudgetMaxDescriptorInclusive",
+  ],
+  [
+    ["REQ-08", "REQ-20", "REQ-22"],
+    "internal/generation/catalog_budget_linux_test.go",
+    "TestCatalogBudgetRejectsBeforeSigningAndPreservesPreviousCheckpoint",
+  ],
+  [
+    ["REQ-06", "REQ-08", "REQ-18"],
+    "internal/generation/recovery_destination_linux_test.go",
+    "TestRecoverMaterializedDestinationBoundary",
+  ],
+  [
+    ["REQ-03", "REQ-08", "REQ-20", "REQ-22"],
+    "internal/generation/catalog_budget_linux_test.go",
+    "TestSnapshotCatalogRejectsAmbiguousNamesAndUnboundedAncestors",
+  ],
+  [
+    ["REQ-03", "REQ-08", "REQ-22"],
+    "internal/filekit/descriptor_budget_linux_test.go",
+    "TestRecoveryNamesCountEveryAliasAndLateParent",
+  ],
+  [
     ["REQ-19", "REQ-45"],
     "internal/command/restore_control_test.go",
     "TestRestoreControlEnvelopeBindsOneTarget",

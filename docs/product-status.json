@@ -211,7 +211,8 @@
         "internal/recoverybundle",
         "internal/ingress",
         "internal/observation",
-        "internal/policy"
+        "internal/policy",
+        "internal/generation/seal_linux.go"
       ],
       "checks": [
         {
@@ -269,6 +270,14 @@
         {
           "path": "internal/sourceagent/console_process_linux_test.go",
           "name": "TestSourceConsoleExclusionProcessRestoresBothGenerations"
+        },
+        {
+          "path": "internal/generation/catalog_budget_linux_test.go",
+          "name": "TestSnapshotCatalogRejectsAmbiguousNamesAndUnboundedAncestors"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestRecoveryNamesCountEveryAliasAndLateParent"
         }
       ],
       "acceptance": ["AT-02", "AT-23"],
@@ -794,7 +803,8 @@
         "internal/ingress",
         "internal/observation",
         "internal/policy",
-        "cmd/outpost/peer_recovery_linux.go"
+        "cmd/outpost/peer_recovery_linux.go",
+        "internal/generation/recovery_linux.go"
       ],
       "checks": [
         {
@@ -828,6 +838,10 @@
         {
           "path": "cmd/outpost/peer_recovery_linux_test.go",
           "name": "TestCLIPeerRecoveryPrivateList"
+        },
+        {
+          "path": "internal/generation/recovery_destination_linux_test.go",
+          "name": "TestRecoverMaterializedDestinationBoundary"
         }
       ],
       "acceptance": ["AT-01", "AT-05", "AT-06", "AT-26"],
@@ -922,7 +936,10 @@
         "internal/recoverybundle",
         "internal/ingress",
         "internal/observation",
-        "internal/policy"
+        "internal/policy",
+        "internal/filekit/descriptor_budget_linux.go",
+        "internal/filekit/dataset_linux.go",
+        "internal/generation/recovery_linux.go"
       ],
       "checks": [
         {
@@ -1076,6 +1093,30 @@
         {
           "path": "internal/sourceagent/recovery_mount_linux_test.go",
           "name": "TestSourceRecoveryExportAcrossMountNamespaceIDChange"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestDescriptorBudgetSealAndRecoveryAgree"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestDescriptorBudgetRejectsRootBeforeObjectRead"
+        },
+        {
+          "path": "internal/generation/catalog_budget_linux_test.go",
+          "name": "TestCatalogBudgetRejectsBeforeSigningAndPreservesPreviousCheckpoint"
+        },
+        {
+          "path": "internal/generation/recovery_destination_linux_test.go",
+          "name": "TestRecoverMaterializedDestinationBoundary"
+        },
+        {
+          "path": "internal/generation/catalog_budget_linux_test.go",
+          "name": "TestSnapshotCatalogRejectsAmbiguousNamesAndUnboundedAncestors"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestRecoveryNamesCountEveryAliasAndLateParent"
         }
       ],
       "acceptance": ["AT-01", "AT-18", "AT-24"],
@@ -1233,6 +1274,10 @@
         {
           "path": "internal/filekit/recovery_progress_linux_test.go",
           "name": "TestRecoveryBlockProgressIndependentSelection"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestDescriptorBudgetSealAndRecoveryAgree"
         }
       ],
       "acceptance": ["AT-04", "AT-05", "AT-06", "AT-12", "AT-26"],
@@ -2025,7 +2070,8 @@
         "scripts/source_dispatch.py",
         "internal/worker/peer_recovery_linux.go",
         "cmd/outpost/peer_recovery_linux.go",
-        "scripts/peer_recovery_console.py"
+        "scripts/peer_recovery_console.py",
+        "internal/generation/recovery_linux.go"
       ],
       "checks": [
         {
@@ -2275,6 +2321,10 @@
         {
           "path": "scripts/test_peer_recovery_console.py",
           "name": "test_list_page_review_restore_and_reopen"
+        },
+        {
+          "path": "internal/generation/recovery_destination_linux_test.go",
+          "name": "TestRecoverMaterializedDestinationBoundary"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -3689,7 +3739,13 @@
       "id": "REQ-20",
       "workstream": "generations",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/generation", "internal/peer", "internal/upload"],
+      "implementation": [
+        "internal/generation",
+        "internal/peer",
+        "internal/upload",
+        "internal/filekit/view_linux.go",
+        "internal/generation/seal_linux.go"
+      ],
       "checks": [
         {
           "path": "internal/generation/generation_linux_test.go",
@@ -3814,6 +3870,14 @@
         {
           "path": "internal/sourceagent/operational_kit_linux_test.go",
           "name": "TestOperationalKitRejectsAmbiguousMixedSelection"
+        },
+        {
+          "path": "internal/generation/catalog_budget_linux_test.go",
+          "name": "TestCatalogBudgetRejectsBeforeSigningAndPreservesPreviousCheckpoint"
+        },
+        {
+          "path": "internal/generation/catalog_budget_linux_test.go",
+          "name": "TestSnapshotCatalogRejectsAmbiguousNamesAndUnboundedAncestors"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-20"],
@@ -3999,7 +4063,11 @@
         "internal/generation",
         "internal/ingress",
         "internal/peer",
-        "internal/upload"
+        "internal/upload",
+        "internal/filekit/descriptor_budget_linux.go",
+        "internal/filekit/view_linux.go",
+        "internal/filekit/store_linux.go",
+        "internal/generation/seal_linux.go"
       ],
       "checks": [
         {
@@ -4281,6 +4349,30 @@
         {
           "path": "internal/generation/batch_linux_test.go",
           "name": "TestVerificationCacheOwnershipAndBounds"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestDescriptorBudgetSealAndRecoveryAgree"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestDescriptorBudgetRejectsRootBeforeObjectRead"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestDescriptorBudgetMaxDescriptorInclusive"
+        },
+        {
+          "path": "internal/generation/catalog_budget_linux_test.go",
+          "name": "TestCatalogBudgetRejectsBeforeSigningAndPreservesPreviousCheckpoint"
+        },
+        {
+          "path": "internal/generation/catalog_budget_linux_test.go",
+          "name": "TestSnapshotCatalogRejectsAmbiguousNamesAndUnboundedAncestors"
+        },
+        {
+          "path": "internal/filekit/descriptor_budget_linux_test.go",
+          "name": "TestRecoveryNamesCountEveryAliasAndLateParent"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],

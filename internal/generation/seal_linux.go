@@ -33,8 +33,8 @@ func Seal(ctx context.Context, source *filekit.Store, versions []string, target 
 	return id, err
 }
 
-// BuildCatalog authenticates immutable file descriptors and signs their opaque
-// closure without reading payload back through the source. The receiving ingress
+// BuildCatalog validates one snapshot's descriptors and recovery namespace,
+// then signs its opaque closure without reading back payload. The receiving ingress
 // must verify every object before COMPLETE. This function alone is not a durable
 // acceptance receipt and must never release a source snapshot.
 func BuildCatalog(ctx context.Context, source *filekit.Store, versions []string, c Catalog, writer ed25519.PrivateKey) ([]byte, map[string][]byte, error) {
@@ -43,7 +43,7 @@ func BuildCatalog(ctx context.Context, source *filekit.Store, versions []string,
 	}
 	var raw []byte
 	var roots map[string][]byte
-	err := source.WithSealedKits(ctx, versions, func(kits []filekit.SealedKit, _ func(filekit.Object) ([]byte, error)) error {
+	err := source.WithSnapshotKits(ctx, versions, func(kits []filekit.SealedKit, _ func(filekit.Object) ([]byte, error)) error {
 		var e error
 		raw, roots, e = assembleCatalog(kits, c, writer)
 		return e

@@ -2,7 +2,6 @@ package filekit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path"
@@ -58,6 +57,10 @@ func loadRecoveryDescriptors(ctx context.Context, owner Owner, kits []RecoveryKi
 }
 
 func loadSelectedRecoveryDescriptors(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string, versions *[]string) ([]Descriptor, error) {
+	return loadSelectedRecoveryDescriptorsWithBudget(ctx, owner, kits, read, directory, versions, MaxDescriptor)
+}
+
+func loadSelectedRecoveryDescriptorsWithBudget(ctx context.Context, owner Owner, kits []RecoveryKit, read ObjectReader, directory string, versions *[]string, budget descriptorBudget) ([]Descriptor, error) {
 	if e := owner.validate(); e != nil {
 		return nil, e
 	}
@@ -67,13 +70,8 @@ func loadSelectedRecoveryDescriptors(ctx context.Context, owner Owner, kits []Re
 	s := &Store{Owner: owner, backend: readOnlyBackend{read: read}}
 	var descriptors []Descriptor
 	seen := map[string]bool{}
-	size := 0
 	for _, k := range kits {
-		size += len(k.Root)
-		if size > MaxDescriptor {
-			return nil, ErrInvalid
-		}
-		_, d, e := s.loadEnvelope(ctx, k.Root, k.Version)
+		_, d, e := s.loadEnvelopeWithBudget(ctx, k.Root, k.Version, &budget)
 		if e != nil {
 			return nil, e
 		}
@@ -81,14 +79,6 @@ func loadSelectedRecoveryDescriptors(ctx context.Context, owner Owner, kits []Re
 			return nil, ErrInvalid
 		}
 		seen[d.File] = true
-		b, e := json.Marshal(d)
-		if e != nil {
-			return nil, e
-		}
-		size += len(b)
-		if size > MaxDescriptor {
-			return nil, ErrInvalid
-		}
 		if directory != "" {
 			var selected []string
 			for _, n := range d.Names {
@@ -179,11 +169,54 @@ type recoveryLayout struct {
 	blocks      int
 }
 
+// recoveryNames indexes validated names and directories without retaining file
+// descriptors or their blocks. Check ancestors in either insertion order.
+type recoveryNames struct {
+	entries map[string]bool
+	dirs    map[string]bool
+}
+
+func newRecoveryNames() *recoveryNames {
+	return &recoveryNames{entries: map[string]bool{}, dirs: map[string]bool{}}
+}
+
+func (r *recoveryNames) add(d Descriptor) error {
+	const limit = 32768
+	for _, n := range d.Names {
+		if r.entries[n] || len(r.entries) >= limit {
+			return ErrInvalid
+		}
+		// A child already seen requires its implicit parent to be a directory.
+		if r.dirs[n] && d.Kind != "directory" {
+			return ErrInvalid
+		}
+		r.entries[n] = true
+		if d.Kind == "directory" {
+			r.dirs[n] = true
+			if len(r.dirs) > limit {
+				return ErrInvalid
+			}
+		}
+		for p := path.Dir(n); p != "."; p = path.Dir(p) {
+			if r.dirs[p] {
+				break // Its ancestors were checked when it was added.
+			}
+			if r.entries[p] {
+				return ErrInvalid
+			}
+			r.dirs[p] = true
+			if len(r.dirs) > limit {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
 func validateSet(ds []Descriptor) (RecoverySummary, *recoveryLayout, error) {
 	var summary RecoverySummary
 	var layout recoveryLayout
-	names := map[string]string{}
-	dirs := map[string]bool{}
+	names := newRecoveryNames()
 	if len(ds) == 0 || len(ds) > MaxRecoveryKits {
 		return summary, nil, ErrInvalid
 	}
@@ -203,37 +236,14 @@ func validateSet(ds []Descriptor) (RecoverySummary, *recoveryLayout, error) {
 			summary.Symlinks++
 		}
 		summary.Aliases += len(d.Names) - 1
-		for _, n := range d.Names {
-			if _, exists := names[n]; exists {
-				return summary, nil, ErrInvalid
-			}
-			names[n] = d.Kind
-			if len(names) > 32768 {
-				return summary, nil, ErrInvalid
-			}
-			if d.Kind == "directory" {
-				dirs[n] = true
-			}
+		if err := names.add(d); err != nil {
+			return summary, nil, err
 		}
 	}
-	for n := range names {
-		for p := path.Dir(n); p != "."; p = path.Dir(p) {
-			if kind, exists := names[p]; exists && kind != "directory" {
-				return summary, nil, ErrInvalid
-			}
-			dirs[p] = true
-			if len(dirs) > 32768 {
-				return summary, nil, ErrInvalid
-			}
-		}
-	}
-	if len(dirs) > 32768 {
-		return summary, nil, ErrInvalid
-	}
-	ordered := make([]string, 0, len(dirs))
-	for n := range dirs {
+	ordered := make([]string, 0, len(names.dirs))
+	for n := range names.dirs {
 		ordered = append(ordered, n)
-		if _, explicit := names[n]; !explicit {
+		if !names.entries[n] {
 			summary.ImplicitDirectories++
 		}
 	}

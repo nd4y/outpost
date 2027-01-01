@@ -58,6 +58,12 @@ A receiver can start accepting another signed catalog between the durable retire
 
 ## Bounds and commands
 
+Before signing a catalog or copying a generation to a local replica, the source checks the combined size of all encoded kit roots and authenticated file descriptions in canonical JSON. The limit is 64 MiB inclusive, independent of file contents. Aggregate recovery applies the same limit before filtering by directory. If the total exceeds the limit, no new catalog is signed and the previous checkpoint remains available. Older catalogs can still be read one file version at a time within the individual limits.
+
+A new source snapshot must describe one tree. The source rejects repeated file identities, duplicate paths and entries below files or symlinks before signing. It accepts up to 32768 names and 32768 directories, counting implicit parents. A separate collection of historical kits may still contain several versions of a file. Select a single version for that path when restoring.
+
+For `restore-replica`, choose a new destination outside the replica. Its parent must already exist. A sibling directory is valid. The command checks the opened directories before staging plaintext and holds the destination parent open until publication.
+
 The development format accepts at most 4096 kits and 32768 unique objects per catalog, 8 MiB per object/catalog, 128 KiB per file-kit root, 256 retained or receiving catalogs, 1024 explicit pins and 1024 maintenance receipts. All bounds apply together. Serialized local state is capped at 32 MiB; cleanup inventory at 131072 objects. Reaching a bound rejects admission instead of silently dropping protected history. These are parser/admission caps, not measured production capacity. Receipt compaction, automatic retention scheduling and full-scale history costs remain unaccepted.
 
 Local state format `outpost-replica-state-2` keeps a compact sequence/size/completion index. Signed catalogs are immutable separate files, published before the index refers to them. Object writes no longer parse every historical catalog. A process-wide 64 MiB estimated cache checks file identity, size and modification/change times; it does not prove disk integrity. Opening a replica, completing a generation, exporting a kit, maintenance and explicit verification reread the relevant catalogs. Maintenance protects referenced catalogs and removes retired catalog files only after the root transition is durable.

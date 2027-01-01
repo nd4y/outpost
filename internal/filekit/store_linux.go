@@ -429,6 +429,10 @@ func (s *Store) load(name, version string) (Envelope, Descriptor, error) {
 	return s.loadContext(context.Background(), name, version)
 }
 func (s *Store) loadContext(ctx context.Context, name, version string) (Envelope, Descriptor, error) {
+	return s.loadContextWithBudget(ctx, name, version, nil)
+}
+
+func (s *Store) loadContextWithBudget(ctx context.Context, name, version string, budget *descriptorBudget) (Envelope, Descriptor, error) {
 	var e Envelope
 	var d Descriptor
 	if err := ctx.Err(); err != nil {
@@ -437,13 +441,24 @@ func (s *Store) loadContext(ctx context.Context, name, version string) (Envelope
 	if !validID(version) {
 		return e, d, ErrInvalid
 	}
-	b, err := s.readFile(name, MaxRoot)
+	limit := MaxRoot
+	if budget != nil {
+		limit = min(limit, int(*budget))
+		if limit <= 0 {
+			return e, d, ErrInvalid
+		}
+	}
+	b, err := s.readFile(name, limit)
 	if err != nil {
 		return e, d, err
 	}
-	return s.loadEnvelope(ctx, b, version)
+	return s.loadEnvelopeWithBudget(ctx, b, version, budget)
 }
 func (s *Store) loadEnvelope(ctx context.Context, b []byte, version string) (Envelope, Descriptor, error) {
+	return s.loadEnvelopeWithBudget(ctx, b, version, nil)
+}
+
+func (s *Store) loadEnvelopeWithBudget(ctx context.Context, b []byte, version string, budget *descriptorBudget) (Envelope, Descriptor, error) {
 	var e Envelope
 	var d Descriptor
 	if err := ctx.Err(); err != nil {
@@ -451,6 +466,9 @@ func (s *Store) loadEnvelope(ctx context.Context, b []byte, version string) (Env
 	}
 	if !validID(version) || len(b) == 0 || len(b) > MaxRoot {
 		return e, d, ErrInvalid
+	}
+	if err := budget.charge(len(b)); err != nil {
+		return e, d, err
 	}
 	var err error
 	if err = decode(b, &e); err != nil {
@@ -492,6 +510,9 @@ func (s *Store) loadEnvelope(ctx context.Context, b []byte, version string) (Env
 	if err != nil || v != version {
 		return e, d, ErrInvalid
 	}
+	if err = budget.charge(len(canonical)); err != nil {
+		return e, d, err
+	}
 	return e, d, nil
 }
 
@@ -499,10 +520,14 @@ func (s *Store) LoadVersion(version string) (Envelope, Descriptor, error) {
 	return s.LoadVersionContext(context.Background(), version)
 }
 func (s *Store) LoadVersionContext(ctx context.Context, version string) (Envelope, Descriptor, error) {
+	return s.loadVersionWithBudget(ctx, version, nil)
+}
+
+func (s *Store) loadVersionWithBudget(ctx context.Context, version string, budget *descriptorBudget) (Envelope, Descriptor, error) {
 	if !validID(version) {
 		return Envelope{}, Descriptor{}, ErrInvalid
 	}
-	return s.loadContext(ctx, "versions/"+version+".json", version)
+	return s.loadContextWithBudget(ctx, "versions/"+version+".json", version, budget)
 }
 
 func ReadOwner(name string) (Owner, error) {
