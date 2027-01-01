@@ -411,18 +411,20 @@ jobs:
           "$OUTPOST_EXTERNAL_RECOVERY_CLI" version
           go test -count=1 -timeout=110s -run 'CLIExternalRestore|CLIArchiveRetrieval|CLIUploadPlan|WorkerOwnerAdmitsMissingRepair|TargetAuditWindowResumesAfterSIGKILL|SignedWeightedAssignments|WeightedWorkerSIGKILL' \
             -v ./cmd/outpost ./internal/worker ./internal/upload
-          # Separate clocks for independent scheduler loops. A repair on both
-          # transports must not exhaust the time available for a history audit.
+          # Give each scheduler scenario its own deadline. A skipped case or
+          # a misspelled selector must not turn the native job green.
           set -o pipefail
-          go test -count=1 -timeout=110s -run 'WorkerScheduledExternalAudit' -v ./internal/worker \
-            | tee "$TMPDIR/audit.log"
-          grep -q '^--- PASS: TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart ' "$TMPDIR/audit.log"
-          grep -q '^--- PASS: TestWorkerScheduledExternalAuditChecksOptedInHistory ' "$TMPDIR/audit.log"
-          go test -count=1 -timeout=110s -run 'WorkerScheduledExternalRepair' -v ./internal/worker \
-            | tee "$TMPDIR/repair.log"
-          grep -q '^--- PASS: TestWorkerScheduledExternalRepairReplaysDurableMissingPart ' "$TMPDIR/repair.log"
+          for audit in TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart TestWorkerScheduledExternalAuditChecksOptedInHistory; do
+            go test -count=1 -timeout=110s -run "^$audit$" -v ./internal/worker \
+              | tee "$TMPDIR/audit.log"
+            grep -q "^--- PASS: $audit " "$TMPDIR/audit.log"
+          done
+          repair=TestWorkerScheduledExternalRepairReplaysDurableMissingPart
           for target in s3 webdav; do
-            grep -q "^[[:space:]]*--- PASS: TestWorkerScheduledExternalRepairReplaysDurableMissingPart/$target " "$TMPDIR/repair.log"
+            go test -count=1 -timeout=110s -run "^$repair$/^$target$" -v ./internal/worker \
+              | tee "$TMPDIR/repair.log"
+            grep -q "^--- PASS: $repair " "$TMPDIR/repair.log"
+            grep -q "^[[:space:]]*--- PASS: $repair/$target " "$TMPDIR/repair.log"
           done
       - name: Verify independent owner domains with identical file input
         run: |

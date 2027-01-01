@@ -21,7 +21,7 @@ Keep the manifest hash separately from the downloaded or copied artifact. Comput
 
 Each architecture archive contains both binaries and license notices. Timestamps, ownership, ordering and compression headers are normalized. Repeated build equality and hostile-artifact checks run separately from executing the product. The independent reader needs selected keys/checkpoints according to the [file-kit contract](file-kit-format.md); no running service or repository-wide catalog is introduced by packaging.
 
-On each native architecture the external recovery step runs scheduled audits and scheduled repair in separate test processes. Each process has a 110-second limit. CI requires explicit passes for loss detection after restart, history coverage and repair on both transports. A skipped case cannot satisfy this check. These limits apply only to CI.
+On each native architecture the external recovery step runs the latest-generation audit, history audit, S3-compatible repair and WebDAV repair in four separate test processes. Each process has a 110-second limit. CI requires explicit passes for loss detection after restart, history coverage and repair on both transports. A skipped case cannot satisfy this check. These limits apply only to CI.
 
 ## Software inventory
 
