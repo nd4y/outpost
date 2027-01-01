@@ -378,6 +378,10 @@ jobs:
           cat "$RUNNER_TEMP/peer-console.log"
           grep -q '^--- PASS: TestCLIPeerRecoveryConsoleProcess ' "$RUNNER_TEMP/peer-console.log"
           go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$' -v ./internal/sourceagent
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleExtendedWindowProcessRestoresBothGenerations$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/extended-schedule.log" || { cat "$RUNNER_TEMP/extended-schedule.log"; exit 1; }
+          cat "$RUNNER_TEMP/extended-schedule.log"
+          grep -q '^--- PASS: TestSourceConsoleExtendedWindowProcessRestoresBothGenerations ' "$RUNNER_TEMP/extended-schedule.log"
           go test -count=1 -timeout=420s -run '^TestSourceConsoleExclusionProcessRestoresBothGenerations$' -v ./internal/sourceagent
           export OUTPOST_MANUAL_CONSOLE_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceConsoleManualProcessPausesAndRestoresOneGeneration$' -v ./internal/sourceagent

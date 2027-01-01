@@ -172,6 +172,80 @@ class ManualAgentTests(unittest.TestCase):
         self.assertEqual(self.commands, ["source-status", "source-checkpoint"])
         self.assertEqual(list(self.checkpoints.iterdir()), [])
 
+    def test_manual_attempt_rejects_small_profile_or_invalid_window_before_intent(self):
+        fixture.prepare_limit(self.agent, 64 << 20)
+        now = self.now + 10
+        with mock.patch.object(adapter.time, "time", return_value=now), \
+                mock.patch.object(adapter, "observed_run") as run:
+            for seconds, cutoff in ((660, 0), (599, 0), (601, 0), (86460, 0), (600.0, 0), (True, 0),
+                                    (600, True), (600, now), (600, -1)):
+                progress = mock.Mock(generation="", attempt_seconds=seconds, deadline_unix=cutoff)
+                with self.subTest(seconds=seconds, cutoff=cutoff), self.assertRaises(RuntimeError):
+                    self.agent.capture(0, progress=progress)
+                progress.bind.assert_not_called()
+            run.assert_not_called()
+        self.assertEqual(self.commands, [])
+
+    def test_extended_capture_clamps_to_policy_intent_and_grant_only_with_progress(self):
+        fixture.prepare_limit(self.agent, (64 << 20) + 1)
+        self.active(self.operation)
+        now = self.now + 10
+        with mock.patch.object(adapter.time, "time", return_value=now):
+            for intent, policy, expected in ((900, 0, 900), (900, 1200, 900), (900, 700, 700), (3600, 0, 3600)):
+                self.state["pending"]["intentExpiresUnix"] = self.now + intent
+                progress = mock.Mock(generation="", attempt_seconds=86400,
+                                     deadline_unix=self.now + policy if policy else 0)
+                with mock.patch.object(adapter, "observed_run", side_effect=TimeoutError) as run, \
+                        self.assertRaises(RuntimeError):
+                    self.agent.capture(0, resume=True, progress=progress)
+                run.assert_called_once()
+                self.assertEqual(adapter.manual_window(run.call_args.args[1]), (86400, self.now + expected))
+                progress.verifying.assert_called_once_with()
+            self.state["pending"]["intentExpiresUnix"] = self.grant["expiresUnix"] + 1
+            with mock.patch.object(adapter, "observed_run") as run, self.assertRaises(RuntimeError):
+                self.agent.capture(0, resume=True, progress=progress)
+            run.assert_not_called()
+            with mock.patch.object(adapter.subprocess, "run", side_effect=TimeoutError) as plain, \
+                    self.assertRaises(TimeoutError):
+                self.agent._call("source-run")
+            self.assertEqual(plain.call_args.kwargs["timeout"], 600)
+
+    def test_observed_run_monotonic_window_clock_changes_and_stop_grace(self):
+        now = self.now + 10
+        for seconds, cutoff, stop, jump, window in ((None, 0, False, 0, 600), (86400, 0, False, 0, 86400),
+                                                    (1200, 810, False, -300, 810), (1200, 810, False, 810, 1),
+                                                    (1200, 0, True, 0, 30), (1200, 20, True, 0, 20)):
+            with self.subTest(seconds=seconds, cutoff=cutoff, stop=stop, jump=jump):
+                progress = mock.Mock()
+                if seconds is not None:
+                    progress.attempt_seconds = seconds
+                    progress.deadline_unix = now + cutoff if cutoff else 0
+                progress.stop.is_set.return_value = stop
+                child = mock.MagicMock()
+                child.__enter__.return_value = child
+                child.poll.return_value = None
+                ticks = [10, 10, 10 + window - 0.05, 10 + window]
+                with mock.patch.object(adapter.time, "monotonic", side_effect=ticks), \
+                        mock.patch.object(adapter.time, "time", return_value=now) as wall, \
+                        mock.patch.object(adapter.selectors, "DefaultSelector") as selector, \
+                        mock.patch.object(adapter.subprocess, "Popen", return_value=child):
+                    events = selector.return_value.__enter__.return_value
+
+                    def tick(delay):
+                        if events.select.call_count == 2:
+                            wall.return_value = now + jump
+                        return []
+
+                    events.select.side_effect = tick
+                    with self.assertRaises(TimeoutError):
+                        adapter.observed_run(["source-run"], progress)
+                    self.assertEqual(events.select.call_count, 2)
+                    self.assertEqual(events.select.call_args_list[0], mock.call(0.1))
+                    self.assertTrue(0 < events.select.call_args.args[0] <= 0.1)
+                    self.assertEqual(child.terminate.call_count, int(stop))
+                    child.kill.assert_called_once_with()
+                    child.wait.assert_called_once_with()
+
     def test_observed_run_separates_datagrams_from_stdout_and_stops_only_its_child(self):
         # No executable or worker thread. Keep the stdout pipe open until
         # observe or terminate, and bound polling even if an event is lost.

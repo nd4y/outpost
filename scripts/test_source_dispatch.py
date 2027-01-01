@@ -819,6 +819,39 @@ class SourceDispatchTests(unittest.TestCase):
         self.assertEqual(self.agent.passes, [])
         self.control.refresh.assert_not_called()
         self.control.assignment.assert_not_called()
+    def test_lost_reply_cannot_adopt_an_increased_local_window(self):
+        self.policy_fixture()
+        self.interrupt = "after"
+        with self.assertRaises(RuntimeError):
+            self.commit()
+        self.interrupt = ""
+        self.agent.schedule["config"]["attemptSeconds"] = 1200
+        self.reopen_policy()
+        with mock.patch("source_dispatch.time.time", return_value=self.now + 3600):
+            self.poll()
+        self.assertEqual(self.clock.error, "CHECK_SOURCE")
+        self.assertTrue(self.clock.view()["policyPending"])
+        self.assertEqual(self.clock.record["current"]["attemptSeconds"], 600)
+        self.control.select_reviewed.assert_not_called()
+        self.assertEqual(self.agent.passes, [])
+
+    def test_delegated_window_is_locally_selected_before_any_order(self):
+        with self.assertRaises(ValueError):
+            self.act("schedule-delegate", intervalMinutes="30", attemptMinutes="120")
+        self.agent.validate = mock.Mock(return_value=100 << 30)
+        self.open()
+        self.act("schedule-delegate", intervalMinutes="30", attemptMinutes="120")
+        self.order(1)
+        self.poll()
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.assertEqual(self.clock.view()["attemptMinutes"], 120)
+        self.act("schedule-hold")
+        self.open()
+        self.poll()
+        self.assertEqual(self.clock.view()["attemptMinutes"], 120)
+        self.assertEqual(self.agent.passes, [])
+        with self.assertRaises(ValueError):
+            self.act("schedule-release", attemptMinutes="1440")
 
     def test_release_cannot_record_an_unverified_revision(self):
         self.install()

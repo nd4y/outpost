@@ -2241,6 +2241,34 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_hold_reconciles_only_accepted_checkpoint_before_policy_review"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_delegated_window_is_locally_selected_before_any_order"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_lost_reply_cannot_adopt_an_increased_local_window"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_extended_attempt_requires_large_profile_and_whole_minutes"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_extended_pass_uses_verified_attempt_and_earliest_deadline"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_assignment_and_policy_replay_preserve_local_attempt"
+        },
+        {
+          "path": "internal/sourceagent/assignment_window_linux_test.go",
+          "name": "TestSourceAssignmentAttemptWindowBoundaries"
+        },
+        {
+          "path": "internal/sourceagent/assignment_window_linux_test.go",
+          "name": "TestSourceAssignmentPreservesLocalAttemptWindow"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2273,7 +2301,8 @@
         "internal/generation/recovery_linux.go",
         "internal/worker/state_linux.go",
         "internal/sourceagent/policy_review_linux.go",
-        "internal/sourceagent/schedule_pass_linux.go"
+        "internal/sourceagent/schedule_pass_linux.go",
+        "scripts/source_console_agent.py"
       ],
       "checks": [
         {
@@ -2567,6 +2596,42 @@
         {
           "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
           "name": "TestSourceSchedulePausedReconcilesExpiredAssignmentLocally"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_local_window_persists_across_enable_pause_and_restart"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_extended_window_keeps_receiver_deadline_on_scheduled_capture"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_attempt_rejects_small_profile_or_invalid_window_before_intent"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_extended_capture_clamps_to_policy_intent_and_grant_only_with_progress"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_observed_run_monotonic_window_clock_changes_and_stop_grace"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_extended_attempt_requires_large_profile_and_whole_minutes"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_extended_pass_uses_verified_attempt_and_earliest_deadline"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_assignment_and_policy_replay_preserve_local_attempt"
+        },
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleExtendedWindowProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -4041,6 +4106,34 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_hold_cannot_reconcile_foreign_ticket_missing_binding_or_active_job"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_local_window_persists_across_enable_pause_and_restart"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_extended_window_keeps_receiver_deadline_on_scheduled_capture"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_delegated_window_is_locally_selected_before_any_order"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_lost_reply_cannot_adopt_an_increased_local_window"
+        },
+        {
+          "path": "internal/sourceagent/assignment_window_linux_test.go",
+          "name": "TestSourceAssignmentAttemptWindowBoundaries"
+        },
+        {
+          "path": "internal/sourceagent/assignment_window_linux_test.go",
+          "name": "TestSourceAssignmentPreservesLocalAttemptWindow"
+        },
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleExtendedWindowProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -11013,7 +11106,10 @@
         "internal/peer/journal_pages_linux.go",
         "internal/peer/server_linux.go",
         "internal/diskbudget/batch_linux.go",
-        "internal/worker/peer_journal_budget_linux.go"
+        "internal/worker/peer_journal_budget_linux.go",
+        "scripts/source_console.py",
+        "scripts/source_console_agent.py",
+        "internal/sourceagent/assignment_linux.go"
       ],
       "checks": [
         {
@@ -11663,10 +11759,38 @@
         {
           "path": "internal/worker/peer_journal_budget_linux_test.go",
           "name": "TestWorkerPeerJournalBatchRefusalsAndCancellation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_window_is_per_confirmation_and_never_derived_from_request_size"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_small_profile_does_not_accept_an_attempt_time_override"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_attempt_rejects_small_profile_or_invalid_window_before_intent"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_extended_capture_clamps_to_policy_intent_and_grant_only_with_progress"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_observed_run_monotonic_window_clock_changes_and_stop_grace"
+        },
+        {
+          "path": "internal/sourceagent/assignment_window_linux_test.go",
+          "name": "TestSourceAssignmentAttemptWindowBoundaries"
+        },
+        {
+          "path": "internal/sourceagent/assignment_window_linux_test.go",
+          "name": "TestSourceAssignmentPreservesLocalAttemptWindow"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
+      "remaining": "A prepared source over 64 MiB can use a longer locally confirmed attempt under existing authority deadlines. The small restart fixture with a 100 GiB profile does not certify large-volume throughput or free capacity. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
     },
     {
       "id": "REQ-45",
@@ -14697,6 +14821,34 @@
         {
           "path": "scripts/test_source_schedule_ui.py",
           "name": "test_policy_review_rejects_stale_context_and_invalid_preview"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_window_is_per_confirmation_and_never_derived_from_request_size"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_small_profile_does_not_accept_an_attempt_time_override"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_capture_and_resume_offer_attempt_limit_only_above_64_mib"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_attempt_limit_is_read_only_while_running"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_attempt_choice_only_for_large_selected_profile_at_creation"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_existing_schedule_attempt_limit_is_read_only"
+        },
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleExtendedWindowProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-31"],

@@ -68,9 +68,11 @@ def persist(path, value):
 class ManualCapture:
     """One explicit action. Only the server records the final result."""
 
-    def __init__(self, app, agent, resume, *, checking=False):
+    def __init__(self, app, agent, resume, *, checking=False, attempt_seconds=600):
         self.app, self.agent, self.resume = app, agent, resume
         self.checking = checking
+        self.attempt_seconds = attempt_seconds
+        self.deadline_unix = getattr(app.control, "end", 0)
         self.sequence, self.generation = app.state["sequence"], app.state["generation"]
         self.expected = app.state.get("manualOperation", "")
         require((checking and self.expected and not resume) or (not checking and (resume or not self.expected)))
@@ -124,6 +126,7 @@ class ManualCapture:
     def view(self):
         with self.lock:
             return dict(self.sample, elapsedSeconds=max(0, int(time.monotonic() - self.start)),
+                        attemptMinutes=self.attempt_seconds // 60,
                         canPause=self._can_pause(), pauseRequested=self.stop.is_set())
 
     def run(self):
@@ -311,6 +314,20 @@ class Console:
             pass
         self.save(phase="BLOCKED", message="CHECK_SOURCE")
 
+    def _attempt_seconds(self, fields):
+        # The form cannot turn an installed small profile into a large one.
+        if "attemptMinutes" not in fields:
+            return 600
+        minutes = fields["attemptMinutes"]
+        require(type(minutes) is str and re.fullmatch("[1-9][0-9]{1,3}", minutes) and 10 <= int(minutes) <= 1440)
+        selected = self.state["selected"]
+        require(selected in self.agents)
+        profile, = (profile for profile in self.profiles if profile["id"] == selected)
+        require(profile["limitBytes"] > (64 << 20))
+        require(hashlib.sha256(private(self.paths[selected]).read_bytes()).digest() == self.profile_pins[selected])
+        require(self.agents[selected].validate() == profile["limitBytes"])
+        return int(minutes) * 60
+
     def act(self, fields):
         action = fields.get("action")
         expected = {"action", "confirm", "lang", "token"}
@@ -323,17 +340,20 @@ class Console:
             if action == "schedule-enable" and "startNow" in fields:
                 require(fields["startNow"] == "yes")
                 expected.add("startNow")
+        if action in ("capture", "resume", "schedule-create", "schedule-delegate") and "attemptMinutes" in fields:
+            expected.add("attemptMinutes")
         require(set(fields) == expected and fields["confirm"] == "yes" and fields["lang"] in ("ru", "en"))
         require(hmac.compare_digest(self.token(), fields["token"]))
         phase = self.state["phase"]
         if self.manual is not None:
             require(phase == "RUNNING" and action == "pause-capture")
             return self.manual.pause()
+        attempt_seconds = self._attempt_seconds(fields)
         if action in ("schedule-create", "schedule-enable", "schedule-pause",
                       "schedule-delegate", "schedule-hold", "schedule-release",
                       "schedule-review-policy", "schedule-apply-policy"):
             require(self.scheduler is not None)
-            return self.scheduler.act(fields)
+            return self.scheduler.act(fields, attempt_seconds=attempt_seconds)
         require(not self.scheduler or not self.scheduler.owned)
         if action == "configure":
             selected = fields["profile"]
@@ -358,7 +378,8 @@ class Console:
                 agent.initialize()
                 self.save(phase="READY")
                 return
-            self.manual = ManualCapture(self, agent, action == "resume", checking=action == "check-capture")
+            self.manual = ManualCapture(self, agent, action == "resume", checking=action == "check-capture",
+                                        attempt_seconds=attempt_seconds)
             self.manual.worker.start()
         except Exception:
             self.manual = None

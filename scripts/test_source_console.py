@@ -213,6 +213,42 @@ class SourceConsoleTests(unittest.TestCase):
                 for name in fields:
                     self.assertIn(f'name="{name}"', page)
 
+    def test_manual_window_is_per_confirmation_and_never_derived_from_request_size(self):
+        self.agent.validate = mock.Mock(return_value=100 << 30)
+        self.open_console()
+        with self.assertRaises(ValueError):
+            self.app.act(self.form("configure", profile="documents", attemptMinutes="30"))
+        self.app.act(self.form("configure", profile="documents"))
+        self.app.control = SimpleNamespace(refresh=lambda: True, end=2000000000)
+        for value in ("", "9", "010", "30.0", "600 ", "1441", "99a", "５１", 30, True):
+            with self.assertRaises(ValueError):
+                self.app.act(self.form("capture", attemptMinutes=value))
+        self.agent.validate.return_value = 64 << 20
+        with self.assertRaises(ValueError):
+            self.app.act(self.form("capture", attemptMinutes="1440"))
+        self.agent.validate.return_value = 100 << 30
+        self.agent.interrupt = True
+        self.app.act(self.form("capture", attemptMinutes="1440"))
+        self.assertEqual(self.app.manual.attempt_seconds, 86400)
+        self.assertEqual(self.app.manual.deadline_unix, self.app.control.end)
+        self.assertEqual(self.app.view()["manual"]["attemptMinutes"], 1440)
+        self.finish_manual()
+        self.assertEqual(self.app.view()["message"], "RESUME")
+        self.app.act(self.form("resume", attemptMinutes="60"))
+        self.assertEqual(self.app.manual.attempt_seconds, 3600)
+        self.finish_manual()
+        self.app.act(self.form("capture"))
+        self.assertEqual(self.app.manual.attempt_seconds, 600)
+        self.finish_manual()
+        self.assertEqual(self.app.view()["sequence"], 2)
+
+    def test_small_profile_does_not_accept_an_attempt_time_override(self):
+        self.app.act(self.form("configure", profile="documents"))
+        for value in ("10", "15", "1440"):
+            with self.assertRaises(ValueError):
+                self.app.act(self.form("capture", attemptMinutes=value))
+        self.assertEqual(self.agent.calls, ["initialize"])
+
     def test_only_selected_profile_runs_and_each_capture_needs_fresh_confirmation(self):
         setup = self.form("configure", profile="documents")
         for invalid in (dict(setup, profile="unknown"), dict(setup, confirm="no"), self.form("capture")):

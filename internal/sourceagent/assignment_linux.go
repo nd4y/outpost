@@ -22,6 +22,7 @@ const AssignmentReviewFormat = "outpost-source-assignment-review-1"
 const AssignmentResultFormat = "outpost-source-assignment-result-1"
 const MaxAssignmentInput = 16384
 const maxAssignmentRevision = 1<<53 - 1
+const defaultAssignmentAttempt int64 = 600
 
 type AssignmentInput struct {
 	Format            string   `json:"format"`
@@ -47,6 +48,10 @@ type AssignmentResult struct {
 
 func (s Schedule) managed() bool { return s.AssignmentService != "" }
 
+func validAssignmentAttempt(seconds int64) bool {
+	return seconds >= defaultAssignmentAttempt && seconds <= 86400 && seconds%60 == 0
+}
+
 func (s Schedule) validAssignment() bool {
 	if !s.managed() {
 		return s.AssignmentPolicy == "" && s.AssignmentDigest == "" && s.AssignmentRevision == 0 &&
@@ -56,7 +61,7 @@ func (s Schedule) validAssignment() bool {
 		s.Revision > 1 && s.Revision <= maxAssignmentRevision && s.AssignmentRevision > 0 && s.AssignmentRevision <= maxAssignmentRevision &&
 		s.AssignmentAppliedUnix > 0 && s.AssignmentAppliedUnix < s.AssignmentUntilUnix && s.AssignmentUntilUnix <= 1<<40 &&
 		s.StartUnix == s.AssignmentAppliedUnix+s.IntervalSeconds && s.IntervalSeconds >= 900 && s.IntervalSeconds <= 525600*60 &&
-		s.IntervalSeconds%60 == 0 && s.RetrySeconds == 60 && s.AttemptSeconds == 600 &&
+		s.IntervalSeconds%60 == 0 && s.RetrySeconds == 60 && validAssignmentAttempt(s.AttemptSeconds) &&
 		s.RelayAuthorityFile == "" && s.RelayAuthoritySHA256 == ""
 }
 
@@ -146,10 +151,18 @@ func (a *Agent) assignmentPolicy(file, digest string, from, until int64) (contro
 func assignmentSchedule(order sourceorder.Order, digest string, revision uint64, applied int64) Schedule {
 	return Schedule{
 		Format: ScheduleFormat, Revision: revision, Enabled: order.Enabled, IntervalSeconds: order.IntervalMinutes * 60,
-		RetrySeconds: 60, AttemptSeconds: 600, StartUnix: applied + order.IntervalMinutes*60,
+		RetrySeconds: 60, AttemptSeconds: defaultAssignmentAttempt, StartUnix: applied + order.IntervalMinutes*60,
 		AssignmentService: order.Service, AssignmentPolicy: order.ConfigurationDigest, AssignmentDigest: digest,
 		AssignmentRevision: order.Revision, AssignmentAppliedUnix: applied, AssignmentUntilUnix: order.ExpiresUnix,
 	}
+}
+
+// Short legacy CLI schedules still delegate with the original ten-minute
+// window. A longer window comes only from the signed local schedule.
+func (s Schedule) assigned(order sourceorder.Order, digest string, revision uint64, applied int64) Schedule {
+	next := assignmentSchedule(order, digest, revision, applied)
+	next.AttemptSeconds = max(next.AttemptSeconds, s.AttemptSeconds)
+	return next
 }
 
 // Installation, review and observation share the same identity, policy and
@@ -170,6 +183,12 @@ func (a *Agent) withAssignmentState(ctx context.Context, file, policy string, fr
 		s, err := a.loadSchedule()
 		if err != nil {
 			return err
+		}
+		// The signed schedule binding includes the bootstrap profile. Neither
+		// the service order nor a caller-supplied Expected can enlarge it.
+		if s.Config.AttemptSeconds > defaultAssignmentAttempt && (!validAssignmentAttempt(s.Config.AttemptSeconds) ||
+			a.b.Profile.MaxSourceBytes <= 64<<20 || a.b.Profile.MaxSourceBytes > 1<<60) {
+			return ingress.ErrDenied
 		}
 		head, err := a.load()
 		if err != nil {
@@ -219,7 +238,7 @@ func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput
 			return ingress.ErrDenied
 		}
 		if current.AssignmentDigest == digest {
-			installed := assignmentSchedule(order, digest, current.Revision, current.AssignmentAppliedUnix)
+			installed := current.assigned(order, digest, current.Revision, current.AssignmentAppliedUnix)
 			// A local emergency pause changes only the local revision and
 			// enabled bit. It may be reviewed but never replayed to resume.
 			if !current.Enabled {
@@ -279,7 +298,7 @@ func (a *Agent) installAssignment(ctx context.Context, in AssignmentInput, s sch
 			return ingress.ErrConflict
 		}
 	} else {
-		next := assignmentSchedule(order, digest, current.Revision+1, now)
+		next := current.assigned(order, digest, current.Revision+1, now)
 		if !next.valid() {
 			return ErrInvalid
 		}

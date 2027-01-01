@@ -123,11 +123,12 @@ def schedule_console(binary, revision, profile, step):
     app = console.Console(path, scheduling=True)
     # Scope the fixture to the console and data path. Policy outages and
     # disagreement are exercised separately in test_source_control.py.
-    app.control = SimpleNamespace(pin=b"fixture policy", refresh=lambda: True, decorate=lambda page, lang: page)
+    app.control = SimpleNamespace(pin=b"fixture policy", refresh=lambda: True, end=int(time.time()) + 2000,
+                                  decorate=lambda page, lang: page)
     return app, "documents"
 
 
-def run(binary, revision, profile, step, exclusions=False):
+def run(binary, revision, profile, step, exclusions=False, extended=False):
     if exclusions:
         app, name = exclusion_console(binary, revision, Path(profile), step)
     else:
@@ -137,7 +138,8 @@ def run(binary, revision, profile, step, exclusions=False):
         if step == 1:
             submit(server, "configure", profile=name)
             check(app.state["phase"] == "READY", "fresh initialization")
-            submit(server, "schedule-create", intervalMinutes="15")
+            check(('name="attemptMinutes"' in request(server)) == extended, "prepared profile time selector")
+            submit(server, "schedule-create", intervalMinutes="15", **({"attemptMinutes": "120"} if extended else {}))
             check(app.scheduler.view()["phase"] == "PAUSED", "disabled at creation")
             before = int(time.time())
             submit(server, "schedule-enable", intervalMinutes="15")
@@ -151,6 +153,7 @@ def run(binary, revision, profile, step, exclusions=False):
             check(app.state["history"][-1]["generation"] == app.state["generation"], "accepted head")
             check(app.scheduler.view()["attempts"] == step - 1, "no duplicate attempts")
         submit(server, "schedule-pause")
+        check(app.scheduler.view()["attemptMinutes"] == (120 if extended else 10), "saved attempt duration")
         if step == 3:
             check(app.scheduler.view()["phase"] == "PAUSED", "durable pause")
             return
@@ -168,6 +171,6 @@ def run(binary, revision, profile, step, exclusions=False):
 
 
 if __name__ == "__main__":
-    check(sys.argv[5:] in ([], ["--exclusions"]), "unexpected fixture mode")
-    run(*sys.argv[1:4], int(sys.argv[4]), exclusions=bool(sys.argv[5:]))
+    check(sys.argv[5:] in ([], ["--exclusions"], ["--extended"]), "unexpected fixture mode")
+    run(*sys.argv[1:4], int(sys.argv[4]), exclusions="--exclusions" in sys.argv[5:], extended="--extended" in sys.argv[5:])
     print("ok")

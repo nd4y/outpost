@@ -4,6 +4,7 @@ import ctypes
 import errno
 from functools import wraps
 import hashlib
+from inspect import getattr_static
 import json
 import os
 from pathlib import Path
@@ -87,9 +88,29 @@ def progress_sample(data):
     return value
 
 
+def attempt_seconds(value, source_limit=None):
+    require(integer(value, 600, 86400) % 60 == 0)
+    if source_limit is not None:
+        require(value == 600 or source_limit > 64 << 20)
+    return value
+
+
+def manual_window(progress, source_limit=None):
+    # Only explicit local attributes opt in. Older observers use ten minutes.
+    seconds = attempt_seconds(getattr_static(progress, "attempt_seconds", 600), source_limit)
+    end = integer(getattr_static(progress, "deadline_unix", 0), 0, 1 << 40)
+    require(not end or time.time() < end)
+    return seconds, end
+
+
 def observed_run(argv, progress):
     """Only this locally launched child may be stopped. Its samples never certify a backup."""
-    deadline = time.monotonic() + 600
+    start = time.monotonic()
+    seconds, end = manual_window(progress)
+    if end:
+        seconds = min(seconds, end - time.time())
+        require(seconds > 0)
+    deadline = start + seconds
     raw = bytearray()
     reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
     with reader, writer, selectors.DefaultSelector() as events:
@@ -110,9 +131,9 @@ def observed_run(argv, progress):
                         child.terminate()
                         stopping = True
                         deadline = min(deadline, now + 30)
-                    if now >= deadline:
+                    if now >= deadline or (end and time.time() >= end):
                         raise TimeoutError
-                    for key, _ in events.select(0.1):
+                    for key, _ in events.select(min(0.1, deadline - now)):
                         if key.fileobj is child.stdout:
                             block = os.read(child.stdout.fileno(), 65536)
                             require(len(raw) + len(block) <= 1 << 20)
@@ -195,7 +216,7 @@ def validate_schedule_config(config):
     integer(config["revision"], 1, (1 << 53) - 1)
     require(integer(config["intervalSeconds"], 900, 31536000) % 60 == 0)
     integer(config["retrySeconds"], 60, 60)
-    integer(config["attemptSeconds"], 600, 600)
+    attempt_seconds(config["attemptSeconds"])
     integer(config["startUnix"], 1, 1 << 40)
     if "assignmentService" in config:
         for name in ("assignmentService", "assignmentPolicy", "assignmentDigest"):
@@ -205,6 +226,24 @@ def validate_schedule_config(config):
         integer(config["assignmentUntilUnix"], applied + 1, 1 << 40)
         require(config["startUnix"] == applied + config["intervalSeconds"] and config["revision"] > 1)
     return config
+
+
+def schedule_timeout(config, grant, deadline_unix):
+    seconds = attempt_seconds(config["attemptSeconds"])
+    if seconds == 600:
+        return 660
+    if not config["enabled"]:
+        # A paused pass only reconciles an already committed head locally.
+        return 60
+    until = min(grant["expiresUnix"], config.get("assignmentUntilUnix", grant["expiresUnix"]))
+    now = time.time()
+    require(now < until)
+    timeout = min(seconds, until - now) + 60
+    if integer(deadline_unix, 0, 1 << 40) and deadline_unix < until:
+        # The CLI cannot account for an earlier local policy cutoff.
+        require(now < deadline_unix)
+        timeout = min(timeout, deadline_unix - now)
+    return timeout
 
 
 def assignment_bytes(document):
@@ -492,14 +531,15 @@ class Agent:
     def validate(self) -> int:
         return self._scope()[1]
 
-    def _call(self, command, *args, progress=None):
+    def _call(self, command, *args, progress=None, pass_timeout=660):
         options = () if command in ("version", "help") else ("--bootstrap", self.profile, *args)
         argv = [self.op, command, *options]
         if progress is not None:
             require(command == "source-run" and not args and self.schedule_owned is False)
             raw = observed_run(argv, progress)
         else:
-            timeout = {"source-run": 600, "source-schedule-pass": 660, "source-schedule-observe": 10}.get(command, 60)
+            timeout = {"source-run": 600, "source-schedule-pass": pass_timeout,
+                       "source-schedule-observe": 10}.get(command, 60)
             raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  env={}, check=True, timeout=timeout).stdout
         require(len(raw) <= 1 << 20)
@@ -602,7 +642,9 @@ class Agent:
         require(self.schedule_owned is False)
         integer(previous, 0, (1 << 64) - 2)
         require(type(resume) is bool)
-        grant, _ = self._scope()
+        grant, limit = self._scope()
+        if progress is not None:
+            _, end = manual_window(progress, limit)
         head = self._status(grant)
         require(head["sequence"] == previous)
         if progress is not None:
@@ -619,6 +661,8 @@ class Agent:
         require(self._resumable(pending) and pending["sequence"] == previous
                 and pending.get("generation") == head.get("generation"))
         if progress is not None:
+            # The intent cannot outlive this profile's grant (checked in _status).
+            progress.deadline_unix = min(end or grant["expiresUnix"], pending["pending"]["intentExpiresUnix"])
             progress.bind(pending["operation"], head.get("generation", ""))
         try:
             completed = self._status(grant, "source-run", progress=progress)
@@ -655,9 +699,11 @@ class Agent:
             self._verified_checkpoint(grant, state, False)
         return dict(sequence=seq, generation=current, resumable=True)
 
-    def _schedule_scope(self):
+    def _schedule_scope(self, config=None):
         require(self.schedule_owned is True)
-        grant, _ = self._scope()
+        grant, limit = self._scope()
+        if config is not None:
+            attempt_seconds(config["attemptSeconds"], limit)
         directory = absolute(self._runtime / "state")
         info = directory.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
@@ -673,24 +719,29 @@ class Agent:
             require(path.parent.is_dir())
             return None
         private(path, 16384)
-        result = self._call("source-schedule-status")
-        self._schedule_scope()
-        return schedule_result(result, grant["profile"])
+        result = schedule_result(self._call("source-schedule-status"), grant["profile"])
+        self._schedule_scope(result["config"])
+        return result
 
     @guarded
     def schedule_status(self) -> dict | None:
         return self._schedule_status(*self._schedule_scope())
 
-    def _schedule_command(self, command, document):
+    def _schedule_command(self, command, document, *, deadline_unix=0):
         with tempfile.NamedTemporaryFile(dir=self.checkpoints, mode="wb") as stream:
             os.fchmod(stream.fileno(), 0o600)
             stream.write(json.dumps(document, separators=(",", ":"), allow_nan=False).encode())
             stream.flush()
-            self._schedule_scope()
+            if command == "source-schedule-pass":
+                grant, _ = self._schedule_scope(document["config"])
+                timeout = schedule_timeout(document["config"], grant, deadline_unix)
+                return self._call(command, "--input", Path(stream.name), pass_timeout=timeout)
+            self._schedule_scope(document if command == "source-schedule-set" else document["expected"])
             return self._call(command, "--input", Path(stream.name))
 
-    def _schedule_input(self, command, document, grant, config):
-        result = schedule_result(self._schedule_command(command, document), grant["profile"])
+    def _schedule_input(self, command, document, grant, config, *, deadline_unix=0):
+        response = self._schedule_command(command, document, deadline_unix=deadline_unix)
+        result = schedule_result(response, grant["profile"])
         require(result["config"] == config)
         current = self._schedule_status(*self._schedule_scope())
         require(current is not None and current["config"] == config)
@@ -757,7 +808,8 @@ class Agent:
         result = schedule_result(reply["status"], grant["profile"])
         applied = result["config"]
         check_assignment(applied, order, digest)
-        require(applied["revision"] == expected["revision"] + 1)
+        require(applied["revision"] == expected["revision"] + 1
+                and applied["attemptSeconds"] == expected["attemptSeconds"])
         check_installation(reply["receipt"], applied, order)
         current = self._schedule_status(*self._schedule_scope())
         require(current is not None and current["config"] == applied
@@ -797,7 +849,8 @@ class Agent:
         replay = before["config"] != expected
         if replay:
             # Recovery after a lost apply reply still submits the original expected schedule.
-            require(approval is not None and before["config"]["revision"] == expected["revision"] + 1)
+            require(approval is not None and before["config"]["revision"] == expected["revision"] + 1
+                    and before["config"]["attemptSeconds"] == expected["attemptSeconds"])
             check_assignment(before["config"], order, digest)
         command = "source-schedule-policy-preview"
         if approval is not None:
@@ -825,6 +878,7 @@ class Agent:
         check_installation(reply["receipt"], applied, order)
         require(current == result and (not replay or current == before)
                 and applied["revision"] == expected["revision"] + 1
+                and applied["attemptSeconds"] == expected["attemptSeconds"]
                 and result["updatedUnix"] >= max(before["updatedUnix"], applied["assignmentAppliedUnix"])
                 and all(result.get(k) == before.get(k) for k in (
                     "operation", "passID", "attempts", "lastSequence", "lastGeneration", "lastCompletedUnix")))
@@ -922,7 +976,7 @@ class Agent:
         return dict(sequence=seq, generation=current, phase=phase, operation=operation, completedUnix=verified)
 
     @guarded
-    def schedule_pass(self, config: dict, head: dict, *, pass_id, reconcile_only=False) -> dict:
+    def schedule_pass(self, config: dict, head: dict, *, pass_id, reconcile_only=False, deadline_unix=0) -> dict:
         identifier(pass_id)
         config = validate_schedule_config(config).copy()
         require(type(head) is dict and type(reconcile_only) is bool)
@@ -957,7 +1011,7 @@ class Agent:
             request["operation"] = head["operation"]
         if reconcile_only:
             request["reconcileOnly"] = True
-        result = self._schedule_input("source-schedule-pass", request, grant, config)
+        result = self._schedule_input("source-schedule-pass", request, grant, config, deadline_unix=deadline_unix)
         require(status["lastSequence"] <= result["lastSequence"] <= status["lastSequence"] + 1)
         require(result["attempts"] >= status["attempts"])
         latest = self._schedule_state(grant)

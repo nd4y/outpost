@@ -28,11 +28,19 @@ For a single direct receiver, start the [local source console](worker-install.md
 
 1. Choose the approved profile. Once it is ready or has a completed backup, open **Backup schedule**. Choose an interval from 15 to 525600 minutes and confirm creation. The schedule starts paused. This hands the manual start action over to the scheduler, including while paused.
 2. Review the interval and enable the schedule separately. The first run waits one interval unless you explicitly request an immediate start. If a job is pending, enabling resumes the same operation immediately. A pause preserves the pending work. Wait for the pause to finish before enabling again.
-3. Refresh the page to see the last completion, next attempt, retry time and history. Each attempt has a ten-minute budget and retries use a one-minute delay. A policy disagreement blocks new work across restarts until a matching response arrives. During an outage, previously permitted work can use the unchanged local policy within its validity period.
+3. Refresh the page to see the last completion, next attempt, retry time and history. Each attempt defaults to a ten-minute budget and retries use a one-minute delay. A policy disagreement blocks new work across restarts until a matching response arrives. During an outage, previously permitted work can use the unchanged local policy within its validity period.
 
 The console saves a random `passID` before invoking `source-schedule-pass --bootstrap FILE --input PASS`. The request (`outpost-source-schedule-pass-1`) binds the profile, exact schedule, sequence, generation and any pending operation. The agent records the ID with its signed attempt count. After interruption, the console compares that ID, the source head, the signed schedule and the verified checkpoint. If the schedule is one generation behind, `reconcileOnly` acknowledges that generation without starting another capture. Unrelated or ambiguous progress blocks the job. Keep the console directory and the agent state together. Use a compatible reader after the first pass, as older readers may reject the additional signed field.
 
 `TestSourceConsoleScheduleProcessRestoresBothGenerations` runs the form handler and a selected native CLI against an isolated receiver. It interrupts the console before history updates, reopens it and restores both versions after removing the synthetic source. Policy refresh is a fixture in this test. The next scenario covers central dispatch. Production connectivity and long outages require separate checks.
+
+### Time available for a large source
+
+The console defaults to 10 minutes per attempt. A locally prepared profile with a source limit **above 64 MiB** can offer 10 to 1440 whole minutes. For a manual start or resume, confirm this limit each time. For a schedule, select it once when creating the paused schedule or allowing central management. Subsequent orders, policy review, retries, pauses and restarts keep that local limit. The service cannot increase it. The interval between starts and the budget for a single attempt are separate settings.
+
+The earliest authority deadline still applies. Increasing the limit does not renew the ingress grant, pending intent, policy or assignment. An expired deadline can still interrupt the operation. Check free space and the receiver limits separately. The setup wizard keeps its existing size cap. Test the browser and CLI from the same revision. An older console can refuse the longer schedule. Keep the matching version and its private state together when recovering.
+
+The native check uses a 100 GiB profile and a small source. It reads the 120-minute setting back after three launches and independently restores two generations. It does not measure large-file throughput.
 
 ## Scheduling from the management service
 

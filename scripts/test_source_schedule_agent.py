@@ -33,6 +33,12 @@ def write(path, document):
     return path
 
 
+def prepare_limit(agent, limit):
+    bootstrap = adapter.decode(agent.profile.read_bytes())
+    bootstrap["profile"]["maxSourceBytes"] = limit
+    write(agent.profile, bootstrap)
+
+
 class SourceScheduleAgentTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -98,7 +104,8 @@ class SourceScheduleAgentTests(unittest.TestCase):
         elif command == "source-schedule-status":
             self.assertTrue(self.schedule.is_file())
             result = self.status
-        elif command in ("source-schedule-policy-preview", "source-schedule-policy-apply"):
+        elif command in ("source-schedule-policy-preview", "source-schedule-policy-apply",
+                         "source-schedule-assignment"):
             flag, file = args
             self.assertEqual((flag, file.parent, kwargs["env"]), ("--input", self.checkpoints, {}))
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
@@ -394,6 +401,79 @@ class SourceScheduleAgentTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 self.agent.schedule_status()
         self.assertEqual(self.changes, [])
+
+    def test_extended_attempt_requires_large_profile_and_whole_minutes(self):
+        self.agent.schedule_owned = True
+        prepare_limit(self.agent, 64 << 20)
+        for seconds in (True, 540, 600.0, 601, 86399, 86460, "1200"):
+            with self.subTest(seconds=seconds), self.assertRaises(ValueError):
+                adapter.validate_schedule_config(dict(self.config, attemptSeconds=seconds))
+        large = dict(self.config, attemptSeconds=660)
+        with self.assertRaises(RuntimeError):
+            self.agent.set_schedule(large)
+        self.status["config"] = large
+        write(self.schedule, self.status)
+        with self.assertRaises(RuntimeError):
+            self.agent.schedule_status()
+        with self.assertRaises(RuntimeError):
+            self.agent.schedule_pass(large, self.agent.schedule_head(0, ""), pass_id=self.pass_id)
+        self.assertEqual(self.changes, [])
+        self.assertEqual(list(self.checkpoints.iterdir()), [])
+
+    def test_extended_pass_uses_verified_attempt_and_earliest_deadline(self):
+        self.agent.schedule_owned = True
+        prepare_limit(self.agent, (64 << 20) + 1)
+        now = self.now + 10
+        with mock.patch.object(adapter.time, "time", return_value=now):
+            head = self.agent.schedule_head(0, "")
+            config = dict(self.config, attemptSeconds=1200)
+            self.agent.set_schedule(config)
+            self.assertEqual(self.changes[-1], ("source-schedule-set", config, 60))
+            with self.assertRaises(RuntimeError):
+                self.agent.schedule_pass(dict(config, attemptSeconds=1800), head, pass_id=self.pass_id)
+            self.assertEqual(len(self.changes), 1)
+            full = dict(config, revision=2, attemptSeconds=86400)
+            managed = dict(full, revision=3, assignmentService="5" * 64, assignmentPolicy="6" * 64,
+                           assignmentDigest="7" * 64, assignmentRevision=1, assignmentAppliedUnix=self.now,
+                           assignmentUntilUnix=now + 720, startUnix=self.now + 900)
+            for plan, cutoff, timeout in ((config, 0, 1260), (full, 0, self.grant["expiresUnix"] - now + 60),
+                                          (managed, 0, 780), (managed, now + 500, 500),
+                                          (full, now + 300, 300), (self.config, 0, 660)):
+                self.status["config"] = plan
+                write(self.schedule, self.status)
+                self.agent.schedule_pass(plan, head, pass_id=self.pass_id, deadline_unix=cutoff)
+                command, request, actual = self.changes[-1]
+                self.assertEqual((command, request["config"], actual), ("source-schedule-pass", plan, timeout))
+                self.assertNotIn("deadlineUnix", request)
+            count = len(self.changes)
+            for bad, cutoff in ((full, now), (managed, True), (dict(managed, assignmentUntilUnix=now), 0)):
+                self.status["config"] = bad
+                write(self.schedule, self.status)
+                with self.assertRaises(RuntimeError):
+                    self.agent.schedule_pass(bad, head, pass_id=self.pass_id, deadline_unix=cutoff)
+            self.assertEqual(len(self.changes), count)
+            paused = dict(managed, enabled=False, assignmentUntilUnix=now)
+            self.assertEqual(adapter.schedule_timeout(paused, self.grant, 0), 60)
+
+    def test_assignment_and_policy_replay_preserve_local_attempt(self):
+        prepare_limit(self.agent, 65 << 20)
+        self.policy_fixture()
+        self.args[2]["attemptSeconds"] = 1200
+        self.status = self.installed
+        self.policy_reply = lambda: self.result
+        approval = self.preview["approval"]
+        with self.assertRaises(RuntimeError):
+            self.agent.apply_policy(*self.args, approval)
+        self.assertNotIn("source-schedule-policy-apply", self.commands)
+        self.agent.policy_file = self.candidate
+        local = dict(self.config, revision=4, enabled=False, attemptSeconds=1200)
+        args = (self.args[1], local, self.args[3], 15)
+        with self.assertRaises(RuntimeError):
+            self.agent.apply_assignment(*args)
+        self.installed["config"]["attemptSeconds"] = 1200
+        self.assertEqual(self.agent.apply_assignment(*args), (self.installed, self.result["receipt"]))
+        self.agent.policy_file = self.previous
+        self.assertEqual(self.agent.apply_policy(*self.args, approval), (self.installed, self.result["receipt"]))
 
     def test_initial_pass_and_set_use_private_inputs_and_explicit_zero(self):
         self.agent.schedule_owned = True

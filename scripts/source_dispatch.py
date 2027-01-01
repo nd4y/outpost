@@ -202,6 +202,10 @@ class Dispatch:
     def _change(self):
         return self.clock.record.get("policyChange", dict(active=None, installed=None, spare=None, pending=None))
 
+    def _successor(self, config):
+        require(config["revision"] == self.current["revision"] + 1
+                and config["attemptSeconds"] == self.current["attemptSeconds"])
+
     def _slot(self, active):
         return self.clock.app.dir / ("policy-%d.json" % integer(active, 0, 1))
 
@@ -287,7 +291,8 @@ class Dispatch:
             status, receipt = self.clock.agent.apply_policy(path, pending["document"], self.current,
                 state["service"], state["minimumMinutes"], pending["approval"])
         config = status["config"]
-        require(not config["enabled"] and config["revision"] == self.current["revision"] + 1)
+        require(not config["enabled"])
+        self._successor(config)
         check_assignment(config, order, order_digest)
         self._checkpoint(status)
         if receipt is not None:
@@ -319,7 +324,7 @@ class Dispatch:
             require(actual in (change["spare"], pending["digest"]))
             self._save(schedule=dict(policyChange=dict(change, spare=actual, pending=None)), blocked=True)
             return
-        require(config["revision"] == self.current["revision"] + 1)
+        self._successor(config)
         check_assignment(config, *assignment_metadata(pending["document"], self.state["service"], pending["digest"]))
         self._commit_policy(status=status)
 
@@ -364,7 +369,7 @@ class Dispatch:
             # document again. No cached work can start during the uncertainty.
             self._save(transaction=None, blocked=True)
             return
-        require(config["revision"] == self.current["revision"] + 1)
+        self._successor(config)
         check_assignment(config, order, digest)
         if self.state["hold"] or time.time() >= order["expiresUnix"]:
             # An emergency stop never needs a remote round trip or a new
@@ -382,7 +387,7 @@ class Dispatch:
             document, self.current, state["service"], state["minimumMinutes"])
         config = status["config"]
         order, digest = self._metadata(document)
-        require(config["revision"] == self.current["revision"] + 1)
+        self._successor(config)
         check_assignment(config, order, digest)
         check_installation(receipt, config, order)
         self._save(schedule=dict(current=config), transaction=None, receipt=receipt, blocked=False)

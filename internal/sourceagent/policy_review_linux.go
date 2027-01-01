@@ -170,7 +170,7 @@ func (c *ScheduleControl) reviewedPolicy(ctx context.Context, in PolicyReviewInp
 					// Replaying the exact approved request after losing its reply may
 					// recover its receipt. A new review must start at the actual head.
 					if in.Approval == "" || s.AssignmentOperation != order.OperationID ||
-						s.Config != assignmentSchedule(order, digest, previous.Revision+1, s.Config.AssignmentAppliedUnix) {
+						s.Config != previous.assigned(order, digest, previous.Revision+1, s.Config.AssignmentAppliedUnix) {
 						return ingress.ErrConflict
 					}
 				} else if s.AssignmentOperation == order.OperationID {

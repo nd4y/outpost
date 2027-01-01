@@ -22,11 +22,15 @@ import (
 // The receiver is real and local. The policy refresh is a fixture, not evidence
 // of a running control service or of independent physical failure domains.
 func TestSourceConsoleScheduleProcessRestoresBothGenerations(t *testing.T) {
-	runConsoleScheduleProcess(t, false)
+	runConsoleScheduleProcess(t, false, false)
+}
+
+func TestSourceConsoleExtendedWindowProcessRestoresBothGenerations(t *testing.T) {
+	runConsoleScheduleProcess(t, false, true)
 }
 
 func TestSourceConsoleExclusionProcessRestoresBothGenerations(t *testing.T) {
-	runConsoleScheduleProcess(t, true)
+	runConsoleScheduleProcess(t, true, false)
 }
 
 // Supply the installation inputs only. The HTTP setup handler must produce
@@ -57,7 +61,7 @@ func consoleSetupInventory(t *testing.T, f *fixture) string {
 	return dir
 }
 
-func runConsoleScheduleProcess(t *testing.T, exclusions bool) {
+func runConsoleScheduleProcess(t *testing.T, exclusions, extended bool) {
 	t.Helper()
 	if os.Getenv("OUTPOST_SCHEDULE_CONSOLE_FLOW") != "1" {
 		t.Skip("selected CLI and admitted fixture root required")
@@ -80,6 +84,14 @@ func runConsoleScheduleProcess(t *testing.T, exclusions bool) {
 	_, err = hex.DecodeString(revision)
 	must(t, err)
 	options := fixtureOptions{ConsoleInitializes: true}
+	wantAttempt := int64(600)
+	if extended {
+		// Exercise a prepared large profile using the same small input as
+		// the default case. This checks deadlines and restart, not throughput.
+		options.MaxSourceBytes, options.MaxBytes, options.MaxObjects = 100<<30, 128<<30, 32768
+		options.Limits.Capacity, options.Limits.Reserve, options.Limits.Spool = 2<<30, 256<<20, 1<<30
+		wantAttempt = 7200
+	}
 	const similar = "restricted-copy.bin"
 	const kept = "included across both snapshots"
 	if exclusions {
@@ -118,6 +130,8 @@ func runConsoleScheduleProcess(t *testing.T, exclusions bool) {
 			binary, revision, input, fmt.Sprint(step))
 		if exclusions {
 			cmd.Args = append(cmd.Args, "--exclusions")
+		} else if extended {
+			cmd.Args = append(cmd.Args, "--extended")
 		}
 		cmd.Dir = f.base
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + root, "HOME=" + f.base}
@@ -166,7 +180,7 @@ func runConsoleScheduleProcess(t *testing.T, exclusions bool) {
 		must(t, err)
 		must(t, a.Close())
 		want := uint64(min(i, 2))
-		if status.Attempts != want || status.LastSequence != want || head.Sequence != want ||
+		if status.Config.AttemptSeconds != wantAttempt || status.Attempts != want || status.LastSequence != want || head.Sequence != want ||
 			head.Phase != "COMPLETE" || head.Generation != status.LastGeneration || !storage.ID(status.PassID) {
 			t.Fatalf("cycle %d: attempts=%d, schedule=%d, source=%d, phase=%s, result=%s",
 				i, status.Attempts, status.LastSequence, head.Sequence, head.Phase, status.ErrorCode)

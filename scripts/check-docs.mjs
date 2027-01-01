@@ -79,6 +79,16 @@ for (const pass of ["$audit", "$repair", "$repair/$target"]) {
       .some((line) => line.includes("grep -q") && line.includes("--- PASS: " + pass + " ")),
   );
 }
+assert(
+  consoleWorkflow.includes(
+    "-run '^TestSourceConsoleExtendedWindowProcessRestoresBothGenerations$'",
+  ),
+);
+assert(
+  consoleWorkflow.includes(
+    "grep -q '^--- PASS: TestSourceConsoleExtendedWindowProcessRestoresBothGenerations '",
+  ),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -93,6 +103,101 @@ assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProce
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_console.py",
+    "test_manual_window_is_per_confirmation_and_never_derived_from_request_size",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_console.py",
+    "test_small_profile_does_not_accept_an_attempt_time_override",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "scripts/test_source_schedule_console.py",
+    "test_local_window_persists_across_enable_pause_and_restart",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "scripts/test_source_schedule_console.py",
+    "test_extended_window_keeps_receiver_deadline_on_scheduled_capture",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_delegated_window_is_locally_selected_before_any_order",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_lost_reply_cannot_adopt_an_increased_local_window",
+  ],
+  [
+    ["REQ-44", "REQ-18"],
+    "scripts/test_source_manual_agent.py",
+    "test_manual_attempt_rejects_small_profile_or_invalid_window_before_intent",
+  ],
+  [
+    ["REQ-44", "REQ-18"],
+    "scripts/test_source_manual_agent.py",
+    "test_extended_capture_clamps_to_policy_intent_and_grant_only_with_progress",
+  ],
+  [
+    ["REQ-44", "REQ-18"],
+    "scripts/test_source_manual_agent.py",
+    "test_observed_run_monotonic_window_clock_changes_and_stop_grace",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_schedule_agent.py",
+    "test_extended_attempt_requires_large_profile_and_whole_minutes",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_schedule_agent.py",
+    "test_extended_pass_uses_verified_attempt_and_earliest_deadline",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_schedule_agent.py",
+    "test_assignment_and_policy_replay_preserve_local_attempt",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_capture_and_resume_offer_attempt_limit_only_above_64_mib",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_attempt_limit_is_read_only_while_running",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_schedule_attempt_choice_only_for_large_selected_profile_at_creation",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_existing_schedule_attempt_limit_is_read_only",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-44"],
+    "internal/sourceagent/assignment_window_linux_test.go",
+    "TestSourceAssignmentAttemptWindowBoundaries",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-44"],
+    "internal/sourceagent/assignment_window_linux_test.go",
+    "TestSourceAssignmentPreservesLocalAttemptWindow",
+  ],
+  [
+    ["REQ-18", "REQ-19", "REQ-49"],
+    "internal/sourceagent/console_process_linux_test.go",
+    "TestSourceConsoleExtendedWindowProcessRestoresBothGenerations",
+  ],
   [
     ["REQ-17", "REQ-19"],
     "internal/sourceagent/paused_checkpoint_linux_test.go",

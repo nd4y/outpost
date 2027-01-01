@@ -189,6 +189,47 @@ class ScheduleConsoleTests(unittest.TestCase):
         self.assertFalse(self.agent.sets[-1]["enabled"])
         self.assertFalse(self.agent.passes)
 
+    def test_extended_window_keeps_receiver_deadline_on_scheduled_capture(self):
+        self.agent.validate = mock.Mock(return_value=100 << 30)
+        self.open()
+        self.act("schedule-create", intervalMinutes="30", attemptMinutes="90")
+        self.act("schedule-enable", intervalMinutes="30")
+        start = self.agent.schedule_pass
+        received = []
+
+        def capture(config, head, *, pass_id, reconcile_only, deadline_unix):
+            received.append((config["attemptSeconds"], deadline_unix))
+            start(config, head, pass_id=pass_id, reconcile_only=reconcile_only)
+
+        self.agent.schedule_pass = capture
+        self.control.end = int(time.time()) - 1
+        self.due()
+        self.assertEqual(self.clock.error, "CHECK_SOURCE")
+        self.assertEqual(self.agent.passes, [])
+        self.control.end = int(time.time()) + 900
+        self.due()
+        self.join()
+        self.clock.tick()
+        self.assertEqual(received, [(5400, self.control.end)])
+        self.assertEqual(self.app.state["sequence"], 1)
+
+    def test_local_window_persists_across_enable_pause_and_restart(self):
+        with self.assertRaises(ValueError):
+            self.act("schedule-create", intervalMinutes="30", attemptMinutes="120")
+        self.agent.validate = mock.Mock(return_value=(64 << 20) + 1)
+        self.open()
+        self.act("schedule-create", intervalMinutes="30", attemptMinutes="120")
+        self.assertEqual(self.clock.view()["attemptMinutes"], 120)
+        self.open()
+        self.clock.tick()
+        self.assertEqual(self.clock.view()["attemptMinutes"], 120)
+        with self.assertRaises(ValueError):
+            self.act("schedule-enable", intervalMinutes="30", attemptMinutes="1440")
+        self.act("schedule-enable", intervalMinutes="30")
+        self.act("schedule-pause")
+        self.assertEqual([x["attemptSeconds"] for x in self.agent.sets], [7200, 7200, 7200])
+        self.assertEqual(self.agent.passes, [])
+
     def test_first_capture_now_is_optional_and_only_valid_on_explicit_enable(self):
         with self.assertRaises(ValueError):
             self.act("schedule-create", intervalMinutes="15", startNow="yes")

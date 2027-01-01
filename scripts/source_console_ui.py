@@ -94,7 +94,34 @@ def _text(value):
 
 
 def _limit(profile, tr):
+    if "limitBytes" not in profile:
+        return tr("Неизвестно", "Unknown")
     return f"{_text(profile['limitBytes'])} {tr('Б', 'B')}"
+
+
+def _attempt_label(tr):
+    return tr("Лимит времени на одну попытку в минутах", "Time limit per attempt in minutes")
+
+
+def _attempt_input(action, tr):
+    field = f"{action}-attempt"
+    hint = tr("Введите целое число от 10 до 1440. Попытка может завершиться раньше. "
+              "Лимит не продлевает срок действия полномочий.",
+              "Enter a whole number from 10 to 1440. The attempt may end sooner. "
+              "This limit does not extend authorization.")
+    return f"""
+    <label for="{field}">{_attempt_label(tr)}</label>
+    <input class="field" id="{field}" name="attemptMinutes" type="number" inputmode="numeric"
+           min="10" max="1440" step="1" value="10" aria-describedby="{field}-hint" required>
+    <p class="hint" id="{field}-hint">{hint}</p>"""
+
+
+def _attempt_row(status, tr):
+    if "attemptMinutes" not in status:
+        return ""
+    minutes = status["attemptMinutes"]
+    value = str(minutes) if type(minutes) is int and 10 <= minutes <= 1440 else tr("Неизвестно", "Unknown")
+    return f"<div><dt>{_attempt_label(tr)}</dt><dd>{value}</dd></div>"
 
 
 def _exclusions(paths, tr):
@@ -112,7 +139,7 @@ def _exclusion_effect(tr):
               "all its names. The scan limit is 128 entries, including excluded entries.")
 
 
-def _controls(view, token, lang, tr):
+def _controls(view, token, lang, tr, *, attempt_choice=False):
     phase = view["phase"]
     fields = ""
     if phase == "UNCONFIGURED":
@@ -151,6 +178,8 @@ def _controls(view, token, lang, tr):
     else:
         return ""
     local = ' data-manual-check' if action == "check-capture" else ""
+    if attempt_choice and action in ("capture", "resume"):
+        fields = _attempt_input(action, tr)
     return f"""
 <form method="post" action="/action">
   <input type="hidden" name="token" value="{_text(token)}">
@@ -172,7 +201,7 @@ def _schedule_time(seconds, tr):
     return f'<time datetime="{stamp:%Y-%m-%dT%H:%M:%SZ}">{stamp:%Y-%m-%d %H:%M:%S} UTC</time>'
 
 
-def _schedule_form(schedule, token, lang, tr, *, delegate=False):
+def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=False):
     phase = schedule["phase"]
     interval = ""
     start_now = ""
@@ -265,6 +294,8 @@ def _schedule_form(schedule, token, lang, tr, *, delegate=False):
            min="15" max="525600" step="1" value="{_text(minutes)}" aria-describedby="{prefix}-range" required>
     <p class="hint" id="{prefix}-range">{tr("Целое число от 15 до 525600. В сутках 1440 минут.",
                                           "Enter a whole number from 15 to 525600. One day is 1440 minutes.")}</p>"""
+    if attempt_choice and action in ("schedule-create", "schedule-delegate"):
+        interval += _attempt_input(action, tr)
     return f"""
   <form method="post" action="/action" aria-labelledby="{prefix}" autocomplete="off">
     {heading}
@@ -412,7 +443,7 @@ def _policy_change_form(schedule, token, lang, tr):
   </form>"""
 
 
-def _schedule_card(schedule, token, lang, tr):
+def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False):
     labels = {
         "ABSENT": tr("Не создано", "Not created"),
         "PAUSED": tr("Приостановлено", "Paused"),
@@ -453,6 +484,8 @@ def _schedule_card(schedule, token, lang, tr):
         stats.append((tr("Код ошибки", "Error code"), f'<code>{_text(schedule["errorCode"])}</code>'))
     info = _delegation_status(schedule, stats, tr) if delegated else ""
     rows = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in stats)
+    if phase != "ABSENT" or delegated:
+        rows += _attempt_row(schedule, tr)
     if held and schedule.get("policyPending"):
         detail = tr("Источник сверяет результат смены политики. Обновите страницу перед продолжением.",
                     "The source is checking the policy change. Refresh the page before continuing.")
@@ -468,10 +501,10 @@ def _schedule_card(schedule, token, lang, tr):
                   "Wait for the job to stop and refresh the status. You can then enable the schedule again.")
         controls = f'<p>{text}</p>'
     else:
-        controls = _schedule_form(schedule, token, lang, tr)
+        controls = _schedule_form(schedule, token, lang, tr, attempt_choice=attempt_choice)
         if phase == "ABSENT" and re.fullmatch("[0-9a-f]{64}", str(schedule.get("authority", ""))):
             local = tr("Локальное расписание", "Local schedule")
-            remote = _schedule_form(schedule, token, lang, tr, delegate=True)
+            remote = _schedule_form(schedule, token, lang, tr, delegate=True, attempt_choice=attempt_choice)
             controls = f'<div class="grid choices"><div><h3>{local}</h3>{controls}</div>{remote}</div>'
     content = f'<div class="grid"><dl>{rows}</dl>{controls}</div>' if rows else controls
     if (held and schedule.get("policyReviewAvailable") is True and not schedule.get("policyPending")
@@ -561,6 +594,7 @@ def _manual_progress(manual, token, lang, tr):
       <dl>
         <div><dt>{tr("Этап", "Stage")}</dt><dd>{stage}</dd></div>
         <div><dt>{tr("Прошло времени", "Elapsed time")}</dt><dd>{duration}</dd></div>
+        {_attempt_row(manual, tr)}
         <div><dt id="manual-files">{tr("Обработано записей", "Entries processed")}</dt><dd>{entries}</dd></div>
         {current}
         <div><dt>{tr("Последний замер", "Last measurement")}</dt><dd>{stamp}</dd></div>
@@ -636,6 +670,8 @@ def render(view, token, lang) -> str:
         generation += "</p>"
 
     profile = next((p for p in view["profiles"] if p["id"] == view["selected"]), None)
+    limit = profile.get("limitBytes") if profile and view["selected"] else None
+    attempt_choice = type(limit) is int and limit > (64 << 20)
     settings = []
     if profile:
         settings.extend([
@@ -674,14 +710,14 @@ def render(view, token, lang) -> str:
       <p>{status}</p>
       {generation}
       {_manual_progress(manual, token, lang, tr) if manual is not None else ""}
-      {"" if scheduled or manual is not None else _controls(view, token, lang, tr)}
+      {"" if scheduled or manual is not None else _controls(view, token, lang, tr, attempt_choice=attempt_choice)}
     </section>
     <section aria-labelledby="settings">
       <h2 id="settings">{tr("Параметры", "Settings")}</h2>
       <dl>{rows}</dl>
     </section>
   </div>
-  {_schedule_card(schedule, token, lang, tr) if schedule is not None else ""}
+  {_schedule_card(schedule, token, lang, tr, attempt_choice=attempt_choice) if schedule is not None else ""}
   <section class="history" aria-labelledby="history">
     <h2 id="history">{tr("История поколений", "Generation history")}</h2>
     {history}

@@ -56,9 +56,10 @@ def owner(state, allowed, authority=None):
     return record["selected"]
 
 
-def run_pass(agent, config, head, reconcile, pass_id):
+def run_pass(agent, config, head, reconcile, pass_id, deadline_unix=0):
     try:
-        agent.schedule_pass(config, head, pass_id=pass_id, reconcile_only=reconcile)
+        options = dict(deadline_unix=deadline_unix) if deadline_unix else {}
+        agent.schedule_pass(config, head, pass_id=pass_id, reconcile_only=reconcile, **options)
     except Exception:
         # A missing reply does not determine success. Read the durable head
         # and signed scheduler state before allowing any further operation.
@@ -164,14 +165,14 @@ class ConsoleSchedule:
         self.head = head
         return False
 
-    def _create(self, minutes, delegated=False):
+    def _create(self, minutes, delegated=False, *, attempt_seconds=600):
         state = self.app.state
         require(not self.owned and state["phase"] in ("READY", "COMPLETE") and self.app.control is not None)
         agent = self.agent
         # Before claiming a schedule keep the manual adapter's absence check.
         agent.validate()
         require(self.app.control.refresh())
-        config = self._config(1, False, minutes)
+        config = self._config(1, False, minutes, attempt_seconds=attempt_seconds)
         agent.schedule_owned = True
         try:
             require(agent.schedule_status() is None)
@@ -188,14 +189,14 @@ class ConsoleSchedule:
             agent.schedule_owned = self.owned
 
     @staticmethod
-    def _config(revision, enabled, minutes, *, start_now=False):
+    def _config(revision, enabled, minutes, *, start_now=False, attempt_seconds=600):
         seconds = integer(minutes, 15, 525600) * 60
         return validate_schedule_config(dict(format="outpost-source-schedule-1", revision=revision,
                                              enabled=enabled, intervalSeconds=seconds, retrySeconds=60,
-                                             attemptSeconds=600,
+                                             attemptSeconds=attempt_seconds,
                                              startUnix=int(time.time()) + (0 if start_now else seconds)))
 
-    def act(self, fields):
+    def act(self, fields, *, attempt_seconds=600):
         action = fields["action"]
         require(action in ACTIONS)
         if action in ("schedule-hold", "schedule-release", "schedule-review-policy", "schedule-apply-policy"):
@@ -216,7 +217,7 @@ class ConsoleSchedule:
             require(re.fullmatch(r"[1-9][0-9]{0,5}", fields["intervalMinutes"]))
             minutes = integer(int(fields["intervalMinutes"]), 15, 525600)
         if action in ("schedule-create", "schedule-delegate"):
-            self._create(minutes, delegated=action == "schedule-delegate")
+            self._create(minutes, delegated=action == "schedule-delegate", attempt_seconds=attempt_seconds)
         else:
             require(self.owned and self.record["desired"] is None)
             status = self._apply()
@@ -234,7 +235,8 @@ class ConsoleSchedule:
             start_now = fields.get("startNow") == "yes"
             if start_now:
                 require(enabled and not self.record["inFlight"] and not self.head["operation"])
-            config = self._config(current["revision"] + 1, enabled, minutes, start_now=start_now)
+            config = self._config(current["revision"] + 1, enabled, minutes, start_now=start_now,
+                                  attempt_seconds=current["attemptSeconds"])
             self._save(desired=config)
         self.check_at = 0.0
         self.status = None
@@ -256,6 +258,7 @@ class ConsoleSchedule:
                 extra.update(self.dispatch.view())
         return dict(phase=phase, enabled=config.get("enabled", False), revision=config.get("revision", 0),
                     intervalMinutes=config.get("intervalSeconds", 86400) // 60,
+                    attemptMinutes=config.get("attemptSeconds", 600) // 60,
                     nextUnix=status.get("nextUnix", 0), retryUnix=status.get("retryUnix", 0),
                     lastCompletedUnix=status.get("lastCompletedUnix", 0), attempts=status.get("attempts", 0),
                     errorCode=self.error or status.get("errorCode", ""),
@@ -328,8 +331,11 @@ class ConsoleSchedule:
                     self.dispatch.admit()
                 if not self.record["inFlight"]:
                     self._save(inFlight=secrets.token_hex(32))
+            deadline = 0
+            if config["enabled"] and config["attemptSeconds"] > 600:
+                deadline = integer(self.app.control.end, int(time.time()) + 1, 1 << 40)
             task = threading.Thread(target=run_pass,
-                                    args=(self.agent, config, self.head, reconcile, self.record["inFlight"]),
+                                    args=(self.agent, config, self.head, reconcile, self.record["inFlight"], deadline),
                                     name="outpost-source-pass")
             task.start()
             self.job = task

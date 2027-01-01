@@ -9,24 +9,58 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import source_console_ui as ui
 from source_control import PinnedControl
-from test_source_schedule_ui import Forms
+from test_source_schedule_ui import Forms, check_attempt_input
 
 
 TOKEN = 'token" & <private>'
 PRIVATE = "/private/never-render"
 
 
-def page(lang, *, source="RUNNING", schedule=None, **changes):
+def page(lang, *, source="RUNNING", schedule=None, profiles=(), selected="", can_recheck=False, **changes):
     manual = dict(phase="CAPTURING", elapsedSeconds=73, canPause=True, pauseRequested=False,
                   operation=PRIVATE, path=PRIVATE, error=PRIVATE)
     manual.update(changes)
-    view = dict(phase=source, message="RESUME" if source == "FAILED" else "", profiles=[],
-                selected="", sequence=0, generation="", history=[], revision="a" * 40,
-                schedule=schedule, manual=manual)
+    view = dict(phase=source, message="RESUME" if source == "FAILED" else "", profiles=profiles,
+                selected=selected, sequence=0, generation="", history=[], revision="a" * 40,
+                schedule=schedule, manual=manual, canRecheck=can_recheck)
     return ui.render(view, TOKEN, lang)
 
 
 class SourceManualUITests(unittest.TestCase):
+    def test_capture_and_resume_offer_attempt_limit_only_above_64_mib(self):
+        profile = dict(id="source", label="Source", target="A")
+        for lang in ("ru", "en"):
+            for source, action in (("READY", "capture"), ("COMPLETE", "capture"), ("FAILED", "resume")):
+                for limit in (None, "107374182400", 1 << 20, 64 << 20, (64 << 20) + 1, 100 << 30):
+                    selected = profile if limit is None else dict(profile, limitBytes=limit)
+                    html = page(lang, source=source, selected="source", profiles=[selected])
+                    forms = Forms(html)
+                    self.assertEqual(forms.actions(), [action])
+                    form, = forms.forms
+                    fields = {item["name"]: item for item in form["inputs"]}
+                    expected = ["token", "lang", "action", "confirm"]
+                    if limit in ((64 << 20) + 1, 100 << 30):
+                        expected.append("attemptMinutes")
+                        check_attempt_input(self, html, fields["attemptMinutes"], lang)
+                    self.assertCountEqual([field["name"] for field in form["inputs"]], expected)
+            for source in ("BLOCKED", "UNCONFIGURED"):
+                html = page(lang, source=source, selected="source", can_recheck=True,
+                            profiles=[dict(profile, limitBytes=100 << 30)])
+                self.assertNotIn('name="attemptMinutes"', html)
+
+    def test_manual_attempt_limit_is_read_only_while_running(self):
+        profile = dict(id="source", label="Source", target="A", limitBytes=100 << 30)
+        for lang, label, unknown in (("ru", "Лимит времени на одну попытку в минутах", "Неизвестно"),
+                                     ("en", "Time limit per attempt in minutes", "Unknown")):
+            self.assertNotIn(label, page(lang))
+            for minutes in (10, 90, 1440, 9, 1441, "<script>"):
+                html = page(lang, profiles=[profile], selected="source", attemptMinutes=minutes)
+                value = minutes if minutes in (10, 90, 1440) else unknown
+                self.assertIn(f"<dt>{label}</dt><dd>{value}</dd>", html)
+                self.assertNotIn("<script>", html)
+                self.assertNotIn('name="attemptMinutes"', html)
+                self.assertEqual(Forms(html).actions(), ["pause-capture"])
+
     def test_manual_progress_localizes_each_stage_without_claiming_success(self):
         for phase, ru, en in (
             ("STARTING", "Подготовка к запуску", "Starting"),

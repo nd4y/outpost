@@ -32,9 +32,9 @@ def policy_preview(**changes):
     return preview
 
 
-def page(lang, phase=None, source="READY", **changes):
-    view = dict(phase=source, message="RESUME" if source == "FAILED" else "", profiles=[],
-                selected="", sequence=0, generation="", history=[], revision="a" * 40)
+def page(lang, phase=None, source="READY", *, profiles=(), selected="", **changes):
+    view = dict(phase=source, message="RESUME" if source == "FAILED" else "", profiles=profiles,
+                selected=selected, sequence=0, generation="", history=[], revision="a" * 40)
     if phase is not None:
         schedule = dict(phase=phase, enabled=phase in ("READY", "RUNNING", "RETRY_WAIT"),
                         revision=0 if phase == "ABSENT" else 3,
@@ -65,8 +65,20 @@ class Forms(HTMLParser):
         return [field["value"] for form in self.forms for field in form["inputs"] if field["name"] == "action"]
 
 
+def check_attempt_input(test, html, field, lang):
+    label, notice = (("Лимит времени на одну попытку в минутах", "Лимит не продлевает срок действия полномочий.")
+                     if lang == "ru" else ("Time limit per attempt in minutes", "This limit does not extend authorization."))
+    test.assertEqual([field[k] for k in ("type", "inputmode", "min", "max", "step", "value")],
+                     ["number", "numeric", "10", "1440", "1", "10"])
+    test.assertIn("required", field)
+    test.assertEqual(html.count(f'id="{field["id"]}"'), 1)
+    test.assertIn(f'<label for="{field["id"]}">{label}</label>', html)
+    test.assertEqual(html.count(f'id="{field["aria-describedby"]}"'), 1)
+    test.assertIn(notice, html)
+
+
 class ScheduleUITests(unittest.TestCase):
-    def check_form(self, html, lang, action, minutes=None, *, start_now=False, approval=None):
+    def check_form(self, html, lang, action, minutes=None, *, start_now=False, approval=None, attempt=False):
         forms = Forms(html)
         form = forms.forms[forms.actions().index(action)]
         self.assertEqual(form["attrs"]["method"], "post")
@@ -79,6 +91,9 @@ class ScheduleUITests(unittest.TestCase):
         self.assertIn(f'id="{heading}"', html)
         fields = {item["name"]: item for item in form["inputs"]}
         expected = ["token", "lang", "action", "confirm"]
+        if attempt:
+            expected.append("attemptMinutes")
+            check_attempt_input(self, html, fields["attemptMinutes"], lang)
         if approval is not None:
             expected.append("approval")
             self.assertEqual(fields["approval"], dict(type="hidden", name="approval", value=approval))
@@ -106,6 +121,30 @@ class ScheduleUITests(unittest.TestCase):
         self.assertEqual(form["buttons"][0]["type"], "submit")
         self.assertEqual("data-schedule-policy" in form["buttons"][0], policy)
         self.assertEqual("data-schedule-pause" in form["buttons"][0], action in ("schedule-pause", "schedule-hold"))
+
+    def test_schedule_attempt_choice_only_for_large_selected_profile_at_creation(self):
+        profiles = [dict(id="big", label="Large", target="A", limitBytes=(64 << 20) + 1),
+                    dict(id="small", label="Small", target="B", limitBytes=64 << 20)]
+        for lang in ("ru", "en"):
+            for selected in ("big", "small", "", "missing"):
+                html = page(lang, "ABSENT", profiles=profiles, selected=selected, authority=SERVICE)
+                large = selected == "big"
+                self.assertEqual(html.count('name="attemptMinutes"'), 3 if large else 0)
+                self.check_form(html, lang, "schedule-create", 1440, attempt=large)
+                self.check_form(html, lang, "schedule-delegate", 1440, attempt=large)
+
+    def test_existing_schedule_attempt_limit_is_read_only(self):
+        profile = dict(id="mounted", label="Large", target="A", limitBytes=100 << 30)
+        held = delegation(hold=True, policyReviewAvailable=True)
+        for lang, label in (("ru", "Лимит времени на одну попытку в минутах"),
+                            ("en", "Time limit per attempt in minutes")):
+            for phase, options in (("PAUSED", {}), ("READY", {}), ("RUNNING", {}), ("RETRY_WAIT", {}),
+                                   ("READY", delegation()), ("PAUSED", held),
+                                   ("BLOCKED", dict(held, policyReview=policy_preview()))):
+                html = page(lang, phase, profiles=[profile], selected="mounted", attemptMinutes=1440, **options)
+                self.assertIn(f"<dt>{label}</dt><dd>1440</dd>", html)
+                self.assertNotIn('name="attemptMinutes"', html)
+            self.assertNotIn(label, page(lang, "PAUSED", profiles=[profile], selected="mounted"))
 
     def test_manual_without_schedule_module(self):
         for lang in ("ru", "en"):
