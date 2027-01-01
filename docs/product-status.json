@@ -1935,7 +1935,8 @@
         "scripts/source_dispatch.py",
         "internal/management/source_observation_linux.go",
         "internal/sourceorder/observation.go",
-        "internal/sourceagent/observation_linux.go"
+        "internal/sourceagent/observation_linux.go",
+        "internal/management/ui/app.js"
       ],
       "checks": [
         {
@@ -2097,10 +2098,18 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner reads installed source observations without replacing intent or accepting late replies"
+        },
+        {
+          "path": "internal/management/source_schedule_pairs_linux_test.go",
+          "name": "TestSourceScheduleHTTPIndependentPairs"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "source schedule dispatch isolates two receivers sharing one source profile"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "A signed source observation can show a subsequent local hold, failure or last completed sequence without revising the installation receipt. A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. Multi-profile dispatch, service rotation and reviewed migration after a policy change need separate coverage. Installation, long-outage and complete process-level acceptance."
+      "remaining": "A signed source observation can show a subsequent local hold, failure or last completed sequence without revising the installation receipt. A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. One control plane can schedule independent direct source and receiver pairs with separate scopes. One source process still owns one profile. Service rotation and reviewed migration after a policy change need separate coverage. Installation, long-outage and complete process-level acceptance."
     },
     {
       "id": "REQ-18",
@@ -8290,6 +8299,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "external audit history separates missing and verified generations per target"
+        },
+        {
+          "path": "internal/management/source_schedule_pairs_linux_test.go",
+          "name": "TestSourceScheduleHTTPIndependentPairs"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "source schedule dispatch isolates two receivers sharing one source profile"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -8710,6 +8727,10 @@
         {
           "path": "internal/worker/peer_recovery_linux_test.go",
           "name": "TestWorkerPeerRecoveryRejectsInvalidScope"
+        },
+        {
+          "path": "internal/management/source_schedule_pairs_linux_test.go",
+          "name": "TestSourceScheduleHTTPIndependentPairs"
         }
       ],
       "acceptance": ["AT-27"],
@@ -9455,6 +9476,10 @@
         {
           "path": "internal/peer/journal_history_linux_test.go",
           "name": "TestPeerJournalFullHTTPReplayPreservesReleasedLeaseAndReceipt"
+        },
+        {
+          "path": "internal/management/source_schedule_pairs_linux_test.go",
+          "name": "TestSourceScheduleHTTPIndependentPairs"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -14349,6 +14374,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "external audit history separates missing and verified generations per target"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "source schedule dispatch isolates two receivers sharing one source profile"
         }
       ],
       "acceptance": ["AT-31"],

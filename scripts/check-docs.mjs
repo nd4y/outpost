@@ -57,6 +57,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-17", "REQ-37", "REQ-38", "REQ-40"],
+    "internal/management/source_schedule_pairs_linux_test.go",
+    "TestSourceScheduleHTTPIndependentPairs",
+  ],
+  [
+    ["REQ-17", "REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "source schedule dispatch isolates two receivers sharing one source profile",
+  ],
+  [
     ["REQ-25", "REQ-26", "REQ-44"],
     "internal/peer/journal_history_linux_test.go",
     "TestPeerJournalServeHistoryAcrossSixPeers",

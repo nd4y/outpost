@@ -54,6 +54,14 @@ The console hides the schedule panel when the service confirms that the selected
 
 `TestSourceAssignmentDispatchConsoleProcess` covers owner requests, authenticated policy and assignment delivery, six console starts, a lost receipt response, a local hold and a later remote pause. It compares the signed observation with the owner's readback, checks rejection after a revision change and expects zero capture attempts. The separate two-version recovery test above checks actual backup and restore.
 
+### Independent schedules with one management service
+
+For two independent pairs, enroll each source and receiver separately. Give each receiver a signed single-domain policy with one direct ingress grant. Authorize its source to fetch only that receiver's configuration. Run one source process per pair with its own local hold, writable state, credentials and verified settings. Never point two processes at the same writer state or give two writers authority for one epoch.
+
+Select a receiver and domain, check both node IDs and the configuration digest, then send the assignment. Repeat for the other pair. A profile identifier can repeat across pairs. The tenant, receiver, domain, source and profile together identify the revision stream. Requests use a unique operation ID across the registry. The 256-assignment history bound is shared. An acknowledgment or observation from one pair cannot install or update the other pair's schedule. A receipt proves installation only.
+
+This layout does not multiplex multiple writers into one domain. A source fetching a full configuration must have permission for every scope in it. Keep separate receivers when their policy scopes must stay private.
+
 ### Schedule status delivery
 
 On the source, check **Schedule status delivery** separately from **Installation receipt**. While the installed assignment is valid, the console normally signs a fresh observation about every 30 seconds and sends it over the same mutually authenticated HTTPS channel. **Last accepted observation time** shows when the source observed the schedule (UTC). Check the delivery message as well. A previous time may remain visible after a failed attempt.

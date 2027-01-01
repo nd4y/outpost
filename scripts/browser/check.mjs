@@ -1271,6 +1271,188 @@ async function checkSourceSchedule(view, meta, domainURL) {
     release.resolve();
   }
 }
+async function checkSchedulePairs(view, meta) {
+  const tenant = meta.tenant,
+    source = "a".repeat(64),
+    profile = "b".repeat(64);
+  const expiresUnix = Math.floor(Date.now() / 1000) + 600;
+  const nodes = meta.url + "/api/v1/tenants/" + tenant + "/nodes";
+  const pairs = [
+    { node: meta.node, domain: meta.domain, digest: "c".repeat(64), revision: 3 },
+    { node: "d".repeat(64), domain: meta.otherDomain, digest: "e".repeat(64), revision: 17 },
+  ];
+  const started = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const writes = [];
+  await view.route("**/nodes/**", (route) => {
+    writes.push({ unexpected: route.request().url() });
+    return route.abort("blockedbyclient");
+  });
+  await view.route(nodes + "?limit=32", (route) =>
+    route.fulfill({
+      json: {
+        format: "outpost-management-nodes-1",
+        revision: 1,
+        items: pairs.map(({ node, domain }) => ({ node, domains: [domain], class: "trusted" })),
+      },
+    }),
+  );
+  for (const pair of pairs) {
+    const { node, domain, revision, digest: configurationDigest } = pair;
+    const scope = { tenant, node, domain, configurationDigest };
+    const path = nodes + "/" + node + "/domains/" + domain;
+    pair.url = path + "/source-schedule";
+    const policy = {
+      ...scope,
+      format: "outpost-management-domain-policy-1",
+      configurationRevision: 2,
+      configurationState: "ACTIVE",
+      transferState: "ACTIVE",
+      expiresUnix,
+      offlineUntilUnix: expiresUnix,
+      repository: "1".repeat(64),
+      writerEpoch: 1,
+      capabilities: [],
+      targets: [],
+      nodes: [source, node].map((id) => ({ id, class: "trusted" })),
+      sources: [
+        { node: source, profile, ingress: node, state: "ACTIVE", revision: 1, expiresUnix },
+      ],
+      placement: {
+        domain,
+        holders: [node],
+        transit: [source],
+        allowedClasses: ["trusted"],
+        edges: [{ from: source, to: node, mode: "push" }],
+      },
+    };
+    let status = {
+      ...scope,
+      format: "outpost-source-schedule-status-1",
+      source,
+      profile,
+      service: "f".repeat(64),
+      expiresUnix,
+      revision,
+      phase: "NONE",
+      enabled: false,
+      intervalMinutes: 0,
+    };
+    await view.route(path + "/*", async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") {
+        if (request.url() === path + "/policy") return route.fulfill({ json: policy });
+        if (request.url() === pair.url) return route.fulfill({ json: status });
+        return route.fulfill({ status: 404, json: unavailableError });
+      }
+      const body = request.postDataJSON();
+      writes.push({ url: request.url(), method: request.method(), body });
+      status = {
+        ...status,
+        phase: "PENDING",
+        revision: revision + 1,
+        enabled: body.enabled,
+        intervalMinutes: body.intervalMinutes,
+        operationId: body.operationId,
+        orderDigest: String(writes.length).repeat(64),
+        issuedUnix: Math.floor(Date.now() / 1000),
+      };
+      if (pair === pairs[0]) {
+        started.resolve();
+        await release.promise;
+      }
+      return route.fulfill({ json: status });
+    });
+  }
+  const details = view.locator("#schedule-details");
+  const check = async (pair, revision) => {
+    await contains(view, "#schedule-details", pair.digest);
+    assert.equal(await view.locator("#domain").inputValue(), pair.domain);
+    assert.equal(await view.locator("#node").inputValue(), pair.node);
+    const visible = await details
+      .locator("dt")
+      .evaluateAll((terms) =>
+        Object.fromEntries(
+          terms
+            .filter((t) => t.nextElementSibling.getClientRects().length)
+            .map((t) => [t.dataset.i18n, t.nextElementSibling.innerText]),
+        ),
+      );
+    const expected = {
+      tenant,
+      domain: pair.domain,
+      scheduleReceiver: pair.node,
+      source,
+      profile,
+      scheduleDigest: pair.digest,
+      revision: String(revision),
+    };
+    for (const [key, value] of Object.entries(expected)) assert.equal(visible[key], value, key);
+  };
+  const [a, b] = pairs;
+  const select = view.locator("#node"),
+    mode = view.locator("#schedule-mode");
+  const minutes = view.locator("#schedule-minutes"),
+    confirm = view.locator("#schedule-confirm");
+  const send = view.locator("#schedule-send");
+  await view.goto(meta.url);
+  await select.selectOption(a.node);
+  await check(a, a.revision);
+  await mode.selectOption("enable");
+  await minutes.fill("37");
+  await confirm.check();
+  const headers = (request) => assert.equal(request.headers()["x-outpost-request"], "1");
+  const late = await readReply(
+    view,
+    a.url,
+    "POST",
+    200,
+    async () => {
+      try {
+        await send.press("Enter");
+        await sessionDeadline(started.promise);
+        await select.selectOption(b.node);
+        await check(b, b.revision);
+        assert.equal(await mode.inputValue(), "");
+        assert.equal(await minutes.inputValue(), "1440");
+        assert(!(await confirm.isChecked()));
+        await mode.selectOption("pause");
+        await minutes.fill("83");
+        await confirm.check();
+      } finally {
+        release.resolve();
+      }
+    },
+    headers,
+  );
+  await check(b, b.revision);
+  assert(!(await details.innerText()).includes(late.operationId));
+  assert(await confirm.isChecked());
+  const saved = await readReply(view, b.url, "POST", 200, () => send.press("Enter"), headers);
+  await contains(view, "#schedule-details", saved.operationId);
+  await check(b, b.revision + 1);
+  assert.notEqual(saved.operationId, late.operationId);
+  assert.equal(writes.length, 2);
+  for (const [i, pair] of pairs.entries()) {
+    const operationId = [late, saved][i].operationId;
+    assert.match(operationId, /^[0-9a-f]{64}$/);
+    assert.deepEqual(writes[i], {
+      url: pair.url,
+      method: "POST",
+      body: {
+        format: "outpost-source-schedule-control-1",
+        operationId,
+        source,
+        profile,
+        configurationDigest: pair.digest,
+        expectedRevision: pair.revision,
+        enabled: i === 0,
+        intervalMinutes: i === 0 ? 37 : 83,
+      },
+    });
+  }
+}
+
 async function checkSourceObservation(view, meta, domainURL) {
   const url = domainURL + "/source-schedule";
   const observationURL = url + "/observation";
@@ -2691,6 +2873,15 @@ try {
     observePage(view);
     try {
       await checkSourceSchedule(view, meta, domainURL);
+    } finally {
+      await view.close();
+    }
+  });
+  await test("source schedule dispatch isolates two receivers sharing one source profile", async () => {
+    const view = await owner.newPage();
+    observePage(view);
+    try {
+      await checkSchedulePairs(view, meta);
     } finally {
       await view.close();
     }
