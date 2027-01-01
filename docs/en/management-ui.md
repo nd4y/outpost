@@ -53,6 +53,12 @@ An operator can still read a receipt if the policy request succeeds but the node
 
 Under **Copies**, an owner can [request a receiver report or change its schedule](report-pull.md) when a collector is installed for the selected scope. The last delivery time describes the exchange. Use the original observation time to judge freshness. A failed delivery leaves the previous signed report visible. Refresh after an interrupted request before deciding whether to retry.
 
+## Check the source schedule
+
+1. As owner, select the receiver and domain. Under **Placement**, find **Source backup schedule** for the [approved direct profile](source-scheduling.md#scheduling-from-the-management-service). Compare the requested interval and mode with the installation time and local revision. A pending order has no observation.
+2. After **The source confirmed schedule installation**, select **Refresh schedule**. This reads the status without issuing another order. Under **Local schedule on the source**, check whether the schedule is enabled, on local hold or blocked. Check the phase, next run or retry, attempts, error code and last completed generation. A scheduled time shown during a pause does not promise a start.
+3. Check the observation time and age at read using the browser device clock. The service applies its report age limit, capped at 120 seconds. Treat stale observations as history. If no observation has arrived, access is denied or the reading fails, check the source console before acting. A completed run alone cannot establish copy coverage or recoverability.
+
 ## Loading the console in several tabs
 
 The two-tab check records a single successful request for the initial node list in each tab. It reads a copy of that same response to the end and verifies that the expected node appears in the list and the selector. A duplicate request, an HTTP error or a truncated response fails the check. A late browser transport event for a response already verified in full does not trigger a retry.

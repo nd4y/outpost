@@ -20,6 +20,22 @@ func TestCLISourceAssignmentReviewRequiresPrivateInputsOnly(t *testing.T) {
 	checkAssignmentFlags(t, "source-schedule-review")
 }
 
+func TestCLISourceObservationRequiresPrivateInputsOnly(t *testing.T) {
+	checkAssignmentFlags(t, "source-schedule-observe")
+	dir := teststore.Root(t)
+	input := filepath.Join(dir, "observation.json")
+	missing := filepath.Join(dir, "not-a-profile.json")
+	for _, body := range []string{`{}`, `{"format":"outpost-source-observation-input-1","hold":null}`, `{"format":"outpost-source-assignment-input-1","document":"e30="}`} {
+		if err := os.WriteFile(input, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := run(t.Context(), []string{"source-schedule-observe", "--bootstrap", missing, "--input", input})
+		if !errors.Is(err, errUsage) {
+			t.Fatal("malformed input reached runtime", err)
+		}
+	}
+}
+
 func checkAssignmentFlags(t *testing.T, command string) {
 	t.Helper()
 	for _, args := range [][]string{

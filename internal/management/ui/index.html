@@ -142,6 +142,13 @@
           <h3 id="schedule-title" data-i18n="scheduleTitle">Source backup schedule</h3>
           <p id="schedule-status" role="status" aria-atomic="true"></p>
           <div id="schedule-details"></div>
+          <div id="source-observation" role="group" aria-labelledby="observation-title" hidden>
+            <h4 id="observation-title" data-i18n="observationTitle">
+              Local schedule on the source
+            </h4>
+            <p id="observation-status" role="status" aria-atomic="true"></p>
+            <div id="observation-details"></div>
+          </div>
           <p id="schedule-help" data-i18n="scheduleHelp">
             The source owner must approve this service and a minimum interval locally. The first
             backup waits one interval after activation. An offline source may keep running until it

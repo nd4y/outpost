@@ -34,6 +34,7 @@ const words = {
     scheduleHelp:
       "The source owner must approve this service and a minimum interval locally. The first backup waits one interval after activation. An offline source may keep running until it receives the pause. Installation alone does not confirm a backup.",
     scheduleMode: "Requested action",
+    scheduleIntent: "Owner's request",
     scheduleEnable: "Enable scheduled backups",
     schedulePause: "Pause scheduled backups",
     scheduleMinutes: "Interval in minutes (15-525600)",
@@ -47,7 +48,36 @@ const words = {
     scheduleService: "Service ID for local approval",
     scheduleIssued: "Issued",
     scheduleInstalled: "Installed",
-    scheduleLocal: "Local revision",
+    scheduleLocal: "Local revision at installation",
+    observationTitle: "Local schedule on the source",
+    observationRefresh: "Refresh the schedule to check the source's local state.",
+    observationNone: "No observation yet for this installation. Check the source locally.",
+    observationCurrent: "The observation was current when read.",
+    observationStale: "Historical observation only. Refresh the schedule or check the source.",
+    observationInvalid:
+      "The observation could not be matched to this installation. Refresh the schedule.",
+    observationHint:
+      "Times describe the local schedule. A completed run does not prove that copies are complete or recoverable.",
+    observationHeld: "The source does not fetch new assignments while the local hold is active.",
+    observationReleased:
+      "The local hold was released. The schedule remains paused until a new assignment.",
+    observationAge: "Age when read on this device",
+    observationUpdated: "Local schedule updated",
+    observationRevision: "Observed local revision",
+    observationEnabled: "Enabled locally",
+    observationHold: "Local hold",
+    observationBlocked: "Blocked on the source",
+    observationNext: "Next scheduled time",
+    observationPausedTime: "Scheduled time while paused",
+    observationRetry: "Retry time",
+    observationLast: "Last completed run on the source",
+    observationSequence: "Last completed sequence",
+    observationGeneration: "Last completed generation",
+    observationReady: "Ready",
+    observationPaused: "Paused",
+    observationRunning: "Running",
+    observationWaiting: "Waiting to retry",
+    observationNoCode: "No error code reported",
     scheduleUnknown:
       "Request outcome unknown. Refresh the schedule and check the operation ID before any new request.",
     scheduleChanged:
@@ -499,6 +529,7 @@ const words = {
     scheduleHelp:
       "Владелец источника должен разрешить этот сервис и задать минимальный интервал на самом источнике. Первое копирование начнётся через один интервал. Без связи источник может продолжать работу, пока не получит запрос на паузу. Подтверждение установки расписания не означает, что копия создана.",
     scheduleMode: "Что сделать",
+    scheduleIntent: "Запрос владельца",
     scheduleEnable: "Включить копирование по расписанию",
     schedulePause: "Приостановить копирование по расписанию",
     scheduleMinutes: "Интервал в минутах (15-525600)",
@@ -512,7 +543,35 @@ const words = {
     scheduleService: "Идентификатор сервиса для согласования на источнике",
     scheduleIssued: "Время выдачи",
     scheduleInstalled: "Время установки",
-    scheduleLocal: "Локальная ревизия",
+    scheduleLocal: "Локальная редакция при установке",
+    observationTitle: "Расписание на самом источнике",
+    observationRefresh: "Обновите расписание, чтобы проверить состояние на источнике.",
+    observationNone: "После установки наблюдений ещё нет. Проверьте состояние на источнике.",
+    observationCurrent: "При чтении наблюдение было актуальным.",
+    observationStale: "Это устаревшие данные. Обновите расписание или проверьте источник.",
+    observationInvalid: "Не удалось связать наблюдение с этой установкой. Обновите расписание.",
+    observationHint:
+      "Время относится к локальному расписанию. Завершение запуска не подтверждает полноту копий или возможность восстановления.",
+    observationHeld:
+      "Пока действует локальная блокировка, источник не запрашивает новые назначения.",
+    observationReleased: "Локальная блокировка снята. Пауза сохранится до нового назначения.",
+    observationAge: "Возраст при чтении по часам устройства",
+    observationUpdated: "Расписание изменено на источнике",
+    observationRevision: "Локальная редакция при наблюдении",
+    observationEnabled: "Включено на источнике",
+    observationHold: "Локальная блокировка",
+    observationBlocked: "Выполнение заблокировано",
+    observationNext: "Следующий запуск по расписанию",
+    observationPausedTime: "Время по расписанию на паузе",
+    observationRetry: "Время повтора",
+    observationLast: "Последний завершённый запуск на источнике",
+    observationSequence: "Номер последнего завершённого поколения",
+    observationGeneration: "Последнее завершённое поколение",
+    observationReady: "Готово к запуску",
+    observationPaused: "Приостановлено",
+    observationRunning: "Выполняется",
+    observationWaiting: "Ожидает повтора",
+    observationNoCode: "Код ошибки не указан",
     scheduleUnknown:
       "Результат запроса неизвестен. Обновите расписание и сверьте идентификатор операции перед новым запросом.",
     scheduleChanged:
@@ -1872,6 +1931,201 @@ function resetScheduleForm(status, draft = null) {
   $("schedule-minutes").value = keep ? draft.minutes : String(status?.intervalMinutes || 1440);
   $("schedule-confirm").checked = false;
 }
+const observationPhases = {
+  READY: "observationReady",
+  PAUSED: "observationPaused",
+  RUNNING: "observationRunning",
+  RETRY_WAIT: "observationWaiting",
+};
+const observationErrors = new Set([
+  "CANCELLED",
+  "TIMEOUT",
+  "COPY_THRESHOLD_PENDING",
+  "AUTHORITY_UNAVAILABLE",
+  "CAPACITY",
+  "SOURCE_CHANGED",
+  "IO_UNAVAILABLE",
+  "SCHEDULE_CHANGED",
+  "EXPORT_NOT_ADVANCED",
+]);
+const observationMessages = {
+  LOADING: "loading",
+  REFRESH: "observationRefresh",
+  NONE: "observationNone",
+  CURRENT: "observationCurrent",
+  STALE: "observationStale",
+  OFFLINE: "offline",
+  DENIED: "pullDenied",
+  UNAVAILABLE: "pullUnavailable",
+  INVALID: "observationInvalid",
+};
+const observationScope = [
+  "tenant",
+  "node",
+  "domain",
+  "source",
+  "profile",
+  "revision",
+  "orderDigest",
+];
+const observationViewFields = new Set([
+  "format",
+  ...observationScope,
+  "configurationDigest",
+  "state",
+  "observation",
+]);
+const observationFields = new Set([
+  "format",
+  ...observationScope,
+  "operationId",
+  "localRevision",
+  "observedUnix",
+  "updatedUnix",
+  "enabled",
+  "hold",
+  "blocked",
+  "phase",
+  "nextUnix",
+  "retryUnix",
+  "lastSequence",
+  "lastGeneration",
+  "lastCompletedUnix",
+  "attempts",
+  "errorCode",
+  "signature",
+]);
+
+// The registry authenticates the source signature. Match its projection to
+// this exact installation before showing even an empty or historical result.
+function checkedObservation(data, order) {
+  const matches = (item) => observationScope.every((key) => item[key] === order[key]);
+  if (
+    data?.format !== "outpost-source-observation-view-1" ||
+    Object.keys(data).some((key) => !observationViewFields.has(key)) ||
+    !matches(data) ||
+    data.configurationDigest !== order.configurationDigest
+  )
+    throw new Error("INVALID");
+  if (data.state === "NONE" && !Object.hasOwn(data, "observation")) return { state: "NONE" };
+  const o = data.observation;
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    !["CURRENT", "STALE"].includes(data.state) ||
+    o?.format !== "outpost-source-observation-1" ||
+    Object.keys(o).some((key) => !observationFields.has(key)) ||
+    !matches(o) ||
+    o.operationId !== order.operationId ||
+    !positiveInteger(o.localRevision) ||
+    o.localRevision !== order.localRevision + (order.enabled && !o.enabled ? 1 : 0) ||
+    (!order.enabled && o.enabled) ||
+    !scheduleTime(o.observedUnix) ||
+    o.observedUnix > now ||
+    o.observedUnix >= order.expiresUnix ||
+    !scheduleTime(o.updatedUnix) ||
+    o.updatedUnix < order.appliedUnix ||
+    o.updatedUnix > o.observedUnix ||
+    ![o.enabled, o.hold, o.blocked].every((v) => typeof v === "boolean") ||
+    (o.hold && o.enabled) ||
+    typeof o.phase !== "string" ||
+    !Object.hasOwn(observationPhases, o.phase) ||
+    (o.phase === "PAUSED") !== !o.enabled ||
+    !scheduleTime(o.nextUnix) ||
+    (Object.hasOwn(o, "retryUnix") && !scheduleTime(o.retryUnix)) ||
+    ![o.lastSequence, o.attempts].every((v) => Number.isSafeInteger(v) && v >= 0) ||
+    (o.lastSequence === 0
+      ? Object.hasOwn(o, "lastGeneration") || Object.hasOwn(o, "lastCompletedUnix")
+      : !coverageID(o.lastGeneration) ||
+        !scheduleTime(o.lastCompletedUnix) ||
+        o.lastCompletedUnix > o.updatedUnix) ||
+    (Object.hasOwn(o, "errorCode") && !observationErrors.has(o.errorCode)) ||
+    typeof o.signature !== "string" ||
+    !/^[A-Za-z0-9+/]{85}[AQgw]==$/.test(o.signature)
+  )
+    throw new Error("INVALID");
+  return { state: data.state, sample: o, age: now - o.observedUnix };
+}
+
+function observationCurrent(view, order) {
+  return (
+    order?.phase === "APPLIED" &&
+    state.schedule === view &&
+    view.status === order &&
+    !view.busy &&
+    !view.error &&
+    !view.expired &&
+    view.policy === state.policy &&
+    view.grant === scheduleGrant(scope()) &&
+    order.expiresUnix * 1000 > Date.now()
+  );
+}
+
+let observationTimer;
+function renderSourceObservation() {
+  clearTimeout(observationTimer);
+  const view = state.schedule;
+  const box = $("source-observation");
+  const status = $("observation-status");
+  const details = $("observation-details");
+  box.hidden = !observationCurrent(view, view?.status);
+  details.replaceChildren();
+  status.textContent = "";
+  delete status.dataset.state;
+  if (box.hidden) return;
+  const info = view.observation || { state: "REFRESH" };
+  const o = info.sample;
+  if (info.state === "CURRENT") {
+    // The server can impose a shorter age. Never reclassify STALE as current.
+    const remaining = (o.observedUnix + 120 + 1) * 1000 - Date.now();
+    if (remaining <= 0) info.state = "STALE";
+    else observationTimer = setTimeout(renderSourceObservation, remaining);
+  }
+  status.dataset.state = info.state;
+  status.textContent = tr(observationMessages[info.state]);
+  if (!o) return;
+  const rows = [
+    ["observed", date(o.observedUnix)],
+    ["observationAge", `${info.age} ${tr("secondUnit")}`],
+    ["observationUpdated", date(o.updatedUnix)],
+    ["observationRevision", o.localRevision],
+    ["status", tr(observationPhases[o.phase])],
+    ["observationEnabled", tr(o.enabled ? "yes" : "no")],
+    ["observationHold", tr(o.hold ? "yes" : "no")],
+    ["observationBlocked", tr(o.blocked ? "yes" : "no")],
+    [o.enabled ? "observationNext" : "observationPausedTime", date(o.nextUnix)],
+  ];
+  if (o.retryUnix) rows.push(["observationRetry", date(o.retryUnix)]);
+  rows.push(
+    ["attempts", o.attempts],
+    ["error", o.errorCode || tr("observationNoCode")],
+    ["observationLast", date(o.lastCompletedUnix)],
+  );
+  if (o.lastSequence)
+    rows.push(["observationSequence", o.lastSequence], ["observationGeneration", o.lastGeneration]);
+  if (o.hold) details.append(localized("p", "observationHeld"));
+  else if (view.status.enabled && !o.enabled) details.append(localized("p", "observationReleased"));
+  pairs(details, rows);
+  details.append(localized("p", "observationHint", "muted"));
+}
+
+async function loadSourceObservation(view, s, signal) {
+  const order = view.status;
+  if (signal.aborted || !observationCurrent(view, order)) return;
+  view.observation = { state: "LOADING" };
+  renderSourceObservation();
+  let info;
+  try {
+    const data = await api(`${domainPath(s)}/source-schedule/observation`, { signal });
+    info = checkedObservation(data, order);
+  } catch (e) {
+    const code = ["OFFLINE", "DENIED", "INVALID"].includes(e.message) ? e.message : "UNAVAILABLE";
+    info = { state: code };
+  }
+  if (signal.aborted || !observationCurrent(view, order)) return;
+  view.observation = info;
+  renderSourceObservation();
+}
+
 let scheduleTimer;
 function checkScheduleDeadline() {
   clearTimeout(scheduleTimer);
@@ -1902,6 +2156,7 @@ function renderSchedule() {
     view.grant === scheduleGrant(scope(), true) &&
     !(view.busy === "loading" && view.initial);
   panel.hidden = !active;
+  renderSourceObservation();
   details.replaceChildren();
   message.textContent = "";
   if (!active) {
@@ -1935,7 +2190,7 @@ function renderSchedule() {
   ];
   if (p.phase !== "NONE") {
     rows.push(
-      ["scheduleMode", tr(p.enabled ? "scheduleEnable" : "schedulePause")],
+      ["scheduleIntent", tr(p.enabled ? "scheduleEnable" : "schedulePause")],
       ["scheduleInterval", p.intervalMinutes],
       ["operationId", p.operationId],
       ["scheduleIssued", date(p.issuedUnix)],
@@ -1987,6 +2242,7 @@ async function loadSourceSchedule(draft = null) {
     view.busy = null;
     if (!signal.aborted) renderSchedule();
   }
+  if (current()) void loadSourceObservation(view, s, signal);
 }
 async function sendSourceSchedule() {
   const view = state.schedule,
@@ -2028,6 +2284,7 @@ async function sendSourceSchedule() {
   };
   const url = `${domainPath(s)}/source-schedule`;
   const check = (r) => checkedSchedule(r, s, view.grant, view.policy);
+  view.observation = null;
   view.busy = "pullPending";
   $("schedule-confirm").checked = false;
   renderSchedule();

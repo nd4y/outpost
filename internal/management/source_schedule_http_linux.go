@@ -33,12 +33,29 @@ func readSourceInput(w http.ResponseWriter, r *http.Request, target any, limit i
 	return nil
 }
 
+func readSourceDocument(w http.ResponseWriter, r *http.Request, format string) ([]byte, error) {
+	var input struct {
+		Format   string `json:"format"`
+		Document string `json:"document"`
+	}
+	if err := readSourceInput(w, r, &input, 16<<10, "format", "document"); err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(input.Document)
+	if input.Format != format || err != nil || len(raw) == 0 ||
+		len(raw) > sourceorder.MaxDocument || base64.StdEncoding.EncodeToString(raw) != input.Document {
+		return nil, ErrInvalid
+	}
+	return raw, nil
+}
+
 func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request, p Principal, tenant, node, domain string, suffix []string) {
 	if !storage.ID(domain) || r.URL.RawQuery != "" || len(suffix) > 1 {
 		failHTTP(w, ErrInvalid)
 		return
 	}
-	fromSource := len(suffix) == 1
+	observation := len(suffix) == 1 && suffix[0] == "observation"
+	fromSource := len(suffix) == 1 && !(observation && r.Method == http.MethodGet)
 	if !p.Allows(tenant, domain) || !fromSource && !p.Role("owner") ||
 		fromSource && (!p.Role("node") || !h.relays[p.Actor][node]) {
 		failHTTP(w, ErrDenied)
@@ -50,6 +67,10 @@ func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request
 			principal, configured := h.principals[source]
 			return h.relays[source][node] && (!configured || principal.Role("node") && principal.Allows(tenant, domain))
 		}}
+	if observation {
+		h.serveSourceObservation(w, r, access)
+		return
+	}
 	var control *SourceScheduleControl
 	var receipt []byte
 	switch {
@@ -65,21 +86,12 @@ func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request
 			return
 		}
 	case fromSource && suffix[0] == "receipt" && r.Method == http.MethodPut:
-		var input struct {
-			Format   string `json:"format"`
-			Document string `json:"document"`
-		}
-		if err := readSourceInput(w, r, &input, 16<<10, "format", "document"); err != nil {
+		var err error
+		receipt, err = readSourceDocument(w, r, "outpost-source-assignment-ack-1")
+		if err != nil {
 			failHTTP(w, err)
 			return
 		}
-		raw, err := base64.StdEncoding.Strict().DecodeString(input.Document)
-		if input.Format != "outpost-source-assignment-ack-1" || err != nil || len(raw) == 0 ||
-			len(raw) > sourceorder.MaxDocument || base64.StdEncoding.EncodeToString(raw) != input.Document {
-			failHTTP(w, ErrInvalid)
-			return
-		}
-		receipt = raw
 	default:
 		failHTTP(w, ErrInvalid)
 		return
@@ -105,4 +117,36 @@ func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request
 			Document string `json:"document"`
 		}{"outpost-source-assignment-delivery-1", base64.StdEncoding.EncodeToString(document)})
 	}
+}
+
+func (h *httpService) serveSourceObservation(w http.ResponseWriter, r *http.Request, access sourceScheduleAccess) {
+	var document []byte
+	switch r.Method {
+	case http.MethodGet:
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			failHTTP(w, ErrInvalid)
+			return
+		}
+	case http.MethodPut:
+		var err error
+		document, err = readSourceDocument(w, r, "outpost-source-observation-upload-1")
+		if err != nil {
+			failHTTP(w, err)
+			return
+		}
+		var observation sourceorder.Observation
+		if storage.Decode(document, &observation, sourceorder.MaxDocument) != nil || observation.Format != sourceorder.ObservationFormat {
+			failHTTP(w, ErrInvalid)
+			return
+		}
+	default:
+		failHTTP(w, ErrInvalid)
+		return
+	}
+	view, err := h.registry.sourceObservation(r.Context(), access, document, h.maxAge)
+	if err != nil {
+		failHTTP(w, err)
+		return
+	}
+	writeHTTP(w, http.StatusOK, view)
 }

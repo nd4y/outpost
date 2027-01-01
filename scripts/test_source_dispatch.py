@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -12,6 +13,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import source_console as console
+from source_control import ObservationUnsupported
 from source_console_agent import assignment_metadata, validate_schedule_config
 import test_source_schedule_console as fixture
 
@@ -101,6 +103,149 @@ class SourceDispatchTests(unittest.TestCase):
         self.poll()
         self.assertEqual(self.clock.error, "")
         self.assertTrue(self.clock.view()["acknowledged"])
+
+    def observe_fixture(self):
+        patch = mock.patch("source_dispatch.time", wraps=time)
+        self.timer = patch.start()
+        self.addCleanup(patch.stop)
+        self.timer.monotonic.return_value = 100
+        self.agent.observe_assignment = mock.Mock(return_value="signed")
+        self.control.observe_assignment = mock.Mock(return_value=("CURRENT", self.now))
+
+    def finish_observation(self, expected):
+        task = self.clock.dispatch.observation
+        self.assertIsNotNone(task)
+        task.join(3)
+        self.assertFalse(task.is_alive())
+        self.clock.dispatch.observe()
+        self.assertEqual(self.clock.view()["observationState"], expected)
+
+    def next_observation(self):
+        self.timer.monotonic.return_value += 30
+        self.clock.dispatch.observe()
+
+    def test_observation_waits_for_receipt_and_does_not_change_admission(self):
+        self.observe_fixture()
+        self.delegate()
+        self.order()
+        self.control.acknowledge.side_effect = lambda _: None
+        self.poll()
+        pending = self.clock.record["dispatch"]["receipt"]
+        self.assertTrue(pending)
+        self.agent.observe_assignment.assert_not_called()
+        self.assertEqual(self.clock.view()["observationState"], "NONE")
+        self.open()
+        self.control.acknowledge.side_effect = self.ack
+        self.poll()
+        self.control.acknowledge.assert_called_with(pending)
+        self.finish_observation("CURRENT")
+        config = self.clock.record["current"]
+        self.agent.observe_assignment.assert_called_once_with(config, self.service, 30, False, False)
+        self.control.observe_assignment.assert_called_once_with("signed")
+        self.assertEqual(self.clock.view()["observationUnix"], self.now)
+        stored = self.app.path.read_bytes()
+        for _ in range(3):
+            self.clock.tick()
+        self.assertEqual(self.agent.observe_assignment.call_count, 1)
+        with mock.patch.object(self.timer, "time", return_value=self.now + 120.5):
+            self.assertEqual(self.clock.view()["observationState"], "CURRENT")
+        with mock.patch.object(self.timer, "time", return_value=self.now + 121):
+            self.assertEqual(self.clock.view()["observationState"], "STALE")
+        for result, state in ((None, "OFFLINE"), (ObservationUnsupported(), "UNSUPPORTED"),
+                              (ValueError("private"), "FAILED"), (("CURRENT", True), "FAILED"),
+                              (("STALE", self.now), "STALE")):
+            self.control.observe_assignment.side_effect = [result]
+            self.next_observation()
+            self.finish_observation(state)
+            self.assertEqual(self.clock.view()["observationUnix"], self.now)
+            self.assertTrue(self.clock.view()["acknowledged"])
+            self.assertFalse(self.clock.view()["offline"])
+            self.clock.dispatch.admit()
+            self.assertEqual(self.app.path.read_bytes(), stored)
+        self.control.observe_assignment.side_effect = None
+        self.agent.observe_assignment.side_effect = RuntimeError("private")
+        self.order(enabled=False)  # Existing revision, different contents.
+        self.poll()
+        self.next_observation()
+        self.finish_observation("FAILED")
+        self.agent.observe_assignment.assert_called_with(config, self.service, 30, False, True)
+        self.assertEqual(self.clock.error, "CHECK_SOURCE")
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertNotIn("private", json.dumps(self.app.view()))
+
+    def test_hold_observation_drops_late_reply_and_never_fetches_an_order(self):
+        self.observe_fixture()
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def delayed(_):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError
+            return "CURRENT", self.now
+
+        self.control.observe_assignment.side_effect = delayed
+        self.install()
+        self.assertTrue(entered.wait(3))
+        task = self.clock.dispatch.observation
+        self.control.assignment.reset_mock()
+        self.control.acknowledge.reset_mock()
+        self.act("schedule-hold")
+        self.assertTrue(task.is_alive())
+        self.poll()
+        self.assertEqual(self.clock.view()["observationState"], "NONE")
+        release.set()
+        task.join(3)
+        self.assertFalse(task.is_alive())
+        self.assertEqual(self.clock.view()["observationUnix"], 0)
+        self.control.observe_assignment.side_effect = None
+        self.control.observe_assignment.return_value = ("STALE", self.now)
+        self.clock.dispatch.observe()
+        self.control.observe_assignment.assert_called_once_with("signed")
+        self.timer.monotonic.return_value += 1
+        self.clock.dispatch.observe()
+        self.finish_observation("STALE")
+        paused = self.clock.record["current"]
+        self.agent.observe_assignment.assert_called_with(paused, self.service, 30, True, False)
+        self.assertFalse(paused["enabled"])
+        self.control.assignment.assert_not_called()
+        self.control.acknowledge.assert_not_called()
+        self.assertFalse(self.clock.view()["acknowledged"])
+        self.act("schedule-release")
+        self.assertEqual(self.clock.view()["observationState"], "NONE")
+        self.control.observe_assignment.return_value = ("CURRENT", self.now)
+        self.next_observation()
+        self.finish_observation("CURRENT")
+        self.agent.observe_assignment.assert_called_with(paused, self.service, 30, False, False)
+        self.assertFalse(self.agent.passes)
+
+    def test_observation_stops_before_put_after_console_close(self):
+        self.observe_fixture()
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def delayed(*_):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError
+            return "signed"
+
+        self.agent.observe_assignment.side_effect = delayed
+        self.install()
+        self.assertTrue(entered.wait(3))
+        task = self.clock.dispatch.observation
+        self.open()
+        release.set()
+        task.join(3)
+        self.assertFalse(task.is_alive())
+        self.control.observe_assignment.assert_not_called()
+        self.assertEqual(self.clock.view()["observationState"], "NONE")
+        self.agent.observe_assignment.side_effect = None
+        self.control.pin = b"changed policy"
+        self.poll()
+        self.assertEqual(self.clock.error, "CHECK_SOURCE")
+        self.assertIsNone(self.clock.dispatch.observation)
+        self.control.observe_assignment.assert_not_called()
 
     def test_explicit_opt_in_and_pin_are_required_even_after_restart(self):
         self.assertEqual(self.clock.view()["authority"], self.service)

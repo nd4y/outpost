@@ -257,16 +257,49 @@ def check_installation(document, config, order=None):
             and integer(value["appliedUnix"]) == config["assignmentAppliedUnix"])
 
 
+def observation_data(document, grant):
+    """Only transport the compact, public fields produced by the local signer."""
+    raw = assignment_bytes(document)
+    value = decode(raw)
+    fields = ("format tenant node domain source profile operationId revision orderDigest localRevision "
+              "observedUnix updatedUnix enabled hold blocked phase nextUnix retryUnix lastSequence "
+              "lastGeneration lastCompletedUnix attempts errorCode signature").split()
+    optional = {"retryUnix", "lastGeneration", "lastCompletedUnix", "errorCode"}
+    require(list(value) == [k for k in fields if k not in optional or k in value]
+            and raw == json.dumps(value, separators=(",", ":"), allow_nan=False).encode("ascii")
+            and value["format"] == "outpost-source-observation-1")
+    for key, expected in (("tenant", grant["tenant"]), ("node", grant["ingress"]),
+                          ("domain", grant["trust"]["domain"]), ("source", grant["source"]),
+                          ("profile", grant["profile"])):
+        require(value[key] == identifier(expected))
+    identifier(value["operationId"])
+    identifier(value["orderDigest"])
+    for key in ("revision", "localRevision", "attempts", "lastSequence"):
+        integer(value[key], 0 if key in ("attempts", "lastSequence") else 1, (1 << 53) - 1)
+    for key in ("enabled", "hold", "blocked"):
+        require(type(value[key]) is bool)
+    require(not value["hold"] or not value["enabled"])
+    observed = integer(value["observedUnix"], 1, int(time.time()))
+    _schedule_fields(value, value["enabled"], observed)
+    binary(value["signature"], 64)
+    return value
+
+
 def schedule_result(status, profile):
     required = {"format", "profile", "config", "phase", "nextUnix", "lastSequence", "attempts", "updatedUnix"}
     optional = {"retryUnix", "lastGeneration", "lastCompletedUnix", "operation", "passID", "errorCode"}
     require(required <= set(status) <= required | optional)
     require(status["format"] == "outpost-source-schedule-state-1" and status["profile"] == profile)
     config = validate_schedule_config(status["config"])
+    _schedule_fields(status, config["enabled"], int(time.time()))
+    return status
+
+
+def _schedule_fields(status, enabled, latest):
     phase = status["phase"]
-    require(phase in ("READY", "RUNNING", "RETRY_WAIT") if config["enabled"] else phase == "PAUSED")
+    require(phase in ("READY", "RUNNING", "RETRY_WAIT") if enabled else phase == "PAUSED")
     integer(status["nextUnix"], 1, 1 << 40)
-    updated = integer(status["updatedUnix"], 1, int(time.time()))
+    updated = integer(status["updatedUnix"], 1, latest)
     integer(status["attempts"], 0)
     if integer(status["lastSequence"], 0):
         identifier(status["lastGeneration"])
@@ -286,7 +319,6 @@ def schedule_result(status, profile):
             "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED"))
     else:
         require("errorCode" not in status)
-    return status
 
 
 def check_limits(limits):
@@ -456,7 +488,7 @@ class Agent:
             require(command == "source-run" and not args and self.schedule_owned is False)
             raw = observed_run(argv, progress)
         else:
-            timeout = {"source-run": 600, "source-schedule-pass": 660}.get(command, 60)
+            timeout = {"source-run": 600, "source-schedule-pass": 660, "source-schedule-observe": 10}.get(command, 60)
             raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  env={}, check=True, timeout=timeout).stdout
         require(len(raw) <= 1 << 20)
@@ -723,6 +755,33 @@ class Agent:
                 and all(current[k] >= result[k] for k in ("updatedUnix", "attempts", "lastSequence"))
                 and hashlib.sha256(read(path, LIMIT)).hexdigest() == order["configurationDigest"])
         return current, reply["receipt"]
+
+    @guarded
+    def observe_assignment(self, expected, service, minimum_minutes, hold, blocked):
+        from source_control import POLICY, LIMIT
+        grant, _ = self._schedule_scope()
+        path = absolute(POLICY)
+        config = validate_schedule_config(expected).copy()
+        require(type(hold) is bool and type(blocked) is bool and not (hold and config["enabled"])
+                and config["assignmentService"] == identifier(service)
+                and config["intervalSeconds"] >= integer(minimum_minutes, 15, 525600) * 60
+                and hashlib.sha256(read(path, LIMIT)).hexdigest() == config["assignmentPolicy"])
+        start = int(time.time())
+        require(config["assignmentAppliedUnix"] <= start < config["assignmentUntilUnix"])
+        request = dict(format="outpost-source-observation-input-1", service=service,
+                       configurationFile=str(path), minimumMinutes=minimum_minutes,
+                       expected=config, hold=hold, blocked=blocked)
+        reply = self._schedule_command("source-schedule-observe", request)
+        require(set(reply) == {"format", "document"} and reply["format"] == "outpost-source-observation-result-1")
+        value = observation_data(reply["document"], grant)
+        require(value["revision"] == config["assignmentRevision"] and value["orderDigest"] == config["assignmentDigest"]
+                and value["localRevision"] == config["revision"] and value["enabled"] == config["enabled"]
+                and value["hold"] == hold and value["blocked"] == blocked
+                and value["updatedUnix"] >= config["assignmentAppliedUnix"] and value["observedUnix"] >= start
+                and time.time() < config["assignmentUntilUnix"])
+        self._schedule_scope()
+        require(hashlib.sha256(read(path, LIMIT)).hexdigest() == config["assignmentPolicy"])
+        return reply["document"]
 
     def _schedule_state(self, grant):
         state = self._status(grant)

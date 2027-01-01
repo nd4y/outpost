@@ -1054,6 +1054,275 @@ async function checkSourceSchedule(view, meta, domainURL) {
     release.resolve();
   }
 }
+async function checkSourceObservation(view, meta, domainURL) {
+  const url = domainURL + "/source-schedule";
+  const observationURL = url + "/observation";
+  const panel = view.locator("#source-observation");
+  const language = view.locator("#language");
+  const reload = view.locator("#schedule-refresh");
+  const details = view.locator("#observation-details");
+  const field = (key) => details.locator(`dt[data-i18n="${key}"] + dd`).innerText();
+  const status = (state) => view.locator(`#observation-status[data-state="${state}"]`).waitFor();
+  const seen = [];
+  let response;
+  let delay;
+  await view.route("**/source-schedule/observation", async (route) => {
+    const request = route.request();
+    seen.push([request.url(), request.method()]);
+    const result = response;
+    if (delay) {
+      delay.started.resolve();
+      await delay.release.promise;
+    }
+    return result ? route.fulfill(result) : route.abort("failed");
+  });
+  await view.goto(meta.url);
+  let policy;
+  const absent = await readReply(view, url, "GET", 404, async () => {
+    policy = await readReply(view, domainURL + "/policy", "GET", 200, () =>
+      selectScope(view, meta),
+    );
+  });
+  assert.deepEqual(absent, unavailableError);
+  const now = Math.floor((await view.evaluate(() => Date.now())) / 1000);
+  const [grant] = policy.sources;
+  const scope = {
+    tenant: meta.tenant,
+    node: meta.node,
+    domain: meta.domain,
+    source: grant.node,
+    profile: grant.profile,
+  };
+  const order = {
+    format: "outpost-source-schedule-status-1",
+    ...scope,
+    service: "3".repeat(64),
+    configurationDigest: policy.configurationDigest,
+    expiresUnix: Math.min(grant.expiresUnix, policy.offlineUntilUnix),
+    revision: 4,
+    phase: "PENDING",
+    enabled: true,
+    intervalMinutes: 45,
+    operationId: "4".repeat(64),
+    orderDigest: "5".repeat(64),
+    issuedUnix: now - 310,
+  };
+  let assignment = order;
+  await view.route(url, (route) => {
+    assert.equal(route.request().method(), "GET");
+    return route.fulfill({ json: assignment });
+  });
+  await view.locator("#refresh").press("Enter");
+  await contains(view, "#schedule-status", "Waiting for the source");
+  assert(await panel.isHidden());
+  assert.equal(seen.length, 0);
+
+  const installed = { ...order, phase: "APPLIED", appliedUnix: now - 300, localRevision: 7 };
+  assignment = installed;
+  const observation = {
+    format: "outpost-source-observation-1",
+    ...scope,
+    operationId: order.operationId,
+    revision: order.revision,
+    orderDigest: order.orderDigest,
+    localRevision: 8,
+    observedUnix: now - 3,
+    updatedUnix: now - 6,
+    enabled: false,
+    hold: true,
+    blocked: true,
+    phase: "PAUSED",
+    nextUnix: now + 90,
+    lastSequence: 11,
+    lastGeneration: meta.generation,
+    lastCompletedUnix: now - 120,
+    attempts: 2,
+    errorCode: "CAPACITY",
+    signature: Buffer.alloc(64, 1).toString("base64"),
+  };
+  const empty = {
+    format: "outpost-source-observation-view-1",
+    ...scope,
+    configurationDigest: order.configurationDigest,
+    revision: order.revision,
+    orderDigest: order.orderDigest,
+    state: "NONE",
+  };
+  const sample = { ...empty, state: "CURRENT", observation };
+  const read = async (result, state) => {
+    const before = seen.length;
+    response = result;
+    await Promise.all([view.waitForRequest(observationURL), reload.press("Enter")]);
+    await status(state);
+    assert.equal(seen.length, before + 1);
+    assert(await view.locator("#schedule-mode").isEnabled());
+    if (!["CURRENT", "STALE"].includes(state)) assert.equal(await details.textContent(), "");
+  };
+  await read({ json: empty }, "NONE");
+  await contains(view, "#schedule-status", "confirmed schedule installation");
+  await read({ status: 404, json: unavailableError }, "UNAVAILABLE");
+  await read({ status: 403, json: { ...unavailableError, code: "DENIED" } }, "DENIED");
+  await read(null, "OFFLINE");
+  for (const invalid of [
+    { ...sample, domain: meta.otherDomain },
+    { ...sample, configurationDigest: "0".repeat(64) },
+    { ...sample, state: "NONE" },
+    ...[
+      { orderDigest: "f".repeat(64) },
+      { localRevision: installed.localRevision },
+      { enabled: true },
+      { updatedUnix: installed.appliedUnix - 1 },
+      { lastSequence: 0 },
+      { errorCode: "UNRECOGNIZED" },
+      { signature: "invalid" },
+    ].map((patch) => ({ ...sample, observation: { ...observation, ...patch } })),
+  ])
+    await read({ json: invalid }, "INVALID");
+
+  await read({ json: sample }, "CURRENT");
+  const calls = seen.length;
+  for (const locale of ["en", "ru"]) {
+    const ru = locale === "ru";
+    await language.selectOption(locale);
+    await status("CURRENT");
+    await contains(
+      view,
+      "#schedule-details",
+      ru ? "Включить копирование" : "Enable scheduled backups",
+    );
+    await contains(
+      view,
+      "#schedule-status",
+      ru ? "подтвердил установку" : "confirmed schedule installation",
+    );
+    assert.equal(
+      await view.locator('#schedule-details dt[data-i18n="scheduleLocal"] + dd').innerText(),
+      "7",
+    );
+    assert.equal(await field("observationRevision"), "8");
+    assert.equal(await field("observationEnabled"), ru ? "Нет" : "No");
+    assert.equal(await field("observationHold"), ru ? "Да" : "Yes");
+    assert.equal(await field("observationBlocked"), ru ? "Да" : "Yes");
+    assert.equal(await field("status"), ru ? "Приостановлено" : "Paused");
+    assert.equal(await field("error"), "CAPACITY");
+    assert.equal(await field("attempts"), "2");
+    assert.equal(await field("observationGeneration"), meta.generation);
+    assert.equal(await field("observationSequence"), "11");
+    assert.match(await field("observationAge"), /^\d+ [sс]$/u);
+    for (const [key, time] of [
+      ["observed", observation.observedUnix],
+      ["observationLast", observation.lastCompletedUnix],
+      ["observationPausedTime", observation.nextUnix],
+    ]) {
+      const expected = await view.evaluate(
+        ([at, lang]) => new Date(at * 1000).toLocaleString(lang, { timeZoneName: "short" }),
+        [time, locale],
+      );
+      assert.equal(await field(key), expected);
+    }
+    assert.match(await details.innerText(), ru ? /не подтверждает полноту/ : /does not prove/);
+    assert(!(await panel.textContent()).includes(observation.signature));
+    assert(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth));
+  }
+  assert.equal(seen.length, calls);
+  await read({ json: { ...sample, state: "STALE" } }, "STALE");
+  await contains(view, "#observation-status", "устаревшие данные");
+  assert.equal(await field("observationGeneration"), meta.generation);
+  await language.selectOption("en");
+  await contains(view, "#observation-status", "Historical observation");
+  await read(
+    {
+      json: {
+        ...sample,
+        observation: {
+          ...observation,
+          observedUnix: now - 121,
+          updatedUnix: now - 125,
+          lastCompletedUnix: now - 130,
+        },
+      },
+    },
+    "STALE",
+  );
+  await read(
+    {
+      json: {
+        ...sample,
+        observation: { ...observation, hold: false, observedUnix: now - 1, updatedUnix: now - 1 },
+      },
+    },
+    "CURRENT",
+  );
+  await contains(view, "#observation-details", "remains paused until a new assignment");
+  assert.equal(await field("observationHold"), "No");
+  assert.equal(await field("observationEnabled"), "No");
+
+  // A slow observation must not block a refresh or attach to a later order.
+  delay = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  response = { json: sample };
+  const late = await readReply(view, observationURL, "GET", 200, async () => {
+    try {
+      await reload.press("Enter");
+      await sessionDeadline(delay.started.promise);
+      await status("LOADING");
+      assignment = {
+        ...order,
+        revision: 5,
+        operationId: "a".repeat(64),
+        orderDigest: "b".repeat(64),
+        issuedUnix: now - 2,
+      };
+      await reload.press("Enter");
+      await contains(view, "#schedule-status", "Waiting for the source");
+      assert(await panel.isHidden());
+    } finally {
+      delay.release.resolve();
+    }
+  });
+  assert.deepEqual(late, sample);
+  delay = null;
+  await contains(view, "#schedule-details", assignment.operationId);
+  assert(await panel.isHidden());
+  assert.equal(await details.textContent(), "");
+  assignment = { ...assignment, phase: "APPLIED", appliedUnix: now - 1, localRevision: 9 };
+  await read({ json: sample }, "INVALID");
+  const current = {
+    ...scope,
+    revision: assignment.revision,
+    orderDigest: assignment.orderDigest,
+  };
+  const retry = {
+    format: observation.format,
+    ...current,
+    operationId: assignment.operationId,
+    localRevision: 9,
+    observedUnix: now,
+    updatedUnix: now,
+    enabled: true,
+    hold: false,
+    blocked: false,
+    phase: "RETRY_WAIT",
+    nextUnix: now + 90,
+    retryUnix: now + 30,
+    lastSequence: 0,
+    attempts: 1,
+    errorCode: "TIMEOUT",
+    signature: observation.signature,
+  };
+  await read({ json: { ...sample, ...current, observation: retry } }, "CURRENT");
+  assert.equal(await field("status"), "Waiting to retry");
+  assert.equal(await field("observationLast"), "Unknown");
+  assert.equal(await field("error"), "TIMEOUT");
+  assert.notEqual(await field("observationRetry"), "Unknown");
+  const before = seen.length;
+  await view.locator("#domain").selectOption(meta.otherDomain);
+  await contains(view, "#report-state", "No signed report");
+  assert(await panel.isHidden());
+  assert.equal(await details.textContent(), "");
+  assert.equal(seen.length, before);
+  assert(seen.every(([target, method]) => target === observationURL && method === "GET"));
+}
+
 async function checkSourceScheduleExpiry(view, meta, domainURL) {
   const url = domainURL + "/source-schedule";
   const pullURL = domainURL + "/report-pull";
@@ -2197,6 +2466,16 @@ try {
       await checkSourceSchedule(view, meta, domainURL);
     } finally {
       await view.close();
+    }
+  });
+  await test("owner reads installed source observations without replacing intent or accepting late replies", async () => {
+    const isolated = await context("owner", { viewport: { width: 320, height: 800 } });
+    try {
+      const view = await isolated.newPage();
+      observePage(view);
+      await checkSourceObservation(view, meta, domainURL);
+    } finally {
+      await isolated.close();
     }
   });
   await test("source schedule expiry and drafts stay separate from domain controls", async () => {

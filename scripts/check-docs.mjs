@@ -58,6 +58,116 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 const requiredFlows = [
   [
     ["REQ-37", "REQ-45"],
+    "internal/sourceorder/observation_test.go",
+    "TestSourceObservationWireAndSignature",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "internal/sourceorder/observation_test.go",
+    "TestSourceObservationInstallationAndLocalPause",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/sourceorder/observation_test.go",
+    "TestSourceObservationBoundsAndCodes",
+  ],
+  [
+    ["REQ-17", "REQ-37", "REQ-49"],
+    "internal/management/source_observation_linux_test.go",
+    "TestSourceObservationClockReplayAndLocalHold",
+  ],
+  [
+    ["REQ-17", "REQ-37", "REQ-45"],
+    "internal/management/source_observation_linux_test.go",
+    "TestSourceObservationBoundToActiveInstallation",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/management/source_observation_linux_test.go",
+    "TestSourceObservationRejectsDamagedOrUnboundEvidence",
+  ],
+  [
+    ["REQ-17", "REQ-37", "REQ-45"],
+    "internal/management/source_observation_http_linux_test.go",
+    "TestSourceObservationHTTPAppliedAndReplay",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "internal/management/source_observation_http_linux_test.go",
+    "TestSourceObservationHTTPRequiresOwnerAndExactRelay",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/source_observation_http_linux_test.go",
+    "TestSourceObservationHTTPRejectsInvalidUpload",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "internal/sourceagent/observation_linux_test.go",
+    "TestSourceObservationHoldReleaseWithoutOrder",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "internal/sourceagent/observation_linux_test.go",
+    "TestSourceObservationRequiresCurrentAuthority",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "internal/sourceagent/observation_linux_test.go",
+    "TestSourceObservationExpiredInstallation",
+  ],
+  [
+    ["REQ-45", "REQ-48"],
+    "internal/sourceagent/observation_linux_test.go",
+    "TestSourceObservationInputStrictFields",
+  ],
+  [
+    ["REQ-48"],
+    "cmd/outpost/assignment_linux_test.go",
+    "TestCLISourceObservationRequiresPrivateInputsOnly",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "scripts/test_source_schedule_agent.py",
+    "test_observe_assignment_is_private_and_bound_to_the_paused_schedule",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "scripts/test_source_control.py",
+    "test_schedule_observation_put_requires_exact_scope_and_signed_echo",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_observation_waits_for_receipt_and_does_not_change_admission",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_dispatch.py",
+    "test_hold_observation_drops_late_reply_and_never_fetches_an_order",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_dispatch.py",
+    "test_observation_stops_before_put_after_console_close",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_observation_delivery_is_separate_from_installation_and_local_state",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_observation_delivery_handles_legacy_and_invalid_snapshots",
+  ],
+  [
+    ["REQ-17", "REQ-37", "REQ-44", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner reads installed source observations without replacing intent or accepting late replies",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
     "internal/management/peer_capacity_report_linux_test.go",
     "TestPeerCapacityReportExactSignedBounds",
   ],

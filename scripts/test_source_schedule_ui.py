@@ -253,6 +253,59 @@ class ScheduleUITests(unittest.TestCase):
             self.assertNotIn("1970-", html)
             self.assertNotIn(waiting, html)
 
+    def test_observation_delivery_is_separate_from_installation_and_local_state(self):
+        labels = {
+            "NONE": ("Доставка пока не подтверждена", "No delivery confirmed yet"),
+            "SENDING": ("Идёт отправка", "Sending"),
+            "CURRENT": ("Центр принял сведения", "Service received the update"),
+            "STALE": ("Доставленные сведения устарели", "Delivered information is stale"),
+            "OFFLINE": ("При отправке не удалось связаться с центром", "Service unreachable during delivery"),
+            "UNSUPPORTED": ("Сервис не поддерживает приём сведений", "Service does not support status updates"),
+            "FAILED": ("Ошибка отправки или проверки ответа", "Delivery or response check failed"),
+        }
+        for i, lang in enumerate(("ru", "en")):
+            receipt = ("Центр принял квитанцию установки", "Service acknowledged installation")[i]
+            local = ("Включено", "Enabled")[i]
+            when = ("Время последнего принятого наблюдения", "Last accepted observation time")[i]
+            for state, messages in labels.items():
+                with self.subTest(lang=lang, state=state):
+                    stamp = 0 if state == "NONE" else 1704067140
+                    html = page(lang, "READY", **delegation(observationState=state, observationUnix=stamp))
+                    self.assertIn(messages[i], html)
+                    self.assertIn(receipt, html)
+                    self.assertIn(f'role="status">{local}</span>', html)
+                    self.assertEqual(Forms(html).actions(), ["schedule-hold"])
+                    self.assertEqual(when in html, bool(stamp))
+                    self.assertEqual('<time datetime="2023-12-31T23:59:00Z">2023-12-31 23:59:00 UTC</time>' in html,
+                                     bool(stamp))
+                    self.assertNotIn("1970-", html)
+                    self.assertNotIn(("Связи с центром нет", "The service is offline")[i], html)
+                    if state != "CURRENT":
+                        self.assertNotIn(labels["CURRENT"][i], html)
+            held = page(lang, "PAUSED", **delegation(hold=True, acknowledged=False,
+                                                     observationState="CURRENT", observationUnix=1704067140))
+            self.assertIn(labels["CURRENT"][i], held)
+            self.assertNotIn(receipt, held)
+            self.assertIn(("Прежнюю квитанцию установки можно проверить в центре.",
+                           "Check the service for the earlier installation receipt.")[i], held)
+            self.assertNotIn(("Приём квитанции пока не подтверждён", "Receipt not yet acknowledged")[i], held)
+            self.assertIn(("Локальная блокировка", "Local hold")[i], held)
+            self.assertEqual(Forms(held).actions(), ["schedule-release"])
+
+    def test_observation_delivery_handles_legacy_and_invalid_snapshots(self):
+        for lang, title, unknown in (("ru", "Передача состояния расписания в центр", "Неизвестно"),
+                                     ("en", "Schedule status delivery", "Unknown")):
+            self.assertNotIn(title, page(lang, "READY", **delegation()))
+            self.assertNotIn(title, page(lang, "READY", observationState="CURRENT", observationUnix=1704067140))
+            for state, stamp in (("CURRENT", 0), ("STALE", True), ("CURRENT", 1 << 60),
+                                 ("NONE", 1704067140), ("<script>", 0), ([], 0), ("FAILED", "/private")):
+                html = page(lang, "READY", **delegation(observationState=state, observationUnix=stamp))
+                self.assertIn(f"<dt>{title}</dt><dd>{unknown}</dd>", html)
+                self.assertNotIn("<script>", html)
+                self.assertNotIn("/private", html)
+                self.assertNotIn("1970-", html)
+                self.assertEqual(Forms(html).actions(), ["schedule-hold"])
+
     def test_policy_mismatch_preserves_local_hold_and_escapes_service_id(self):
         control = SimpleNamespace(refresh=lambda: False, revision=3, status="changed")
         for lang in ("ru", "en"):

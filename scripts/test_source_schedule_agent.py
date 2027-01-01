@@ -3,6 +3,7 @@
 import base64
 from copy import deepcopy
 import errno
+import hashlib
 import json
 from pathlib import Path
 import stat
@@ -123,6 +124,61 @@ class SourceScheduleAgentTests(unittest.TestCase):
                                copies=[dict(target=self.receiver, generation=self.generation,
                                             verification="ciphertext-readback", observedUnix=self.now)],
                                signature=encoded(5, 64))
+
+    def test_observe_assignment_is_private_and_bound_to_the_paused_schedule(self):
+        policy = write(self.checkpoints.parent / "policy.json", dict(node=self.receiver))
+        service = "9" * 64
+        self.agent.schedule_owned = True
+        config = dict(self.config, revision=3, enabled=False, startUnix=self.now + 900,
+                      assignmentService=service, assignmentPolicy=hashlib.sha256(policy.read_bytes()).hexdigest(),
+                      assignmentDigest="7" * 64, assignmentRevision=1, assignmentAppliedUnix=self.now,
+                      assignmentUntilUnix=self.now + 3600)
+        now = self.now + 10
+        value = dict(format="outpost-source-observation-1", tenant=self.grant["tenant"], node=self.receiver,
+                     domain=self.domain, source=self.grant["source"], profile=self.profile, operationId=self.operation,
+                     revision=1, orderDigest=config["assignmentDigest"], localRevision=3, observedUnix=now,
+                     updatedUnix=self.now, enabled=False, hold=True, blocked=False, phase="PAUSED",
+                     nextUnix=config["startUnix"], lastSequence=0, attempts=0, signature=encoded(3, 64))
+
+        def signed(fields):
+            return base64.b64encode(json.dumps(fields, separators=(",", ":")).encode()).decode()
+
+        result = dict(format="outpost-source-observation-result-1", document=signed(value))
+
+        def sign(argv, **kwargs):
+            file = argv[-1]
+            self.assertEqual(argv[:-1], [self.agent.op, "source-schedule-observe", "--bootstrap",
+                                         self.agent.profile, "--input"])
+            self.assertEqual((kwargs["env"], kwargs["timeout"]), ({}, 10))
+            self.assertEqual((file.parent, stat.S_IMODE(file.stat().st_mode)), (self.checkpoints, 0o600))
+            self.assertEqual(adapter.decode(file.read_bytes()),
+                             dict(format="outpost-source-observation-input-1", service=service,
+                                  configurationFile=str(policy), minimumMinutes=15, expected=config,
+                                  hold=True, blocked=False))
+            return SimpleNamespace(stdout=json.dumps(dict(format="outpost-cli-1", revision=self.agent.revision,
+                                                          result=result)).encode())
+
+        with mock.patch("source_control.POLICY", policy), mock.patch("time.time", return_value=now), \
+                mock.patch.object(adapter.subprocess, "run", side_effect=sign) as cli:
+            observe = self.agent.observe_assignment
+            self.assertEqual(observe(config, service, 15, True, False), result["document"])
+            self.assertFalse(cli.call_args.args[0][-1].exists())
+            for change in (dict(orderDigest="0" * 64), dict(source=self.profile), dict(revision=True),
+                           dict(localRevision=2), dict(hold=False), dict(blocked=True), dict(phase="RUNNING"),
+                           dict(observedUnix=now - 1), dict(observedUnix=now + 1), dict(updatedUnix=self.now - 1),
+                           dict(errorCode="private"), dict(path="private")):
+                result["document"] = signed(dict(value, **change))
+                with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "^source operation failed$"):
+                    observe(config, service, 15, True, False)
+            before = cli.call_count
+            for invalid in (dict(enabled=True), dict(assignmentUntilUnix=now), dict(assignmentService="e" * 64)):
+                with self.assertRaises(RuntimeError):
+                    observe(dict(config, **invalid), service, 15, True, False)
+            write(policy, dict(node="8" * 64))
+            with self.assertRaises(RuntimeError):
+                observe(config, service, 15, True, False)
+            self.assertEqual(cli.call_count, before)
+            self.assertFalse(list(self.checkpoints.iterdir()))
 
     def test_schedule_owned_is_explicit_and_never_part_of_manual_capture(self):
         self.assertEqual(self.agent.validate(), 1 << 20)

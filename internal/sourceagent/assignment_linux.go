@@ -11,6 +11,7 @@ import (
 
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/ingress"
+	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/sourceorder"
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/worker"
@@ -107,20 +108,20 @@ func DecodeAssignmentInput(raw []byte) (AssignmentInput, error) {
 	return in, nil
 }
 
-func (a *Agent) assignmentPolicy(in AssignmentInput, order sourceorder.Order) (control.Config, error) {
+// An order must fit the authority window from issuance. For an installed
+// schedule the signed local record retains its application time and expiry.
+func (a *Agent) assignmentPolicy(file, digest string, from, until int64) (control.Config, error) {
 	g := a.grant
-	if order.Service != in.Service || order.Node != g.Ingress || order.Source != a.b.Local.Node || order.Source != g.Source ||
-		order.Profile != a.b.Profile.ID || order.Profile != g.Profile || order.Tenant != g.Tenant || order.Domain != g.Trust.Domain ||
-		order.IntervalMinutes < in.MinimumMinutes || order.IntervalMinutes > 525600 ||
+	if g.Source != a.b.Local.Node || g.Profile != a.b.Profile.ID ||
 		g.Revision != a.anchor.Revision || a.b.Companion != nil || a.b.Reserve != nil || a.b.Profile.MinimumCopies != 1 ||
 		len(a.b.Profile.CopyTargets) != 1 || a.b.Profile.CopyTargets[0] != g.Ingress {
 		return control.Config{}, ingress.ErrDenied
 	}
-	raw, err := worker.ReadPrivate(in.ConfigurationFile, control.MaxConfig)
+	raw, err := worker.ReadPrivate(file, control.MaxConfig)
 	if err != nil {
 		return control.Config{}, err
 	}
-	if storage.Hash(raw) != order.ConfigurationDigest {
+	if storage.Hash(raw) != digest {
 		return control.Config{}, ingress.ErrDenied
 	}
 	cfg, err := control.Verify(raw, a.b.Local.Owner, g.Ingress)
@@ -129,10 +130,10 @@ func (a *Agent) assignmentPolicy(in AssignmentInput, order sourceorder.Order) (c
 	}
 	source, sourceOK := cfg.NodeByID(g.Source)
 	node, nodeOK := cfg.NodeByID(g.Ingress)
-	domain, domainOK := cfg.DomainByID(order.Domain)
+	domain, domainOK := cfg.DomainByID(g.Trust.Domain)
 	if !sourceOK || !nodeOK || !domainOK || source.Class != "trusted" || node.Class != "trusted" ||
 		node.Endpoint != a.b.Endpoint || !domain.Placement.HasEdge(g.Source, g.Ingress, "push") ||
-		order.IssuedUnix < max(g.NotBefore, cfg.NotBefore) || order.ExpiresUnix > min(g.ExpiresUnix, cfg.DomainDeadlineUnix(order.Domain)) {
+		from < max(g.NotBefore, cfg.NotBefore) || until > min(g.ExpiresUnix, cfg.DomainDeadlineUnix(g.Trust.Domain)) {
 		return control.Config{}, ingress.ErrDenied
 	}
 	// Match the single direct grant pinned by both the console and registry.
@@ -151,30 +152,17 @@ func assignmentSchedule(order sourceorder.Order, digest string, revision uint64,
 	}
 }
 
-// Both operations require the same current authority and revision chain.
-// Only the apply callback signs a receipt or changes the schedule.
-func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput, use func(scheduleState, sourceorder.Order, string, int64, ed25519.PrivateKey) error) error {
-	if !in.valid() {
-		return ErrInvalid
-	}
-	a := c.agent
-	order, err := sourceorder.VerifyOrder(in.Document, in.Service)
-	if err != nil {
-		return err
-	}
-	cfg, err := a.assignmentPolicy(in, order)
-	if err != nil {
-		return err
-	}
+// Installation, review and observation share the same identity, policy and
+// writer-fence checks. The callback runs under the short local control lock.
+func (a *Agent) withAssignmentState(ctx context.Context, file, policy string, from, until int64, use func(scheduleState, int64, ed25519.PrivateKey) error) error {
 	key, ok := a.cert.PrivateKey.(ed25519.PrivateKey)
 	if !ok || len(key) != ed25519.PrivateKeySize || len(a.cert.Certificate) == 0 {
 		return ingress.ErrDenied
 	}
 	leaf, err := x509.ParseCertificate(a.cert.Certificate[0])
-	if err != nil || !key.Public().(ed25519.PublicKey).Equal(leaf.PublicKey) {
+	if err != nil || peer.Identity(leaf) != a.b.Local.Node || !key.Public().(ed25519.PublicKey).Equal(leaf.PublicKey) {
 		return ingress.ErrDenied
 	}
-	digest := storage.Hash(in.Document)
 	return a.store.WithLock(ctx, func() error {
 		if err := a.guard(ctx); err != nil {
 			return err
@@ -190,11 +178,41 @@ func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput
 		if len(head.WriterFence) != 0 {
 			return ErrWriterFenced
 		}
+		cfg, err := a.assignmentPolicy(file, policy, from, until)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		now := time.Now()
-		if now.Unix() < order.IssuedUnix || now.Unix() >= order.ExpiresUnix || cfg.Active(now) != nil ||
-			!cfg.DomainActive(order.Domain, now) || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		if now.Unix() < from || now.Unix() >= until || cfg.Active(now) != nil ||
+			!cfg.DomainActive(a.grant.Trust.Domain, now) || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
 			return ingress.ErrDenied
 		}
+		return use(s, now.Unix(), key)
+	})
+}
+
+// Both operations require the same current authority and revision chain.
+// Only the apply callback signs a receipt or changes the schedule.
+func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput, use func(scheduleState, sourceorder.Order, string, int64, ed25519.PrivateKey) error) error {
+	if !in.valid() {
+		return ErrInvalid
+	}
+	a := c.agent
+	order, err := sourceorder.VerifyOrder(in.Document, in.Service)
+	if err != nil {
+		return err
+	}
+	g := a.grant
+	if order.Service != in.Service || order.Node != g.Ingress || order.Source != g.Source ||
+		order.Profile != g.Profile || order.Tenant != g.Tenant || order.Domain != g.Trust.Domain ||
+		order.IntervalMinutes < in.MinimumMinutes || order.IntervalMinutes > 525600 {
+		return ingress.ErrDenied
+	}
+	digest := storage.Hash(in.Document)
+	return a.withAssignmentState(ctx, in.ConfigurationFile, order.ConfigurationDigest, order.IssuedUnix, order.ExpiresUnix, func(s scheduleState, now int64, key ed25519.PrivateKey) error {
 		current := s.Config
 		if !current.managed() && (current.Enabled || s.Phase != "PAUSED") || current.managed() &&
 			(current.AssignmentService != order.Service || current.AssignmentPolicy != order.ConfigurationDigest) {
@@ -214,7 +232,7 @@ func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput
 			order.Revision <= current.AssignmentRevision || s.AssignmentOperation == order.OperationID {
 			return ingress.ErrConflict
 		}
-		return use(s, order, digest, now.Unix(), key)
+		return use(s, order, digest, now, key)
 	})
 }
 

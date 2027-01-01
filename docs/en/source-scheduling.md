@@ -52,4 +52,12 @@ The registry, signed agent journal and private console state must be preserved t
 
 The console hides the schedule panel when the service confirms that the selected scope is unsupported. It reads the complete HTTP 404 response and checks the management error format and `UNAVAILABLE` code. If a proxy returns HTML, a partial response or an unknown document, the panel shows a read error. The owner can refresh without sending an order.
 
-`TestSourceAssignmentDispatchConsoleProcess` covers owner requests, authenticated policy and assignment delivery, six console starts, a lost receipt response, a local hold and a later remote pause. The test expects zero capture attempts. The separate two-version recovery test above checks actual backup and restore.
+`TestSourceAssignmentDispatchConsoleProcess` covers owner requests, authenticated policy and assignment delivery, six console starts, a lost receipt response, a local hold and a later remote pause. It compares the signed observation with the owner's readback, checks rejection after a revision change and expects zero capture attempts. The separate two-version recovery test above checks actual backup and restore.
+
+### Schedule status delivery
+
+On the source, check **Schedule status delivery** separately from **Installation receipt**. While the installed assignment is valid, the console normally signs a fresh observation about every 30 seconds and sends it over the same mutually authenticated HTTPS channel. **Last accepted observation time** shows when the source observed the schedule (UTC). Check the delivery message as well. A previous time may remain visible after a failed attempt.
+
+A local hold stops polling for orders. The source can still report the hold for the installed revision. If the owner has issued a newer order, check the hold locally. The [management view](management-ui.md#check-the-source-schedule) does not carry observations across revisions.
+
+If **Service does not support status updates** appears, the observation upload returned HTTP 404, 405 or 501. Check the service version and route. An older service may still accept installation receipts. An observation failure alone does not pause or resume the schedule. Restore connectivity or update the service first, then check for a new observation without reissuing the order.

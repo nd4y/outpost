@@ -1,5 +1,6 @@
 """Pinned receiver policy and outbound transport for source assignments."""
 import base64
+import hashlib
 from html import escape
 import http.client
 import json
@@ -9,13 +10,18 @@ import ssl
 import time
 from urllib.parse import urlsplit
 
-from source_console_agent import absolute, decode, identifier, integer, private, read, receiver_window, require
+from source_console_agent import (absolute, decode, identifier, integer, observation_data,
+                                  private, read, receiver_window, require)
 
 
 PRIVATE = Path("/private")
 POLICY = Path("/policy.json")
 LIMIT = 1 << 20  # Same limit as the local console inventory.
 DOCUMENT_LIMIT = 8192
+
+
+class ObservationUnsupported(RuntimeError):
+    """The pinned service does not expose the optional observation route."""
 
 
 def schedule_document(value):
@@ -116,6 +122,8 @@ class PinnedControl:
             try:
                 client.request(method, path, body=body, headers=headers)
                 with client.getresponse() as reply:
+                    if suffix == "/observation" and reply.status in (404, 405, 501):
+                        raise ObservationUnsupported()
                     if reply.status in (502, 503, 504):
                         return None
                     require(reply.status == 200 and reply.getheader("Content-Type") == "application/json"
@@ -165,6 +173,23 @@ class PinnedControl:
         for field in ("revision", "localRevision"):
             integer(envelope[field], 1, (1 << 53) - 1)
         return envelope
+
+    def observe_assignment(self, document):
+        value = observation_data(document, decode(self.authority))
+        body = json.dumps(dict(format="outpost-source-observation-upload-1", document=document),
+                          separators=(",", ":")).encode("ascii")
+        view = self._schedule_exchange("PUT", "/observation", 16 << 10, body)
+        if view is None:
+            return None
+        scope = ("tenant", "node", "domain", "source", "profile", "orderDigest")
+        require(set(view) == {"format", *scope, "configurationDigest", "revision", "state", "observation"}
+                and view["format"] == "outpost-source-observation-view-1"
+                and view["state"] in ("CURRENT", "STALE")
+                and all(view[key] == value[key] for key in scope)
+                and view["configurationDigest"] == hashlib.sha256(self.pin).hexdigest()
+                and integer(view["revision"]) == value["revision"]
+                and json.dumps(view["observation"], sort_keys=True) == json.dumps(value, sort_keys=True))
+        return view["state"], value["observedUnix"]
 
     def refresh(self):
         try:

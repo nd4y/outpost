@@ -15,18 +15,38 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nd4y/outpost/internal/management"
 	"github.com/nd4y/outpost/internal/peer"
+	"github.com/nd4y/outpost/internal/sourceorder"
 	"github.com/nd4y/outpost/internal/storage"
 )
+
+type dispatchCall struct {
+	route    string
+	status   int
+	document []byte
+}
+
+type dispatchResponse struct {
+	http.ResponseWriter
+	record func(int)
+}
+
+func (w dispatchResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w dispatchResponse) WriteHeader(code int) {
+	w.record(code)
+	w.ResponseWriter.WriteHeader(code)
+}
 
 // This direct profile has no replica peer. Its unused fourth test certificate
 // authenticates the owner, separate from the source, receiver and newly issued
 // service certificate. The offline policy signer never becomes a TLS client.
-func dispatchManagement(t *testing.T, f *fixture, service tls.Certificate, policy []byte) (*management.Registry, *httptest.Server, *http.Client, management.Principal, string) {
+func dispatchManagement(t *testing.T, f *fixture, service tls.Certificate, policy []byte, calls chan<- dispatchCall) (*management.Registry, *httptest.Server, *http.Client, management.Principal, string) {
 	t.Helper()
 	ctx := t.Context()
 	leaf := func(c tls.Certificate) *x509.Certificate {
@@ -73,7 +93,38 @@ func dispatchManagement(t *testing.T, f *fixture, service tls.Certificate, polic
 		Origin: "https://management.invalid", Concurrency: 2, Timeout: 5 * time.Second, ReportMaxAge: time.Minute,
 	})
 	must(t, err)
-	server := httptest.NewUnstartedServer(handler)
+	prefix := "/api/v1/tenants/" + g.Tenant + "/nodes/" + g.Ingress + "/domains/" + g.Trust.Domain + "/source-schedule"
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, prefix) || peer.Identity(r.TLS.PeerCertificates[0]) != g.Source {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		// Record only the source schedule traffic, before the response can
+		// reach the client. The real handler still owns framing and deadlines.
+		call := dispatchCall{route: r.Method + " " + strings.TrimPrefix(r.URL.Path, prefix)}
+		var raw bytes.Buffer
+		if call.route == "PUT /observation" {
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.TeeReader(r.Body, &raw), r.Body}
+		}
+		handler.ServeHTTP(dispatchResponse{w, func(status int) {
+			call.status = status
+			if call.route == "PUT /observation" {
+				var upload struct{ Document []byte }
+				if json.Unmarshal(raw.Bytes(), &upload) != nil || len(upload.Document) == 0 {
+					t.Error("invalid observation upload")
+				}
+				call.document = upload.Document
+			}
+			select {
+			case calls <- call:
+			default:
+				t.Error("unexpected extra source requests")
+			}
+		}}, r)
+	}))
 	server.TLS, err = peer.AuthenticatedServerTLS(service, f.roots, serviceID)
 	must(t, err)
 	server.StartTLS()
@@ -121,7 +172,8 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(profile, bootstrap, 0600))
 	_, policy, _ := signedAssignmentPolicy(t, f)
-	registry, server, client, owner, serviceID := dispatchManagement(t, f, service, policy)
+	calls := make(chan dispatchCall, 12)
+	registry, server, client, owner, serviceID := dispatchManagement(t, f, service, policy, calls)
 	g := f.grant
 	ctx := t.Context()
 	path := server.URL + "/api/v1/tenants/" + g.Tenant + "/nodes/" + g.Ingress + "/domains/" + g.Trust.Domain + "/source-schedule"
@@ -154,6 +206,36 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 		}
 		return status
 	}
+	checkReadback := func(step int, installed management.SourceScheduleStatus, document []byte) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, path+"/observation", nil)
+		must(t, err)
+		reply, err := client.Do(req)
+		must(t, err)
+		defer reply.Body.Close()
+		if reply.StatusCode != http.StatusOK {
+			t.Fatalf("step %d: owner observation returned HTTP %d", step, reply.StatusCode)
+		}
+		var view management.SourceObservationView
+		must(t, json.NewDecoder(io.LimitReader(reply.Body, 16<<10)).Decode(&view))
+		if view.Format != "outpost-source-observation-view-1" || view.Tenant != installed.Tenant ||
+			view.Node != installed.Node || view.Domain != installed.Domain || view.Source != installed.Source ||
+			view.Profile != installed.Profile || view.ConfigurationDigest != installed.ConfigurationDigest ||
+			view.Revision != installed.Revision || view.OrderDigest != installed.OrderDigest {
+			t.Fatalf("step %d: observation view changed assignment scope", step)
+		}
+		if document == nil {
+			if view.State != "NONE" || view.Observation != nil {
+				t.Fatalf("step %d: unexpected observation for this installation", step)
+			}
+			return
+		}
+		got, err := json.Marshal(view.Observation)
+		must(t, err)
+		if view.State != "CURRENT" || !bytes.Equal(got, document) {
+			t.Fatalf("step %d: owner did not receive the exact signed observation", step)
+		}
+	}
 	cycle := func(step int) {
 		t.Helper()
 		timeout, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -171,7 +253,7 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 	if remote.Phase != "NONE" || remote.Revision != 0 {
 		t.Fatal("unexpected initial assignment")
 	}
-	var held ScheduleStatus
+	var ready, held ScheduleStatus
 	var installed management.SourceScheduleStatus
 	for step := 1; step <= 6; step++ {
 		// Revision 2 arrives during the emergency hold. Releasing it must
@@ -188,6 +270,7 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 				t.Fatalf("step %d: new order was not pending", step)
 			}
 		}
+		started := time.Now().Unix()
 		cycle(step)
 		observed := exchange(nil)
 		a, err := Open(ctx, f.b, false)
@@ -221,6 +304,9 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 					step, observed.Phase, observed.Revision, local.Config.Revision)
 			}
 			installed = observed
+			if step == 1 {
+				ready = local
+			}
 		}
 		cfg := local.Config
 		if cfg.AssignmentRevision != installed.Revision || cfg.AssignmentService != serviceID || cfg.AssignmentPolicy != installed.ConfigurationDigest ||
@@ -229,6 +315,69 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 			local.NextUnix != cfg.StartUnix {
 			t.Fatalf("step %d: changed assignment binding or initial delay", step)
 		}
+		expect := func(route string, status int) []byte {
+			t.Helper()
+			select {
+			case call := <-calls:
+				if call.route != route || call.status != status {
+					t.Fatalf("step %d: expected %s HTTP %d, received a different request or status %d", step, route, status, call.status)
+				}
+				return call.document
+			default:
+				t.Fatalf("step %d: missing %s", step, route)
+				return nil
+			}
+		}
+		upload := func(status int, schedule ScheduleStatus, hold bool) ([]byte, int64) {
+			t.Helper()
+			document := expect("PUT /observation", status)
+			var o sourceorder.Observation
+			must(t, storage.Decode(document, &o, sourceorder.MaxDocument))
+			want, err := json.Marshal(sourceorder.Observation{
+				Format: sourceorder.ObservationFormat, Tenant: g.Tenant, Node: g.Ingress, Domain: g.Trust.Domain,
+				Source: g.Source, Profile: g.Profile, OperationID: installed.OperationID, Revision: installed.Revision,
+				OrderDigest: installed.OrderDigest, LocalRevision: schedule.Config.Revision, ObservedUnix: o.ObservedUnix,
+				UpdatedUnix: schedule.UpdatedUnix, Enabled: schedule.Config.Enabled, Hold: hold, Phase: schedule.Phase,
+				NextUnix: schedule.NextUnix, Signature: o.Signature,
+			})
+			must(t, err)
+			if !bytes.Equal(document, want) || len(o.Signature) != ed25519.SignatureSize ||
+				o.ObservedUnix < started || o.ObservedUnix < o.UpdatedUnix || o.ObservedUnix > time.Now().Unix() {
+				t.Fatalf("step %d: source observation differs from the signed local schedule", step)
+			}
+			return document, o.ObservedUnix
+		}
+		// During a hold the only source-schedule request is a status PUT.
+		// A GET is allowed again only when the owner explicitly releases it.
+		var latest []byte
+		if step == 1 || step == 2 || step >= 5 {
+			expect("GET /assignment", http.StatusOK)
+			expect("PUT /receipt", http.StatusOK)
+		}
+		switch step {
+		case 2:
+			_, before := upload(http.StatusOK, ready, false)
+			var after int64
+			latest, after = upload(http.StatusOK, local, true)
+			if after <= before {
+				t.Fatal("local hold must supersede the earlier ready observation")
+			}
+		case 3, 4:
+			upload(http.StatusConflict, held, true)
+			if step == 4 {
+				expect("GET /assignment", http.StatusOK) // Explicit release review.
+				expect("GET /assignment", http.StatusOK) // Normal poll after release.
+			}
+		case 5, 6:
+			latest, _ = upload(http.StatusOK, local, false)
+			if step == 5 {
+				expect("GET /assignment", http.StatusOK) // Repeated poll, no reinstall or resend.
+			}
+		}
+		if len(calls) != 0 {
+			t.Fatalf("step %d: unexpected extra source-schedule requests", step)
+		}
+		checkReadback(step, observed, latest)
 	}
 	events, _, err := registry.Audit(ctx, owner, g.Tenant, 0, 50)
 	must(t, err)

@@ -26,11 +26,30 @@ def run(binary, revision, profile, endpoint, service, step):
     app = console.application(opts)
     server = SimpleNamespace(app=app)
     clock = app.scheduler
+    deadline = time.monotonic() + 75  # Within the parent process's 90-second limit.
 
     def poll():
         clock.check_at = 0
         console.Server.service_actions(server)
         check(not clock.error and clock.job is None and not clock.record["inFlight"], "failed or early admission")
+
+    def wait_delivery(expected, held, after=0):
+        # Drive only the independent sender while waiting. Forcing the
+        # scheduler due here would introduce extra assignment polls.
+        while time.monotonic() < deadline:
+            clock.dispatch.observe()
+            status = clock.view()
+            check(status["hold"] == held and not status["blocked"] and not clock.error,
+                  "observation changed the interlock")
+            state = status["observationState"]
+            if state not in ("NONE", "SENDING"):
+                check(state == expected, f"unexpected observation state {state}")
+                stamp = status["observationUnix"]
+                check(after < stamp <= time.time() if expected == "CURRENT" else stamp == 0,
+                      "observation timestamp did not match delivery")
+                return stamp
+            time.sleep(0.05)
+        raise RuntimeError("observation delivery timed out")
 
     try:
         if step == 1:
@@ -52,14 +71,26 @@ def run(binary, revision, profile, endpoint, service, step):
         poll()
         if step == 2:
             check(clock.view()["acknowledged"] and not clock.record["dispatch"]["receipt"], "receipt replay")
+            ready = wait_delivery("CURRENT", False)
             submit(server, "schedule-hold")
+            check(clock.view()["observationUnix"] == 0, "old delivery carried into emergency hold")
             poll()
+            wait_delivery("CURRENT", True, ready)
+        if step in (3, 4):
+            # Revision 2 has superseded the installed order. No fetch or
+            # implicit acknowledgement is allowed while the hold is in force.
+            wait_delivery("FAILED", True)
         if step == 4:
             submit(server, "schedule-release")
             poll()
+        if step in (5, 6):
+            wait_delivery("CURRENT", False)
         if step == 5:
             poll()
         status = clock.view()
+        if step in (1, 4):
+            check(status["observationState"] == "NONE" and status["observationUnix"] == 0,
+                  "unexpected observation without current consent")
         check(status["delegated"] and not status["blocked"] and status["hold"] == (step in (2, 3)),
               "delegated mode and local hold")
         check(status["revision"] == (2, 3, 3, 3, 4, 5)[step - 1], "unexpected local revision")

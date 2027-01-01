@@ -1932,7 +1932,10 @@
         "internal/management/source_schedule_linux.go",
         "internal/sourceagent/assignment_linux.go",
         "scripts/source_control.py",
-        "scripts/source_dispatch.py"
+        "scripts/source_dispatch.py",
+        "internal/management/source_observation_linux.go",
+        "internal/sourceorder/observation.go",
+        "internal/sourceagent/observation_linux.go"
       ],
       "checks": [
         {
@@ -2042,10 +2045,62 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_release_cannot_record_an_unverified_revision"
+        },
+        {
+          "path": "internal/sourceorder/observation_test.go",
+          "name": "TestSourceObservationInstallationAndLocalPause"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationClockReplayAndLocalHold"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationBoundToActiveInstallation"
+        },
+        {
+          "path": "internal/management/source_observation_http_linux_test.go",
+          "name": "TestSourceObservationHTTPAppliedAndReplay"
+        },
+        {
+          "path": "internal/management/source_observation_http_linux_test.go",
+          "name": "TestSourceObservationHTTPRequiresOwnerAndExactRelay"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationHoldReleaseWithoutOrder"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationRequiresCurrentAuthority"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationExpiredInstallation"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_observe_assignment_is_private_and_bound_to_the_paused_schedule"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_observation_waits_for_receipt_and_does_not_change_admission"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_observation_drops_late_reply_and_never_fetches_an_order"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_observation_stops_before_put_after_console_close"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reads installed source observations without replacing intent or accepting late replies"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. Multi-profile dispatch, service rotation and reviewed migration after a policy change need separate coverage. Installation, long-outage and complete process-level acceptance."
+      "remaining": "A signed source observation can show a subsequent local hold, failure or last completed sequence without revising the installation receipt. A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. Multi-profile dispatch, service rotation and reviewed migration after a policy change need separate coverage. Installation, long-outage and complete process-level acceptance."
     },
     {
       "id": "REQ-18",
@@ -2330,6 +2385,18 @@
         {
           "path": "internal/worker/queue_reporting_linux_test.go",
           "name": "TestWorkerLegacyAdmissionTimeUsesDurableObservationOnly"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationExpiredInstallation"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_observation_drops_late_reply_and_never_fetches_an_order"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_observation_stops_before_put_after_console_close"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -7165,7 +7232,10 @@
         "internal/worker/discovery_linux.go",
         "internal/management/peer_capacity.go",
         "internal/worker/peer_capacity_linux.go",
-        "internal/management/reports_linux.go"
+        "internal/management/reports_linux.go",
+        "internal/management/source_observation_linux.go",
+        "internal/sourceorder/observation.go",
+        "internal/sourceagent/observation_linux.go"
       ],
       "checks": [
         {
@@ -8051,6 +8121,62 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "peer capacity shortfalls stay exact and scoped to the visible queue page"
+        },
+        {
+          "path": "internal/sourceorder/observation_test.go",
+          "name": "TestSourceObservationWireAndSignature"
+        },
+        {
+          "path": "internal/sourceorder/observation_test.go",
+          "name": "TestSourceObservationInstallationAndLocalPause"
+        },
+        {
+          "path": "internal/sourceorder/observation_test.go",
+          "name": "TestSourceObservationBoundsAndCodes"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationClockReplayAndLocalHold"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationBoundToActiveInstallation"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationRejectsDamagedOrUnboundEvidence"
+        },
+        {
+          "path": "internal/management/source_observation_http_linux_test.go",
+          "name": "TestSourceObservationHTTPAppliedAndReplay"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationHoldReleaseWithoutOrder"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_observe_assignment_is_private_and_bound_to_the_paused_schedule"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_observation_put_requires_exact_scope_and_signed_echo"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_observation_waits_for_receipt_and_does_not_change_admission"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_observation_delivery_is_separate_from_installation_and_local_state"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_observation_delivery_handles_legacy_and_invalid_snapshots"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reads installed source observations without replacing intent or accepting late replies"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -11055,6 +11181,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "peer capacity shortfalls stay exact and scoped to the visible queue page"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reads installed source observations without replacing intent or accepting late replies"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -11085,7 +11215,9 @@
         "internal/command/model.go",
         "internal/management/restore_control_linux.go",
         "internal/management/command_observation.go",
-        "internal/management/peer_capacity.go"
+        "internal/management/peer_capacity.go",
+        "internal/management/source_observation_linux.go",
+        "internal/sourceorder/observation.go"
       ],
       "checks": [
         {
@@ -11687,6 +11819,46 @@
         {
           "path": "internal/worker/peer_capacity_upgrade_linux_test.go",
           "name": "TestWorkerPeerCapacityReportUpgradeActualCLI"
+        },
+        {
+          "path": "internal/sourceorder/observation_test.go",
+          "name": "TestSourceObservationWireAndSignature"
+        },
+        {
+          "path": "internal/sourceorder/observation_test.go",
+          "name": "TestSourceObservationBoundsAndCodes"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationBoundToActiveInstallation"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationRejectsDamagedOrUnboundEvidence"
+        },
+        {
+          "path": "internal/management/source_observation_http_linux_test.go",
+          "name": "TestSourceObservationHTTPAppliedAndReplay"
+        },
+        {
+          "path": "internal/management/source_observation_http_linux_test.go",
+          "name": "TestSourceObservationHTTPRequiresOwnerAndExactRelay"
+        },
+        {
+          "path": "internal/management/source_observation_http_linux_test.go",
+          "name": "TestSourceObservationHTTPRejectsInvalidUpload"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationRequiresCurrentAuthority"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationInputStrictFields"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_observation_put_requires_exact_scope_and_signed_echo"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -13142,6 +13314,14 @@
         {
           "path": "scripts/test_peer_recovery_view.py",
           "name": "test_validation_is_not_removed_by_python_optimization"
+        },
+        {
+          "path": "internal/sourceagent/observation_linux_test.go",
+          "name": "TestSourceObservationInputStrictFields"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourceObservationRequiresPrivateInputsOnly"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -13883,6 +14063,22 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "peer capacity shortfalls stay exact and scoped to the visible queue page"
+        },
+        {
+          "path": "internal/management/source_observation_linux_test.go",
+          "name": "TestSourceObservationClockReplayAndLocalHold"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_observation_delivery_is_separate_from_installation_and_local_state"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_observation_delivery_handles_legacy_and_invalid_snapshots"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reads installed source observations without replacing intent or accepting late replies"
         }
       ],
       "acceptance": ["AT-31"],

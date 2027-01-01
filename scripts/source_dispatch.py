@@ -3,10 +3,13 @@
 This module never signs an order or writes the source scheduler. The Go control
 lock authenticates the assignment and commits it with the local schedule.
 """
+import copy
+import threading
 import time
 
 from source_console_agent import (assignment_metadata, check_assignment, check_installation,
                                   identifier, integer, require)
+from source_control import ObservationUnsupported
 
 
 def initial(service, minimum):
@@ -43,12 +46,65 @@ def validate(record, authority):
                 and current["assignmentRevision"] > state["floor"])
 
 
+class _Observation(threading.Thread):
+    """Keep signing and mTLS off the console thread. Only that thread consumes result."""
+
+    def __init__(self, clock):
+        super().__init__(name="outpost-source-observation", daemon=False)
+        self.app, self.record, self.control = clock.app, clock.record, clock.app.control
+        self.policy = self.control.pin
+        self.agent = clock.agent
+        # Scope validation updates the adapter's cached binding and runtime.
+        self.signer = copy.copy(self.agent)
+        self.result = ("FAILED", 0)
+        self.sent_at = 0.0
+
+    def matches(self):
+        # The console replaces, never edits, the schedule plan on transitions.
+        state = self.app.state
+        config = self.record["current"]
+        return (threading.main_thread().is_alive() and not self.app.lock.closed
+                and state.get("schedulePlan") is self.record and self.app.control is self.control
+                and self.control.pin == self.policy and not getattr(self.control, "blocked", False)
+                and self.app.agents.get(state["selected"]) is self.agent and self.agent.schedule_owned
+                and state["selected"] == self.record["selected"] and self.app.plan == self.record["plan"]
+                and self.app.schedule_authority == self.record["dispatch"]["service"]
+                and config["assignmentAppliedUnix"] <= time.time() < config["assignmentUntilUnix"])
+
+    def run(self):
+        try:
+            config, state = self.record["current"], self.record["dispatch"]
+            if not self.matches():
+                return
+            document = self.signer.observe_assignment(config.copy(), state["service"], state["minimumMinutes"],
+                                                       state["hold"], state["blocked"])
+            if not self.matches():
+                return
+            self.sent_at = time.monotonic()
+            reply = self.control.observe_assignment(document)
+            if reply is None:
+                self.result = ("OFFLINE", 0)
+            else:
+                require(type(reply) is tuple and len(reply) == 2 and reply[0] in ("CURRENT", "STALE"))
+                integer(reply[1], config["assignmentAppliedUnix"], int(time.time()))
+                self.result = reply
+        except ObservationUnsupported:
+            self.result = ("UNSUPPORTED", 0)
+        except Exception:
+            # Never log signed documents, persist failures or change admission.
+            self.result = ("FAILED", 0)
+
+
 class Dispatch:
     """Only invoked by the console event loop, including while a pass is running."""
 
     def __init__(self, clock):
         self.clock = clock
         self.offline = False
+        self.observation = None
+        self.observation_at = self.observation_after = 0.0
+        self.observation_unix = 0
+        self.observation_state = "NONE"
 
     @property
     def state(self):
@@ -218,10 +274,65 @@ class Dispatch:
                 and self.current["assignmentRevision"] > self.state["floor"]
                 and self.current["assignmentAppliedUnix"] <= time.time() < self.current["assignmentUntilUnix"])
 
+    def observe(self):
+        """One short attempt per interval, never retry stored telemetry."""
+        try:
+            task = self.observation
+            if task is not None:
+                if task.is_alive():
+                    return
+                # Signing may have waited for a local lock. Bound the next
+                # send from the actual PUT even if its response was lost.
+                self.observation_after = max(self.observation_after, task.sent_at + 1)
+                if not task.matches():
+                    self.observation = None
+                    self.observation_unix = self.observation_at = 0
+                    self.observation_state = "NONE"
+                elif self.observation_state == "SENDING":
+                    task.join()
+                    self.observation_state, stamp = task.result
+                    self.observation_unix = stamp or self.observation_unix
+            now = time.monotonic()
+            if now < max(self.observation_at, self.observation_after):
+                return
+            state, config = self.state, self.current
+            if (not config or not config.get("assignmentRevision") or self.clock.record["desired"]
+                    or not config["assignmentAppliedUnix"] <= time.time() < config["assignmentUntilUnix"]
+                    or state["transaction"] or state["receipt"] or not self.clock.status
+                    or self.clock.status["config"] != config or state["floor"] > config["assignmentRevision"]
+                    or not (state["acknowledged"] or not config["enabled"]
+                            and (state["hold"] or state["floor"] == config["assignmentRevision"]))
+                    or self.clock.record["policy"] != self.clock._policy()
+                    or not callable(getattr(self.clock.agent, "observe_assignment", None))
+                    or not callable(getattr(self.control, "observe_assignment", None))):
+                return
+            task = _Observation(self.clock)
+            if not task.matches():
+                return
+            self.observation_at = now + 30
+            self.observation_after = now + 1
+            self.observation = task
+            task.start()
+            self.observation_state = "SENDING"
+        except Exception:
+            self.observation_state = "FAILED"
+            self.observation_at = time.monotonic() + 30
+
+    def _delivery(self):
+        task = self.observation
+        if task is None or not task.matches():
+            return "NONE", 0
+        state, stamp = self.observation_state, self.observation_unix
+        if state == "CURRENT" and not 0 <= int(time.time()) - stamp <= 120:
+            state = "STALE"
+        return state, stamp
+
     def view(self):
         current = self.current or {}
         state = self.state
+        delivery, stamp = self._delivery()
         return dict(delegated=True, minimumMinutes=state["minimumMinutes"], hold=state["hold"],
+                    observationState=delivery, observationUnix=stamp,
                     assignmentRevision=current.get("assignmentRevision", 0),
                     assignmentUntilUnix=current.get("assignmentUntilUnix", 0),
                     acknowledged=state["acknowledged"], blocked=state["blocked"], offline=self.offline)

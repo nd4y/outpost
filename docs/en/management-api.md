@@ -477,7 +477,7 @@ For `SourceAssignment` and `SourceAssignmentReceipt`, serialize the exact fields
 
 ## Source schedule observations
 
-This preliminary [API contract](../management.openapi.json) covers REQ-37, REQ-45 and REQ-49 before support is enabled. The optional observation describes the source's local schedule after installation. `APPLIED` still confirms installation even if no observation arrives. Telemetry cannot admit a source, install or acknowledge an order, start a backup or prove coverage or recovery.
+The [observation API](../management.openapi.json) implements REQ-37, REQ-45 and REQ-49. The optional observation describes the source's local schedule after installation. `APPLIED` still confirms installation even if no observation arrives. Telemetry cannot admit a source, install or acknowledge an order, start a backup or prove coverage or recovery.
 
 Use `/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule/observation` over the same mutual TLS channel. Keep the assignment's scope, policy, grant, identity, expiry and write checks, including both active enrollments. Only the scoped owner can GET. Only the exact assigned source with the `node` role and explicit relay permission for this receiver can PUT, and only for the current installed order. A local hold overrides the assignment. While held, the source does not poll for new orders.
 
@@ -504,5 +504,7 @@ retryUnix? lastSequence lastGeneration? lastCompletedUnix? attempts errorCode? s
 GET and PUT return the same view. The order revision is a nonnegative integer starting at zero. Include `orderDigest` exactly when there is a current order. For each installation, `observedUnix` must be at or after application and no later than the service clock. A later observation may replace the previous one. Reject earlier observations and different bytes for the same second. Replaying identical bytes preserves the original time. `updatedUnix` records the local schedule update.
 
 `NONE` omits `observation` until evidence exists for this installation. `CURRENT` and `STALE` include the signed object. Age runs from `observedUnix` with the report's `maxAge` capped at 120 seconds. Show stale data as history with its time. Distinguish loading, denied access, offline and errors from `NONE`. Check the source locally if freshness is unknown.
+
+The source console runs `source-schedule-observe --bootstrap FILE --input OBSERVATION` against an exact local schedule and the pinned policy. The command returns a signed document and performs no upload. The console sends it after the installation receipt is acknowledged. The service keeps one replaceable observation file per order under the registry lock. Each read verifies the signed document again. A later update cannot roll back the local revision, update time or completed generation. The same sequence keeps its original generation ID and completion time. Damaged evidence returns an error. This optional status is separate from the registry snapshot. If it is absent after recovery, wait for the source to report again.
 
 Upgrade readers before enabling uploads. To roll back, stop observation uploads first, then revert readers. Keep schedules, installation receipts and local holds intact. Treat an unsupported endpoint as unavailable.

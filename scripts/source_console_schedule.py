@@ -260,6 +260,11 @@ class ConsoleSchedule:
     def tick(self):
         if not self.owned:
             return
+        self._tick()
+        if self.delegated:
+            self.dispatch.observe()
+
+    def _tick(self):
         finishing = self.job is not None
         if finishing:
             if self.job.is_alive():

@@ -286,12 +286,42 @@ def _delegated(schedule):
     return bool(schedule.get("authority") and schedule.get("delegated"))
 
 
+def _observation_status(schedule, stats, tr):
+    if "observationState" not in schedule:
+        return
+    labels = {
+        "NONE": tr("Доставка пока не подтверждена", "No delivery confirmed yet"),
+        "SENDING": tr("Идёт отправка", "Sending"),
+        "CURRENT": tr("Центр принял сведения", "Service received the update"),
+        "STALE": tr("Доставленные сведения устарели", "Delivered information is stale"),
+        "OFFLINE": tr("При отправке не удалось связаться с центром", "Service unreachable during delivery"),
+        "UNSUPPORTED": tr("Сервис не поддерживает приём сведений", "Service does not support status updates"),
+        "FAILED": tr("Ошибка отправки или проверки ответа", "Delivery or response check failed"),
+    }
+    state, stamp = schedule["observationState"], schedule.get("observationUnix")
+    if (type(state) is not str or state not in labels or type(stamp) is not int
+            or not 0 <= stamp <= datetime.now(timezone.utc).timestamp()
+            or state in ("CURRENT", "STALE") and not stamp
+            or state == "NONE" and stamp):
+        state, stamp = None, 0
+    message = labels.get(state, tr("Неизвестно", "Unknown"))
+    if state in ("STALE", "OFFLINE", "UNSUPPORTED", "FAILED"):
+        message = f'<span class="warning">{message}</span>'
+    stats.append((tr("Передача состояния расписания в центр", "Schedule status delivery"), message))
+    if stamp:
+        stats.append((tr("Время последнего принятого наблюдения", "Last accepted observation time"),
+                      _schedule_time(stamp, tr)))
+
+
 def _delegation_status(schedule, stats, tr):
     revision = schedule["assignmentRevision"]
     if not revision:
         receipt = tr("Назначения пока нет", "No assignment yet")
     elif schedule["acknowledged"]:
         receipt = tr("Центр принял квитанцию установки", "Service acknowledged installation")
+    elif schedule["hold"]:
+        receipt = tr("На источнике действует блокировка. Прежнюю квитанцию установки можно проверить в центре.",
+                     "The source is on hold. Check the service for the earlier installation receipt.")
     else:
         receipt = tr("Приём квитанции пока не подтверждён", "Receipt not yet acknowledged")
     stats.extend([
@@ -303,6 +333,7 @@ def _delegation_status(schedule, stats, tr):
         (tr("Назначение действует до", "Assignment expires"), _schedule_time(schedule["assignmentUntilUnix"], tr)),
         (tr("Квитанция установки", "Installation receipt"), receipt),
     ])
+    _observation_status(schedule, stats, tr)
     notes = []
     if schedule["offline"]:
         notes.append(tr("Связи с центром нет. Прежнее расписание может действовать до истечения срока назначения. "

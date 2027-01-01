@@ -24,7 +24,8 @@ class SourceControlTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.receiver = "a" * 64
         self.tenant = "b" * 64
-        grant = dict(tenant=self.tenant, ingress=self.receiver, trust=dict(domain="d" * 64, epoch=1),
+        grant = dict(tenant=self.tenant, ingress=self.receiver, source="e" * 64, profile="f" * 64,
+                     trust=dict(domain="d" * 64, epoch=1),
                      notBefore=1, expiresUnix=int(time.time()) + 600)
         self.raw = json.dumps(dict(node=self.receiver, ingress=[grant], revision=42,
                                    domains=[dict(trust=grant["trust"])],
@@ -177,6 +178,52 @@ class SourceControlTests(unittest.TestCase):
                 self.open_control()
         self.policy.write_bytes(json.dumps(dict(doc, domains=[dict(original, offlineUntilUnix=0)])).encode())
         self.assertEqual(self.open_control().end, doc["expiresUnix"])
+
+    def test_schedule_observation_put_requires_exact_scope_and_signed_echo(self):
+        now = int(time.time())
+        scope = dict(tenant=self.tenant, node=self.receiver, domain="d" * 64, source="e" * 64, profile="f" * 64)
+        value = dict(format="outpost-source-observation-1", **scope, operationId="1" * 64,
+                     revision=1, orderDigest="2" * 64, localRevision=3, observedUnix=now, updatedUnix=now - 2,
+                     enabled=False, hold=True, blocked=False, phase="PAUSED", nextUnix=now + 90,
+                     lastSequence=0, attempts=0, signature=base64.b64encode(bytes(64)).decode())
+        document = base64.b64encode(json.dumps(value, separators=(",", ":")).encode()).decode()
+        view = dict(format="outpost-source-observation-view-1", **scope, revision=1, orderDigest="2" * 64,
+                    configurationDigest=hashlib.sha256(self.raw).hexdigest(), state="CURRENT", observation=value)
+        path = f"/api/v1/tenants/{self.tenant}/nodes/{self.receiver}/domains/{scope['domain']}/source-schedule"
+        self.reply.read.return_value = json.dumps(view).encode()
+        self.assertEqual(self.config.observe_assignment(document), ("CURRENT", now))
+        self.connect.assert_called_once_with("control", 9443, context=self.config.tls, timeout=3)
+        self.client.request.assert_called_once_with(
+            "PUT", path + "/observation",
+            body=b'{"format":"outpost-source-observation-upload-1","document":"' + document.encode() + b'"}',
+            headers={"Accept": "application/json", "Content-Type": "application/json", "X-Outpost-Request": "1"})
+        self.reply.read.return_value = json.dumps(dict(view, state="STALE")).encode()
+        self.assertEqual(self.config.observe_assignment(document), ("STALE", now))
+        for change in (dict(state="NONE"), dict(extra=True), dict(profile="0" * 64),
+                       dict(configurationDigest="0" * 64), dict(revision=True), dict(orderDigest="0" * 64),
+                       dict(observation=dict(value, hold=1)), dict(observation=dict(value, observedUnix=now - 1)),
+                       dict(observation=dict(value, signature="changed"))):
+            self.reply.read.return_value = json.dumps(dict(view, **change)).encode()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.config.observe_assignment(document)
+        before = self.client.request.call_count
+        for change in (dict(tenant="0" * 64), dict(operationId="private"), dict(path="/private"), dict(hold=1)):
+            raw = json.dumps(dict(value, **change), separators=(",", ":")).encode()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.config.observe_assignment(base64.b64encode(raw).decode())
+        self.assertEqual(self.client.request.call_count, before)
+        for status in (404, 405, 501):
+            self.reply.status = status
+            with self.assertRaises(control.ObservationUnsupported):
+                self.config.observe_assignment(document)
+        for status in (403, 409):
+            self.reply.status = status
+            with self.assertRaises(ValueError):
+                self.config.observe_assignment(document)
+        self.reply.status = 503
+        self.assertIsNone(self.config.observe_assignment(document))
+        self.assertFalse(self.config.blocked)
+        self.assertFalse(self.config.marker.exists())
 
     def test_schedule_assignment_and_ack_use_exact_relay_scope_and_tls(self):
         path = f"/api/v1/tenants/{self.tenant}/nodes/{self.receiver}/domains/{'d' * 64}/source-schedule"
