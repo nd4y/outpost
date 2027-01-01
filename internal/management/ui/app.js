@@ -307,6 +307,9 @@ const words = {
     restoreBlocks: "Blocks verified this attempt",
     restoreBlocksHelp:
       "Restore counts include only blocks written to temporary storage and verified during this attempt. Even when the counts match, a verified receipt is still needed to confirm the restore.",
+    restoreElapsed: "Worker time",
+    restoreElapsedHelp:
+      "For a verified restore, worker time runs from the worker’s acceptance of the command to its completion. Timestamps have one-second resolution. A value of 0 s means both events fell in the same second. Full system recovery time is measured separately.",
     uploadProgress: "Parts confirmed by this worker",
     TARGET_CREDENTIALS_MISSING: "No credentials configured for this target on this worker",
     TARGET_AUTH: "Check access to the target",
@@ -746,6 +749,9 @@ const words = {
     restoreBlocks: "Проверено блоков за попытку",
     restoreBlocksHelp:
       "При восстановлении учитываются только блоки, записанные во временную область и проверенные в текущей попытке. Даже при совпадении счётчиков для подтверждения восстановления нужна проверенная квитанция.",
+    restoreElapsed: "Время выполнения",
+    restoreElapsedHelp:
+      "Для проверенного восстановления время выполнения считают от принятия команды исполнителем до её завершения. Шаг меток времени - 1 с. Значение 0 с означает, что оба события произошли в одну секунду. Время восстановления всей системы измеряют отдельно.",
     uploadProgress: "Части, подтверждённые этим воркером",
     TARGET_CREDENTIALS_MISSING: "На этом воркере не заданы реквизиты для цели",
     TARGET_AUTH: "Проверьте доступ к цели",
@@ -2888,8 +2894,9 @@ function latestKnownComplete(report) {
 
 function restoredCommandBytes(c, report) {
   if (
-    !ID.test(c.operationId) ||
-    !ID.test(c.generation) ||
+    ![c.operationId, c.generation, c.envelopeDigest, c.resultDigest].every(coverageID) ||
+    c.nextAttemptMillis !== 0 ||
+    ["errorCode", "maintenance", "retentionProof"].some((key) => Object.hasOwn(c, key)) ||
     !matchesRestoreCommand(c, c.generation, c.verifiedUnix, report.observedUnix) ||
     !coverageTime(c.startedUnix) ||
     c.startedUnix > c.verifiedUnix ||
@@ -2900,8 +2907,8 @@ function restoredCommandBytes(c, report) {
     return;
   const receipt = c.restore;
   if (
+    receipt.format !== "outpost-recovery-result-1" ||
     receipt.operation !== c.operationId ||
-    !ID.test(c.envelopeDigest) ||
     receipt.binding !== c.envelopeDigest ||
     receipt.restored.checkpointMatch !== true
   )
@@ -2945,9 +2952,11 @@ function runningRestoreProgress(c, report) {
   );
 }
 
-function commandProgress(c, report) {
-  if (runningRestoreProgress(c, report))
+function commandProgress(c, report, restoreHelp) {
+  if (runningRestoreProgress(c, report)) {
+    restoreHelp.add("restoreBlocksHelp");
     return `${tr("restoreBlocks")} ${c.verifiedObjects} / ${c.totalObjects}`;
+  }
   if (c.kind === "scrub")
     return positiveInteger(c.totalObjects) &&
       Number.isSafeInteger(c.verifiedObjects) &&
@@ -2958,7 +2967,9 @@ function commandProgress(c, report) {
   if (c.phase !== "COMPLETE" || !coverageTime(report.observedUnix)) return tr("unknown");
   if (c.kind === "restore") {
     const bytes = restoredCommandBytes(c, report);
-    return bytes === undefined ? tr("unknown") : `${bytes} ${tr("byteUnit")}`;
+    if (bytes === undefined) return tr("unknown");
+    restoreHelp.add("restoreElapsedHelp");
+    return `${bytes} ${tr("byteUnit")} · ${tr("restoreElapsed")} ${c.finishedUnix - c.startedUnix} ${tr("secondUnit")}`;
   }
   if (
     (c.kind === "maintenance" || c.kind === "retention") &&
@@ -3087,8 +3098,10 @@ function renderReport() {
       jobError(j),
     ]),
   );
-  if (r.commands?.some((c) => runningRestoreProgress(c, r))) {
-    const help = localized("p", "restoreBlocksHelp", "muted");
+  const restoreHelp = new Set();
+  const progress = (r.commands || []).map((c) => commandProgress(c, r, restoreHelp));
+  if (restoreHelp.size) {
+    const help = el("p", [...restoreHelp].map(tr).join(" "), "muted");
     help.id = "restore-progress-help";
     $("command-results").after(help);
   }
@@ -3111,7 +3124,7 @@ function renderReport() {
       label(c.kind),
       label(c.phase),
       c.generation,
-      commandProgress(c, r),
+      progress[index],
       date(c.startedUnix),
       date(c.finishedUnix),
       c.attempts,

@@ -111,14 +111,21 @@ function commandSamples(meta) {
   ])
     add("restore", { ...running, ...invalid });
 
-  const restore = (bytes, exact, generation = meta.generation) => {
+  const restore = (bytes, exact, generation = meta.generation, elapsed = 3) => {
     const command = add(
       "restore",
-      { generation, verification: "DECRYPTED", verifiedUnix: time },
-      exact === undefined ? undefined : exact + " B",
-      exact === undefined ? undefined : exact + " Б",
+      {
+        generation,
+        verification: "DECRYPTED",
+        verifiedUnix: time,
+        nextAttemptMillis: 0,
+        resultDigest: identifier(),
+      },
+      exact === undefined ? undefined : `${exact} B · Worker time ${elapsed} s`,
+      exact === undefined ? undefined : `${exact} Б · Время выполнения ${elapsed} с`,
     );
     command.restore = {
+      format: "outpost-recovery-result-1",
       operation: command.operationId,
       binding: command.envelopeDigest,
       verifiedUnix: time,
@@ -126,8 +133,11 @@ function commandSamples(meta) {
     };
     return command;
   };
-  restore(0, "0");
-  restore(1234567, "1234567");
+  restore(0, "0", meta.generation, 0).startedUnix = time;
+  // The worker accepted this command 3 s before verification and completed it 5 s later.
+  const delayed = restore(1234567, "1234567", meta.generation, 8);
+  delayed.finishedUnix = time + 5;
+  delayed.attempts = 2;
   const legacy = restore(42, "42");
   delete legacy.verifiedObjects;
   delete legacy.totalObjects;
@@ -149,6 +159,25 @@ function commandSamples(meta) {
   const noDigest = restore(21);
   delete noDigest.envelopeDigest;
   delete noDigest.restore.binding;
+  for (const invalid of [
+    { startedUnix: 0 },
+    { startedUnix: time + 1 },
+    { startedUnix: time - 0.5 },
+    { finishedUnix: time - 1 },
+    { finishedUnix: meta.observedUnix + 1 },
+    { finishedUnix: String(time) },
+    { finishedUnix: Number.MAX_SAFE_INTEGER + 1 },
+    { phase: "RETRY_WAIT" },
+    { restore: undefined },
+    { resultDigest: undefined },
+    { resultDigest: [identifier()] },
+    { nextAttemptMillis: 1000 },
+    { errorCode: "BUSY" },
+    { maintenance: {} },
+    { retentionProof: "invalid" },
+  ])
+    Object.assign(restore(24), invalid);
+  restore(25).restore.format = "unknown";
 
   // The selection and whole restore have the same second and rounded
   // number. Only the operation named by the measurement owns its exact size.
@@ -268,6 +297,20 @@ export async function checkCommandProgress(page, meta) {
       assert(
         help.includes(ru ? "нужна проверенная квитанция" : "a verified receipt is still needed"),
       );
+      for (const part of ru
+        ? [
+            "от принятия команды исполнителем до её завершения",
+            "Шаг меток времени - 1 с",
+            "Значение 0 с",
+            "Время восстановления всей системы измеряют отдельно",
+          ]
+        : [
+            "worker’s acceptance of the command to its completion",
+            "one-second resolution",
+            "A value of 0 s",
+            "Full system recovery time is measured separately",
+          ])
+        assert(help.includes(part));
       const panel = page.locator("#command-results");
       const rows = [];
       for (let start = 0; start < commands.length; start += 50) {
@@ -315,5 +358,9 @@ export async function checkCommandProgress(page, meta) {
       window.scrollTo({ left: x, top: y, behavior: "instant" });
     }, original);
     assert.equal(await page.locator("#restore-progress-help").count(), 0);
+    assert.doesNotMatch(
+      await page.locator("#command-results").innerText(),
+      /Worker time|Время выполнения/,
+    );
   }
 }
