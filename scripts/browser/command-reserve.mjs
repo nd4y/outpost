@@ -128,15 +128,22 @@ async function journey(browser, lang) {
       if (response.ok() && response.url().startsWith(origin + "/ui/"))
         assets.add(new URL(response.url()).pathname);
     });
+    // A single eligible node and domain are selected automatically on
+    // startup. A second selection would cancel the same report mid-read.
+    let reports = 0;
+    page.on("request", (r) => {
+      if (r.url() === report) reports++;
+    });
     const first = page.waitForResponse(session);
+    const seen = page.waitForResponse(report);
     const initial = await page.goto(origin + "/");
     assert.equal(initial.status(), 200);
     const principal = await read(await first, 200);
     assert.deepEqual(principal.roles, ["operator"]);
     assert(assets.has("/ui/locales.js") && assets.has("/ui/app.js"));
-    const seen = page.waitForResponse(report);
-    await page.locator("#node").selectOption(meta.node);
     assert.equal((await read(await seen, 200)).state, "STALE");
+    assert.equal(reports, 1);
+    assert.equal(await page.locator("#node").inputValue(), meta.node);
     assert.equal(await page.locator("#domain").inputValue(), meta.domain);
     await page.locator("#kind").selectOption("pause");
     await page.locator("#command-form button[type=submit]").press("Enter");
