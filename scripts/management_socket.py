@@ -212,8 +212,13 @@ class Server(socketserver.UnixStreamServer):
 
 
 @contextmanager
-def listener(root):
+def listener(root, *, relative=False):
     directory(root)
+    if relative:
+        # Keep the Unix name short under a deeply nested private volume.
+        # The dedicated foreground server keeps this cwd for its lifetime.
+        require(Path.cwd() == root)
+        root = Path(".")
     flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(root / "management.lock", flags, 0o600), "r+b") as lock:
         info = os.fstat(lock.fileno())

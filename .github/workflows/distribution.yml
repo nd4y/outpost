@@ -65,6 +65,10 @@ jobs:
           python3 -B -O scripts/test_source_schedule_console.py
           python3 -B scripts/test_management_setup.py
           python3 -B scripts/test_management_socket.py
+          python3 -B scripts/test_peer_recovery_console.py
+          python3 -B -O scripts/test_peer_recovery_console.py
+          python3 -B scripts/test_peer_recovery_view.py
+          python3 -B -O scripts/test_peer_recovery_view.py
           python3 -B scripts/test_report_setup.py
           python3 -B -O scripts/test_report_setup.py
           go test -count=1 -mod=readonly ./scripts/testdata/btrfs-user
@@ -367,6 +371,12 @@ jobs:
             -v ./cmd/outpost
           export OUTPOST_SCHEDULE_CONSOLE_FLOW=1
           export OUTPOST_SCHEDULE_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"
+          export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          go test -count=1 -timeout=420s -run '^TestCLIPeerRecoveryConsoleProcess$' -v ./cmd/outpost \
+            > "$RUNNER_TEMP/peer-console.log" || { cat "$RUNNER_TEMP/peer-console.log"; exit 1; }
+          cat "$RUNNER_TEMP/peer-console.log"
+          grep -q '^--- PASS: TestCLIPeerRecoveryConsoleProcess ' "$RUNNER_TEMP/peer-console.log"
           go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$' -v ./internal/sourceagent
           go test -count=1 -timeout=420s -run '^TestSourceConsoleExclusionProcessRestoresBothGenerations$' -v ./internal/sourceagent
           export OUTPOST_MANUAL_CONSOLE_FLOW=1

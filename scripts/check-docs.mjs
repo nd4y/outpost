@@ -43,6 +43,10 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // A lower-level library symbol alone cannot cover the same scenario.
 const consoleWorkflow = read(".github/workflows/distribution.yml");
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
+assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
+assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
+assert(consoleWorkflow.includes("-run '^TestCLIPeerRecoveryConsoleProcess$'"));
+assert(consoleWorkflow.includes("grep -q '^--- PASS: TestCLIPeerRecoveryConsoleProcess '"));
 assert(
   consoleWorkflow.includes("-run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$'"),
 );
@@ -52,6 +56,118 @@ assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProce
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-36", "REQ-18", "REQ-43", "REQ-37"],
+    "cmd/outpost/peer_recovery_console_linux_test.go",
+    "TestCLIPeerRecoveryConsoleProcess",
+  ],
+  [["REQ-36", "REQ-37"], "scripts/browser/peer-recovery.mjs", "journey"],
+  [
+    ["REQ-36", "REQ-18", "REQ-43"],
+    "scripts/test_peer_recovery_console.py",
+    "test_list_page_review_restore_and_reopen",
+  ],
+  [
+    ["REQ-19", "REQ-36"],
+    "scripts/test_peer_recovery_console.py",
+    "test_restart_finishes_local_preparation_without_starting_a_read",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "scripts/test_peer_recovery_console.py",
+    "test_thread_start_failure_leaves_no_fictitious_running_action",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "scripts/test_peer_recovery_console.py",
+    "test_terminal_read_and_idle_become_visible_together",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_peer_recovery_console.py",
+    "test_strict_form_and_no_writes_on_refusal",
+  ],
+  [
+    ["REQ-36", "REQ-48"],
+    "scripts/test_peer_recovery_console.py",
+    "test_review_token_binds_choice_and_is_revoked_on_get_change_or_restart",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_peer_recovery_console.py",
+    "test_duplicate_post_while_in_progress_and_after_lost_http_response",
+  ],
+  [
+    ["REQ-36", "REQ-19"],
+    "scripts/test_peer_recovery_console.py",
+    "test_release_is_separate_and_preserves_a_verified_restore",
+  ],
+  [
+    ["REQ-19", "REQ-36"],
+    "scripts/test_peer_recovery_console.py",
+    "test_failed_or_missing_cli_response_never_repeats_a_restore",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_peer_recovery_console.py",
+    "test_reopen_durable_inflight_intent_does_not_rerun_cli",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_peer_recovery_console.py",
+    "test_release_remains_available_after_losing_local_evidence",
+  ],
+  [
+    ["REQ-07", "REQ-48"],
+    "scripts/test_peer_recovery_console.py",
+    "test_private_input_and_destination_rechecked_before_mutation",
+  ],
+  [
+    ["REQ-43", "REQ-48"],
+    "scripts/test_peer_recovery_console.py",
+    "test_malformed_list_and_receipt_do_not_confirm_a_result",
+  ],
+  [
+    ["REQ-43"],
+    "scripts/test_peer_recovery_console.py",
+    "test_failed_cli_code_must_match_local_audit_and_exit_status",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_peer_recovery_console.py",
+    "test_list_bounds_name_collisions_and_invalid_paths",
+  ],
+  [
+    ["REQ-36", "REQ-43"],
+    "scripts/test_peer_recovery_view.py",
+    "test_ready_requires_explicit_consent_and_reason",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_peer_recovery_view.py",
+    "test_listing_uses_zero_based_page_and_exact_versions",
+  ],
+  [
+    ["REQ-36", "REQ-48"],
+    "scripts/test_peer_recovery_view.py",
+    "test_review_exposes_all_aliases_and_visible_control_escapes",
+  ],
+  [
+    ["REQ-19"],
+    "scripts/test_peer_recovery_view.py",
+    "test_pending_release_blocks_selection_and_repeat_reads",
+  ],
+  [["REQ-19"], "scripts/test_peer_recovery_view.py", "test_busy_or_failed_never_offers_a_retry"],
+  [
+    ["REQ-37", "REQ-43"],
+    "scripts/test_peer_recovery_view.py",
+    "test_verified_shows_original_audit_time_and_zero_bytes",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_peer_recovery_view.py",
+    "test_validation_is_not_removed_by_python_optimization",
+  ],
   [
     ["REQ-36", "REQ-06", "REQ-43"],
     "cmd/outpost/peer_recovery_linux_test.go",
@@ -2786,6 +2902,8 @@ for (const item of product.requirements) {
         "scripts/test_source_schedule_ui.py",
         "scripts/test_report_setup.py",
         "scripts/test_management_socket.py",
+        "scripts/test_peer_recovery_console.py",
+        "scripts/test_peer_recovery_view.py",
       ].includes(check.path)
     ) {
       const suite = {
@@ -2797,6 +2915,10 @@ for (const item of product.requirements) {
         "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
         "scripts/test_report_setup.py": /^class ReportSetupTests\(unittest\.TestCase\):/u,
         "scripts/test_management_socket.py": /^class Requests\(unittest\.TestCase\):/u,
+        "scripts/test_peer_recovery_console.py":
+          /^class PeerRecoveryConsoleTests\(unittest\.TestCase\):/u,
+        "scripts/test_peer_recovery_view.py":
+          /^class PeerRecoveryViewTests\(unittest\.TestCase\):/u,
         "scripts/test_source_console.py": /^class SourceConsoleTests\(unittest\.TestCase\):/u,
         "scripts/test_source_control.py": /^class SourceControlTests\(unittest\.TestCase\):/u,
         "scripts/test_source_dispatch.py": /^class SourceDispatchTests\(unittest\.TestCase\):/u,
@@ -2832,6 +2954,8 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_peer_recovery_console.py",
+        "scripts/test_peer_recovery_view.py",
         "scripts/test_source_dispatch.py",
         "scripts/test_source_control.py",
         "scripts/test_source_exclusions.py",
@@ -2846,6 +2970,20 @@ for (const item of product.requirements) {
         ? ["-B", "-B -O"]
         : ["-B"];
       for (const flags of requiredFlags) assert(lines.includes(`python3 ${flags} ${check.path}`));
+      continue;
+    }
+    if (check.path === "scripts/browser/peer-recovery.mjs") {
+      const flow = read(check.path);
+      assert(/^journey$/u.test(check.name));
+      assert(/async function journey\(browser, lang\)/u.test(flow));
+      assert(
+        /for \(const locale of \["en",\s*"ru"\]\)\s*await journey\(browser, locale\)/u.test(flow),
+      );
+      assert(
+        read(".github/workflows/browser.yml").includes(
+          "run: node scripts/browser/peer-recovery.mjs",
+        ),
+      );
       continue;
     }
     if (check.path === "scripts/browser/check.mjs") {

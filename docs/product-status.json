@@ -845,7 +845,9 @@
         "internal/worker",
         "cmd/outpost",
         "internal/worker/peer_recovery_linux.go",
-        "cmd/outpost/peer_recovery_linux.go"
+        "cmd/outpost/peer_recovery_linux.go",
+        "scripts/peer_recovery_console.py",
+        "scripts/peer_recovery_state.py"
       ],
       "checks": [
         {
@@ -899,6 +901,10 @@
         {
           "path": "internal/worker/peer_recovery_linux_test.go",
           "name": "TestWorkerPeerRecoveryReaderSurvivesRestart"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_private_input_and_destination_rechecked_before_mutation"
         }
       ],
       "acceptance": ["AT-01", "AT-06", "AT-20", "AT-21", "AT-27"],
@@ -2013,7 +2019,8 @@
         "internal/sourceagent/assignment_linux.go",
         "scripts/source_dispatch.py",
         "internal/worker/peer_recovery_linux.go",
-        "cmd/outpost/peer_recovery_linux.go"
+        "cmd/outpost/peer_recovery_linux.go",
+        "scripts/peer_recovery_console.py"
       ],
       "checks": [
         {
@@ -2255,6 +2262,14 @@
         {
           "path": "internal/worker/peer_recovery_linux_test.go",
           "name": "TestWorkerPeerRecoveryRejectsInvalidScope"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_console_linux_test.go",
+          "name": "TestCLIPeerRecoveryConsoleProcess"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_list_page_review_restore_and_reopen"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2282,7 +2297,8 @@
         "scripts/source_dispatch.py",
         "internal/peer/recovery_read_linux.go",
         "internal/peer/server_linux.go",
-        "internal/worker/peer_recovery_linux.go"
+        "internal/worker/peer_recovery_linux.go",
+        "scripts/peer_recovery_console.py"
       ],
       "checks": [
         {
@@ -3556,6 +3572,46 @@
         {
           "path": "internal/peer/recovery_lease_linux_test.go",
           "name": "TestPeerRecoveryLeaseSerializesInterruptedReply"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_restart_finishes_local_preparation_without_starting_a_read"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_thread_start_failure_leaves_no_fictitious_running_action"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_terminal_read_and_idle_become_visible_together"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_duplicate_post_while_in_progress_and_after_lost_http_response"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_release_is_separate_and_preserves_a_verified_restore"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_failed_or_missing_cli_response_never_repeats_a_restore"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_reopen_durable_inflight_intent_does_not_rerun_cli"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_release_remains_available_after_losing_local_evidence"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_pending_release_blocks_selection_and_repeat_reads"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_busy_or_failed_never_offers_a_retry"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -6531,7 +6587,10 @@
         "cmd/outpost-kit",
         "internal/peer/recovery_read_linux.go",
         "internal/worker/peer_recovery_linux.go",
-        "cmd/outpost/peer_recovery_linux.go"
+        "cmd/outpost/peer_recovery_linux.go",
+        "scripts/peer_recovery_console.py",
+        "scripts/peer_recovery_view.py",
+        "scripts/peer_recovery_state.py"
       ],
       "checks": [
         {
@@ -6841,10 +6900,50 @@
         {
           "path": "internal/peer/recovery_read_linux_test.go",
           "name": "TestPeerRecoveryReadLostDeleteRetryOnlyReleasesBoundLease"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_console_linux_test.go",
+          "name": "TestCLIPeerRecoveryConsoleProcess"
+        },
+        {
+          "path": "scripts/browser/peer-recovery.mjs",
+          "name": "journey"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_list_page_review_restore_and_reopen"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_restart_finishes_local_preparation_without_starting_a_read"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_review_token_binds_choice_and_is_revoked_on_get_change_or_restart"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_release_is_separate_and_preserves_a_verified_restore"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_failed_or_missing_cli_response_never_repeats_a_restore"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_ready_requires_explicit_consent_and_reason"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_listing_uses_zero_based_page_and_exact_versions"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_review_exposes_all_aliases_and_visible_control_escapes"
         }
       ],
       "acceptance": ["AT-24"],
-      "remaining": "A dedicated trusted reader can now list metadata and recover a single exact version over a signed PULL from one reachable holder. This is separate from network-free materialized and kit recovery. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
+      "remaining": "A private owner console lists the metadata of one approved peer checkpoint and restores a confirmed version. It requires a dedicated signed reader and a reachable holder. A dedicated trusted reader can now list metadata and recover a single exact version over a signed PULL from one reachable holder. This is separate from network-free materialized and kit recovery. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
     },
     {
       "id": "REQ-37",
@@ -6883,7 +6982,9 @@
         "internal/management/http_linux.go",
         "internal/management/ui_linux.go",
         "cmd/outpost/retention_step_linux.go",
-        "internal/management/retention_step_build_linux.go"
+        "internal/management/retention_step_build_linux.go",
+        "scripts/peer_recovery_console.py",
+        "scripts/peer_recovery_view.py"
       ],
       "checks": [
         {
@@ -7665,10 +7766,30 @@
         {
           "path": "scripts/test_source_exclusions.py",
           "name": "test_setup_review_posts_only_edit_or_explicit_apply"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_console_linux_test.go",
+          "name": "TestCLIPeerRecoveryConsoleProcess"
+        },
+        {
+          "path": "scripts/browser/peer-recovery.mjs",
+          "name": "journey"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_thread_start_failure_leaves_no_fictitious_running_action"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_terminal_read_and_idle_become_visible_together"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_verified_shows_original_audit_time_and_zero_bytes"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -9620,7 +9741,8 @@
         "cmd/outpost-kit",
         "internal/recoveryaudit",
         "cmd/outpost/peer_recovery_linux.go",
-        "internal/recoveryaudit/journal_linux.go"
+        "internal/recoveryaudit/journal_linux.go",
+        "scripts/peer_recovery_state.py"
       ],
       "checks": [
         {
@@ -10002,6 +10124,30 @@
         {
           "path": "cmd/outpost/peer_recovery_linux_test.go",
           "name": "TestCLIPeerRecoverySelectedVersionAndAudit"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_console_linux_test.go",
+          "name": "TestCLIPeerRecoveryConsoleProcess"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_list_page_review_restore_and_reopen"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_malformed_list_and_receipt_do_not_confirm_a_result"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_failed_cli_code_must_match_local_audit_and_exit_status"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_ready_requires_explicit_consent_and_reason"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_verified_shows_original_audit_time_and_zero_bytes"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -11333,7 +11479,9 @@
         "internal/management/http_linux.go",
         "internal/management/ui_linux.go",
         "internal/peer/recovery_read_linux.go",
-        "cmd/outpost/peer_recovery_linux.go"
+        "cmd/outpost/peer_recovery_linux.go",
+        "scripts/peer_recovery_view.py",
+        "scripts/peer_recovery_state.py"
       ],
       "checks": [
         {
@@ -12579,6 +12727,34 @@
         {
           "path": "internal/peer/recovery_read_linux_test.go",
           "name": "TestPeerRecoveryReadRejectsUnboundObjectsAndReleasesOnError"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_strict_form_and_no_writes_on_refusal"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_review_token_binds_choice_and_is_revoked_on_get_change_or_restart"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_private_input_and_destination_rechecked_before_mutation"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_malformed_list_and_receipt_do_not_confirm_a_result"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_list_bounds_name_collisions_and_invalid_paths"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_review_exposes_all_aliases_and_visible_control_escapes"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_validation_is_not_removed_by_python_optimization"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

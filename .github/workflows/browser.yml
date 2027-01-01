@@ -36,6 +36,8 @@ jobs:
         run: >-
           node --test scripts/browser/cell-paint.test.mjs scripts/browser/recovery-list.test.mjs
           scripts/browser/retention.test.mjs scripts/browser/retention-panel.test.mjs
+      - name: Check the owner recovery console in both languages
+        run: node scripts/browser/peer-recovery.mjs
       - name: Compile isolated loopback fixture
         id: compile
         env:

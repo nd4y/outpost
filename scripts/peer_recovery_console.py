@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Single-checkpoint local recovery console. No management or public listener."""
+
+import argparse
+import fcntl
+import hmac
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import threading
+from urllib.parse import parse_qs
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import management_socket as web
+from peer_recovery_state import (Profile, REASONS, audit, common_receipt, decode, digest, encode,
+                                 persist, private, read_list, verified_restore)
+from peer_recovery_view import PAGE_SIZE, identifier, number, page, require
+
+
+def fields(body):
+    require(0 < len(body) <= 1024)
+    parsed = parse_qs(body.decode("ascii"), strict_parsing=True, errors="strict",
+                      keep_blank_values=True, max_num_fields=5)
+    require(all(len(items) == 1 for items in parsed.values()))
+    form = {k: v[0] for k, v in parsed.items()}
+    keys = {"list": {"confirm", "reason"}, "page": {"page"}, "choose": {"version"},
+            "restore": {"confirm", "reason", "version"}, "release": {"confirm"}}
+    require(set(form) == keys[form["action"]] | {"token", "action"})
+    require(form.get("confirm", "yes") == "yes" and form.get("reason", REASONS[0]) in REASONS)
+    if "version" in form:
+        identifier(form["version"])
+    return form
+
+
+def distinct(left, right):
+    require(left != right and left not in right.parents and right not in left.parents)
+
+
+def launch(args, profile, action, intent, guard):
+    argv = [str(args.outpost), "release-peer-restore" if action == "release" else action + "-peer",
+            "--bootstrap", str(args.bootstrap), "--input", str(args.state / "request.json"),
+            "--generation", args.generation]
+    if action != "release":
+        target = args.output if action == "restore" else args.state / "versions.json"
+        argv.extend(["--key", str(args.key), "--output", str(target), "--audit-dir", str(args.state / "audit"),
+                     "--operation", intent["operation"], "--reason", intent["reason"]])
+        if action == "restore":
+            argv.extend(["--version", intent["version"]])
+    # The child retains the directory lock even if its web process is killed.
+    return subprocess.run(argv, env={"PATH": "/usr/bin:/bin", "HOME": str(args.state), "TMPDIR": str(args.state)},
+                          pass_fds=(guard,), stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=profile.timeout, check=False)
+
+
+class Session:
+    def __init__(self, args, guard):
+        self.args, self.guard = args, guard
+        self.lock = threading.Lock()
+        self.thread = None
+        self.secret = secrets.token_bytes(32)
+        self.review = None
+        self.profile = profile = Profile(args)
+        self.path = args.state / "session.json"
+        self.request = args.state / "request.json"
+        self.listfile = args.state / "versions.json"
+        require(args.output.is_absolute() and args.output.name not in ("", ".", ".."))
+        locations = (args.directory, args.state, args.output, profile.reader)
+        for i, folder in enumerate(locations):
+            for other in locations[:i]:
+                distinct(folder, other)
+            for item in (args.bootstrap, args.key, args.enrollment, args.policy, args.outpost):
+                distinct(folder, item)
+        self.current = dict(format="outpost-peer-console/v1", binding=profile.binding,
+                            phase="READY", cleanupPending=False)
+        self.saved = None
+        if os.path.lexists(self.path):
+            raw = private(self.path, 65536)
+            record = decode(raw)
+            require(record["binding"] == profile.binding and record["format"] == self.current["format"]
+                    and record["phase"] in ("PREPARING", "READY", "LISTING", "LISTED", "RESTORING", "VERIFIED", "FAILED", "UNCONFIRMED")
+                    and type(record["cleanupPending"]) is bool)
+            self.current, self.saved = record, digest(raw)
+            if record["phase"] == "PREPARING":
+                self.prepare()
+            # Never rerun an operation that might have reached disk or the holder.
+            if record["phase"] in ("LISTING", "RESTORING"):
+                self.commit(dict(record, phase="UNCONFIRMED", cleanupPending=True))
+        else:
+            self.current["resources"] = self.resources()
+        self.snapshot()
+
+    def resources(self):
+        web.directory(self.args.output.parent)
+        parent = self.args.output.parent.stat()
+        return digest(encode([parent.st_dev, parent.st_ino, private(self.args.key, 1 << 20, read=False)]))
+
+    def elements(self):
+        # A power loss can leave a private stage before the first rename.
+        # Stages are never authoritative and are preserved for inspection.
+        return {p.name for p in self.args.state.iterdir() if not re.fullmatch(r"[.]pending-[0-9a-f]{32}", p.name)}
+
+    def prepare(self):
+        require(self.current["phase"] == "PREPARING")
+        require(self.elements() <= {"session.json", "audit", "request.json"})
+        directory = self.args.state / "audit"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        web.directory(directory)
+        require(not any(directory.iterdir()))
+        if not os.path.lexists(self.request):
+            persist(self.request, self.profile.request)
+        require(private(self.request, 128 << 10) == self.profile.request)
+        self.commit(dict(self.current, phase="READY"))
+
+    def validate(self):
+        web.directory(self.args.state)
+        web.directory(self.args.directory)
+        require(Profile(self.args).binding == self.profile.binding)
+        if self.saved is None:
+            require(not self.elements() and not os.path.lexists(self.args.output))
+        else:
+            require(digest(private(self.path, 65536)) == self.saved
+                    and private(self.request, 128 << 10) == self.profile.request)
+        if self.current["phase"] == "READY":
+            require(not os.path.lexists(self.args.output) and self.current["resources"] == self.resources())
+
+    def commit(self, record):
+        raw = encode(record)
+        require(len(raw) <= 65536)
+        persist(self.path, raw, replace=self.saved is not None)
+        self.current, self.saved = record, digest(raw)
+
+    def verify_list(self, intent):
+        event = audit(self.args.state, self.profile, intent)
+        require(event["result"] == "COMPLETE" and intent["action"] == "list")
+        result = intent["result"]
+        common_receipt(self.profile, result, "list")
+        checksum, sequence, entries = read_list(self.listfile, self.profile)
+        require(result["metadataOnly"] is True and checksum == intent["listSHA256"])
+        number(result["listed"], len(entries), len(entries))
+        return sequence, entries
+
+    def verify_output(self, intent, entry, sequence):
+        record = audit(self.args.state, self.profile, intent)
+        require(intent["action"] == "restore" and intent["version"] == entry["version"])
+        count = verified_restore(intent["result"], self.profile, record, entry, sequence)
+        # The CLI validated and published these bytes. This is a historical
+        # result. Never open a restored path or follow a link to render a page.
+        output = self.args.output
+        require(output.is_dir() and output.resolve(strict=True) == output)
+        info = output.stat()
+        require(intent["published"] == [info.st_dev, info.st_ino])
+        return count
+
+    def snapshot(self, index=0, choice=None):
+        self.validate()
+        record = self.current
+        phase = record["phase"]
+        model = dict(self.profile.labels, phase=phase, cleanupPending=record["cleanupPending"])
+        if self.thread is not None and phase not in ("LISTING", "RESTORING"):
+            model["phase"] = "RELEASING"
+            return model
+        if phase not in ("LISTED", "VERIFIED"):
+            return model
+        try:
+            require(self.resources() == record["resources"])
+            web.directory(self.args.state / "audit")
+            sequence, versions = self.verify_list(record["list"])
+            if phase == "VERIFIED":
+                intent = record["restore"]
+                entry = versions[intent["version"]]
+                size = self.verify_output(intent, entry, sequence)
+                model.update(entry=entry, restoredBytes=size, verifiedUnix=intent["result"]["verifiedUnix"],
+                             operation=intent["operation"])
+            elif choice is not None:
+                model.update(phase="REVIEW", entry=versions[choice])
+            else:
+                pages = (len(versions) + PAGE_SIZE - 1) // PAGE_SIZE
+                number(index, 0, pages - 1)
+                start = index * PAGE_SIZE
+                model.update(entries=list(versions.values())[start:start + PAGE_SIZE], page=index,
+                             pages=pages, listed=len(versions))
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            if choice is not None or index:
+                raise
+            # A missing destination or list invalidates the displayed result,
+            # but must not prevent release of an already authorized hold.
+            model = dict(self.profile.labels, phase="UNCONFIRMED", cleanupPending=record["cleanupPending"])
+        return model
+
+    def token(self, choice=None):
+        # A reviewed version has a different capability from the catalog.
+        if choice is not None:
+            require(self.review is not None and self.review[0] == choice)
+        return hmac.digest(self.secret, encode([self.current, self.review if choice is not None else None]), "sha256").hex()
+
+    def handle(self, method, body, lang):
+        with self.lock:
+            try:
+                if method == "GET" and not body:
+                    self.review = None
+                    return 200, page(lang, self.snapshot(), self.token())
+                require(method == "POST" and self.thread is None)
+                data = fields(body)
+                action = data["action"]
+                choice = data.get("version")
+                expected = self.token(choice if action == "restore" else None)
+                require(hmac.compare_digest(identifier(data["token"]), expected))
+                model = self.snapshot()
+                if model["cleanupPending"]:
+                    require(action == "release")
+                elif model["phase"] == "READY":
+                    require(action == "list")
+                else:
+                    require(model["phase"] == "LISTED" and action in ("page", "choose", "restore"))
+                    if action == "page":
+                        self.review = None
+                        require(re.fullmatch(r"0|[1-9][0-9]{0,2}", data["page"]))
+                        return 200, page(lang, self.snapshot(index=int(data["page"])), expected)
+                    review = self.snapshot(choice=choice)
+                    if action == "choose":
+                        self.review = (choice, secrets.token_hex(32))
+                        return 200, page(lang, review, self.token(choice))
+                self.review = None
+                self.start(action, data)
+                return 202, page(lang, self.snapshot(), self.token())
+            except Exception:
+                # Reject malformed/stale forms without echoing paths or upstream errors.
+                if method == "POST":
+                    return 403, b""
+                return 503, page(lang, dict(self.profile.labels, phase="UNCONFIRMED", cleanupPending=False), "")
+
+    def start(self, action, data):
+        require(self.thread is None)
+        intent = None
+        if action != "release":
+            require(not os.path.lexists(self.args.output))
+            intent = dict(action=action, operation=secrets.token_hex(32), reason=data["reason"])
+            record = dict(self.current)
+            if action == "list":
+                if self.saved is None:
+                    self.commit(dict(self.current, phase="PREPARING"))
+                    self.prepare()
+                record["phase"] = "LISTING"
+            else:
+                intent["version"] = data["version"]
+                record["phase"] = "RESTORING"
+            require(self.resources() == self.current["resources"])
+            web.directory(self.args.state / "audit")
+            record[action] = intent
+            self.commit(record)
+        try:
+            self.thread = threading.Thread(target=self.process, args=(action, intent))
+            self.thread.start()
+        except Exception:
+            self.thread = None
+            self.interrupted(action)
+            raise
+
+    def reconcile(self, action, intent, proc):
+        self.validate()
+        require(len(proc.stdout) <= 8192 and len(proc.stderr) <= 8192)
+        record = dict(self.current)
+        if proc.returncode:
+            if action == "release":
+                return record
+            error = decode(proc.stderr)
+            event = audit(self.args.state, self.profile, intent)
+            require(error["format"] == "outpost-cli-1" and event["result"] == "FAILED"
+                    and error["error"]["exitCode"] == proc.returncode
+                    and error["error"]["code"] == event["failureCode"])
+            record.update(phase="FAILED", cleanupPending=event["failureCode"] == "PEER_RELEASE_PENDING")
+            return record
+        if action != "release":
+            require(self.resources() == self.current["resources"])
+            web.directory(self.args.state / "audit")
+        envelope = decode(proc.stdout)
+        require(envelope["format"] == "outpost-cli-1" and not proc.stderr)
+        result = envelope["result"]
+        if action == "release":
+            require(result == dict(format="outpost-peer-release/v1", generation=self.args.generation,
+                                   operationId=self.profile.pull, state="RELEASED"))
+            record["cleanupPending"] = False
+            return record
+        confirmed = dict(intent, result=result)
+        if action == "list":
+            confirmed["listSHA256"] = digest(private(self.listfile, 4 << 20))
+            self.verify_list(confirmed)
+            record["phase"] = "LISTED"
+        else:
+            sequence, versions = self.verify_list(record["list"])
+            info = self.args.output.lstat()
+            confirmed["published"] = [info.st_dev, info.st_ino]
+            self.verify_output(confirmed, versions[intent["version"]], sequence)
+            record["phase"] = "VERIFIED"
+        record[action] = confirmed
+        record["cleanupPending"] = result["cleanupPending"]
+        return record
+
+    def interrupted(self, action):
+        # A failed release cannot erase a verified restore. If an outcome
+        # write fails, keep the existing intent as a fence across restart.
+        if action != "release":
+            record = dict(self.current, phase="UNCONFIRMED", cleanupPending=True)
+            try:
+                self.commit(record)
+            except Exception:
+                self.current = record
+
+    def process(self, action, intent):
+        try:
+            proc = launch(self.args, self.profile, action, intent, self.guard)
+        except Exception:
+            proc = None
+        # A terminal result and its idle state must become visible together.
+        # Otherwise a concurrent refresh can mistake the end of a read for
+        # a request to release a hold.
+        with self.lock:
+            try:
+                require(proc is not None)
+                self.commit(self.reconcile(action, intent, proc))
+            except Exception:
+                self.interrupted(action)
+            finally:
+                self.thread = None
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    for name in ("directory", "state", "outpost", "bootstrap", "policy", "enrollment", "key", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--destination", required=True)
+    parser.add_argument("--generation", required=True)
+    args = parser.parse_args()
+    require(1024 <= args.port <= 65535)
+    os.umask(0o077)
+    web.directory(args.directory)
+    web.directory(args.state)
+    lock = os.open(args.state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        application = Session(args, lock)
+        os.chdir(args.directory)
+        with web.listener(args.directory, relative=True) as server:
+            server.host = f"127.0.0.1:{args.port}"
+            server.inbox, server.setup_only = args.state, application.handle
+            server.serve_forever()
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        sys.exit("private recovery console unavailable")

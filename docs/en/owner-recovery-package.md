@@ -202,6 +202,26 @@ outpost release-peer-restore --bootstrap /owner/reader.json \
   --input /owner/request.json --generation "$CHECKPOINT"
 ```
 
+### Select a version in the owner browser
+
+Use the trusted reader and signed inputs described above. Run `worker-init` and `config-apply` on that reader first. Use the CLI and the `scripts` directory from the same verified revision. Run the console as the reader operator on Linux. Keep the bootstrap, original policy, trusted enrollment and decryption file private (0400 or 0600). Create separate empty `/owner/web` and `/owner/session` directories and a private output parent `/restore`, all mode 0700. Keep them outside the reader volume. The output `/restore/fresh` must not exist. Give the destination a label the operator can recognize.
+
+```sh
+python3 -I -B /owner/tools/scripts/peer_recovery_console.py \
+  --directory /owner/web --state /owner/session --port 39876 \
+  --outpost /owner/tools/outpost --bootstrap /owner/reader.json \
+  --policy /owner/reader-policy.json --enrollment /owner/enrollment.json \
+  --generation "$CHECKPOINT" --key /owner/decrypt.json \
+  --destination 'Recovery station' --output /restore/fresh
+```
+
+The console listens only on `/owner/web/management.sock`. The port declares the browser origin. From a private workstation, run `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:39876:/owner/web/management.sock "$READER"`. Open `http://127.0.0.1:39876/setup?lang=en`. Anyone who can reach the forwarded port can use this session. Keep it private and close the tunnel and console after use. The management server and backup agent need no access to the console or the decryption file.
+
+1. Check the tenant, holder, domain, checkpoint and destination. Choose a reason and confirm reading the catalog. Outpost prepares its own private request and audit ID. It fetches metadata without the file contents.
+2. Review one entry. Check every name, including hard links, and the version ID. The list admits up to 4 MiB and 4096 entries, 20 per page. Changing the selection, going back to the list or refreshing the session invalidates the previous confirmation.
+3. Choose a reason for the restore and confirm. Refresh the status if a reply is lost. A verified result includes the operation ID, original verification time in UTC and byte count. Preserve the private `session/audit` records. The list in `session/versions.json` contains decrypted names.
+4. If release is pending, confirm that action separately before any further read. It needs the original authorization and no output files. Restart the console with the same inputs to inspect a previous action. It never repeats a read after an interruption. If the result is unconfirmed, check the destination and audit before starting a new session. Keep the session and reader until outstanding holds have been resolved.
+
 ## Prepare a new key epoch
 
 For the first installation, [create the owner and planner pairs separately](worker-install.md#first-signing-keys-and-receiver-policy) with `outpost signing-keygen`. Use the owner response’s `publicKeySHA256` for the volume scope. Keep the two signing authorities separate from the recovery key and the TLS identities.
