@@ -2065,6 +2065,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner verifies one retained route against a signed inventory before changing policy"
+        },
+        {
+          "path": "internal/worker/receipt_recovery_linux_test.go",
+          "name": "TestWorkerReceiptRecoveryWithExtendedPublicationLease"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
@@ -3224,6 +3228,10 @@
         {
           "path": "internal/control/cache_accept_now_linux_test.go",
           "name": "TestCacheAcceptSamplesClockAfterWaiting"
+        },
+        {
+          "path": "internal/worker/planning_linux_test.go",
+          "name": "TestAutonomousExternalPlanningWithSeparateOperationWindow"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -5015,6 +5023,10 @@
         {
           "path": "internal/control/cache_accept_now_linux_test.go",
           "name": "TestCacheAcceptSamplesClockAfterWaiting"
+        },
+        {
+          "path": "internal/worker/receipt_recovery_linux_test.go",
+          "name": "TestWorkerReceiptRecoveryWithExtendedPublicationLease"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -6985,6 +6997,10 @@
         {
           "path": "internal/upload/ordinary_write_guard_linux_test.go",
           "name": "TestOrdinaryUploadWriteGuardStopsMoveAfterStaging"
+        },
+        {
+          "path": "internal/worker/planning_linux_test.go",
+          "name": "TestAutonomousExternalPlanningWithSeparateOperationWindow"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -7153,6 +7169,10 @@
         {
           "path": "internal/upload/ordinary_write_guard_linux_test.go",
           "name": "TestOrdinaryUploadWriteGuardStopsMoveAfterStaging"
+        },
+        {
+          "path": "internal/worker/planning_linux_test.go",
+          "name": "TestAutonomousExternalPlanningWithSeparateOperationWindow"
         }
       ],
       "acceptance": ["AT-16"],
@@ -7411,6 +7431,10 @@
         {
           "path": "internal/upload/ordinary_write_guard_linux_test.go",
           "name": "TestOrdinaryUploadWriteGuardStopsMoveAfterStaging"
+        },
+        {
+          "path": "internal/worker/planning_linux_test.go",
+          "name": "TestAutonomousExternalPlanningWithSeparateOperationWindow"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],

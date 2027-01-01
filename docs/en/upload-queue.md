@@ -82,6 +82,10 @@ The queue does not impose a quota shared by multiple workers or distinct target 
 
 ## Bounded evidence
 
+A short HTTP request and the time needed to finish a durable job have separate budgets. The three-worker, two-target check keeps the original 500 ms handoff slot and five-second operation window. A separate profile uses five-second slots and a 150-second signed operation window, with the same two-second request timeout. Both profiles must publish two generations and restore the data. A successful longer run cannot establish the shorter latency bound.
+
+For ingress receipt recovery, the test must actually interrupt a durable publication before a receipt is issued. An early timeout fails the check. The original six-second grant and a separate 45-second grant both expire before the worker attempts recovery with fresh authority. Neither duration changes product defaults.
+
 The short Linux HDD suite covers two independently authenticated targets, temporary 503 failure with automatic recovery, a slow resolver, cancellation, 507 capacity blocking and explicit retry, duplicate/conflicting admission, job-count limits, corrupt state, separate queue pins, interrupted admission, expiry, retained source protection and deferred pin release after completion. A 60-second throttle is checked without waiting for the whole delay, including reopen without a new request. Real subprocess tests send SIGKILL during a part PUT, reopen the same queue and independently restore bytes and attributes through both S3-compatible and WebDAV fixtures.
 
 Run the existing `go test -count=1 ./...` and `go vet ./...` in the admitted environment, with `TMPDIR`/`OUTPOST_TEST_ROOT` on its data volume. Tests use synthetic 3 MiB sources and loopback TLS; no actual storage accounts, live services or heavy acceptance run is required. The [G3 trace](../g3-trace.json) ties these cases to tested requirement subsets. Large history, prolonged real partitions, hardware power loss, real endpoint ACL/capabilities, aggregate traffic/cost and heavy G1-G3 acceptance remain open.

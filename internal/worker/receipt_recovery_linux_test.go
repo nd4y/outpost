@@ -24,19 +24,31 @@ import (
 )
 
 func TestWorkerReceiptRecoveryUsesCurrentPlacementLeaseAndBudget(t *testing.T) {
+	testReceiptRecoveryLease(t, 6*time.Second, 5*time.Second)
+}
+
+func TestWorkerReceiptRecoveryWithExtendedPublicationLease(t *testing.T) {
+	testReceiptRecoveryLease(t, 45*time.Second, 20*time.Second)
+}
+
+func testReceiptRecoveryLease(t *testing.T, lease, request time.Duration) {
+	t.Helper()
 	f := newFixture(t)
+	f.cfg.Limits.AttemptMillis = request.Milliseconds()
 	server := f.endpoint(t, nil)
 	w := f.nodes[1]
 	ctx := context.Background()
 	owner := f.owner.Public().(ed25519.PublicKey)
-	f.cfg.ExpiresUnix = time.Now().Unix() + 6
+	f.cfg.ExpiresUnix = time.Now().Add(lease).Unix()
 	a := ingress.Authority{Format: ingress.AuthorityFormat, Tenant: storage.Hash([]byte("tenant")), Profile: storage.Hash([]byte("profile")), Source: f.nodes[0].node, Ingress: w.node, Revision: 1, NotBefore: f.cfg.NotBefore, ExpiresUnix: f.cfg.ExpiresUnix, Trust: f.domain.Trust, MaxBytes: 32 << 20, MaxObjects: 64}
 	araw, e := ingress.SignAuthority(a, f.owner)
 	must(t, e)
 	f.cfg.Ingress = []json.RawMessage{araw}
 	f.config(t, 1, nil)
+	var interrupted atomic.Bool
 	w.Fault = func(point string) error {
 		if point == "capture-replica-complete" {
+			interrupted.Store(true)
 			return errors.New("publication before receipt")
 		}
 		return nil
@@ -46,7 +58,7 @@ func TestWorkerReceiptRecoveryUsesCurrentPlacementLeaseAndBudget(t *testing.T) {
 	i := ingress.Intent{Format: ingress.IntentFormat, Operation: storage.Hash([]byte("settlement-operation")), Authority: storage.Hash(araw), Tenant: a.Tenant, Profile: a.Profile, Source: a.Source, Ingress: a.Ingress, Domain: a.Trust.Domain, Repository: a.Trust.Repository, Epoch: 1, Sequence: 1, Policy: 1, SnapshotUnix: time.Now().Unix(), NotBefore: a.NotBefore, ExpiresUnix: a.ExpiresUnix, MaxBytes: a.MaxBytes, MaxObjects: a.MaxObjects}
 	iraw, e := ingress.SignIntent(i, araw, owner, f.writer, time.Now())
 	must(t, e)
-	limits := peer.Limits{Concurrency: 1, Timeout: 5 * time.Second, Attempts: 1}
+	limits := peer.Limits{Concurrency: 1, Timeout: request, Attempts: 1}
 	client, e := ingress.NewClient(server.URL, araw, iraw, owner, f.nodes[0].cert, f.ca.pool, limits)
 	must(t, e)
 	defer client.Close()
@@ -63,10 +75,11 @@ func TestWorkerReceiptRecoveryUsesCurrentPlacementLeaseAndBudget(t *testing.T) {
 		must(t, e)
 	}
 
-	if _, _, e = client.FinishStep(ctx, raw); e == nil {
-		t.Fatal("publication interruption absent")
-	}
+	_, _, e = client.FinishStep(ctx, raw)
 	stop()
+	if e == nil || !interrupted.Load() {
+		t.Fatal("expected interruption after a durable replica and before the receipt", e)
+	}
 	w.Fault = nil
 	id := storage.Hash(raw)
 	path := filepath.Join(DomainDirectory(w.dir, a.Trust), "ingress/current/state/session.json")

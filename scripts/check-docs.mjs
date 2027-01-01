@@ -171,6 +171,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-18", "REQ-27", "REQ-28", "REQ-29"],
+    "internal/worker/planning_linux_test.go",
+    "TestAutonomousExternalPlanningWithSeparateOperationWindow",
+  ],
+  [
+    ["REQ-16", "REQ-19"],
+    "internal/worker/receipt_recovery_linux_test.go",
+    "TestWorkerReceiptRecoveryWithExtendedPublicationLease",
+  ],
+  [
     ["REQ-18", "REQ-19"],
     "internal/control/cache_admission_linux_test.go",
     "TestCacheDomainAdmissionReusesOnlyUnchangedState",

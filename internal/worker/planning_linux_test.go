@@ -28,9 +28,21 @@ func TestWebDAVMoveAutonomousPlanningPublishesAndRestoresNewGenerations(t *testi
 	testAutonomousExternalPlanning(t, []string{storage.WebDAVMoveMode})
 }
 
+func TestAutonomousExternalPlanningWithSeparateOperationWindow(t *testing.T) {
+	testPlanningBounds(t, []string{"s3", "webdav"}, 150000, 5000, 180*time.Second)
+}
+
 func testAutonomousExternalPlanning(t *testing.T, modes []string) {
 	t.Helper()
+	testPlanningBounds(t, modes, 0, 500, 45*time.Second)
+}
+
+// Both profiles keep the short HTTP budget. On high-latency volumes the
+// signed operation and takeover windows must also cover durable local work.
+func testPlanningBounds(t *testing.T, modes []string, operationMillis, slotMillis int64, deadline time.Duration) {
+	t.Helper()
 	f := newFixture(t)
+	f.cfg.Limits.OperationMillis = operationMillis
 	f.endpoint(t, nil)
 	ctx := context.Background()
 	push, pull := f.rules()
@@ -66,7 +78,7 @@ func testAutonomousExternalPlanning(t *testing.T, modes []string) {
 		for _, w := range f.nodes {
 			f.domain.Placement.CloudEdges = append(f.domain.Placement.CloudEdges, policy.CloudEdge{Node: w.node, Target: p.ID()})
 		}
-		grant, e := upload.SignDelegation(upload.Delegation{Format: upload.DelegationFormat, Trust: f.domain.Trust, Epoch: 1, Profile: p, AllowedClasses: []string{"trusted", "untrusted"}, Workers: workers, StartMillis: f.cfg.NotBefore * 1000, ExpiresUnix: f.cfg.ExpiresUnix, SlotMillis: 500}, planner)
+		grant, e := upload.SignDelegation(upload.Delegation{Format: upload.DelegationFormat, Trust: f.domain.Trust, Epoch: 1, Profile: p, AllowedClasses: []string{"trusted", "untrusted"}, Workers: workers, StartMillis: f.cfg.NotBefore * 1000, ExpiresUnix: f.cfg.ExpiresUnix, SlotMillis: slotMillis}, planner)
 		must(t, e)
 		f.cfg.Uploads = append(f.cfg.Uploads, grant)
 	}
@@ -155,12 +167,12 @@ func testAutonomousExternalPlanning(t *testing.T, modes []string) {
 		// Durable target jobs share one test CPU. This is a bounded fixture
 		// wait, not a throughput promise. Slot and protocol deadlines stay unchanged.
 		diagnosed := false
-		for time.Since(started) < 45*time.Second {
+		for time.Since(started) < deadline {
 			if ready() {
 				t.Logf("generation completed across three workers/%d targets in %s", len(targets), time.Since(started))
 				return
 			}
-			if !diagnosed && time.Since(started) >= 30*time.Second {
+			if !diagnosed && time.Since(started) >= 2*deadline/3 {
 				diagnose()
 				diagnosed = true
 			}
