@@ -34,17 +34,35 @@ type PublicationIntent struct {
 
 type publicationKey struct{}
 
-// WithPublication is used only after peer authentication and authorization.
-// Actor identifies the initiator: the sender for PUSH, the local holder for PULL.
+type publicationAction struct {
+	intent PublicationIntent
+	check  func(context.Context, int) error
+}
+
+// WithPublication is used after authentication and authorization. The actor
+// originates the request, while the target owns the index and its journal.
 func WithPublication(ctx context.Context, intent PublicationIntent) context.Context {
-	return context.WithValue(ctx, publicationKey{}, intent)
+	return context.WithValue(ctx, publicationKey{}, publicationAction{intent: intent})
+}
+
+// WithIngressPublication additionally rechecks the remaining metadata peak
+// before recording a new admission. check runs under the replica lock with the
+// size of the new index, so it must not call back into the replica.
+func WithIngressPublication(ctx context.Context, intent PublicationIntent, check func(context.Context, int) error) context.Context {
+	return context.WithValue(ctx, publicationKey{}, publicationAction{intent: intent, check: check})
 }
 
 func (p PublicationIntent) valid() bool {
 	if !validID(p.Peer) || !validID(p.Target) || p.Peer == p.Target || !validID(p.Operation) {
 		return false
 	}
-	return p.Reason == "PEER_PUSH" && p.Actor == p.Peer || p.Reason == "PEER_PULL" && p.Actor == p.Target
+	switch p.Reason {
+	case "PEER_PUSH", "SOURCE_INGRESS":
+		return p.Actor == p.Peer
+	case "PEER_PULL", "HOLDER_INGRESS":
+		return p.Actor == p.Target
+	}
+	return false
 }
 
 type PublicationRecord struct {
@@ -189,7 +207,8 @@ func (r *Replica) savePublication(ctx context.Context, s state, id string) (resu
 			r.OnPublished(id, s.Generations[id].Sequence)
 		}
 	}
-	intent, ok := ctx.Value(publicationKey{}).(PublicationIntent)
+	action, ok := ctx.Value(publicationKey{}).(publicationAction)
+	intent := action.intent
 	if !ok {
 		if err := r.save(s); err != nil {
 			return err
@@ -216,6 +235,14 @@ func (r *Replica) savePublication(ctx context.Context, s state, id string) (resu
 	after, err := json.Marshal(s)
 	if err != nil {
 		return err
+	}
+	if action.check != nil {
+		if err = action.check(ctx, len(after)); err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
 	}
 	rec := PublicationRecord{Format: PublicationFormat, PublicationIntent: intent, Domain: s.Trust.Domain, Repository: s.Trust.Repository,
 		Epoch: s.Trust.Epoch, Generation: id, Sequence: s.Generations[id].Sequence, Revision: s.Revision, Before: Hash(before), After: Hash(after),

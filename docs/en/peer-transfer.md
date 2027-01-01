@@ -145,6 +145,10 @@ Metadata, catalog submission, later verification reads and repair passes do not 
 
 A receiving holder records the transition to a complete generation under its replica lock. For `PEER_PUSH` the actor is the authenticated remote sender. For `PEER_PULL` the actor is the local holder and the peer is the remote source. Rechecking an already complete generation leaves the original record unchanged. Old generations without evidence stay unattributed.
 
+For a direct request to finish (`SOURCE_INGRESS`), the actor is the authorized source agent. If the receiver completes publication itself (`HOLDER_INGRESS`), the actor is the holder. In both cases `peer` identifies the source from the verified intent and `target` identifies the holder. Forwarding bytes does not make an intermediate node the actor.
+
+Catalog admission budgets space for the journal and the session receipt. After object verification, the holder checks space for the remaining metadata again before recording admission. If space is no longer available, the generation stays in the receiving state. Free space and retry completion. The holder can reuse durable checks for unchanged objects. This local journal does not identify who wrote a marker in external storage.
+
 Use the positive **index revision** from the receipt filename `publication-<revision>.json` in the holder's private replica directory. A revision can also represent a pin or other action, so gaps are expected. The local command requires a current holder policy and the worker's own key. It checks the signed record for the exact revision without reading the backup payload, changing the index or finalizing a pending operation.
 
 ```sh

@@ -104,7 +104,7 @@ func (g *Registry) AdvanceRelayedPublication(ctx context.Context, paused func(st
 			}
 			if missing.ID == "" {
 				defer g.mu.Unlock()
-				_, _, err = s.FinishBatch(bounded, s.state.Catalog, 1, generation.MaxObject)
+				_, _, err = s.finishBatch(bounded, s.state.Catalog, 1, generation.MaxObject, false, true)
 				return err == nil, err
 			}
 		}
@@ -154,7 +154,7 @@ func (g *Registry) AdvanceRelayedPublication(ctx context.Context, paused func(st
 		if err != nil || missing.ID != "" {
 			return err
 		}
-		_, _, err = s.FinishBatch(bounded, catalog, 1, generation.MaxObject)
+		_, _, err = s.finishBatch(bounded, catalog, 1, generation.MaxObject, false, true)
 		advanced = err == nil
 		return err
 	})

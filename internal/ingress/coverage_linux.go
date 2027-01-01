@@ -317,6 +317,6 @@ func (g *Registry) AdvanceCoverage(ctx context.Context, paused func(string) bool
 			return err == nil, err
 		}
 	}
-	_, _, err = s.FinishBatch(bounded, s.state.Catalog, 1, generation.MaxObject)
+	_, _, err = s.finishBatch(bounded, s.state.Catalog, 1, generation.MaxObject, false, true)
 	return err == nil, err
 }

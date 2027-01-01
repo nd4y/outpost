@@ -17,7 +17,7 @@ type PublicationWrites struct {
 // EstimatePublication sizes a signed catalog and its verified unique closure.
 // Object presence is a space observation. Publication verifies every digest.
 func (r *Replica) EstimatePublication(ctx context.Context, raw []byte, refs []Object) (PublicationWrites, error) {
-	return r.estimatePublication(ctx, raw, refs, false, "")
+	return r.estimatePublication(ctx, raw, refs, directPublication, "")
 }
 
 // EstimatePeerPublication additionally includes the journal for a new peer
@@ -25,10 +25,25 @@ func (r *Replica) EstimatePublication(ctx context.Context, raw []byte, refs []Ob
 // unresolved tail of a prior publication. The caller has already checked the
 // signed catalog, authorization and branch. No live reservation is taken.
 func (r *Replica) EstimatePeerPublication(ctx context.Context, raw []byte, refs []Object, repairToken string) (PublicationWrites, error) {
-	return r.estimatePublication(ctx, raw, refs, true, repairToken)
+	return r.estimatePublication(ctx, raw, refs, peerPublication, repairToken)
 }
 
-func (r *Replica) estimatePublication(ctx context.Context, raw []byte, refs []Object, peer bool, repairToken string) (PublicationWrites, error) {
+// EstimateIngressPublication includes a fresh journal when needed. A source
+// may need another index write for the receipt pin even after a peer has
+// already published this generation.
+func (r *Replica) EstimateIngressPublication(ctx context.Context, raw []byte, refs []Object) (PublicationWrites, error) {
+	return r.estimatePublication(ctx, raw, refs, ingressPublication, "")
+}
+
+type publicationPath byte
+
+const (
+	directPublication publicationPath = iota
+	peerPublication
+	ingressPublication
+)
+
+func (r *Replica) estimatePublication(ctx context.Context, raw []byte, refs []Object, route publicationPath, repairToken string) (PublicationWrites, error) {
 	id := Hash(raw)
 	var writes PublicationWrites
 	err := r.exclusive(ctx, func() error {
@@ -52,11 +67,12 @@ func (r *Replica) estimatePublication(ctx context.Context, raw []byte, refs []Ob
 			writes.MetadataSizes = append(writes.MetadataSizes, len(publicationIdle))
 		}
 		item, exists := s.Generations[id]
-		if peer {
-			if exists && item.Complete && !item.Damaged {
-				return nil
-			}
-			if s.Conflict != nil {
+		complete := exists && item.Complete && !item.Damaged
+		if route == peerPublication && complete {
+			return nil
+		}
+		if route != directPublication && !complete {
+			if s.Conflict != nil && route == peerPublication {
 				return ErrConflict
 			}
 			journal := PublicationJournalWrites()

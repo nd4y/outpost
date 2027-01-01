@@ -180,7 +180,7 @@ The [installation checks](docs/en/distribution.md) cover a fresh volume and an u
 
 See how [retention protects a restore](docs/en/generation-replicas.md) and [loss assessment](docs/en/integrity-repair.md) distinguishes an offline copy from a lost version. The [telemetry test](docs/en/telemetry.md) also restores a backup while the queue volume is full. If a writer signs conflicting catalogs at one sequence, the replica blocks new publications and deletion. Check the [local conflict record](docs/en/integrity-repair.md).
 
-Use the [local publication journal](docs/en/peer-transfer.md#local-publication-journal) on a receiving holder to identify which authenticated PUSH or PULL initiated a transition to complete. A later verification leaves that attribution unchanged. Both PUSH and PULL include journal space in the receiver's reported temporary storage requirement.
+Check a holder's [local publication journal](docs/en/peer-transfer.md#local-publication-journal) to see who completed a generation. It distinguishes PUSH, PULL, a direct request from the source and local completion by a holder. Rechecking an existing copy leaves the original record unchanged. Admission includes temporary space for the journal.
 
 When a receiver runs low on space, free capacity and retry the same catalog. [Publication accounting](docs/en/peer-transfer.md#retry-durability-and-resource-limits) includes interrupted receipts and the cost of replacing damaged objects.
 

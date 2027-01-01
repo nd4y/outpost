@@ -739,7 +739,8 @@
         "internal/sourceagent/asymmetric_linux_test.go",
         "internal/filekit/backup_linux.go",
         "internal/filekit/types.go",
-        "internal/sourceagent/parallel_linux.go"
+        "internal/sourceagent/parallel_linux.go",
+        "internal/generation/publication_audit_linux.go"
       ],
       "checks": [
         {
@@ -1037,6 +1038,14 @@
         {
           "path": "internal/filekit/fresh_pack_linux_test.go",
           "name": "TestFreshPackDispatchExcludesMetadataAndReusedCiphertext"
+        },
+        {
+          "path": "internal/ingress/publication_audit_linux_test.go",
+          "name": "TestIngressPublicationBindsAuthenticatedSource"
+        },
+        {
+          "path": "internal/ingress/publication_audit_linux_test.go",
+          "name": "TestIngressPublicationBindsLocalResume"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -5369,6 +5378,14 @@
         {
           "path": "internal/peer/pending_capacity_linux_test.go",
           "name": "TestPeerCapacityRequiresOnlyUnsettledReceiptOnCompleteReplay"
+        },
+        {
+          "path": "internal/ingress/publication_audit_linux_test.go",
+          "name": "TestIngressPublicationBindsAuthenticatedSource"
+        },
+        {
+          "path": "internal/ingress/publication_audit_linux_test.go",
+          "name": "TestIngressPublicationBindsLocalResume"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -6021,6 +6038,14 @@
         {
           "path": "internal/peer/repair_capacity_linux_test.go",
           "name": "TestPeerRepairCapacityBeforeObjectBodies"
+        },
+        {
+          "path": "internal/ingress/publication_crash_linux_test.go",
+          "name": "TestIngressPublicationRecoversJournalAfterSIGKILL"
+        },
+        {
+          "path": "internal/ingress/publication_peak_linux_test.go",
+          "name": "TestIngressPublicationRechecksJournalPeakBeforeIndex"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -6572,6 +6597,10 @@
         {
           "path": "internal/sourceagent/prepared_required_refusal_linux_test.go",
           "name": "TestPreparedSourceScheduleRefusesChangedMetadata"
+        },
+        {
+          "path": "internal/ingress/publication_crash_linux_test.go",
+          "name": "TestIngressPublicationRecoversJournalAfterSIGKILL"
         }
       ],
       "acceptance": ["AT-01", "AT-24"],
@@ -6901,6 +6930,10 @@
         {
           "path": "internal/peer/journal_history_linux_test.go",
           "name": "TestPeerJournalFullHTTPReplayPreservesReleasedLeaseAndReceipt"
+        },
+        {
+          "path": "internal/ingress/publication_crash_linux_test.go",
+          "name": "TestIngressPublicationRecoversJournalAfterSIGKILL"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
@@ -12864,7 +12897,11 @@
         "internal/worker/recorded_publication_linux.go",
         "internal/generation/publication_reserve_linux.go",
         "internal/generation/index_copy_linux.go",
-        "internal/generation/capacity_linux.go"
+        "internal/generation/capacity_linux.go",
+        "internal/ingress/session_linux.go",
+        "internal/ingress/capacity_linux.go",
+        "internal/ingress/staging_relay_publication_linux.go",
+        "internal/ingress/coverage_linux.go"
       ],
       "checks": [
         {
@@ -13422,10 +13459,26 @@
         {
           "path": "internal/peer/pending_capacity_linux_test.go",
           "name": "TestPeerCapacityRequiresOnlyUnsettledReceiptOnCompleteReplay"
+        },
+        {
+          "path": "internal/ingress/publication_audit_linux_test.go",
+          "name": "TestIngressPublicationBindsAuthenticatedSource"
+        },
+        {
+          "path": "internal/ingress/publication_audit_linux_test.go",
+          "name": "TestIngressPublicationBindsLocalResume"
+        },
+        {
+          "path": "internal/ingress/publication_crash_linux_test.go",
+          "name": "TestIngressPublicationRecoversJournalAfterSIGKILL"
+        },
+        {
+          "path": "internal/ingress/publication_peak_linux_test.go",
+          "name": "TestIngressPublicationRechecksJournalPeakBeforeIndex"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
-      "remaining": "A local journal now covers holder publication by authenticated PUSH and PULL and its crash reconciliation. Ingress and external publication, retention of the journal and acceptance on physical media require separate evidence. Owner CLI issuance has private signed receipts, exact-output recovery and offline verification. Separate deployment, retention, recovery-key handling and attribution of subsequent publication remain to be verified. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "The holder journal covers index transitions from authenticated PUSH, PULL, direct source ingress and local completion by an authorized holder, including crash reconciliation. Publication at external targets, journal retention and physical-media acceptance need separate evidence. Owner CLI issuance has private signed receipts, exact-output recovery and offline verification. Separate deployment, retention, recovery-key handling and attribution of subsequent publication remain to be verified. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-44",
@@ -13468,7 +13521,8 @@
         "internal/generation/publication_reserve_linux.go",
         "cmd/outpost/btrfs_producer_linux.go",
         "internal/generation/capacity_linux.go",
-        "internal/peer/journal_linux.go"
+        "internal/peer/journal_linux.go",
+        "internal/ingress/capacity_linux.go"
       ],
       "checks": [
         {
@@ -14350,6 +14404,10 @@
         {
           "path": "internal/worker/repair_linux_test.go",
           "name": "TestAutonomousRepairBusyDiskProfile"
+        },
+        {
+          "path": "internal/ingress/publication_peak_linux_test.go",
+          "name": "TestIngressPublicationRechecksJournalPeakBeforeIndex"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

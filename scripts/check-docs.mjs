@@ -192,6 +192,26 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-05", "REQ-19", "REQ-43"],
+    "internal/ingress/publication_audit_linux_test.go",
+    "TestIngressPublicationBindsAuthenticatedSource",
+  ],
+  [
+    ["REQ-05", "REQ-19", "REQ-43"],
+    "internal/ingress/publication_audit_linux_test.go",
+    "TestIngressPublicationBindsLocalResume",
+  ],
+  [
+    ["REQ-22", "REQ-23", "REQ-25", "REQ-43"],
+    "internal/ingress/publication_crash_linux_test.go",
+    "TestIngressPublicationRecoversJournalAfterSIGKILL",
+  ],
+  [
+    ["REQ-22", "REQ-43", "REQ-44"],
+    "internal/ingress/publication_peak_linux_test.go",
+    "TestIngressPublicationRechecksJournalPeakBeforeIndex",
+  ],
+  [
     ["REQ-05"],
     "internal/sourceagent/split_body_order_linux_test.go",
     "TestSplitIngressBusyOwnerDoesNotSerializeFreshPacks",

@@ -412,7 +412,7 @@ outpost_status
 
 Require `result.configurationAccepted=true`, then repeat the status check for the new revision. Alternatively, configure both `controlEndpoint` and `controlIdentity` in the template before enrollment for automatic polling over an approved HTTPS route.
 
-For a generation received by PUSH or PULL, check the [local publication journal](peer-transfer.md#local-publication-journal) by index revision. Keep both the pending slot and historical receipts with the replica. Let this worker reconcile any interrupted publication before a downgrade.
+After PUSH, PULL or source ingress, check the [local publication journal](peer-transfer.md#local-publication-journal) by index revision. Keep both the pending slot and historical receipts with the replica. Let this worker reconcile any interrupted publication before a downgrade.
 
 ### Stop this worker
 

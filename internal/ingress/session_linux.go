@@ -664,6 +664,18 @@ func (s *Session) prepare(ctx context.Context, raw []byte) ([]generation.Object,
 	}
 	return refs, nil
 }
+
+// publicationContext uses the signed, admitted intent. A relay that
+// supplies bytes is not the actor that authorized or finalized this write.
+func (s *Session) publicationContext(ctx context.Context, holder bool) context.Context {
+	i := s.intent
+	p := generation.PublicationIntent{Actor: i.Source, Peer: i.Source, Target: i.Ingress, Operation: i.Operation, Reason: "SOURCE_INGRESS"}
+	if holder || len(s.publishGrant) != 0 {
+		p.Actor, p.Reason = i.Ingress, "HOLDER_INGRESS"
+	}
+	return generation.WithIngressPublication(ctx, p, s.checkFinalPeak)
+}
+
 func (s *Session) Finish(ctx context.Context, raw []byte) (Receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -671,19 +683,26 @@ func (s *Session) Finish(ctx context.Context, raw []byte) (Receipt, error) {
 	if e != nil {
 		return Receipt{}, e
 	}
+	if len(s.publishGrant) != 0 {
+		if e = s.recordPublicationGrant(); e != nil {
+			return Receipt{}, e
+		}
+	}
+	ctx = s.publicationContext(ctx, false)
 	id, e := s.replica.Receive(ctx, raw, func(ref generation.Object) ([]byte, error) {
 		return s.read(ctx, filekit.Object{ID: ref.ID, Bytes: ref.Bytes})
 	})
 	if e != nil {
+		s.estimatedCatalog = ""
 		return Receipt{}, e
 	}
 	return s.accepted(ctx, id, refs, time.Now().Unix())
 }
 func (s *Session) FinishBatch(ctx context.Context, raw []byte, maxObjects int, maxBytes int64) (generation.BatchResult, Receipt, error) {
-	return s.finishBatch(ctx, raw, maxObjects, maxBytes, false)
+	return s.finishBatch(ctx, raw, maxObjects, maxBytes, false, false)
 }
 
-func (s *Session) finishBatch(ctx context.Context, raw []byte, maxObjects int, maxBytes int64, allowParentReads bool) (generation.BatchResult, Receipt, error) {
+func (s *Session) finishBatch(ctx context.Context, raw []byte, maxObjects int, maxBytes int64, allowParentReads, holder bool) (generation.BatchResult, Receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var result generation.BatchResult
@@ -701,6 +720,7 @@ func (s *Session) finishBatch(ctx context.Context, raw []byte, maxObjects int, m
 			return result, Receipt{}, e
 		}
 	}
+	ctx = s.publicationContext(ctx, holder)
 	fetch := func(ref generation.Object) ([]byte, error) {
 		return s.read(ctx, filekit.Object{ID: ref.ID, Bytes: ref.Bytes})
 	}
@@ -717,6 +737,9 @@ func (s *Session) finishBatch(ctx context.Context, raw []byte, maxObjects int, m
 		result, e = s.replica.ReceiveBatch(ctx, raw, maxObjects, maxBytes, fetch)
 	}
 	if e != nil || !result.Complete {
+		if e != nil {
+			s.estimatedCatalog = ""
+		}
 		return result, Receipt{}, e
 	}
 	receipt, e := s.accepted(ctx, result.Generation, refs, result.VerifiedAt)

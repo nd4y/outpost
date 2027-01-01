@@ -17,7 +17,7 @@ func (s *Session) checkPublication(ctx context.Context, raw []byte, refs []gener
 	if s.estimatedCatalog == id {
 		return nil
 	}
-	writes, err := s.replica.EstimatePublication(ctx, raw, refs)
+	writes, err := s.replica.EstimateIngressPublication(ctx, raw, refs)
 	if err != nil {
 		return err
 	}
@@ -42,6 +42,28 @@ func (s *Session) checkPublication(ctx context.Context, raw []byte, refs []gener
 	if stagedBytes > s.intent.MaxBytes || stagedObjects > s.intent.MaxObjects {
 		return statefile.ErrCapacity
 	}
+	if err := s.checkReceiptPeak(ctx, peak, len(raw)); err != nil {
+		return err
+	}
+	s.estimatedCatalog = id
+	return nil
+}
+
+// Recheck only the unpublished metadata after object verification. The
+// previous scan can span many batches. Repeating it on every staged object
+// would rescan the entire catalog for each transfer.
+func (s *Session) checkFinalPeak(ctx context.Context, indexBytes int) error {
+	if s.admitPublication == nil || s.state.Complete {
+		return nil
+	}
+	peak := diskbudget.Peak{Spool: diskbudget.WriteCharge(indexBytes + 512)}
+	for _, size := range generation.PublicationJournalWrites() {
+		peak.Spool += diskbudget.WriteCharge(size)
+	}
+	return s.checkReceiptPeak(ctx, peak, len(s.state.Catalog))
+}
+
+func (s *Session) checkReceiptPeak(ctx context.Context, peak diskbudget.Peak, catalogBytes int) error {
 	// Existing staging remains charged until the full replica is accepted
 	// and acknowledged. Budget one session rewrite including its receipt.
 	state, err := json.Marshal(s.state)
@@ -50,15 +72,11 @@ func (s *Session) checkPublication(ctx context.Context, raw []byte, refs []gener
 	}
 	size := len(state) + MaxReceiptDocument
 	if len(s.state.Catalog) == 0 {
-		size += len(raw)
+		size += catalogBytes
 	}
 	if size > maxSessionDocument {
 		return statefile.ErrCapacity
 	}
 	peak.Spool += diskbudget.WriteCharge(size)
-	if err = s.admitPublication(ctx, peak); err != nil {
-		return err
-	}
-	s.estimatedCatalog = id
-	return nil
+	return s.admitPublication(ctx, peak)
 }
