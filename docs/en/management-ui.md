@@ -150,6 +150,12 @@ For the whole generation, clear the list and any manual IDs, then check **Restor
 
 A change of policy, generation, preset or scope cancels the previous review. If the reply is lost, expand **Check the original restore request before retrying** in the operation history. Check the original node, generation, preset, configuration revision and scope, including the version IDs for a partial restore. Use the retry button there only for this exact request. It reuses the saved operation ID and requires no local list.
 
+## Pause while reports are slow
+
+Keep the selected node and domain in view. Choose Pause and confirm the scope. The private management socket can refresh your identity and send the command while three ordinary API requests are still waiting for replies. The browser checks the current session first. The service still checks your role, scope and the signed policy. `ADMITTED` records acceptance by the controller. Check the original operation for the worker's acknowledgment before assuming that transfer has stopped.
+
+The proxy accepts up to ten concurrent clients. It has independent limits of one command POST and one session GET. At most one ordinary request can read more than 1 MiB at a time. The command limit is 2 MiB. A busy request class returns `429 BUSY`. A connection beyond the client limit closes before parsing. A full command slot, a blocked transport or an offline worker can still delay a pause. If the reply is lost, look up the original operation before trying again. Setup and recovery listeners remain serial.
+
 ## Check the scope before pausing or resuming
 
 Choose pause, resume or retry. When the current report lists eligible jobs, press Tab to reach the queue selector. Use the arrow keys to select a job. Compare its identifier with the row in the queue. Press Tab to review or edit the full **Job identifier**. Changing the selection discards a previous review. A selection does not submit a command. You can also enter the identifier directly.

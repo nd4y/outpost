@@ -14998,7 +14998,8 @@
         "scripts/prepare-candidate-roles.py",
         "cmd/outpost/restore_control_linux.go",
         "scripts/recovery_child.py",
-        "scripts/peer_recovery_console.py"
+        "scripts/peer_recovery_console.py",
+        "scripts/management_socket.py"
       ],
       "checks": [
         {
@@ -16392,10 +16393,38 @@
         {
           "path": "scripts/test_recovery_child.py",
           "name": "test_confirmed_pause_keeps_original_deadline"
+        },
+        {
+          "path": "scripts/test_management_reserve.py",
+          "name": "test_only_exact_command_and_session_bypass_three_busy_reads"
+        },
+        {
+          "path": "scripts/test_management_reserve.py",
+          "name": "test_command_reserve_is_single_and_independent"
+        },
+        {
+          "path": "scripts/test_management_reserve.py",
+          "name": "test_large_regular_body_does_not_consume_command_reserve"
+        },
+        {
+          "path": "scripts/test_management_reserve.py",
+          "name": "test_rejects_bad_headers_and_oversize_command_before_body"
+        },
+        {
+          "path": "scripts/test_management_reserve.py",
+          "name": "test_short_body_and_upstream_exception_return_permits"
+        },
+        {
+          "path": "scripts/test_management_reserve.py",
+          "name": "test_client_limit_closes_excess_connection_before_http"
+        },
+        {
+          "path": "scripts/browser/command-reserve.mjs",
+          "name": "journey"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
-      "remaining": "A 32-record emergency reserve is limited to authenticated pause at the 2048-operation history boundary. Both journals retain prior results and byte ceilings. Exhaustion of the reserve, persistent storage loss and network isolation require an independent local stop. Integrated security/compatibility checks, release evidence and final admitted-scale cost/RPO/RTO measurements. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
+      "remaining": "The private console reserves local slots for both session checks and command submission. This cannot guarantee delivery through an offline or fully saturated transport. A 32-record emergency reserve is limited to authenticated pause at the 2048-operation history boundary. Both journals retain prior results and byte ceilings. Exhaustion of the reserve, persistent storage loss and network isolation require an independent local stop. Integrated security/compatibility checks, release evidence and final admitted-scale cost/RPO/RTO measurements. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
     },
     {
       "id": "REQ-49",
@@ -17655,6 +17684,10 @@
         {
           "path": "scripts/test_source_standby_ui.py",
           "name": "test_receiver_head_confirmation_requires_explicit_new_backup"
+        },
+        {
+          "path": "scripts/browser/command-reserve.mjs",
+          "name": "journey"
         }
       ],
       "acceptance": ["AT-31"],

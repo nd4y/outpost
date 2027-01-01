@@ -14,6 +14,7 @@ import socketserver
 import ssl
 import stat
 import sys
+import threading
 
 
 HTML = "text/html; charset=utf-8"
@@ -34,6 +35,15 @@ SETUP = {"/setup": "ru", "/setup?lang=ru": "ru", "/setup?lang=en": "en"}
 MAX_BODY = 54 << 20
 MAX_REPLY = 12 << 20  # Same limit as the embedded browser client.
 MAX_FORM = 64 << 10
+# Match the signed command request bound. A preview is the only traffic
+# that needs an unusually large body allowance.
+COMMAND = re.compile(r"/api/v1/tenants/[a-f0-9]{64}/nodes/[a-f0-9]{64}/commands")
+MAX_COMMAND = 2 << 20
+MAX_SMALL = 1 << 20
+MAX_ASSET = 1 << 20
+REGULAR_SLOTS = 3
+CLIENT_SLOTS = 10
+BUSY = b'{"format":"outpost-management-error-1","code":"BUSY"}'
 BASE_CSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; "
 UI_CSP = BASE_CSP + "script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'"
 SETUP_CSP = BASE_CSP + "style-src 'unsafe-inline'; form-action 'self'"
@@ -89,12 +99,13 @@ class Management:
                 require(200 <= status < 300 or 400 <= status < 600)
                 media = ASSETS.get(path, JSON) if status < 300 else JSON
                 require(reply.headers.get_all("Content-Type") == [media] and "Content-Encoding" not in reply.headers)
+                limit = MAX_ASSET if path in ASSETS else MAX_REPLY
                 sizes = reply.headers.get_all("Content-Length")
                 if sizes:
                     require("Transfer-Encoding" not in reply.headers and len(sizes) == 1
-                            and re.fullmatch("[0-9]{1,8}", sizes[0]) and int(sizes[0]) <= MAX_REPLY)
-                buf = reply.read(MAX_REPLY + 1)
-                require(len(buf) <= MAX_REPLY and (not sizes or len(buf) == int(sizes[0])))
+                            and re.fullmatch("[0-9]{1,8}", sizes[0]) and int(sizes[0]) <= limit)
+                buf = reply.read(limit + 1)
+                require(len(buf) <= limit and (not sizes or len(buf) == int(sizes[0])))
                 if status >= 400:
                     # Only the public API error code is useful to the browser.
                     require(len(buf) <= 1024)
@@ -134,6 +145,8 @@ class Request(BaseHTTPRequestHandler):
         self.reply(code)
 
     def validate(self, setup, landing=False):
+        # Validate all headers before admission. Only a client holding the
+        # appropriate slot may allocate or wait for the request body.
         headers = self.headers
         require(self.requestline == f"{self.command} {self.path} {self.request_version}"
                 and self.request_version in ("HTTP/1.0", "HTTP/1.1") and len(self.path) <= 2048)
@@ -146,7 +159,7 @@ class Request(BaseHTTPRequestHandler):
         if self.command == "GET":
             require(origin in (None, local) and (landing or site in (None, ["none"], ["same-origin"])))
             require(length in (None, ["0"]))
-            return b""
+            return 0
         require(origin == local)
         if setup:
             require(site in (None, ["same-origin"]) and headers.get_all("Content-Type")
@@ -156,10 +169,29 @@ class Request(BaseHTTPRequestHandler):
                     and headers.get_all("Content-Type") == [JSON])
         require(length and len(length) == 1 and re.fullmatch("[1-9][0-9]{0,7}", length[0]))
         size = int(length[0])
-        require(size <= (MAX_FORM if setup else MAX_BODY))
-        body = self.rfile.read(size)
-        require(len(body) == size)
-        return body
+        limit = MAX_FORM if setup else MAX_COMMAND if self.is_command() else MAX_BODY
+        require(size <= limit)
+        return size
+
+    def is_command(self):
+        return self.command == "POST" and COMMAND.fullmatch(self.path) is not None
+
+    def admission(self, setup, size):
+        if not isinstance(self.server, ManagementServer):
+            return ()  # Dedicated setup and recovery listeners remain serial.
+        if self.is_command():
+            return (self.server.commands,)
+        if self.command == "GET" and self.path == "/api/v1/session":
+            # The UI must refresh its identity before it submits a command.
+            return (self.server.sessions,)
+        if self.command == "GET" and self.path in ASSETS:
+            return ()  # Bounded by CLIENT_SLOTS and the smaller asset limit.
+        slots = [self.server.regular]
+        if setup:
+            slots.append(self.server.setup)
+        if size > MAX_SMALL:
+            slots.append(self.server.large)
+        return slots
 
     def dispatch(self):
         setup = self.server.inbox is not None and self.path in SETUP and self.command in ("GET", "POST")
@@ -183,9 +215,24 @@ class Request(BaseHTTPRequestHandler):
                     '<h1>Outpost</h1><a href="' + self.path + '">Открыть панель / Open dashboard</a>')
             return self.reply(200, page.encode(), HTML, DENY_CSP)
         try:
-            body = self.validate(setup)
+            size = self.validate(setup)
         except ValueError:
             return self.reply(403)
+        held = []
+        try:
+            for slot in self.admission(setup, size):
+                if not slot.acquire(blocking=False):
+                    return self.reply(429, BUSY, JSON)
+                held.append(slot)
+            body = self.rfile.read(size) if size else b""
+            if len(body) != size:
+                return self.reply(403)
+            self.forward(setup, setup_only, body)
+        finally:
+            for slot in reversed(held):
+                slot.release()
+
+    def forward(self, setup, setup_only, body):
         try:
             if setup_only is not None:
                 status, data = setup_only(self.command, body, SETUP[self.path])
@@ -212,8 +259,37 @@ class Server(socketserver.UnixStreamServer):
         pass
 
 
+class ManagementServer(socketserver.ThreadingMixIn, Server):
+    """Bound client threads before parsing and drain them on listener close."""
+
+    def __init__(self, path, handler):
+        self.clients = threading.BoundedSemaphore(CLIENT_SLOTS)
+        self.regular = threading.BoundedSemaphore(REGULAR_SLOTS)
+        self.commands = threading.BoundedSemaphore(1)
+        self.sessions = threading.BoundedSemaphore(1)
+        self.setup = threading.BoundedSemaphore(1)
+        self.large = threading.BoundedSemaphore(1)
+        super().__init__(path, handler)
+
+    def process_request(self, request, client_address):
+        if not self.clients.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.clients.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.clients.release()
+
+
 @contextmanager
-def listener(root, *, relative=False):
+def listener(root, *, relative=False, concurrent=False):
     directory(root)
     if relative:
         # Keep the Unix name short under a deeply nested private volume.
@@ -240,7 +316,8 @@ def listener(root, *, relative=False):
                     path.unlink()
                 else:
                     raise ValueError("management socket busy")
-        with Server(str(path), Request) as server:
+        transport = ManagementServer if concurrent else Server
+        with transport(str(path), Request) as server:
             bound = path.lstat()
             try:
                 path.chmod(0o600)
@@ -264,7 +341,7 @@ def main():
         directory(args.inbox)
         sys.path.insert(0, str(Path(__file__).resolve().parent))
     service = Management(args.upstream, args.private)
-    with listener(args.directory) as server:
+    with listener(args.directory, concurrent=True) as server:
         server.host = f"127.0.0.1:{args.port}"
         server.management, server.inbox = service, args.inbox
         server.serve_forever()

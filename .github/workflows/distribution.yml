@@ -86,6 +86,8 @@ jobs:
           python3 -B -O scripts/test_source_schedule_console.py
           python3 -B scripts/test_management_setup.py
           python3 -B scripts/test_management_socket.py
+          python3 -B scripts/test_management_reserve.py
+          python3 -B -O scripts/test_management_reserve.py
           python3 -B scripts/test_external_recovery_state.py
           python3 -B -O scripts/test_external_recovery_state.py
           python3 -B scripts/test_external_recovery_console.py

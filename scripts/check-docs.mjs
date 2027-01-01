@@ -171,6 +171,37 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-48"],
+    "scripts/test_management_reserve.py",
+    "test_only_exact_command_and_session_bypass_three_busy_reads",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_management_reserve.py",
+    "test_command_reserve_is_single_and_independent",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_management_reserve.py",
+    "test_large_regular_body_does_not_consume_command_reserve",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_management_reserve.py",
+    "test_rejects_bad_headers_and_oversize_command_before_body",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_management_reserve.py",
+    "test_short_body_and_upstream_exception_return_permits",
+  ],
+  [
+    ["REQ-48"],
+    "scripts/test_management_reserve.py",
+    "test_client_limit_closes_excess_connection_before_http",
+  ],
+  [["REQ-48", "REQ-49"], "scripts/browser/command-reserve.mjs", "journey"],
+  [
     ["REQ-18", "REQ-27", "REQ-28", "REQ-29"],
     "internal/worker/planning_linux_test.go",
     "TestAutonomousExternalPlanningWithSeparateOperationWindow",
@@ -5283,6 +5314,7 @@ for (const item of product.requirements) {
         "scripts/test_source_prepared_ui.py",
         "scripts/test_recovery_child.py",
         "scripts/test_report_setup.py",
+        "scripts/test_management_reserve.py",
         "scripts/test_management_socket.py",
         "scripts/test_peer_recovery_console.py",
         "scripts/test_peer_recovery_view.py",
@@ -5320,6 +5352,8 @@ for (const item of product.requirements) {
         "scripts/test_guest_storage.py": /^class GuestStorageTests\(unittest\.TestCase\):/u,
         "scripts/test_guest_evidence.py": /^class GuestEvidenceTests\(unittest\.TestCase\):/u,
         "scripts/test_report_setup.py": /^class ReportSetupTests\(unittest\.TestCase\):/u,
+        "scripts/test_management_reserve.py":
+          /^class ManagementReserveTests\(unittest\.TestCase\):/u,
         "scripts/test_management_socket.py": /^class Requests\(unittest\.TestCase\):/u,
         "scripts/test_peer_recovery_console.py":
           /^class PeerRecoveryConsoleTests\(unittest\.TestCase\):/u,
@@ -5381,6 +5415,7 @@ for (const item of product.requirements) {
         "scripts/test_source_exclusions.py",
         "scripts/test_source_manual_agent.py",
         "scripts/test_source_manual_ui.py",
+        "scripts/test_management_reserve.py",
         "scripts/test_downloaded_install.py",
         "scripts/test_vm_evidence.py",
         "scripts/test_source_schedule_agent.py",
@@ -5404,6 +5439,19 @@ for (const item of product.requirements) {
       assert(
         read(".github/workflows/browser.yml").includes(
           "run: node scripts/browser/external-recovery.mjs",
+        ),
+      );
+      continue;
+    }
+    if (check.path === "scripts/browser/command-reserve.mjs") {
+      const flow = read(check.path);
+      assert.equal(check.name, "journey");
+      assert(flow.includes("async function journey(browser, lang)"));
+      assert(/for \(const lang of \["en",\s*"ru"\]\)\s*await journey\(browser, lang\)/u.test(flow));
+      assert(flow.includes("TestManagementCommandReserveBrowserFixture"));
+      assert(
+        read(".github/workflows/browser.yml").includes(
+          "timeout 115 node scripts/browser/command-reserve.mjs",
         ),
       );
       continue;

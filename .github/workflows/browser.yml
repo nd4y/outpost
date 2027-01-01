@@ -46,6 +46,10 @@ jobs:
           CGO_ENABLED: "0"
           GOMAXPROCS: "2"
         run: go test -p=1 -c -o "$RUNNER_TEMP/outpost-browser.test" ./internal/management
+      - name: Pause from the private console under ordinary load
+        run: |
+          OUTPOST_BROWSER_BINARY="$RUNNER_TEMP/outpost-browser.test" \
+          timeout 115 node scripts/browser/command-reserve.mjs
       - name: Authenticated browser journeys and accessibility checks
         id: journeys
         run: |

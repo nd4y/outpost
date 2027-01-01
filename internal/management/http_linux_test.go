@@ -25,6 +25,7 @@ import (
 type httpFixture struct {
 	f                            *fixture
 	server                       *httptest.Server
+	caDER                        []byte
 	owner, node, viewer, unknown *http.Client
 	operator, recovery           *http.Client
 	handler                      http.Handler
@@ -118,6 +119,8 @@ func newHTTPFixtureWithBrowserRoles(t *testing.T, allowRelay bool, reportAge tim
 	caPub, caKey, e := ed25519.GenerateKey(rand.Reader)
 	must(t, e)
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	// Strict OpenSSL clients require a nonempty issuer distinct from the leaf.
+	ca.Subject.CommonName = "Outpost test CA"
 	der, e := x509.CreateCertificate(rand.Reader, ca, ca, caPub, caKey)
 	must(t, e)
 	ca, e = x509.ParseCertificate(der)
@@ -126,6 +129,7 @@ func newHTTPFixtureWithBrowserRoles(t *testing.T, allowRelay bool, reportAge tim
 	roots.AddCert(ca)
 	cert := func(key ed25519.PrivateKey, serial int64, server bool) tls.Certificate {
 		leaf := &x509.Certificate{SerialNumber: big.NewInt(serial), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+		leaf.Subject.CommonName = fmt.Sprintf("Outpost test identity %d", serial)
 		if server {
 			leaf.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 			leaf.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
@@ -170,7 +174,7 @@ func newHTTPFixtureWithBrowserRoles(t *testing.T, allowRelay bool, reportAge tim
 		t.Cleanup(tr.CloseIdleConnections)
 		return &http.Client{Transport: tr, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	fixture := &httpFixture{f: f, server: s, owner: client(ownerKey, 3), node: client(f.node, 4), viewer: client(viewerKey, 5), unknown: client(unknownKey, 6), handler: h}
+	fixture := &httpFixture{f: f, server: s, caDER: ca.Raw, owner: client(ownerKey, 3), node: client(f.node, 4), viewer: client(viewerKey, 5), unknown: client(unknownKey, 6), handler: h}
 	if browserRoles {
 		fixture.operator, fixture.recovery = client(operatorKey, 7), client(recoveryKey, 8)
 	}
