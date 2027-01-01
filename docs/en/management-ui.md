@@ -135,6 +135,8 @@ Resuming a domain leaves individual job pauses in effect. Resuming a job while i
 
 ## Review a retention plan and its signed steps
 
+Count one hold command per generation and required surviving copy. For two generations with a minimum of two other copies, supply at least four distinct command IDs. The signed placement must name at least two other trusted holders. An offline holder can be included, but the plan waits for confirmation. If the count is too small, correct the plan before saving it. Registration alone never authorizes deletion.
+
 Choose the tenant, node and domain with an owner certificate. Under **Retention plans**, use **Load plans**. The list includes plans for the full selected domain. Check the retiring node before selecting a plan. The status shows the generations, the requested window, missing evidence and any closure or release proofs. The plan and step receipts must describe the same registry revision. A newer consistent pair can replace the listing's older observation. If the registry changes between reads, reload.
 
 1. Prepare the [signed request](management-api.md) outside the browser. Use the original compact UTF-8 `outpost-retention-step-request-1` JSON in field order, up to 96 KiB, with at most one final LF. Do not select a signing key. Keep the approved file until the receipt is checked.

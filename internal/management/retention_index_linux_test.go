@@ -19,6 +19,7 @@ func registerIndexPlan(t *testing.T, f *fixture) RetentionPlan {
 	f.enroll(t)
 	cfg := configFixture(t, f)
 	cfg.Domains[0].RetirementMinimumCopies = 1
+	addRetentionHolder(t, f, &cfg, "trusted")
 	trust := cfg.Domains[0].Trust
 	change := configurationMutation(t, f, cfg, "index-policy", 0)
 	preview, e := f.r.PreviewConfiguration(ctx, f.p, f.e.Tenant, f.e.Node, change)

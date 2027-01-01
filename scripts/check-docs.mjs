@@ -114,6 +114,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-31", "REQ-32"],
+    "internal/management/retention_preflight_linux_test.go",
+    "TestManagementRetentionPlanPreflightRequiresEnoughHoldsAndTrustedHolders",
+  ],
+  [
     ["REQ-37", "REQ-49"],
     "scripts/browser/check.mjs",
     "operator distinguishes blocked peer transfers from retries and historical errors",

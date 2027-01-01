@@ -113,6 +113,22 @@ func (r *Registry) RegisterRetentionPlan(ctx context.Context, p Principal, tenan
 			!cfg.DomainActive(domain, now) || permit.Window.StartUnix >= cfg.DomainDeadlineUnix(domain) || len(permit.Retire)*target.RetirementMinimumCopies > 64 {
 			return ErrDenied
 		}
+		// Each completed HOLD proves one generation on one other trusted
+		// holder. The immutable list of command IDs must cover every pair.
+		if len(input.HoldCommands) < len(permit.Retire)*target.RetirementMinimumCopies {
+			return ErrInvalid
+		}
+		// Placement has distinct holders. Only the signed target policy is
+		// needed here. Live evidence is checked later when building a draft.
+		survivors := 0
+		for _, node := range target.Placement.Holders {
+			if n, known := cfg.NodeByID(node); known && n.Class == "trusted" && node != permit.Window.Node {
+				survivors++
+			}
+		}
+		if survivors < target.RetirementMinimumCopies {
+			return ErrDenied
+		}
 		if len(s.RetentionPlans) >= maxRetentionPlans {
 			return ErrCapacity
 		}

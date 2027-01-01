@@ -300,6 +300,8 @@ The private source agent supports a [durable interval schedule](docs/en/source-s
 
 The [emergency pause reserve](docs/en/management-api.md#emergency-pause-at-the-history-limit) keeps 32 additional history entries available to `pause` when the regular journal is full. Check the actual worker receipt and use the local stop procedure if the worker is unreachable.
 
+Before saving a new retention plan, Outpost checks whether enough other trusted holders and distinct hold commands are available under the signed policy. Offline holders remain eligible. Deletion still requires signed evidence from the holders.
+
 Owners can [inspect retention plans](docs/en/management-ui.md#review-a-retention-plan-and-its-signed-steps), review an externally signed step and check its original receipt after losing a response. The interface keeps signing keys off the page. [Prepare a step offline](docs/en/management-ui.md#prepare-a-retention-step-offline) with a downloaded selection and previously signed documents.
 
 [Opening the console in several tabs](docs/en/management-ui.md#loading-the-console-in-several-tabs) shares the existing request limit while allowing a short wait for scripts to load. The browser check verifies the complete node list separately in each tab.

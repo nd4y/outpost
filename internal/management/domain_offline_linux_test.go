@@ -155,6 +155,7 @@ func TestManagementRetentionPlanObeysTargetDomainDeadline(t *testing.T) {
 		f := newFixture(t)
 		cfg, _, _ := commandFixture(t, f)
 		cfg.Domains[0].RetirementMinimumCopies = 1
+		addRetentionHolder(t, f, &cfg, "trusted")
 		trust := cfg.Domains[0].Trust
 		until := time.Now().Unix() + 60
 		applyDomainDeadline(t, f, &cfg, until, "retirement-window")

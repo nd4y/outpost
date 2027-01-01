@@ -6646,7 +6646,8 @@
         "internal/management/ui/retention.js",
         "internal/management/ui/retention-panel.js",
         "cmd/outpost/retention_step_linux.go",
-        "internal/management/retention_step_build_linux.go"
+        "internal/management/retention_step_build_linux.go",
+        "internal/management/retention_plan_linux.go"
       ],
       "checks": [
         {
@@ -6856,6 +6857,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner exports a Go selection and reconciles a real signed hold after response loss"
+        },
+        {
+          "path": "internal/management/retention_preflight_linux_test.go",
+          "name": "TestManagementRetentionPlanPreflightRequiresEnoughHoldsAndTrustedHolders"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-18"],
@@ -6873,7 +6878,8 @@
         "internal/management/retention_dispatch_linux.go",
         "internal/management/ui/retention.js",
         "internal/management/ui/retention-panel.js",
-        "internal/management/retention_step_build_linux.go"
+        "internal/management/retention_step_build_linux.go",
+        "internal/management/retention_plan_linux.go"
       ],
       "checks": [
         {
@@ -6991,6 +6997,10 @@
         {
           "path": "internal/management/retention_step_build_linux_test.go",
           "name": "TestBuildRetentionStepReleaseEvidence"
+        },
+        {
+          "path": "internal/management/retention_preflight_linux_test.go",
+          "name": "TestManagementRetentionPlanPreflightRequiresEnoughHoldsAndTrustedHolders"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
