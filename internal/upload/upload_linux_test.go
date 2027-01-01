@@ -74,7 +74,9 @@ func fixtureBytes(t *testing.T, size int) *fixture {
 	_, e = rand.Read(f.data)
 	must(t, e)
 	copy(f.data, []byte("private-source-marker-not-for-external-plaintext"))
-	must(t, os.WriteFile(f.input, f.data, 0640))
+	must(t, os.WriteFile(f.input, f.data, 0600))
+	// The recovery assertion checks the group read bit even under a private umask.
+	must(t, os.Chmod(f.input, 0640))
 	for i := 0; i < 3; i++ {
 		dir := filepath.Join(f.base, "replica-"+string(rune('a'+i)))
 		must(t, os.Mkdir(dir, 0700))
@@ -285,7 +287,7 @@ func recoverBytes(t *testing.T, f *fixture, s *teststore.Server, id, version str
 	alias, e := os.Stat(filepath.Join(out, desc.Names[1]))
 	must(t, e)
 	if !os.SameFile(a, alias) || a.Mode().Perm() != 0640 {
-		t.Fatal("restored attributes differ")
+		t.Fatalf("restored attributes differ: same file=%t mode=%04o, want hard links and 0640", os.SameFile(a, alias), a.Mode().Perm())
 	}
 }
 
