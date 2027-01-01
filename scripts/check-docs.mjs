@@ -147,6 +147,66 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-48", "REQ-49"],
+    "cmd/outpost/restore_control_linux_test.go",
+    "TestCLIRestoreControlSocketScope",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "cmd/outpost/restore_control_linux_test.go",
+    "TestCLIRestoreControlPauseResume",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "cmd/outpost/restore_control_linux_test.go",
+    "TestCLIRestoreControlDeadlinesAndDisconnect",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "cmd/outpost/restore_control_linux_test.go",
+    "TestCLIRestoreControlBoundedInput",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_peer_recovery_console.py",
+    "test_pause_resume_bound_to_turn_operation_and_exact_action",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_peer_recovery_view.py",
+    "test_pause_resume_displays_only_confirmed_state_and_keeps_stop",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_legacy_invalid_and_unrequested_controls_never_enable_actions",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_pause_resume_retries_and_confirms_same_block_count",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_backpressure_does_not_authorize_an_unsent_pause",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_stop_supersedes_pending_pause_and_rejects_late_acknowledgment",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_last_block_can_finish_before_pause_takes_effect",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_confirmed_pause_keeps_original_deadline",
+  ],
+  [
     ["REQ-48", "REQ-50", "REQ-51"],
     "scripts/check-candidate-release.py",
     "test_role_inventory_is_strict_and_bound_to_the_candidate",

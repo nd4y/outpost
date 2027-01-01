@@ -113,15 +113,47 @@ def page(lang, model, token):
 
     def form(action, fields, label, *, version=None, consent=None):
         require(not pending or action == "release")
-        hidden = (f'<input type="hidden" name="token" value="{identifier(token)}">'
+        key = model["controlToken"] if action in ("pause", "resume") else token
+        hidden = (f'<input type="hidden" name="token" value="{identifier(key)}">'
                   f'<input type="hidden" name="action" value="{action}">')
         if version is not None:
             hidden += f'<input type="hidden" name="version" value="{identifier(version)}">'
         if consent:
             fields += f'<label><input type="checkbox" name="confirm" value="yes" required> {consent}</label>'
-        marker = ' id="stop-read"' if action == "stop" else ""
+        marker = f' id="{action}-read"' if action in ("stop", "pause", "resume") else ""
         return (f'<form{marker} method="post" action="/setup?lang={lang}" autocomplete="off">'
                 f'{hidden}{fields}<button type="submit">{label}</button></form>')
+
+    def controls(progress):
+        paused = progress["paused"]
+        command = progress["transition"]
+        require(type(paused) is bool and command in ("", "resume" if paused else "pause"))
+        if command:
+            if command == "pause":
+                marker = "read-pausing"
+                detail = tr("Пауза возможна перед следующим блоком. Чтение может завершиться раньше.",
+                            "The read can pause before the next block. It may finish first.")
+            else:
+                marker = "read-resuming"
+                detail = tr("Ждём продолжения текущего чтения.", "Waiting for this read to continue.")
+            if progress.get("sent") is True:
+                notice = tr("Запрос передан. Ждём подтверждения.", "Request sent. Waiting for confirmation.")
+                notice = f'<span id="read-command-sent">{notice}</span>'
+            else:
+                notice = tr("Запрос ожидает отправки.", "Waiting to send the request.")
+            return f'<p id="{marker}" role="status">{notice} {detail}</p>'
+        if "controlToken" not in model:
+            return ""
+        if paused:
+            notice = tr("Чтение приостановлено. Временные данные и текущая операция сохранены. "
+                        "Срок доступа продолжает идти. Продолжите чтение до его истечения.",
+                        "Reading paused. Staged data and the current operation are retained. "
+                        "Access can still expire. Resume before the deadline.")
+            return (f'<p id="read-paused" role="status" class="notice">{notice}</p>'
+                    + form("resume", "", tr("Продолжить чтение", "Resume reading")))
+        notice = tr("Пауза действует со следующего блока в этом процессе. Срок доступа не увеличится.",
+                    "Pause takes effect before the next block in this process. It does not extend access.")
+        return f'<p>{notice}</p>' + form("pause", "", tr("Приостановить чтение", "Pause reading"))
 
     def reason():
         return (f'<label>{tr("Причина операции", "Reason for this operation")}'
@@ -215,6 +247,8 @@ def page(lang, model, token):
                             f'<progress id="restore-progress" value="{checked}" max="{total}" '
                             f'aria-describedby="restore-progress-note">{checked} / {total}</progress>'
                             f'<p id="restore-progress-note">{note}</p>')
+                if "control" in progress and checked < total:
+                    body.append(controls(progress))
             consent = tr("Подтверждаю остановку текущего чтения. Оно может завершиться до остановки.",
                          "I confirm stopping this read. It may finish before the stop takes effect.")
             body.append(form("stop", "", tr("Остановить чтение", "Stop reading"), consent=consent))

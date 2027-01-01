@@ -38,6 +38,8 @@ class Page(HTMLParser):
         self.current = None
         self.progress = self.stop_form = None
         self.stopped = False
+        self.controls = {}
+        self.markers = set()
         self.text = []
         self.body = body.decode("utf-8")
         self.feed(self.body)
@@ -46,7 +48,11 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
-        if fields.get("id") == "read-stopped":
+        marker = fields.get("id")
+        if marker in ("read-pausing", "read-command-sent", "read-paused", "read-resuming"):
+            check(marker not in self.markers, "duplicate control status")
+            self.markers.add(marker)
+        if marker == "read-stopped":
             self.stopped = True
         if fields.get("id") == "restore-progress":
             check(tag == "progress" and self.progress is None, "invalid progress indicator")
@@ -58,7 +64,10 @@ class Page(HTMLParser):
             check(self.current is None and fields.get("action") == ROUTE and
                   fields.get("method", "").lower() == "post", "unexpected form")
             self.current = {}
-            if fields.get("id") == "stop-read":
+            if marker in ("pause-read", "resume-read"):
+                check(marker not in self.controls, "duplicate control form")
+                self.controls[marker] = self.current
+            if marker == "stop-read":
                 check(self.stop_form is None, "duplicate stop form")
                 self.stop_form = self.current
         elif tag == "input" and self.current is not None:
@@ -91,6 +100,9 @@ class Page(HTMLParser):
             expected["version"] = version
         if action in ("list", "restore"):
             expected.update(CONSENT)
+        if action in ("pause", "resume"):
+            check(fields is self.controls.get(action + "-read") and len(self.controls) == 1
+                  and fields["token"] != self.form("stop")["token"], "wrong control form or reused stop token")
         if action == "stop":
             check(fields is self.stop_form, "wrong stop form")
             expected["confirm"] = "yes"
@@ -116,7 +128,7 @@ def request(fields=None, *, reject=False, lose_reply=False, accepted=False):
             check(response.status == (403 if reject else 202 if accepted else 200), f"HTTP {response.status}")
             body = response.read((1 << 20) + 1)
             check(len(body) <= 1 << 20, "oversized page")
-            if not reject and not accepted:
+            if not reject and (not accepted or fields["action"] in ("pause", "resume")):
                 return Page(body)
     finally:
         client.close()
@@ -139,7 +151,7 @@ def wait_page(expected, *intermediate):
 
 def interrupt_restore(fields, state, output):
     request(fields, accepted=True)
-    # Only this test client inherits fd 3. The holder or external store
+    # Only this test client inherits the pipes. The holder or external store
     # signals that the last GET is waiting for its client to disconnect.
     check(select.select([3], [], [], 25)[0] and os.read(3, 1) == b"\x01", "missing second block request")
     until = time.monotonic() + 5
@@ -176,12 +188,84 @@ def interrupt_restore(fields, state, output):
     return op, event
 
 
-def check_retry(state, interrupted):
+def pause_retry(fields, state, output):
+    # The retry POST deliberately lost its HTTP reply. The fixture signals P
+    # on the last GET needed for block one and N on the first GET of block two.
+    def signal(expected):
+        check(select.select([3], [], [], 25)[0] and os.read(3, 1) == expected, "missing held GET")
+
+    def release(message):
+        check(os.write(4, message) == 1, "failed to signal the storage fixture")
+
+    def wait_for(ready):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            page = request()
+            check(page.phase == "RESTORING" and not page.stopped and not os.path.lexists(output),
+                  "restore ended or published during pause")
+            if ready(page):
+                return page
+            time.sleep(0.02)
+        raise RuntimeError("recovery control timeout")
+
+    signal(b"P")
+    page = wait_for(lambda p: p.progress == ("0", "2") and "pause-read" in p.controls)
+    path = state / "session.json"
+    active = json.loads(path.read_bytes())
+    intent = active["restore"]
+    op = intent["operation"]
+    check(active["phase"] == "RESTORING" and intent["version"] == fields["version"]
+          and re.fullmatch("[0-9a-f]{64}", op), "unexpected retry operation")
+    audit = state / "audit" / (op + ".json")
+    admitted = audit.read_bytes()
+    event = json.loads(admitted)
+    check(event["operationId"] == op and event["result"] == "ADMITTED" and "completedUnix" not in event,
+          "missing admitted retry")
+
+    def in_flight():
+        check(json.loads(path.read_bytes()) == active and audit.read_bytes() == admitted
+              and not os.path.lexists(output), "operation changed or completed before final block")
+
+    pause = page.form("pause")
+    pending = request(pause, accepted=True)
+    check("read-pausing" in pending.markers and "read-paused" not in pending.markers, "premature pause")
+    request(pause, reject=True)
+    sent = wait_for(lambda p: {"read-pausing", "read-command-sent"} <= p.markers)
+    check(sent.progress == ("0", "2") and not sent.controls, "pause not waiting for block one")
+    in_flight()
+    release(b"F")
+    paused = wait_for(lambda p: "read-paused" in p.markers)
+    resume = paused.form("resume")
+    check(paused.progress == ("1", "2") and resume["token"] != pause["token"], "wrong paused state")
+    request(pause, reject=True)
+    again = request()
+    check("read-paused" in again.markers and again.progress == paused.progress
+          and again.form("resume") == resume, "pause did not persist across refresh")
+    in_flight()
+
+    # The next GET must find R already queued. Sending it immediately before
+    # the POST avoids racing a fast CLI that resumes before the HTTP reply.
+    release(b"R")
+    pending = request(resume, accepted=True)
+    check(pending.progress == ("1", "2") and ("read-resuming" in pending.markers or "pause-read" in pending.controls),
+          "unexpected resume response")
+    request(resume, reject=True)
+    signal(b"N")
+    running = wait_for(lambda p: "pause-read" in p.controls)
+    check(running.progress == ("1", "2") and not running.markers
+          and running.form("pause")["token"] != pause["token"], "resume did not restore the controls")
+    request(pause, reject=True)
+    in_flight()
+    release(b"C")
+    return op
+
+
+def check_retry(state, interrupted, resumed):
     old, event = interrupted
     record = json.loads((state / "session.json").read_bytes())
     new = record["restore"]["operation"]
     check(record["phase"] == "VERIFIED" and re.fullmatch("[0-9a-f]{64}", new)
-          and new not in (old, record["list"]["operation"])
+          and new == resumed and new not in (old, record["list"]["operation"])
           and (state / "audit" / (old + ".json")).read_bytes() == event,
           "retry reused a previous operation or changed the cancellation audit")
     complete = json.loads((state / "audit" / (new + ".json")).read_bytes())
@@ -224,8 +308,9 @@ def run(step, selected, other, generation, size):
         interrupted = interrupt_restore(review(), state, Path("../restored/chosen"))
         fields = review("STOPPED")
         request(fields, lose_reply=True)
-        verified = wait_page("VERIFIED", "STOPPED", "LISTED", "REVIEW", "RESTORING")
-        check_retry(state, interrupted)
+        resumed = pause_retry(fields, state, Path("../restored/chosen"))
+        verified = wait_page("VERIFIED", "RESTORING")
+        check_retry(state, interrupted, resumed)
         request(fields, reject=True)
     else:
         check(step == "restart", "unexpected step")

@@ -399,6 +399,78 @@ class PeerRecoveryConsoleTests(unittest.TestCase):
                         self.get("VERIFIED")
                     self.assertNotEqual(prior, self.session.current[action]["operation"])
 
+    def test_pause_resume_bound_to_turn_operation_and_exact_action(self):
+        request = form(self.review(self.listed()), "restore", version=self.version)
+        entered, finish = threading.Event(), threading.Event()
+
+        def held(*args):
+            entered.set()
+            if not finish.wait(10):
+                raise TimeoutError()
+            return self.f.launch(*args)
+
+        def sample(control, checked=1):
+            child._sample(encode(dict(format="outpost-restore-progress-1", checked=checked, total=3,
+                                      control=control, paused=bool(control % 2))))
+
+        def command(html, action):
+            cap, = re.findall(rb'<form id="' + action.encode() + rb'-read"[^>]*>'
+                              rb'<input type="hidden" name="token" value="([a-f0-9]{64})"', html)
+            return urlencode(dict(action=action, token=cap.decode())).encode()
+
+        self.fake = held
+        try:
+            self.post(request, "RESTORING", 202)
+            self.assertTrue(entered.wait(5))
+            child = self.session.child
+            child._control_open = True
+            before = self.session.path.read_bytes()
+            sample(0, 0)
+            shown = self.get("RESTORING")
+            pause, stop = command(shown, "pause"), command(shown, "stop")
+            self.assertNotEqual(pause.split(b"token=")[1], stop.split(b"token=")[1])
+            self.reject(stop.replace(b"action=stop", b"action=pause"))
+            self.reject(pause + b"&confirm=yes")
+            self.reject(pause.replace(b"action=pause", b"action=resume"))
+            self.reject(pause.replace(b"action=pause", b"action=stop") + b"&confirm=yes")
+            sample(0)
+            waiting = self.post(pause, "RESTORING", 202)
+            self.assertIn(b'id="read-pausing"', waiting)
+            self.assertNotIn(b'id="read-command-sent"', waiting)
+            self.reject(pause)
+            with child._lock:
+                child._dispatched = True
+            self.assertIn(b'id="read-command-sent"', self.get("RESTORING"))
+            sample(1)
+            paused = self.get("RESTORING")
+            self.assertIn(b'id="read-paused"', paused)
+            self.assertIn(b'id="stop-read"', paused)
+            resume = command(paused, "resume")
+            self.reject(pause)
+            self.reject(resume.replace(b"action=resume", b"action=pause"))
+            self.assertIn(b'id="read-resuming"', self.post(resume, "RESTORING", 202))
+            self.reject(resume)
+            with child._lock:
+                child._dispatched = True
+            sample(2)
+            fresh = command(self.get("RESTORING"), "pause")
+            self.assertNotEqual(fresh, pause)
+            self.reject(pause)
+            self.reject(resume)
+            self.assertEqual(self.session.path.read_bytes(), before)
+            self.assertFalse(self.args.output.exists())
+            sample(2, 3)
+            self.reject(fresh)
+            self.assertNotIn(b'id="pause-read"', self.get("RESTORING"))
+        finally:
+            finish.set()
+            self.wait()
+            self.fake = self.f.launch
+        self.get("VERIFIED")
+        self.reject(fresh)
+        self.reject(resume)
+        self.assertEqual(self.f.calls, ["list", "restore"])
+
     def test_stop_cannot_override_success_or_release_pending(self):
         self.stop_read("restore", None)
         self.get("VERIFIED")

@@ -53,6 +53,8 @@ type externalConsoleCase struct {
 	list    map[string]int
 	restore map[string]int
 	stopKey string
+	first   string
+	next    string
 }
 
 type externalConsoleReader struct {
@@ -102,10 +104,14 @@ func (f *externalConsoleFixture) expect(t *testing.T, source *filekit.Store, ser
 			second := ""
 			if len(f.cases) == 1 {
 				second = consoleSecondObject(t, d)
+				c.next = "blob-" + second
 			}
 			add(c.restore, kit.Root.ID)
 			for _, object := range kit.Objects {
 				last := add(c.restore, object.ID)
+				if second != "" && object.ID == d.Blocks[0].Object.ID {
+					c.first = last
+				}
 				if object.ID == second {
 					c.stopKey = last
 				}
@@ -115,8 +121,12 @@ func (f *externalConsoleFixture) expect(t *testing.T, source *filekit.Store, ser
 	if len(c.listing.Entries) != 2 || len(c.restore) <= 3 {
 		t.Fatal("expected a selected version and an unrelated file")
 	}
-	if len(f.cases) == 1 && (c.stopKey == "" || c.restore[c.stopKey] != 1 || c.list[c.stopKey] != 0) {
-		t.Fatal("second block must have its own final GET")
+	if len(f.cases) == 1 {
+		for _, key := range []string{c.first, c.next, c.stopKey} {
+			if key == "" || c.restore[key] != 1 || c.list[key] != 0 {
+				t.Fatal("expected independent payload GETs for pause and interruption")
+			}
+		}
 	}
 	f.cases = append(f.cases, c)
 }
@@ -178,8 +188,8 @@ func (f *externalConsoleFixture) restore(t *testing.T, ctx context.Context, serv
 	var pause *consoleReadPause
 	if c.stopKey != "" {
 		pause = newConsoleReadPause(t)
-		pause.target = c.stopKey
-		cmd.ExtraFiles = []*os.File{pause.reader}
+		pause.target, pause.first, pause.next = c.stopKey, c.first, c.next
+		cmd.ExtraFiles = []*os.File{pause.reader, pause.send}
 		cmd.Args = append(cmd.Args, "--interrupt")
 	}
 	f.mu.Lock()
@@ -232,6 +242,9 @@ func (f *externalConsoleFixture) restore(t *testing.T, ctx context.Context, serv
 	containerMust(t, err)
 	if !restored.ModTime().Equal(c.mtime) {
 		t.Fatal("external console changed the source modification time")
+	}
+	if pause != nil {
+		t.Log("RESTORE_PAUSE_PROCESS_PASS", server.Options.Kind)
 	}
 	return output
 }

@@ -89,6 +89,7 @@ class PeerRecoveryViewTests(unittest.TestCase):
             self.assertEqual(form["attrs"]["action"], "/setup?lang=" + lang)
             self.assertEqual(form["buttons"], [{"type": "submit"}])
             expected = {"list": ["reason", "confirm"], "release": ["confirm"], "stop": ["confirm"], "page": ["page"],
+                        "pause": [], "resume": [],
                         "choose": ["version"], "restore": ["version", "reason", "confirm"]}[action]
             self.assertEqual([x["name"] for x in form["fields"]], ["token", "action", *expected])
             fields = {x["name"]: x for x in form["fields"]}
@@ -172,6 +173,27 @@ class PeerRecoveryViewTests(unittest.TestCase):
             listing = self.render(lang, "LISTING", ["stop"], progress=dict(stopping=False, checked=1, total=2))
             self.assertNotIn("<progress", listing.html)
             self.render(lang, "RELEASING", [], cleanupPending=True, progress=dict(stopping=False))
+
+    def test_pause_resume_displays_only_confirmed_state_and_keeps_stop(self):
+        for lang in ("ru", "en"):
+            info = dict(stopping=False, checked=1, total=2, control=0, paused=False, transition="")
+            running = self.render(lang, "RESTORING", ["pause", "stop"], controlToken=TOKEN, progress=info)
+            self.assertIn("Приостановить чтение" if lang == "ru" else "Pause reading", running.html)
+            for paused, pending, marker in ((False, "pause", "read-pausing"), (True, "resume", "read-resuming")):
+                transition = dict(info, control=int(paused), paused=paused, transition=pending)
+                for sent in (False, True):
+                    doc = self.render(lang, "RESTORING", ["stop"], progress=dict(transition, sent=sent))
+                    self.assertIn(f'id="{marker}" role="status"', doc.html)
+                    self.assertEqual('id="read-command-sent"' in doc.html, sent)
+                    self.assertNotIn('id="read-paused"', doc.html)
+            paused = self.render(lang, "RESTORING", ["resume", "stop"], controlToken=TOKEN,
+                                 progress=dict(info, control=1, paused=True))
+            self.assertIn('id="read-paused" role="status"', paused.html)
+            self.assertIn("Продолжить чтение" if lang == "ru" else "Resume reading", paused.html)
+            self.assertIn("Срок доступа" if lang == "ru" else "Access can still expire", paused.html)
+            self.render(lang, "RESTORING", ["stop"], progress=dict(info, checked=2))
+            self.render(lang, "LISTING", ["stop"], progress=info)
+            self.render(lang, "RESTORING", [], progress=dict(info, stopping=True, paused=True))
 
     def test_restore_progress_counts_only_checked_blocks_even_at_the_limit(self):
         for lang in ("ru", "en"):

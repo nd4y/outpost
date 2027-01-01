@@ -49,8 +49,9 @@ def exercise(root, port, kind):
             server.timeout = 30
             print("ready", flush=True)
             # Reopen both durable results before the browser reads them.
-            for step in ("ready", "list", "listed", "choose", "restore", "progress", "stop",
-                         "stopped", "choose", "retry", "verified", "reopened"):
+            for step in ("ready", "list", "listed", "choose", "restore", "progress",
+                         "pause", "paused", "resume", "resumed", "stop", "stopped",
+                         "choose", "retry", "verified", "reopened"):
                 if step in ("stopped", "reopened"):
                     fixture.reopen()
                 server.setup_only = fixture.session.handle

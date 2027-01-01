@@ -52,6 +52,7 @@ async function journey(browser, lang) {
     const rejected = [];
     const submissions = [];
     let leaks = 0;
+    let controlToken = null;
     await context.route("**/*", (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -63,6 +64,13 @@ async function journey(browser, lang) {
         const data = new URLSearchParams(request.postData());
         const action = data.get("action");
         submissions.push(action);
+        if (
+          (action === "pause" || action === "resume") &&
+          (Array.from(data.keys()).sort().join() !== "action,token" ||
+            !controlToken ||
+            data.get("token") !== controlToken)
+        )
+          leaks++;
         if (
           action === "stop" &&
           (Array.from(data.keys()).sort().join() !== "action,confirm,token" ||
@@ -90,11 +98,20 @@ async function journey(browser, lang) {
       )
         rejected.push("response");
     });
-    async function state(phase) {
+    async function state(phase, forms) {
       await page.locator('main[data-phase="' + phase + '"]').waitFor();
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
       assert.equal(page.url(), origin + "/setup?lang=" + lang);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (forms) {
+        assert.equal(await page.locator("form").count(), forms.length);
+        assert.deepEqual(
+          await page
+            .locator('form input[name="action"]')
+            .evaluateAll((els) => els.map((el) => el.value)),
+          forms,
+        );
+      }
     }
     const form = (action) =>
       page
@@ -187,7 +204,7 @@ async function journey(browser, lang) {
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 320, height: 800 });
     await consent("restore", "RESTORING", "RESTORING");
-    assert.equal(await page.locator("form").count(), 1);
+    await state("RESTORING", ["pause", "stop"]);
     assert.equal(page.viewportSize().width, 320);
     const label = lang === "ru" ? "Проверено блоков 1 из 2" : "Blocks verified 1 of 2";
     const progress = page.getByRole("progressbar");
@@ -202,6 +219,39 @@ async function journey(browser, lang) {
     assert(await page.locator("#restore-progress-note").isVisible());
     assert(await page.locator("form#stop-read").isVisible());
     await accessibility();
+    async function control(action, pending, next) {
+      const panel = page.locator("#" + action + "-read");
+      const button = panel.locator("button");
+      assert.equal(await panel.locator('input[type="checkbox"]').count(), 0);
+      controlToken = await panel.locator('[name="token"]').inputValue();
+      assert.match(controlToken, /^[a-f0-9]{64}$/);
+      const refresh = page.locator("main .bar a");
+      await refresh.focus();
+      await page.keyboard.press("Tab");
+      const focused = (el) => el === document.activeElement && el.matches(":focus-visible");
+      assert(await button.evaluate(focused));
+      await page.keyboard.press("Tab");
+      assert(await page.locator("#stop-read [name=confirm]").evaluate(focused));
+      await page.keyboard.press("Shift+Tab");
+      assert(await button.evaluate(focused));
+      await Promise.all([page.waitForEvent("domcontentloaded"), page.keyboard.press("Enter")]);
+      controlToken = null;
+      const waiting = await page.locator("#read-" + pending).isVisible();
+      await state("RESTORING", waiting ? ["stop"] : [next, "stop"]);
+      assert(await page.locator("#stop-read button").isEnabled());
+      // Refresh by link even if the POST already displayed the confirmation.
+      await Promise.all([page.waitForEvent("domcontentloaded"), refresh.press("Enter")]);
+      await state("RESTORING", [next, "stop"]);
+      assert(await page.locator("#" + next + "-read button").isVisible());
+      assert.equal(await page.locator("#read-paused").isVisible(), next === "resume");
+      assert.equal(await page.locator("#read-pausing,#read-resuming").count(), 0);
+      assert(await page.locator("#stop-read button").isEnabled());
+      assert(await progress.isVisible());
+      assert.equal(await progress.getAttribute("value"), "1");
+      assert.equal(await progress.getAttribute("max"), "2");
+    }
+    await control("pause", "pausing", "resume");
+    await control("resume", "resuming", "pause");
     await consent("stop", "RESTORING", "STOPPED");
     const notice = await page.locator("#read-stopped[role=status]").innerText();
     assert(notice.includes(lang === "ru" ? "с начала" : "from the beginning"));
@@ -225,6 +275,8 @@ async function journey(browser, lang) {
       "page",
       "choose",
       "restore",
+      "pause",
+      "resume",
       "stop",
       "choose",
       "restore",
@@ -232,6 +284,7 @@ async function journey(browser, lang) {
     ]);
     await fs.writeFile(path.join(root, "done"), "", { flag: "wx", mode: 0o600 });
     assert.equal((await exited)[0], 0);
+    console.log("RESTORE_PAUSE_PASS", lang, "peer");
     console.log("RESTORE_STOP_PASS", lang, "peer");
     console.log("PEER_CONSOLE_PASS", lang, page.viewportSize().width, submissions.length);
   } finally {

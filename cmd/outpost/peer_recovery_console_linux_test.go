@@ -19,37 +19,89 @@ import (
 	"github.com/nd4y/outpost/internal/generation"
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/worker"
+	"golang.org/x/sys/unix"
 )
 
-// A test-only pipe notifies the HTTP client (never the CLI or console) when
-// the second block's last GET is in flight. Release it only on disconnect.
+// Only the synthetic HTTP client inherits these pipes. The first restore
+// is canceled on the final GET. On the explicit retry, stop the first block
+// in flight and verify the next GET arrives only after the resume boundary.
 type consoleReadPause struct {
 	reader, writer *os.File
+	control, send  *os.File
 	target         string
-	entered        atomic.Bool
+	first, next    string
+	stage          atomic.Uint32
 	disconnected   chan struct{}
 }
 
 func newConsoleReadPause(t *testing.T) *consoleReadPause {
 	t.Helper()
-	r, w, err := os.Pipe()
-	containerMust(t, err)
-	t.Cleanup(func() { r.Close(); w.Close() })
-	return &consoleReadPause{reader: r, writer: w, disconnected: make(chan struct{})}
+	pipe := func() (*os.File, *os.File) {
+		r, w, err := os.Pipe()
+		containerMust(t, err)
+		t.Cleanup(func() { r.Close(); w.Close() })
+		return r, w
+	}
+	p := &consoleReadPause{disconnected: make(chan struct{})}
+	p.reader, p.writer = pipe()
+	p.control, p.send = pipe()
+	return p
+}
+
+func (p *consoleReadPause) receive(want byte, wait time.Duration) bool {
+	// A zero timeout tests the permission already queued at GET arrival.
+	fd := int(p.control.Fd())
+	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	until := time.Now().Add(wait)
+	for {
+		n, err := unix.Poll(poll, max(0, int(time.Until(until).Milliseconds())))
+		if err == unix.EINTR && time.Now().Before(until) {
+			continue
+		}
+		if err != nil || n != 1 || poll[0].Revents&unix.POLLIN == 0 {
+			return false
+		}
+		var b [1]byte
+		n, err = unix.Read(fd, b[:])
+		return err == nil && n == 1 && b[0] == want
+	}
 }
 
 func (p *consoleReadPause) hold(ctx context.Context, key string) bool {
-	if p == nil || key != p.target || !p.entered.CompareAndSwap(false, true) {
+	if p == nil {
 		return false
 	}
-	if _, err := p.writer.Write([]byte{1}); err == nil {
-		select {
-		case <-ctx.Done():
-			close(p.disconnected)
-		case <-time.After(10 * time.Second):
+	switch p.stage.Load() {
+	case 0:
+		if key != p.target || !p.stage.CompareAndSwap(0, 1) {
+			return false
 		}
+		if _, err := p.writer.Write([]byte{1}); err == nil {
+			select {
+			case <-ctx.Done():
+				close(p.disconnected)
+			case <-time.After(10 * time.Second):
+			}
+		}
+		return true
+	case 1:
+		if key != p.first || !p.stage.CompareAndSwap(1, 2) {
+			return false
+		}
+		_, err := p.writer.Write([]byte{'P'})
+		return err != nil || !p.receive('F', 8*time.Second) || ctx.Err() != nil
+	case 2:
+		if !p.stage.CompareAndSwap(2, 3) || key != p.next || !p.receive('R', 0) {
+			return true
+		}
+		// Hold this GET until the panel confirms the original operation
+		// has resumed. Otherwise a fast read could finish before the check.
+		if _, err := p.writer.Write([]byte{'N'}); err != nil || !p.receive('C', 8*time.Second) || ctx.Err() != nil {
+			return true
+		}
+		p.stage.Store(4)
 	}
-	return true
+	return false
 }
 
 func (p *consoleReadPause) check(t *testing.T) {
@@ -58,6 +110,9 @@ func (p *consoleReadPause) check(t *testing.T) {
 	case <-p.disconnected:
 	case <-time.After(3 * time.Second):
 		t.Fatal("second block request was not canceled")
+	}
+	if p.stage.Load() != 4 {
+		t.Fatal("missing pause or next block requested before resume")
 	}
 }
 
@@ -100,6 +155,7 @@ func (p *consoleReadPause) preparePeer(t *testing.T, dir string, meta *container
 	_, updated, err := s.LoadVersion(next.Version)
 	containerMust(t, err)
 	p.target = consoleSecondObject(t, updated)
+	p.first, p.next = updated.Blocks[0].Object.ID, p.target
 	containerMust(t, s.Close())
 	meta.Version, meta.Bytes, meta.Digest = next.Version, len(data), storage.Hash(data)
 }
@@ -211,7 +267,7 @@ func TestCLIPeerRecoveryConsoleProcess(t *testing.T) {
 		defer cancel()
 		cmd := exec.CommandContext(bounded, "python3", "-I", "-B", flow, step, f.meta.Version, f.traffic.otherVersion, f.req.Generation, strconv.Itoa(f.meta.Bytes))
 		if step == "restore" {
-			cmd.ExtraFiles = []*os.File{pause.reader}
+			cmd.ExtraFiles = []*os.File{pause.reader, pause.send}
 		}
 		// Keep the socket name short even on a deeply nested test volume.
 		cmd.Dir, cmd.Env = socketDir, env
@@ -312,4 +368,5 @@ func TestCLIPeerRecoveryConsoleProcess(t *testing.T) {
 	if !maps.Equal(completed, peerConsoleAudit(t, f, audit, 3)) {
 		t.Fatal("restart changed the audit")
 	}
+	t.Log("RESTORE_PAUSE_PROCESS_PASS peer")
 }

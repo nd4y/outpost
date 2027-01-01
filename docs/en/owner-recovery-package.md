@@ -140,6 +140,14 @@ The listener is `/owner/web/management.sock`. The port sets the expected browser
 2. Select one version and check every name, including any hard links. Confirm the destination and reason again. Only the dependencies of that selection are fetched for restore. A separate local audit entry covers each operation. The restore entry identifies the generation. The private session binds the selected version to that operation.
 3. Refresh after an interrupted response. Restart with the same arguments and unchanged inputs to inspect a completed session. An interrupted or inconsistent result stays unconfirmed. Keep the session, audit records and any output, then inspect the destination independently. There is no automatic retry, overwrite or release step. For another attempt use new empty session directories and a new destination. A verified result records the original restore. It does not recheck later changes inside the output tree.
 
+### Pause without reading earlier blocks again
+
+When restoring a selected version from a holder, S3 or WebDAV, choose **Pause reading**, then refresh the status. The panel distinguishes a queued request, a sent request and a confirmed pause. The final block might finish first. In that case check the restore outcome.
+
+Once paused, the reader keeps verified blocks in staging and waits before reading the next block. Choose **Resume reading** in the same session. The operation ID is unchanged. Each change needs a fresh form. Stop remains available. A pause does not extend the operation deadline, credentials or holder reservation. On expiry or process exit, check the result and reservation release before trying again. Block-level continuation does not survive process restart.
+
+For matching CLI and panel versions, select `--restore-control-fd FD` instead of `--restore-progress-fd FD` for a single version. The same private socket rules apply. In control mode each progress sample also reports `control` and `paused`, initially `0` and `false`. Send separate ASCII datagrams `pause 1`, `resume 2` and so on with no newline. Retry the same number until confirmed. Stale commands have no effect. Advance one number only after confirmation. The observation-only mode accepts no commands.
+
 ### Watch or stop a private recovery read
 
 Use matching versions of the CLI and the private scripts, including `recovery_child.py`. Both the holder and external-storage panels support the same procedure.

@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from peer_recovery_flow import HOST, check, check_retry, interrupt_restore, request
+from peer_recovery_flow import HOST, check, check_retry, interrupt_restore, pause_retry, request
 
 
 @contextmanager
@@ -81,10 +81,12 @@ def main():
             interrupted = interrupt_restore(fields, args.state, args.output)
             fields = review("STOPPED")
         request(fields, lose_reply=True)
+        if args.interrupt:
+            resumed = pause_retry(fields, args.state, args.output)
         previous = "STOPPED" if args.interrupt else "LISTED"
         verified = wait("VERIFIED", previous, "REVIEW", "RESTORING")
         if args.interrupt:
-            check_retry(args.state, interrupted)
+            check_retry(args.state, interrupted, resumed)
         request(fields, reject=True)
     with console(args) as wait:
         reopened = wait("VERIFIED")
@@ -92,7 +94,7 @@ def main():
               and reopened.body == verified.body, "unstable confirmed result")
         request(fields, reject=True)
         if args.interrupt:
-            check_retry(args.state, interrupted)
+            check_retry(args.state, interrupted, resumed)
     session = json.loads((args.state / "session.json").read_bytes())
     check(not session["cleanupPending"] and not (args.state / "request.json").exists()
           and session["restore"]["version"] == args.version and args.output.is_dir(),

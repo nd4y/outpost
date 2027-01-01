@@ -15,7 +15,7 @@ from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import management_socket as web
-from recovery_child import NotStarted, RecoveryChild
+from recovery_child import MAX_CONTROL, NotStarted, RecoveryChild
 from peer_recovery_state import (Profile, REASONS, audit, common_receipt, decode, digest, encode,
                                  persist, private, read_list, verified_restore)
 from peer_recovery_view import PAGE_SIZE, identifier, number, page, require
@@ -28,7 +28,8 @@ def fields(body):
     require(all(len(items) == 1 for items in parsed.values()))
     form = {k: v[0] for k, v in parsed.items()}
     keys = {"list": {"confirm", "reason"}, "page": {"page"}, "choose": {"version"},
-            "restore": {"confirm", "reason", "version"}, "release": {"confirm"}, "stop": {"confirm"}}
+            "restore": {"confirm", "reason", "version"}, "release": {"confirm"}, "stop": {"confirm"},
+            "pause": set(), "resume": set()}
     require(set(form) == keys[form["action"]] | {"token", "action"})
     require(form.get("confirm", "yes") == "yes" and form.get("reason", REASONS[0]) in REASONS)
     if "version" in form:
@@ -242,7 +243,11 @@ class Session:
             model["phase"] = "RELEASING"
             return model
         if phase in ("LISTING", "RESTORING") and self.child is not None:
-            model["progress"] = self.child.view()
+            model["progress"] = progress = self.child.view()
+            if (phase == "RESTORING" and "control" in progress and not progress["stopping"]
+                    and not progress["transition"] and progress["checked"] < progress["total"]
+                    and progress["control"] < MAX_CONTROL):
+                model["controlToken"] = self.read_token(progress)
         if phase not in ("LISTED", "VERIFIED", "STOPPED"):
             return model
         try:
@@ -277,6 +282,12 @@ class Session:
             model = dict(self.profile.labels, phase="UNCONFIRMED", cleanupPending=record["cleanupPending"])
         return model
 
+    def read_token(self, progress):
+        # A refreshed page may advance the block count. Its control is still
+        # valid only until one command for this particular turn is accepted.
+        value = [self.token(), "resume" if progress["paused"] else "pause", progress["control"]]
+        return hmac.digest(self.secret, encode(value), "sha256").hex()
+
     def token(self, choice=None):
         # A reviewed version has a different capability from the catalog.
         if choice is not None:
@@ -292,6 +303,15 @@ class Session:
                 require(method == "POST")
                 data = fields(body)
                 action = data["action"]
+                if action in ("pause", "resume"):
+                    require(self.thread is not None and self.child is not None
+                            and self.current["phase"] == "RESTORING" and not self.current["cleanupPending"])
+                    visible = self.snapshot()
+                    require("controlToken" in visible and visible["progress"]["paused"] == (action == "resume")
+                            and hmac.compare_digest(identifier(data["token"]), visible["controlToken"]))
+                    require(self.child.resume() if action == "resume" else self.child.pause())
+                    # The read may advance while the response is being built.
+                    return 202, page(lang, self.snapshot(), self.token())
                 if action == "stop":
                     require(self.thread is not None and self.child is not None
                             and self.current["phase"] in ("LISTING", "RESTORING")

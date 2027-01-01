@@ -63,7 +63,7 @@ func openExternalReader(ctx context.Context, profileFile string, trust generatio
 	return profile.open(ctx)
 }
 
-func restoreExternal(ctx context.Context, profileFile, expected, dest string, trust generation.Trust, owner filekit.Owner, selection generation.RecoverySelection, archiveInput archivePlanInput, progress func(int, int) error) (generation.RecoveryReceipt, error) {
+func restoreExternal(ctx context.Context, profileFile, expected, dest string, trust generation.Trust, owner filekit.Owner, selection generation.RecoverySelection, archiveInput archivePlanInput, observer restoreObservation) (generation.RecoveryReceipt, error) {
 	var result generation.RecoveryReceipt
 	if !storage.ID(expected) || owner.Domain != trust.Domain {
 		return result, errUsage
@@ -122,6 +122,8 @@ func restoreExternal(ctx context.Context, profileFile, expected, dest string, tr
 			return result, externalRecoveryError(err)
 		}
 	}
+	progress, cancel := observer.externalObserver(ctx, backend.CredentialExpiry())
+	defer cancel()
 	result, err = generation.RecoverCatalogAtProgress(ctx, expected, catalog, trust, owner, selection, fetch, parent, name, progress)
 	return result, externalRecoveryError(err)
 }

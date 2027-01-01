@@ -14414,7 +14414,10 @@
         "scripts/peer_recovery_view.py",
         "scripts/peer_recovery_state.py",
         "internal/peer/journal_pages_linux.go",
-        "scripts/prepare-candidate-roles.py"
+        "scripts/prepare-candidate-roles.py",
+        "cmd/outpost/restore_control_linux.go",
+        "scripts/recovery_child.py",
+        "scripts/peer_recovery_console.py"
       ],
       "checks": [
         {
@@ -15764,6 +15767,50 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_worker_materials_require_exact_role_digests"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlSocketScope"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlPauseResume"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlDeadlinesAndDisconnect"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlBoundedInput"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_pause_resume_bound_to_turn_operation_and_exact_action"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_legacy_invalid_and_unrequested_controls_never_enable_actions"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_pause_resume_retries_and_confirms_same_block_count"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_backpressure_does_not_authorize_an_unsent_pause"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_supersedes_pending_pause_and_rejects_late_acknowledgment"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_last_block_can_finish_before_pause_takes_effect"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_confirmed_pause_keeps_original_deadline"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -15824,7 +15871,8 @@
         "cmd/outpost/restore_progress_linux.go",
         "scripts/recovery_child.py",
         "scripts/peer_recovery_console.py",
-        "scripts/external_recovery_console.py"
+        "scripts/external_recovery_console.py",
+        "cmd/outpost/restore_control_linux.go"
       ],
       "checks": [
         {
@@ -16894,10 +16942,58 @@
         {
           "path": "scripts/test_external_recovery_console.py",
           "name": "test_stop_requires_cancel_evidence_before_a_new_cloud_request"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlSocketScope"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlPauseResume"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlDeadlinesAndDisconnect"
+        },
+        {
+          "path": "cmd/outpost/restore_control_linux_test.go",
+          "name": "TestCLIRestoreControlBoundedInput"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_pause_resume_bound_to_turn_operation_and_exact_action"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_pause_resume_displays_only_confirmed_state_and_keeps_stop"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_legacy_invalid_and_unrequested_controls_never_enable_actions"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_pause_resume_retries_and_confirms_same_block_count"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_backpressure_does_not_authorize_an_unsent_pause"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_supersedes_pending_pause_and_rejects_late_acknowledgment"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_last_block_can_finish_before_pause_takes_effect"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_confirmed_pause_keeps_original_deadline"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "Private recovery panels can request a stop and show confirmed blocks in the selected version. After an audited cancellation the next confirmed read restarts at the beginning. Partial-output continuation and full manual accessibility acceptance are separate. Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "Selected private restores can pause before the next block and continue within the same process, subject to the original deadline. Restarting a stopped read still requires a new selection. Private recovery panels can request a stop and show confirmed blocks in the selected version. After an audited cancellation the next confirmed read restarts at the beginning. Partial-output continuation and full manual accessibility acceptance are separate. Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

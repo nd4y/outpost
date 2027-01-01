@@ -131,7 +131,7 @@ With the owner or recovery role, choose **Restore**. Check the node, domain, exa
 
 For online S3-compatible or WebDAV storage, open the [private external recovery console](owner-recovery-package.md#choose-an-external-version-in-the-browser) on a trusted workstation. Use a generation ID you have checked independently. The operator confirms a metadata read and then a separate restore. Do not send the key or file list to the management server.
 
-During a read from a holder or external storage the private panel can show the number of verified blocks and request a stop. A late stop may still result in a verified file. Check the [recovery instructions](owner-recovery-package.md) before requesting another read.
+During a read from a holder or external storage the private panel can show verified blocks, pause before the next block, resume the same read or request a stop. A late stop may still result in a verified file. Check the [recovery instructions](owner-recovery-package.md) before requesting another read.
 
 **Check all names before selecting a version.** A list filtered by directory can hide hard links outside that directory. A restore by version ID includes all eligible names, even those missing from the filtered list. Ask the owner to generate a full list for the same source and generation without `--input`. In that trusted file, find each exact `version` in `entries` and check every value in `names`. If you cannot confirm the full set of names, stop before submitting.
 
