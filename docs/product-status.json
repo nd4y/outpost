@@ -1939,7 +1939,8 @@
         "internal/management/ui/app.js",
         "internal/sourceagent/policy_review_linux.go",
         "scripts/source_console_agent.py",
-        "internal/sourceagent/schedule_pass_linux.go"
+        "internal/sourceagent/schedule_pass_linux.go",
+        "internal/sourceagent/expired_status_linux.go"
       ],
       "checks": [
         {
@@ -2269,6 +2270,54 @@
         {
           "path": "internal/sourceagent/assignment_window_linux_test.go",
           "name": "TestSourceAssignmentPreservesLocalAttemptWindow"
+        },
+        {
+          "path": "cmd/outpost/expired_status_linux_test.go",
+          "name": "TestCLISourceExpiredStatusRequiresOnlyPrivateBootstrap"
+        },
+        {
+          "path": "internal/sourceagent/expired_status_linux_test.go",
+          "name": "TestSourceExpiredStatusIsReadOnlyAcrossCapturePhases"
+        },
+        {
+          "path": "internal/sourceagent/expired_status_linux_test.go",
+          "name": "TestSourceExpiredStatusRejectsChangedOrUnverifiedState"
+        },
+        {
+          "path": "internal/sourceagent/expired_process_linux_test.go",
+          "name": "TestSourceConsoleExpiredRestartIsLocalOnly"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_reads_only_installed_direct_source_at_exclusive_expiry"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_keeps_schedule_ownership_and_requires_existing_state"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rejects_live_future_and_malformed_grants_before_cli"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rejects_mismatched_or_excess_cli_fields"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rechecks_profile_grant_journal_and_time_after_cli"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_cold_start_uses_local_get_without_mutation_or_approval"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_verified_head_must_match_saved_history_or_one_admitted_pass"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2302,7 +2351,8 @@
         "internal/worker/state_linux.go",
         "internal/sourceagent/policy_review_linux.go",
         "internal/sourceagent/schedule_pass_linux.go",
-        "scripts/source_console_agent.py"
+        "scripts/source_console_agent.py",
+        "internal/sourceagent/expired_status_linux.go"
       ],
       "checks": [
         {
@@ -2632,10 +2682,34 @@
         {
           "path": "internal/sourceagent/console_process_linux_test.go",
           "name": "TestSourceConsoleExtendedWindowProcessRestoresBothGenerations"
+        },
+        {
+          "path": "internal/sourceagent/expired_status_linux_test.go",
+          "name": "TestSourceExpiredStatusIsReadOnlyAcrossCapturePhases"
+        },
+        {
+          "path": "internal/sourceagent/expired_status_linux_test.go",
+          "name": "TestSourceExpiredStatusRejectsChangedOrUnverifiedState"
+        },
+        {
+          "path": "internal/sourceagent/expired_process_linux_test.go",
+          "name": "TestSourceConsoleExpiredRestartIsLocalOnly"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_cold_start_uses_local_get_without_mutation_or_approval"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_verified_head_must_match_saved_history_or_one_admitted_pass"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
+      "remaining": "The selected single-receiver source can inspect an expired original grant locally after restart. A local diagnostic neither extends authority nor confirms current remote copies. A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
     },
     {
       "id": "REQ-19",
@@ -2668,7 +2742,8 @@
         "internal/control/cache_linux.go",
         "internal/worker/recovery_linux.go",
         "internal/recovery/executor_linux.go",
-        "internal/sourceagent/policy_review_linux.go"
+        "internal/sourceagent/policy_review_linux.go",
+        "internal/sourceagent/expired_status_linux.go"
       ],
       "checks": [
         {
@@ -4166,6 +4241,50 @@
         {
           "path": "scripts/test_source_schedule_console.py",
           "name": "test_progress_never_survives_restart_or_binds_to_readback"
+        },
+        {
+          "path": "internal/sourceagent/expired_status_linux_test.go",
+          "name": "TestSourceExpiredStatusIsReadOnlyAcrossCapturePhases"
+        },
+        {
+          "path": "internal/sourceagent/expired_status_linux_test.go",
+          "name": "TestSourceExpiredStatusRejectsChangedOrUnverifiedState"
+        },
+        {
+          "path": "internal/sourceagent/expired_process_linux_test.go",
+          "name": "TestSourceConsoleExpiredRestartIsLocalOnly"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_reads_only_installed_direct_source_at_exclusive_expiry"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_keeps_schedule_ownership_and_requires_existing_state"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rejects_live_future_and_malformed_grants_before_cli"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rejects_mismatched_or_excess_cli_fields"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rechecks_profile_grant_journal_and_time_after_cli"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_cold_start_uses_local_get_without_mutation_or_approval"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_verified_head_must_match_saved_history_or_one_admitted_pass"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -8710,6 +8829,30 @@
         {
           "path": "scripts/test_source_schedule_ui.py",
           "name": "test_schedule_progress_rejects_inconsistent_measurements"
+        },
+        {
+          "path": "scripts/test_source_expired_ui.py",
+          "name": "test_expired_status_explains_each_local_phase_and_next_step"
+        },
+        {
+          "path": "scripts/test_source_expired_ui.py",
+          "name": "test_expired_status_ignores_stale_controls_and_private_fields"
+        },
+        {
+          "path": "scripts/test_source_expired_ui.py",
+          "name": "test_invalid_expired_status_never_reopens_capture"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_cold_start_uses_local_get_without_mutation_or_approval"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_verified_head_must_match_saved_history_or_one_admitted_pass"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -11900,7 +12043,8 @@
         "internal/worker/reporting_linux.go",
         "internal/sourceagent/policy_review_linux.go",
         "cmd/outpost/source_progress_linux.go",
-        "scripts/source_console_agent.py"
+        "scripts/source_console_agent.py",
+        "cmd/outpost/main_linux.go"
       ],
       "checks": [
         {
@@ -12658,6 +12802,30 @@
         {
           "path": "scripts/test_source_schedule_ui.py",
           "name": "test_schedule_progress_rejects_inconsistent_measurements"
+        },
+        {
+          "path": "cmd/outpost/expired_status_linux_test.go",
+          "name": "TestCLISourceExpiredStatusRequiresOnlyPrivateBootstrap"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_reads_only_installed_direct_source_at_exclusive_expiry"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_keeps_schedule_ownership_and_requires_existing_state"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rejects_live_future_and_malformed_grants_before_cli"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rejects_mismatched_or_excess_cli_fields"
+        },
+        {
+          "path": "scripts/test_source_expired_agent.py",
+          "name": "test_expired_status_rechecks_profile_grant_journal_and_time_after_cli"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -14991,6 +15159,22 @@
         {
           "path": "scripts/test_source_schedule_ui.py",
           "name": "test_schedule_progress_rejects_inconsistent_measurements"
+        },
+        {
+          "path": "internal/sourceagent/expired_process_linux_test.go",
+          "name": "TestSourceConsoleExpiredRestartIsLocalOnly"
+        },
+        {
+          "path": "scripts/test_source_expired_ui.py",
+          "name": "test_expired_status_explains_each_local_phase_and_next_step"
+        },
+        {
+          "path": "scripts/test_source_expired_ui.py",
+          "name": "test_expired_status_ignores_stale_controls_and_private_fields"
+        },
+        {
+          "path": "scripts/test_source_expired_ui.py",
+          "name": "test_invalid_expired_status_never_reopens_capture"
         }
       ],
       "acceptance": ["AT-31"],

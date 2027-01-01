@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from source_console_agent import Agent, PROGRESS_PHASES, parse_exclusions, receiver_window, selection_rules
+from source_console_agent import Agent, ExpiredGrant, PROGRESS_PHASES, parse_exclusions, receiver_window, selection_rules
 from source_console_ui import render, render_setup
 
 
@@ -147,6 +147,7 @@ class ManualCapture:
 
 
 class Console:
+    expired = None
     manual = None
     control = None
     scheduler = None
@@ -203,13 +204,21 @@ class Console:
                         for k in ("label", "target")))
             profile = private(Path(item["bootstrap"]))
             checkpoints = self.dir / name
-            checkpoints.mkdir(mode=0o700, exist_ok=True)
+            if saved is None:
+                checkpoints.mkdir(mode=0o700, exist_ok=True)
             agent = Agent(op, profile, private(checkpoints, True))
             agent.revision = self.revision
             if name == owned:
                 agent.schedule_owned = True
             self.agents[name] = agent
-            limit = agent.validate()
+            try:
+                limit = agent.validate()
+            except ExpiredGrant:
+                # A diagnostic is only for an existing, selected source. Never
+                # convert a failed enrollment or another invalid profile into it.
+                require(saved is not None and saved.get("selected") == name
+                        and saved.get("phase") in ("READY", "RUNNING", "COMPLETE", "FAILED", "BLOCKED"))
+                limit, self.expired = agent.expired_status()
             self.profiles.append(dict(id=name, label=item["label"], target=item["target"],
                                       limitBytes=limit, exclusions=agent.exclusions))
             digest.update(hashlib.sha256(profile.read_bytes()).digest())
@@ -221,6 +230,23 @@ class Console:
         if self.revision != conf["revision"]:
             # All profiles share one executable. The adapter also checks the envelope revision.
             require(next(iter(self.agents.values()))._call("version")["revision"] == self.revision)
+        if self.expired is not None:
+            require(saved["plan"] == self.plan)
+            last, generation = saved["sequence"], saved["generation"]
+            require(type(last) is int and last >= 0 and type(generation) is str
+                    and (generation == "" if not last else re.fullmatch("[a-f0-9]{64}", generation)))
+            head = self.expired
+            if head["sequence"] == last:
+                require(head.get("generation", "") == generation)
+            else:
+                # A crash can leave the console one receipt behind the source.
+                # Display the verified source head without adopting it locally.
+                admitted = saved.get("manualOperation") or saved.get("schedulePlan", {}).get("inFlight")
+                require(isinstance(admitted, str) and re.fullmatch("[a-f0-9]{64}", admitted)
+                        and head["phase"] == "COMPLETE" and head["sequence"] == last + 1
+                        and head["generation"] != generation)
+            self.state = saved
+            return
         if self.scheduling:
             from source_console_schedule import ConsoleSchedule
             self.scheduler = ConsoleSchedule(self)
@@ -238,6 +264,7 @@ class Console:
             self.save()
 
     def save(self, **values):
+        require(self.expired is None)
         state = dict(self.state, **values, nonce=secrets.token_hex(16))
         if state["phase"] in ("COMPLETE", "READY"):
             state.pop("manualOperation", None)
@@ -248,6 +275,12 @@ class Console:
         return hmac.digest(self.key, self.state["nonce"].encode(), "sha256").hex()
 
     def view(self):
+        if self.expired is not None:
+            selected = self.state["selected"]
+            _, snapshot = self.agents[selected].expired_status()
+            require(snapshot == self.expired and read(self.path) == self.state)
+            return dict(selected=selected, profiles=[p for p in self.profiles if p["id"] == selected],
+                        revision=self.revision, expiredStatus=snapshot.copy())
         view = dict(self.state, profiles=self.profiles, revision=self.revision)
         view.pop("schedulePlan", None)
         view.pop("manualOperation", None)
@@ -329,6 +362,7 @@ class Console:
         return int(minutes) * 60
 
     def act(self, fields):
+        require(self.expired is None)
         action = fields.get("action")
         expected = {"action", "confirm", "lang", "token"}
         if action == "configure":
@@ -600,6 +634,12 @@ class Request(BaseHTTPRequestHandler):
             return self.reply(404)
         page = render_setup if isinstance(app, Enrollment) else render
         lang = "en" if self.path.endswith("=en") else "ru"
+        if isinstance(app, Console) and app.expired is not None:
+            try:
+                return self.reply(200, page(app.view(), "", lang))
+            except (OSError, RuntimeError, TypeError, KeyError, ValueError):
+                return self.reply(409, "Local source status unavailable." if lang == "en"
+                                  else "Состояние локального источника недоступно.")
         body = page(app.view(), app.token(), lang)
         # A local stop must stay usable during a control outage. Fresh
         # policy is checked in act() before any subsequent start or resume.
@@ -635,7 +675,7 @@ class Request(BaseHTTPRequestHandler):
 
 class Server(socketserver.UnixStreamServer):
     def service_actions(self):
-        if isinstance(self.app, Console):
+        if isinstance(self.app, Console) and self.app.expired is None:
             if self.app.manual is not None:
                 self.app.finish_manual()
             elif self.app.scheduler:

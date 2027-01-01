@@ -547,6 +547,18 @@ Require `result.phase=COMPLETE`, `result.sequence=1` and a nonempty `result.gene
 
 Match `operation`, `generation`, `profile`, `domain`, `repository` and `epoch` against the status and the independently held trust data. Require `receipt.ingress` equal to `NODE_ID`, matching operation and generation in the receipt, and a `copies` entry for that target and generation with `verification=ciphertext-readback`. A running worker alone proves no copy. Keep the checkpoint off the source.
 
+#### Expired source grant
+
+After a restart the private console can show a read-only diagnostic for the selected direct source with a single receiver. You can also run `outpost source-expired-status --bootstrap /absolute/private/source.json`. Keep the original signed grant in place. The command needs the installed runtime, original source volume, a valid client certificate and an available journal lock. It refuses to open a busy, fenced, renewed or unverifiable journal.
+
+| Local phase          | Next step                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| `IDLE` or `COMPLETE` | Follow [receiver and source renewal](receiver-renewal.md) before another capture.                |
+| `PREPARING`          | Check whether the attempt never started and follow [unstarted retirement](source-settlement.md). |
+| `ACTIVE`             | [Reconcile with the receiver](source-settlement.md) before deciding how to settle the attempt.   |
+
+The diagnostic does not contact the receiver, renew permissions or prove that a remote copy still exists. Reopen normally after recovery.
+
 ### Restore without a running source
 
 Stop the test worker as above. Make a separate read-only copy of `catalogs` and `objects` from `$OUTPOST_DATA/worker/domains/<domain>/<repository>/<epoch>/replica` into `REPLICA`. On an isolated recovery host set `op` to the absolute path of the verified native `outpost` binary, `RECOVERY` pointing to the read-only recovery key, `TRUST` to the saved `trust.json`, `GENERATION` from the checkpoint and a new absolute `RESTORED` directory path. Set `ORIGINAL` to the reference copy.

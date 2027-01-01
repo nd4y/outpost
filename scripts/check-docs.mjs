@@ -89,6 +89,10 @@ assert(
     "grep -q '^--- PASS: TestSourceConsoleExtendedWindowProcessRestoresBothGenerations '",
   ),
 );
+assert(consoleWorkflow.includes("-run '^TestSourceConsoleExpiredRestartIsLocalOnly$'"));
+assert(
+  consoleWorkflow.includes("grep -q '^--- PASS: TestSourceConsoleExpiredRestartIsLocalOnly '"),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -103,6 +107,81 @@ assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProce
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-17", "REQ-45"],
+    "cmd/outpost/expired_status_linux_test.go",
+    "TestCLISourceExpiredStatusRequiresOnlyPrivateBootstrap",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/expired_status_linux_test.go",
+    "TestSourceExpiredStatusIsReadOnlyAcrossCapturePhases",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/expired_status_linux_test.go",
+    "TestSourceExpiredStatusRejectsChangedOrUnverifiedState",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-49"],
+    "internal/sourceagent/expired_process_linux_test.go",
+    "TestSourceConsoleExpiredRestartIsLocalOnly",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_expired_agent.py",
+    "test_expired_status_reads_only_installed_direct_source_at_exclusive_expiry",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_expired_agent.py",
+    "test_expired_status_keeps_schedule_ownership_and_requires_existing_state",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_expired_agent.py",
+    "test_expired_status_rejects_live_future_and_malformed_grants_before_cli",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_expired_agent.py",
+    "test_expired_status_rejects_mismatched_or_excess_cli_fields",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_expired_agent.py",
+    "test_expired_status_rechecks_profile_grant_journal_and_time_after_cli",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_expired_ui.py",
+    "test_expired_status_explains_each_local_phase_and_next_step",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_expired_ui.py",
+    "test_expired_status_ignores_stale_controls_and_private_fields",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_expired_ui.py",
+    "test_invalid_expired_status_never_reopens_capture",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-37"],
+    "scripts/test_source_console.py",
+    "test_expired_cold_start_uses_local_get_without_mutation_or_approval",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-37"],
+    "scripts/test_source_console.py",
+    "test_expired_verified_head_must_match_saved_history_or_one_admitted_pass",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-37"],
+    "scripts/test_source_console.py",
+    "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure",
+  ],
   [
     ["REQ-19", "REQ-45"],
     "cmd/outpost/schedule_progress_linux_test.go",
@@ -3837,6 +3916,8 @@ for (const item of product.requirements) {
         "scripts/test_source_schedule_agent.py",
         "scripts/test_source_schedule_console.py",
         "scripts/test_source_schedule_ui.py",
+        "scripts/test_source_expired_agent.py",
+        "scripts/test_source_expired_ui.py",
         "scripts/test_report_setup.py",
         "scripts/test_management_socket.py",
         "scripts/test_peer_recovery_console.py",
@@ -3844,6 +3925,9 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_source_expired_agent.py":
+          /^class SourceExpiredAgentTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_expired_ui.py": /^class SourceExpiredUITests\(unittest\.TestCase\):/u,
         "scripts/test_vm_evidence.py":
           /^class (?:VMReserve|VMEvidence)Test\(unittest\.TestCase\):/u,
         "scripts/test_downloaded_install.py":
@@ -3891,6 +3975,8 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_expired_agent.py",
+        "scripts/test_source_expired_ui.py",
         "scripts/test_peer_recovery_console.py",
         "scripts/test_peer_recovery_view.py",
         "scripts/test_source_dispatch.py",

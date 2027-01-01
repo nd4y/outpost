@@ -50,6 +50,10 @@ After capture, wait for the console to verify the signed state. A full bar or a 
 
 The console checks whether the selected CLI advertises `scheduleProgress`. Older versions without it still run without counters. An unknown format stops the launch before capture. The collector does not send samples to the management service.
 
+## An installed source grant has expired
+
+Restarting the console can open a [read-only view](worker-install.md#expired-source-grant) for an already selected direct source. No schedule starts and no request goes to a receiver or the management service. A signed local checkpoint can be one generation ahead of the saved console history after an interrupted confirmation. The diagnostic only displays that generation for an admitted attempt. It leaves the history unchanged. Resolve the cause before trying to resume.
+
 ## Scheduling from the management service
 
 This optional mode covers one direct grant from a trusted source to a trusted receiver. Both nodes must be enrolled in the same scope. The service must explicitly authorize the source to read the receiver policy through `relays`. Use the same signed policy and ingress grant on the source. Keep its credentials and writable state private. A scheduler and a manual job cannot share this profile.

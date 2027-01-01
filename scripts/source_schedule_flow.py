@@ -19,11 +19,11 @@ def check(ok, stage):
         raise RuntimeError(stage)
 
 
-def request(server, fields=None):
+def request(server, fields=None, *, lang="en", post_status=303):
     """Run the same handler and forms as the local socket, without publishing any ports."""
     host = server.app.host
     if fields is None:
-        data = f"GET /?lang=en HTTP/1.0\r\nHost: {host}\r\n\r\n"
+        data = f"GET /?lang={lang} HTTP/1.0\r\nHost: {host}\r\n\r\n"
     else:
         body = urlencode(fields)
         route = "/setup" if isinstance(server.app, console.Enrollment) else "/action"
@@ -36,7 +36,7 @@ def request(server, fields=None):
         console.Request(peer, None, server)
         with http.client.HTTPResponse(client) as response:
             response.begin()
-            check(response.status == (200 if fields is None else 303), f"HTTP {response.status}")
+            check(response.status == (200 if fields is None else post_status), f"HTTP {response.status}")
             return response.read().decode("utf-8")
 
 

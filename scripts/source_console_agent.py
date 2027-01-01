@@ -23,11 +23,17 @@ def require(ok):
         raise ValueError("invalid source state")
 
 
+class ExpiredGrant(RuntimeError):
+    """Only a structurally valid, pinned profile can enter expiry diagnostics."""
+
+
 def guarded(method):
     @wraps(method)
     def call(*args, **kwargs):
         try:
             return method(*args, **kwargs)
+        except ExpiredGrant:
+            raise ExpiredGrant("source operation failed") from None
         except Exception:
             # Paths, document contents and CLI errors must stay out of responses.
             raise RuntimeError("source operation failed") from None
@@ -442,6 +448,11 @@ def selection_rules(domain, paths):
 
 
 def check_grant(grant, local, profile):
+    _check_grant_fields(grant, local, profile)
+    require(grant["notBefore"] <= int(time.time()) < grant["expiresUnix"])
+
+
+def _check_grant_fields(grant, local, profile):
     # This profile carries an ingress identity, not a node class. The operator
     # verifies its trusted placement in the separately signed worker policy.
     require(grant["format"] == "outpost-ingress-authority-1" and grant["source"] == identifier(local["node"])
@@ -449,7 +460,8 @@ def check_grant(grant, local, profile):
     identifier(grant["tenant"])
     integer(grant["revision"])
     integer(grant["maxBytes"], 1, integer(grant["maxObjects"], 1, 32768) * (8 << 20))
-    require(integer(grant["notBefore"]) <= int(time.time()) < integer(grant["expiresUnix"], 1, 1 << 40))
+    start = integer(grant["notBefore"])
+    require(start < integer(grant["expiresUnix"], 1, 1 << 40))
     binary(grant["signature"], 64)
     trust = grant["trust"]
     integer(trust["epoch"])
@@ -484,6 +496,14 @@ class Agent:
         self.policy_file: Path | None = None
 
     def _scope(self):
+        grant, limit, _ = self._profile_scope()
+        now = int(time.time())
+        require(grant["notBefore"] <= now)
+        if now >= grant["expiresUnix"]:
+            raise ExpiredGrant
+        return grant, limit
+
+    def _profile_scope(self):
         executable = absolute(self.op).stat()
         require(stat.S_ISREG(executable.st_mode) and os.access(self.op, os.X_OK)
                 and not executable.st_mode & 0o022)
@@ -532,19 +552,55 @@ class Agent:
             private(path, 1 << 20)
         signed = read(grant_path, 16 << 10)
         grant = decode(signed)
-        check_grant(grant, local, profile)
+        _check_grant_fields(grant, local, profile)
         limit = integer(profile["maxSourceBytes"], 1, 1 << 60)
-        binding = (hashlib.sha256(raw).digest(), hashlib.sha256(signed).digest(), directory.st_dev,
+        digest = hashlib.sha256(signed).digest()
+        binding = (hashlib.sha256(raw).digest(), digest, directory.st_dev,
                    directory.st_ino, executable.st_dev, executable.st_ino, executable.st_ctime_ns)
         require(self._binding is None or self._binding == binding)
         self._binding = binding
         self.exclusions = tuple(rule["prefix"] for rule in profile["selection"]["rules"][1:])
         self._runtime = runtime
-        return grant, limit
+        return grant, limit, digest.hex()
 
     @guarded
     def validate(self) -> int:
         return self._scope()[1]
+
+    def _expired_scope(self):
+        grant, limit, digest = self._profile_scope()
+        require(int(time.time()) >= grant["expiresUnix"] and re.fullmatch("[0-9a-f]{40}", self.revision))
+        # A fresh setup has no journal. Go authenticates the existing signed state.
+        directory = absolute(self._runtime / "state")
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o700)
+        entry = private(directory / "agent.json", 2 << 20)
+        return (limit, grant["profile"], digest, grant["expiresUnix"], self.revision,
+                entry.st_dev, entry.st_ino, entry.st_ctime_ns, entry.st_size)
+
+    @guarded
+    def expired_status(self) -> tuple[int, dict]:
+        before = self._expired_scope()
+        result = self._call("source-expired-status")
+        require(before == self._expired_scope())
+        limit, profile, digest, expires = before[:4]
+        fields = {"format", "profile", "authorityDigest", "expiresUnix", "phase", "sequence", "action"}
+        sequence = integer(result["sequence"], 0)
+        if sequence:
+            fields.add("generation")
+            identifier(result["generation"])
+        phase = result["phase"]
+        actions = {"IDLE": "RENEW_AUTHORITY", "COMPLETE": "RENEW_AUTHORITY",
+                   "PREPARING": "RETIRE_UNSTARTED", "ACTIVE": "RECONCILE_RECEIVER"}
+        require(set(result) == fields and result["format"] == "outpost-source-expired-status-1"
+                and result["profile"] == profile and result["authorityDigest"] == digest
+                and integer(result["expiresUnix"]) == expires and result["action"] == actions[phase])
+        if phase in ("IDLE", "COMPLETE"):
+            require((sequence == 0) == (phase == "IDLE"))
+        else:
+            require(sequence < (1 << 64) - 1)
+        return limit, result
 
     def _call(self, command, *args, progress=None, pass_timeout=660):
         options = () if command in ("version", "help") else ("--bootstrap", self.profile, *args)
@@ -570,6 +626,8 @@ class Agent:
                                  env={}, check=True, timeout=timeout).stdout
         require(len(raw) <= 1 << 20)
         envelope = decode(raw)
+        if command == "source-expired-status":
+            require(set(envelope) == {"format", "revision", "result"})
         require(envelope["format"] == "outpost-cli-1" and isinstance(envelope["result"], dict)
                 and (self.revision is None or envelope["revision"] == self.revision))
         return envelope["result"]

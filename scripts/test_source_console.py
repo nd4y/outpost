@@ -470,6 +470,88 @@ class SourceConsoleTests(unittest.TestCase):
                 response.begin()
                 return response.status, response.headers, response.read().decode("utf-8")
 
+    def expired(self, phase="IDLE", sequence=0, **extra):
+        action = {"PREPARING": "RETIRE_UNSTARTED", "ACTIVE": "RECONCILE_RECEIVER"}.get(phase, "RENEW_AUTHORITY")
+        status = dict(format="outpost-source-expired-status-1", profile="a" * 64, authorityDigest="c" * 64,
+                      expiresUnix=1704067200, phase=phase, action=action, sequence=sequence)
+        if sequence:
+            status["generation"] = f"{sequence:064x}"
+        status.update(extra)
+        self.agent.validate = mock.Mock(side_effect=console.ExpiredGrant())
+        self.agent.expired_status = mock.Mock(side_effect=lambda: (16777216, status.copy()))
+        return status
+
+    def test_expired_cold_start_uses_local_get_without_mutation_or_approval(self):
+        self.app.act(self.form("configure", profile="documents"))
+        before = self.app.path.read_bytes()
+        calls = self.agent.calls.copy()
+        for phase in ("IDLE", "PREPARING", "ACTIVE"):
+            status = self.expired(phase)
+            self.open_console()
+            self.assertIsNone(self.app.scheduler)
+            self.app.control = mock.Mock()
+            server = SimpleNamespace(app=self.app)
+            console.Server.service_actions(server)
+            for lang in ("en", "ru"):
+                code, headers, body = self.request("/?lang=" + lang)
+                self.assertEqual((code, headers["Cache-Control"]), (200, "no-store"))
+                self.assertIn('id="expired-source"', body)
+                self.assertIn(f'data-phase="{phase}"', body)
+                self.assertIn(f'data-action="{status["action"]}"', body)
+                for private in (self.app.token(), status["authorityDigest"], "<form", "other &lt;", str(self.app.dir)):
+                    self.assertNotIn(private, body)
+            for action in ("configure", "capture", "resume", "check-capture", "schedule-create", "schedule-enable",
+                           "schedule-delegate", "schedule-pause", "schedule-release", "schedule-review-policy"):
+                fields = self.form(action)
+                self.assertEqual(self.request("/action", urlencode(fields))[0], 409)
+            self.assertEqual(self.app.control.mock_calls, [])
+            self.assertEqual(self.app.path.read_bytes(), before)
+            self.assertEqual(self.agent.calls, calls)
+            self.assertIsNone(self.app.manual)
+            with self.assertRaises(ValueError):
+                self.app.save(phase="RUNNING")
+
+    def test_expired_verified_head_must_match_saved_history_or_one_admitted_pass(self):
+        self.app.act(self.form("configure", profile="documents"))
+        self.app.act(self.form("capture"))
+        self.finish_manual()
+        self.expired("COMPLETE", 1)
+        self.open_console()
+        self.assertIn(f"{1:064x}", self.request("/?lang=ru")[2])
+        self.assertEqual(self.app.state["sequence"], 1)
+        self.agent.expired_status.return_value = (16777216, self.app.expired.copy())
+        self.agent.expired_status.side_effect = RuntimeError("private diagnostic removed")
+        code, _, body = self.request("/")
+        self.assertEqual(code, 409)
+        self.assertNotIn("private diagnostic", body)
+        self.agent.expired_status.side_effect = None
+        self.agent.expired_status.return_value[1]["generation"] = "b" * 64
+        self.assertEqual(self.request("/")[0], 409)
+        with self.assertRaises(ValueError):
+            self.open_console()
+        self.expired("COMPLETE", 2)
+        with self.assertRaises(ValueError):
+            self.open_console()
+        saved = console.read(self.app.path)
+        saved.update(phase="RUNNING", manualOperation="d" * 64)
+        console.persist(self.app.path, saved)
+        self.open_console()
+        self.assertEqual(self.app.view()["expiredStatus"]["sequence"], 2)
+        self.assertEqual(console.read(self.app.path), saved)
+        self.expired("COMPLETE", 3)
+        with self.assertRaises(ValueError):
+            self.open_console()
+
+    def test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure(self):
+        self.expired()
+        with self.assertRaises(ValueError):
+            self.open_console()
+        self.agent.expired_status.assert_not_called()
+        self.agent.validate.side_effect = RuntimeError("not a verified expiry")
+        with self.assertRaises(RuntimeError):
+            self.open_console()
+        self.agent.expired_status.assert_not_called()
+
     def test_http_renders_escaped_choices_and_only_accepts_same_origin_current_form(self):
         self.assertEqual(self.request("/", host="localhost")[0], 404)
         status, headers, page = self.request("/?lang=en")

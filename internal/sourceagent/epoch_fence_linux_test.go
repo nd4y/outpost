@@ -93,6 +93,9 @@ func TestWriterFencePreservesOldCheckpointAndBlocksNewCaptureAfterRestart(t *tes
 	if status.WriterFence == nil || *status.WriterFence != receipt {
 		t.Fatal("writer fence was lost on reopen", status)
 	}
+	if got, err := inspectExpiredAt(ctx, old.b, time.Unix(old.grant.ExpiresUnix, 0)); !errors.Is(err, ErrWriterFenced) || got != (ExpiredStatus{}) {
+		t.Fatal("fenced source exposed an expired-authority action")
+	}
 	repeated, e := old.a.FenceWriter(ctx, signed)
 	must(t, e)
 	if repeated != receipt {

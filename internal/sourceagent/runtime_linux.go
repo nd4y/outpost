@@ -195,7 +195,9 @@ func open(ctx context.Context, b Bootstrap, initialize, scheduleOnly bool) (*Age
 	return openAt(ctx, b, false, scheduleOnly, b.Local.Directory, nil)
 }
 
-func openAt(ctx context.Context, b Bootstrap, initialize, scheduleOnly bool, directory string, fault func(string) error) (*Agent, error) {
+// bindAgent authenticates the local inputs before opening any runtime stores.
+// The partial agent stays private and cannot yet execute a capture.
+func bindAgent(b Bootstrap, directory string, fault func(string) error) (*Agent, error) {
 	if !b.validIngressSettings() {
 		return nil, ErrInvalid
 	}
@@ -325,6 +327,15 @@ func openAt(ctx context.Context, b Bootstrap, initialize, scheduleOnly bool, dir
 		ReserveAuthority   []byte `json:",omitempty"`
 	}{bindingBootstrap, a.authority, a.observation, a.owner, a.companionAuthority, a.reserveAuthority})
 	a.binding = storage.Hash(identity)
+	return a, nil
+}
+
+func openAt(ctx context.Context, b Bootstrap, initialize, scheduleOnly bool, directory string, fault func(string) error) (*Agent, error) {
+	a, e := bindAgent(b, directory, fault)
+	if e != nil {
+		return nil, e
+	}
+	b = a.b
 	if initialize {
 		// The parent must already exist. Checking it by held identities rejects
 		// runtime creation anywhere inside the source, even through an alias.

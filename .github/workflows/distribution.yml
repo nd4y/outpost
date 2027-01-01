@@ -47,6 +47,11 @@ jobs:
           python3 -B scripts/test_downloaded_install.py
           python3 -B -O scripts/test_downloaded_install.py
           python3 -B scripts/test_source_console.py
+          python3 -B -O scripts/test_source_console.py
+          python3 -B scripts/test_source_expired_agent.py
+          python3 -B -O scripts/test_source_expired_agent.py
+          python3 -B scripts/test_source_expired_ui.py
+          python3 -B -O scripts/test_source_expired_ui.py
           python3 -B scripts/test_source_control.py
           python3 -B -O scripts/test_source_control.py
           python3 -B scripts/test_source_dispatch.py
@@ -378,6 +383,10 @@ jobs:
           cat "$RUNNER_TEMP/peer-console.log"
           grep -q '^--- PASS: TestCLIPeerRecoveryConsoleProcess ' "$RUNNER_TEMP/peer-console.log"
           go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$' -v ./internal/sourceagent
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleExpiredRestartIsLocalOnly$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/expired-diagnostic.log" || { cat "$RUNNER_TEMP/expired-diagnostic.log"; exit 1; }
+          cat "$RUNNER_TEMP/expired-diagnostic.log"
+          grep -q '^--- PASS: TestSourceConsoleExpiredRestartIsLocalOnly ' "$RUNNER_TEMP/expired-diagnostic.log"
           go test -count=1 -timeout=420s -run '^TestSourceConsoleExtendedWindowProcessRestoresBothGenerations$' -v ./internal/sourceagent \
             > "$RUNNER_TEMP/extended-schedule.log" || { cat "$RUNNER_TEMP/extended-schedule.log"; exit 1; }
           cat "$RUNNER_TEMP/extended-schedule.log"

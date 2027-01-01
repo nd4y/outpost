@@ -623,12 +623,91 @@ def _manual_progress(manual, token, lang, tr):
     return _capture_measurements(manual, tr) + controls
 
 
+def _expired_page(view, lang, tr):
+    """Render only the selected source's local evidence, without passing a form token."""
+    status = view["expiredStatus"]
+    options = {
+        "IDLE": ("RENEW_AUTHORITY", tr("Заданий нет", "No pending job")),
+        "COMPLETE": ("RENEW_AUTHORITY", tr("Последнее задание завершено", "Last job completed")),
+        "PREPARING": ("RETIRE_UNSTARTED", tr("Задание осталось на этапе подготовки", "Job left in preparation")),
+        "ACTIVE": ("RECONCILE_RECEIVER", tr("Результат задания требует сверки", "Job outcome needs reconciliation")),
+    }
+    matches = [p for p in view["profiles"] if p["id"] == view["selected"]]
+    if type(status) is not dict:
+        status = {}
+    phase = status.get("phase")
+    sequence = status.get("sequence")
+    expires = status.get("expiresUnix")
+
+    def digest(key):
+        return type(status.get(key)) is str and re.fullmatch("[0-9a-f]{64}", status[key])
+
+    if not (view["selected"] and len(matches) == 1 and status.get("format") == "outpost-source-expired-status-1"
+            and digest("profile") and digest("authorityDigest")
+            and type(phase) is str and phase in options and status.get("action") == options[phase][0]
+            and type(expires) is int and 0 < expires <= datetime.now(timezone.utc).timestamp()
+            and type(sequence) is int and 0 <= sequence < (1 << 64)
+            and (phase != "IDLE" or sequence == 0) and (phase != "COMPLETE" or sequence > 0)
+            and (phase not in ("PREPARING", "ACTIVE") or sequence < (1 << 64) - 1)
+            and (digest("generation") if sequence else "generation" not in status)):
+        title = tr("Состояние источника неизвестно", "Source status unknown")
+        notice = tr("Только чтение. Попросите владельца проверить профиль и локальный журнал.",
+                    "Read only. Ask the owner to check the profile and local journal.")
+        return _page(view, lang, tr, title, f'<h1>{title}</h1><p class="notice" role="alert">{notice}</p>')
+
+    action, description = options[phase]
+    if action == "RENEW_AUTHORITY":
+        step = tr("До следующего копирования попросите владельца обновить разрешение на приёмнике, затем на источнике.",
+                  "Before the next backup, ask the owner to renew authorization on the receiver, then on the source.")
+    elif action == "RETIRE_UNSTARTED":
+        step = tr("Попросите владельца проверить и подписать снятие этого незапущенного задания. "
+                  "После снятия обновите разрешение перед новым копированием.",
+                  "Ask the owner to review and sign the retirement of this unstarted job. "
+                  "After retirement, renew authorization before starting a new backup.")
+    else:
+        step = tr("Не повторяйте задание. Попросите владельца разрешить сверку этой операции с приёмником. "
+                  "Сохраните журнал и дождитесь результата сверки.",
+                  "Do not retry the job. Ask the owner to authorize reconciliation of this operation with the receiver. "
+                  "Keep the journal and wait for reconciliation to finish.")
+    title = tr("Срок разрешения источника истёк", "Source authorization expired")
+    profile, = matches
+    latest = tr("В локальном журнале нет завершённых поколений.", "No completed generation in the local journal.")
+    if sequence:
+        latest = f'#{sequence}<code class="generation">{_text(status["generation"])}</code>'
+    rows = [
+        (tr("Профиль", "Profile"), f'<bdi>{_text(profile["label"])}</bdi>'),
+        (tr("Приёмник", "Receiver"), f'<bdi>{_text(profile["target"])}</bdi>'),
+        (tr("Срок истёк", "Expired at"), _schedule_time(expires, tr)),
+        (tr("Состояние в журнале источника", "Source journal state"), f"{description} <code>{phase}</code>"),
+        (tr("Последнее завершённое поколение по журналу источника", "Last completed generation in the source journal"),
+         latest),
+    ]
+    details = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in rows)
+    body = f"""
+  <div class="heading"><h1 id="expired-title">{title}</h1></div>
+  <section id="expired-source" aria-labelledby="expired-title" data-phase="{phase}" data-action="{action}">
+    <p class="notice" role="status">{tr("Только чтение. Запуск и продолжение копирования заблокированы.",
+                                       "Read only. Starting and resuming backups are blocked.")}</p>
+    <dl>{details}</dl>
+    <p>{tr("Текущее состояние приёмника не проверялось.",
+           "The receiver's current state has not been checked.")}</p>
+    <h2>{tr("Что делать дальше", "Next step")}</h2>
+    <p>{step}</p>
+    <p>{tr("Владелец может восстановить локальную полную копию автономно с помощью комплекта восстановления.",
+           "The owner can restore a complete local copy offline using the recovery kit.")}</p>
+  </section>"""
+    return _page(view, lang, tr, title, body)
+
+
 def render(view, token, lang) -> str:
     """Render a snapshot. Only an explicit, confirmed POST requests a change."""
     lang = "ru" if lang == "ru" else "en"
 
     def tr(ru, en):
         return ru if lang == "ru" else en
+
+    if "expiredStatus" in view:
+        return _expired_page(view, lang, tr)
 
     phases = {
         "UNCONFIGURED": tr("Не настроено", "Not configured"),
