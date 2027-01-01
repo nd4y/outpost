@@ -573,13 +573,13 @@ func run(ctx context.Context, args []string) (any, error) {
 		}
 		return map[string]any{"format": capture.TreeFormat, "probed": true}, nil
 	case "source-receipt-recovery-preview", "source-settlement-preview", "source-settle", "source-reconcile", "source-retire-active", "source-unstarted-preview", "source-unstarted-retire", "source-recovery-export", "source-writer-fence", "source-renew", "source-init", "source-next", "source-prepare", "source-run", "source-status", "source-checkpoint", "source-schedule-set", "source-schedule-status", "source-schedule-assignment", "source-schedule-review", "source-schedule-observe", "source-schedule-pass", "source-loop":
-		var observation sourceagent.ObservationInput
+		var observationInput sourceagent.ObservationInput
 		if args[0] == "source-schedule-observe" {
 			raw, err := worker.ReadPrivate(*input, sourceagent.MaxObservationInput)
 			if err != nil {
 				return nil, err
 			}
-			observation, err = sourceagent.DecodeObservationInput(raw)
+			observationInput, err = sourceagent.DecodeObservationInput(raw)
 			if err != nil {
 				return nil, errUsage
 			}
@@ -609,7 +609,7 @@ func run(ctx context.Context, args []string) (any, error) {
 				return control.Status(ctx)
 			}
 			if args[0] == "source-schedule-observe" {
-				document, err := control.ObserveAssignment(ctx, observation)
+				document, err := control.ObserveAssignment(ctx, observationInput)
 				if err != nil {
 					return nil, err
 				}
