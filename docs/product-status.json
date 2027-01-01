@@ -104,7 +104,9 @@
         "scripts/source_console.py",
         "scripts/source_console_agent.py",
         "scripts/source_console_ui.py",
-        "scripts/source_console_schedule.py"
+        "scripts/source_console_schedule.py",
+        "internal/capture/prepared_linux.go",
+        "internal/capture/prepared_create_linux.go"
       ],
       "checks": [
         {
@@ -350,6 +352,38 @@
         {
           "path": "scripts/test_source_prepared_schedule_ui.py",
           "name": "test_enable_describes_export_check_and_running_preserves_previous_export"
+        },
+        {
+          "path": "internal/capture/prepared_attributes_linux_test.go",
+          "name": "TestPreparedMetadataExportBindsAttributes"
+        },
+        {
+          "path": "internal/capture/prepared_attributes_linux_test.go",
+          "name": "TestPreparedMetadataExportRejectsVersionAndPolicySubstitution"
+        },
+        {
+          "path": "internal/capture/prepared_attributes_linux_test.go",
+          "name": "TestPreparedMetadataExportRejectsInvalidPolicies"
+        },
+        {
+          "path": "internal/capture/prepared_enrollment_linux_test.go",
+          "name": "TestPreparedMetadataRejectsAmbiguousEnrollment"
+        },
+        {
+          "path": "internal/sourceagent/prepared_required_refusal_linux_test.go",
+          "name": "TestPreparedSourceScheduleRefusesChangedMetadata"
+        },
+        {
+          "path": "internal/sourceagent/prepared_required_metadata_linux_test.go",
+          "name": "TestPreparedSQLiteRequiredMetadataRestoresBothGenerations"
+        },
+        {
+          "path": "cmd/outpost/prepared_metadata_linux_test.go",
+          "name": "TestCLIPreparedExportRequiredMetadata"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_required_metadata_is_ordered_bounded_and_local"
         }
       ],
       "acceptance": ["AT-02", "AT-23", "AT-30"],
@@ -368,7 +402,13 @@
         "internal/ingress",
         "internal/observation",
         "internal/policy",
-        "internal/generation/seal_linux.go"
+        "internal/generation/seal_linux.go",
+        "internal/capture/prepared_linux.go",
+        "internal/capture/prepared_create_linux.go",
+        "internal/filekit/metadata_linux.go",
+        "internal/sourceagent/schedule_linux.go",
+        "scripts/source_console_agent.py",
+        "scripts/source_console_ui.py"
       ],
       "checks": [
         {
@@ -434,10 +474,46 @@
         {
           "path": "internal/filekit/descriptor_budget_linux_test.go",
           "name": "TestRecoveryNamesCountEveryAliasAndLateParent"
+        },
+        {
+          "path": "internal/capture/prepared_attributes_linux_test.go",
+          "name": "TestPreparedMetadataExportBindsAttributes"
+        },
+        {
+          "path": "internal/capture/prepared_attributes_linux_test.go",
+          "name": "TestPreparedMetadataExportRejectsVersionAndPolicySubstitution"
+        },
+        {
+          "path": "internal/capture/prepared_attributes_linux_test.go",
+          "name": "TestPreparedMetadataExportRejectsInvalidPolicies"
+        },
+        {
+          "path": "internal/capture/prepared_enrollment_linux_test.go",
+          "name": "TestPreparedMetadataRejectsAmbiguousEnrollment"
+        },
+        {
+          "path": "internal/sourceagent/prepared_required_refusal_linux_test.go",
+          "name": "TestPreparedSourceScheduleRefusesChangedMetadata"
+        },
+        {
+          "path": "internal/sourceagent/prepared_required_metadata_linux_test.go",
+          "name": "TestPreparedSQLiteRequiredMetadataRestoresBothGenerations"
+        },
+        {
+          "path": "cmd/outpost/prepared_metadata_linux_test.go",
+          "name": "TestCLIPreparedExportRequiredMetadata"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_required_metadata_is_ordered_bounded_and_local"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_metadata_retry_identifies_incomplete_backup_and_retains_previous_export"
         }
       ],
       "acceptance": ["AT-02", "AT-23"],
-      "remaining": "Native Btrfs acquisition/reuse/disposal and two-version offline recovery have bounded kernel evidence; real source/application profile admission, retained-snapshot scale/performance, resolution of expired operations with uncertain evidence, recovery after loss of the whole source runtime or retained capture records and recovery-package lifecycle across key epochs."
+      "remaining": "Prepared v2 binds all visible regular-file metadata and requires selected access ACL and user attributes. Verify the actual producer and destination support, directory and link semantics and identity mapping for each deployment. Native Btrfs acquisition/reuse/disposal and two-version offline recovery have bounded kernel evidence; real source/application profile admission, retained-snapshot scale/performance, resolution of expired operations with uncertain evidence, recovery after loss of the whole source runtime or retained capture records and recovery-package lifecycle across key epochs."
     },
     {
       "id": "REQ-04",
@@ -5922,7 +5998,8 @@
         "internal/worker/reporting_linux.go",
         "internal/management/ui/app.js",
         "scripts/source_console.py",
-        "scripts/source_console_ui.py"
+        "scripts/source_console_ui.py",
+        "internal/sourceagent/schedule_linux.go"
       ],
       "checks": [
         {
@@ -6444,6 +6521,10 @@
         {
           "path": "scripts/test_source_standby_ui.py",
           "name": "test_receiver_head_confirmation_requires_explicit_new_backup"
+        },
+        {
+          "path": "internal/sourceagent/prepared_required_refusal_linux_test.go",
+          "name": "TestPreparedSourceScheduleRefusesChangedMetadata"
         }
       ],
       "acceptance": ["AT-01", "AT-24"],
@@ -14158,6 +14239,14 @@
         {
           "path": "internal/generation/publication_reserve_linux_test.go",
           "name": "TestPublicationAuditHoldsFinalReservationsBeforeIndexCommit"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_required_metadata_is_ordered_bounded_and_local"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_metadata_retry_identifies_incomplete_backup_and_retains_previous_export"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -18169,6 +18258,10 @@
         {
           "path": "scripts/test_source_prepared_schedule_ui.py",
           "name": "test_enable_describes_export_check_and_running_preserves_previous_export"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_metadata_retry_identifies_incomplete_backup_and_retains_previous_export"
         }
       ],
       "acceptance": ["AT-31"],

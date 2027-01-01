@@ -279,6 +279,8 @@ class Console:
                     require(owned is None)
                     self._manual_only()
                 self.profiles[-1].update(exportMethod=agent.export_method, consistency=agent.consistency)
+                if getattr(agent, "required_metadata", False) is True:
+                    self.profiles[-1]["requiredMetadata"] = True
             if getattr(agent, "standby", False) is True:
                 require(not enrolled and self.renewal_input is None and not self.scheduling
                         and len(conf["profiles"]) == 1 and owned is None)

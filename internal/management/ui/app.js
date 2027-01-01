@@ -978,6 +978,7 @@ const observationErrors = new Set([
   "IO_UNAVAILABLE",
   "SCHEDULE_CHANGED",
   "EXPORT_NOT_ADVANCED",
+  "REQUIRED_FILE_METADATA",
 ]);
 const observationMessages = {
   LOADING: "loading",

@@ -10464,7 +10464,8 @@
               "SOURCE_CHANGED",
               "IO_UNAVAILABLE",
               "SCHEDULE_CHANGED",
-              "EXPORT_NOT_ADVANCED"
+              "EXPORT_NOT_ADVANCED",
+              "REQUIRED_FILE_METADATA"
             ]
           },
           "signature": {

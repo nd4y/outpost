@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/nd4y/outpost/internal/filekit"
@@ -76,6 +77,7 @@ func OpenPreparedProvider(ctx context.Context, o PreparedProviderOptions) (*Prep
 	}
 	o.Manifest = bytes.Clone(o.Manifest)
 	o.Trust.Producer = bytes.Clone(o.Trust.Producer)
+	o.Trust.RequiredFileXattrs = slices.Clone(o.Trust.RequiredFileXattrs)
 	raw, _ := json.Marshal(struct {
 		Tree                 TreeBinding
 		Trust                PreparedTrust

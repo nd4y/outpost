@@ -192,6 +192,51 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-02", "REQ-03"],
+    "internal/capture/prepared_attributes_linux_test.go",
+    "TestPreparedMetadataExportBindsAttributes",
+  ],
+  [
+    ["REQ-02", "REQ-03"],
+    "internal/capture/prepared_attributes_linux_test.go",
+    "TestPreparedMetadataExportRejectsVersionAndPolicySubstitution",
+  ],
+  [
+    ["REQ-02", "REQ-03"],
+    "internal/capture/prepared_attributes_linux_test.go",
+    "TestPreparedMetadataExportRejectsInvalidPolicies",
+  ],
+  [
+    ["REQ-02", "REQ-03"],
+    "internal/capture/prepared_enrollment_linux_test.go",
+    "TestPreparedMetadataRejectsAmbiguousEnrollment",
+  ],
+  [
+    ["REQ-02", "REQ-03", "REQ-23"],
+    "internal/sourceagent/prepared_required_refusal_linux_test.go",
+    "TestPreparedSourceScheduleRefusesChangedMetadata",
+  ],
+  [
+    ["REQ-02", "REQ-03"],
+    "internal/sourceagent/prepared_required_metadata_linux_test.go",
+    "TestPreparedSQLiteRequiredMetadataRestoresBothGenerations",
+  ],
+  [
+    ["REQ-02", "REQ-03"],
+    "cmd/outpost/prepared_metadata_linux_test.go",
+    "TestCLIPreparedExportRequiredMetadata",
+  ],
+  [
+    ["REQ-02", "REQ-03", "REQ-44"],
+    "scripts/test_source_prepared_agent.py",
+    "test_required_metadata_is_ordered_bounded_and_local",
+  ],
+  [
+    ["REQ-03", "REQ-44", "REQ-49"],
+    "scripts/test_source_prepared_ui.py",
+    "test_metadata_retry_identifies_incomplete_backup_and_retains_previous_export",
+  ],
+  [
     ["REQ-43", "REQ-19"],
     "internal/generation/publication_process_linux_test.go",
     "TestPublicationAuditProcessRecovery",

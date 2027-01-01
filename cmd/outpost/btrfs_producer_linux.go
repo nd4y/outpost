@@ -91,7 +91,7 @@ func nativeBtrfsExport(ctx context.Context, input, keyFile, output string) (map[
 	if err = publishBtrfsManifest(parent, filepath.Base(output), manifest); err != nil {
 		return nil, err
 	}
-	return map[string]any{"format": capture.PreparedExportFormat, "operation": storage.Hash(manifest), "producerOperation": request.Operation, "attestation": "producer-signed"}, nil
+	return map[string]any{"format": request.Profile.Trust.ExportFormat(), "operation": storage.Hash(manifest), "producerOperation": request.Operation, "attestation": "producer-signed"}, nil
 }
 
 func readBtrfsProducerKey(path string) (ed25519.PrivateKey, error) {

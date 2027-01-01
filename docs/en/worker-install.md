@@ -576,6 +576,8 @@ For scheduled checks of an installed producer, follow [the local export schedule
 
 For a signed application export or read-only filesystem view, follow [the producer profile instructions](prepared-exports.md#local-source-console) before opening the panel. Keep its signer and the publication of a new export separate from the capture action.
 
+For a prepared source with [required attributes](prepared-exports.md), check `outpost version` for `preparedMetadataExport` equal to `outpost-prepared-export-2` on the producer and agent. Test creation, capture and a restore on the actual filesystem and compare numeric ownership and ACL values. The panel shows the requirement without disclosing names. Before rollback, keep the matching v2 reader with all frozen manifests.
+
 If you prepared `source.json` manually, use `--config` instead. Keep both configuration files private to the operator (`0600`). In `/absolute/console.json`, set `op` to the verified executable and `revision` to its full commit.
 
 ```json

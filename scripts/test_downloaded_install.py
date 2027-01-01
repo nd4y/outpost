@@ -405,7 +405,9 @@ class DownloadedInstallTests(unittest.TestCase):
         selection, _ = self.package()
         root, entries, select = self.selected_notes(selection)
         formats, digests = select()
-        self.assertEqual(len(formats), 23)
+        self.assertEqual(len(formats), 24)
+        self.assertEqual(formats["preparedExport"], "outpost-prepared-export-1")
+        self.assertEqual(formats["preparedMetadataExport"], "outpost-prepared-export-2")
         self.assertEqual(formats["peerJournalRead"], PEER_JOURNAL_READERS)
         self.assertEqual(set(digests), checks.candidate.NOTES)
         self.assertEqual(formats["workerRead"], [f"outpost-worker-{i}" for i in range(1, 5)])
@@ -434,6 +436,7 @@ class DownloadedInstallTests(unittest.TestCase):
                     dict(formats, configRead=formats["configRead"][::-1]),
                     dict(formats, fileKitRead=formats["fileKitRead"] * 2),
                     {k: v for k, v in formats.items() if k != "sourceSettlement"},
+                    {k: v for k, v in formats.items() if k != "preparedMetadataExport"},
             ):
                 invalid.append((opening + json.dumps(other) + closing).encode())
             for changed in invalid:

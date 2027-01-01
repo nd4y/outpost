@@ -184,7 +184,7 @@ func TestSourceObservationBoundsAndCodes(t *testing.T) {
 	order, receipt, o, source := observationFixture(t, true)
 	key := source.Public().(ed25519.PublicKey)
 	for _, code := range []string{"CANCELLED", "TIMEOUT", "COPY_THRESHOLD_PENDING", "AUTHORITY_UNAVAILABLE",
-		"CAPACITY", "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED"} {
+		"CAPACITY", "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED", "REQUIRED_FILE_METADATA"} {
 		x := o
 		x.ErrorCode, x.Phase, x.RetryUnix = code, "RETRY_WAIT", 1<<40
 		if _, err := SignObservation(x, source); err != nil {

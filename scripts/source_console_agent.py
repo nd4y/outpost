@@ -408,7 +408,7 @@ def _schedule_fields(status, enabled, latest):
     if phase == "RETRY_WAIT":
         require("retryUnix" in status and status["errorCode"] in (
             "CANCELLED", "TIMEOUT", "COPY_THRESHOLD_PENDING", "AUTHORITY_UNAVAILABLE", "CAPACITY",
-            "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED"))
+            "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED", "REQUIRED_FILE_METADATA"))
     else:
         require("errorCode" not in status)
 
@@ -585,6 +585,13 @@ def _prepared_method(config, source, runtime, checkpoints, private_files, limit)
     require(re.fullmatch(r"[a-z0-9._-]{1,64}", method) and trust["profile"] == profile["id"]
             and trust["origin"] == profile["origin"])
     keys = {"method", "profile", "origin", "producer", "maxFiles", "maxBytes"}
+    if "requiredFileXattrs" in trust:
+        attrs = trust["requiredFileXattrs"]
+        require(type(attrs) is list and 1 <= len(attrs) <= 64)
+        for index, name in enumerate(attrs):
+            require(type(name) is str and len(name) <= 255 and (not index or attrs[index - 1] < name)
+                    and (name == "system.posix_acl_access" or re.fullmatch(r"user\.[a-zA-Z0-9._-]+", name)))
+        keys.add("requiredFileXattrs")
     binary(trust["producer"], 32)
     integer(trust["maxFiles"], 1, 4096)
     integer(trust["maxBytes"], 1, limit)
@@ -658,6 +665,7 @@ class Agent:
         self._binding = None
         self.exclusions = ()
         self.export_method = None
+        self.required_metadata = False
         self.consistency = None
         self._confirmed_export = None
         self.standby = False
@@ -764,6 +772,7 @@ class Agent:
         self._companion = companion
         self.standby_binding = digest + second if standby else None
         self.export_method = method
+        self.required_metadata = prepared and "requiredFileXattrs" in config["prepared"]["trust"]
         self.consistency = profile["consistency"]
         self.exclusions = tuple(rule["prefix"] for rule in profile["selection"]["rules"][1:])
         self._runtime = runtime
@@ -772,7 +781,10 @@ class Agent:
 
     @guarded
     def validate(self) -> int:
-        return self._scope()[1]
+        limit = self._scope()[1]
+        if self.required_metadata:
+            require(self._call("version")["preparedMetadataExport"] == "outpost-prepared-export-2")
+        return limit
 
     def _installed_entry(self):
         # A fresh setup has no journal. Go authenticates the existing signed state.

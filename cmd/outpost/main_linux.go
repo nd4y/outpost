@@ -317,23 +317,24 @@ func run(ctx context.Context, args []string) (any, error) {
 				management.CatalogReportFormat, management.ExternalReportFormat, management.ExternalAuditReportFormat,
 				management.PeerDiscoveryReportFormat, management.RestoreControlReportFormat, management.PeerCapacityReportFormat, management.ExternalHistoryReportFormat,
 			},
-			"managementService":     managementservice.Format,
-			"managementSnapshot":    management.SnapshotFormat,
-			"ownerRecoveryPackage":  recoverybundle.Format,
-			"processIsolation":      isolation.Format,
-			"recovery":              recovery.ProfileFormat,
-			"bootstrap":             worker.BootstrapFormat,
-			"config":                control.Format,
-			"configRead":            []string{control.Format, control.SettlementConfigFormat},
-			"sourceSettlement":      ingress.SettlementFormat,
-			"sourceReceiptRecovery": ingress.ReceiptRecoveryFormat,
-			"sourcePrepared":        sourceagent.PreparedAgentFormat,
-			"preparedExport":        capture.PreparedExportFormat,
-			"ingressRegistryRead":   []string{ingress.RegistryFormat, ingress.RenewedRegistryFormat},
-			"generation":            generation.Format,
-			"fileKit":               filekit.Format,
-			"fileKitRead":           []string{filekit.Format, filekit.TypedFormat},
-			"replicaState":          generation.StateFormat,
+			"managementService":      managementservice.Format,
+			"managementSnapshot":     management.SnapshotFormat,
+			"ownerRecoveryPackage":   recoverybundle.Format,
+			"processIsolation":       isolation.Format,
+			"recovery":               recovery.ProfileFormat,
+			"bootstrap":              worker.BootstrapFormat,
+			"config":                 control.Format,
+			"configRead":             []string{control.Format, control.SettlementConfigFormat},
+			"sourceSettlement":       ingress.SettlementFormat,
+			"sourceReceiptRecovery":  ingress.ReceiptRecoveryFormat,
+			"sourcePrepared":         sourceagent.PreparedAgentFormat,
+			"preparedExport":         capture.PreparedExportFormat,
+			"preparedMetadataExport": capture.PreparedMetadataExportFormat,
+			"ingressRegistryRead":    []string{ingress.RegistryFormat, ingress.RenewedRegistryFormat},
+			"generation":             generation.Format,
+			"fileKit":                filekit.Format,
+			"fileKitRead":            []string{filekit.Format, filekit.TypedFormat},
+			"replicaState":           generation.StateFormat,
 			"replicaStateRead": []string{
 				generation.StateFormat, generation.MaintenanceStateFormat, generation.IntegrityStateFormat,
 				generation.CatalogStateFormat, generation.BranchStateFormat,
@@ -1234,7 +1235,7 @@ func run(ctx context.Context, args []string) (any, error) {
 		if e = writeNew(*output, manifest); e != nil {
 			return nil, e
 		}
-		return map[string]any{"format": capture.PreparedExportFormat, "operation": storage.Hash(manifest), "attestation": "producer-signed"}, nil
+		return map[string]any{"format": b.Prepared.Trust.ExportFormat(), "operation": storage.Hash(manifest), "attestation": "producer-signed"}, nil
 	case "source-receipt-recovery-sign", "source-settlement-sign", "source-unstarted-sign", "config-sign", "command-authority-sign", "management-enrollment-sign", "source-authority-sign", "observation-grant-sign", "upload-delegation-sign", "maintenance-permit-sign", "retention-protection-sign", "upload-abandon-sign", "source-writer-fence-sign":
 		private, e := worker.ReadPrivate(*key, 65536)
 		if e != nil {
@@ -1725,6 +1726,8 @@ func serveWorker(ctx context.Context, b worker.Bootstrap, w *worker.Worker) erro
 }
 func failure(e error) (string, int) {
 	switch {
+	case errors.Is(e, capture.ErrRequiredMetadata):
+		return "REQUIRED_FILE_METADATA", 4
 	case errors.Is(e, errAuditUnconfirmed):
 		return "AUDIT_UNCONFIRMED", 7
 	case errors.Is(e, errPeerReleasePending):

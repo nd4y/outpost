@@ -37,7 +37,7 @@
 
 ## Какие форматы читает этот кандидат
 
-Выполните `outpost version` из проверенной установки. Отдельно сверьте `revision` с коммитом, который вы выбрали для кандидата и который указан в его манифесте. Остальные 23 поля сравните с одинаковым блоком JSON в обеих языковых версиях примечаний.
+Выполните `outpost version` из проверенной установки. Отдельно сверьте `revision` с коммитом, который вы выбрали для кандидата и который указан в его манифесте. Остальные 24 поля сравните с одинаковым блоком JSON в обеих языковых версиях примечаний.
 
 Каждый массив с суффиксом `Read` перечисляет форматы, принимаемые после штатных проверок. Одиночный идентификатор обозначает базовый формат или профиль. Например, `worker` указывает версию 2, а `workerRead` включает версии с 1 по 4. Старая программа может отказаться читать данные, записанные этим кандидатом.
 
@@ -82,6 +82,7 @@
   "ownerRecoveryPackage": "outpost-owner-recovery-1",
   "peerJournalRead": ["outpost-peer-1", "outpost-peer-journal-2"],
   "preparedExport": "outpost-prepared-export-1",
+  "preparedMetadataExport": "outpost-prepared-export-2",
   "processIsolation": "outpost-process-isolation-1",
   "recovery": "outpost-trusted-recovery-1",
   "replicaState": "outpost-replica-state-2",

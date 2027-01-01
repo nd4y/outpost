@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/localfs"
 	"github.com/nd4y/outpost/internal/policy"
 	"github.com/nd4y/outpost/internal/source"
@@ -57,7 +58,7 @@ func CreatePreparedExport(ctx context.Context, parent *os.Root, b PreparedTrust,
 	if plan.Excluded != 0 || plan.SourceBytes > b.MaxBytes {
 		return nil, ErrInvalid
 	}
-	m := PreparedExport{Format: PreparedExportFormat, Profile: b.Profile, Origin: b.Origin, Method: b.Method, Sequence: c.Sequence, SnapshotUnix: c.SnapshotUnix, CompletedUnix: c.CompletedUnix, Root: c.Root, SnapshotID: snapshotID}
+	m := PreparedExport{Format: b.ExportFormat(), MetadataPolicySHA256: b.metadataPolicyDigest(), Profile: b.Profile, Origin: b.Origin, Method: b.Method, Sequence: c.Sequence, SnapshotUnix: c.SnapshotUnix, CompletedUnix: c.CompletedUnix, Root: c.Root, SnapshotID: snapshotID}
 	dirs := map[string]bool{".": true}
 	for _, entry := range plan.Entries {
 		if len(entry.Names) != 1 {
@@ -91,11 +92,12 @@ func CreatePreparedExport(ctx context.Context, parent *os.Root, b PreparedTrust,
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Name < m.Files[j].Name })
 	for index, file := range m.Files {
-		digest, e := preparedDigest(ctx, root, file.Name, file.Bytes)
+		digest, metadata, e := preparedDigest(ctx, root, file.Name, file.Bytes, b.RequiredFileXattrs)
 		if e != nil {
 			return nil, e
 		}
 		m.Files[index].SHA256 = digest
+		m.Files[index].MetadataSHA256 = metadata
 	}
 	if e = plan.Recheck(ctx, root); e != nil {
 		return nil, e
@@ -109,25 +111,31 @@ func CreatePreparedExport(ctx context.Context, parent *os.Root, b PreparedTrust,
 	return SignPreparedExport(m, b, key, now)
 }
 
-func preparedDigest(ctx context.Context, root *os.Root, name string, size int64) (string, error) {
+func preparedDigest(ctx context.Context, root *os.Root, name string, size int64, required []string) (string, string, error) {
 	if size < 0 || size > 1<<60 {
-		return "", ErrInvalid
+		return "", "", ErrInvalid
 	}
 	f, e := localfs.OpenFile(root, name, os.O_RDONLY, 0)
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
 	h := sha256.New()
 	n, e := io.CopyBuffer(h, &preparedReader{ctx: ctx, r: io.LimitReader(f, size+1)}, make([]byte, 64<<10))
+	var metadata string
+	if e == nil && n == size && required != nil {
+		if metadata, e = filekit.FileMetadataDigest(f, required); e != nil {
+			e = ErrRequiredMetadata
+		}
+	}
 	closeErr := f.Close()
 	if e != nil {
-		return "", e
+		return "", "", e
 	}
 	if closeErr != nil {
-		return "", closeErr
+		return "", "", closeErr
 	}
 	if n != size {
-		return "", ErrInvalid
+		return "", "", ErrInvalid
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), metadata, nil
 }

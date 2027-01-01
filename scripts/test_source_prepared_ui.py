@@ -68,6 +68,34 @@ class SourcePreparedUITests(unittest.TestCase):
                     self.assertIn(f'data-export-sequence="{(1 << 64) - 1}"', same)
                     self.assertEqual(same.count("2024-01-01 00:00:00 UTC"), 2)
 
+    def test_required_metadata_notice_stays_private_and_profile_bound(self):
+        for lang, notice in (("ru", "Метаданные файлов"), ("en", "File metadata")):
+            view = snapshot()
+            self.assertNotIn(notice, ui.render(view, "token", lang))
+            for phase in ("COMPLETE", "FAILED"):
+                view.update(phase=phase, message="RESUME" if phase == "FAILED" else "")
+                view["profiles"][0].update(requiredMetadata=True, requiredFileXattrs=[PRIVATE])
+                page = ui.render(view, "token", lang)
+                self.assertIn(notice, page)
+                self.assertNotIn(PRIVATE, page)
+                self.assertNotIn("requiredFileXattrs", page)
+                self.assertEqual('id="prepared-export"' in page, phase == "COMPLETE")
+
+    def test_metadata_retry_identifies_incomplete_backup_and_retains_previous_export(self):
+        for lang, notice in (("ru", "Копия не завершена"), ("en", "Backup incomplete")):
+            view = snapshot()
+            view["profiles"] = [dict(view["profiles"][0], requiredMetadata=True)]
+            view["schedule"] = dict(phase="RETRY_WAIT", enabled=True, revision=3, intervalMinutes=90,
+                                    attemptMinutes=15, nextUnix=1704072600, retryUnix=1704067380, attempts=2,
+                                    errorCode="REQUIRED_FILE_METADATA", lastCompletedUnix=1704067320, pending=False)
+            page = ui.render(view, "token", lang)
+            self.assertIn("REQUIRED_FILE_METADATA", page)
+            self.assertIn(notice, page)
+            self.assertIn('data-export-sequence="17"', page)
+            self.assertNotIn(PRIVATE, page)
+            view["schedule"]["errorCode"] = "IO_UNAVAILABLE"
+            self.assertNotIn(notice, ui.render(view, "token", lang))
+
     def test_incomplete_or_unbound_export_does_not_claim_confirmation(self):
         view = snapshot()
         export, profile = view["prepared"], view["profiles"][0]

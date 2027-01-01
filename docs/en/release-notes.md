@@ -37,7 +37,7 @@ Run `outpost`, `outpost help` or `outpost --help` for the same JSON response. `r
 
 ## Formats this candidate can read
 
-Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 23 fields with the identical JSON in both editions of these notes.
+Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 24 fields with the identical JSON in both editions of these notes.
 
 Each `Read` array lists formats the corresponding reader accepts subject to its normal validation. A single identifier names a base format or profile. For example, `worker` identifies version 2 while `workerRead` includes versions 1 through 4. An older reader may reject data written by this candidate.
 
@@ -82,6 +82,7 @@ For paired checks on Linux, set `OUTPOST_PREVIOUS_CLI`, `OUTPOST_PREVIOUS_V7_CLI
   "ownerRecoveryPackage": "outpost-owner-recovery-1",
   "peerJournalRead": ["outpost-peer-1", "outpost-peer-journal-2"],
   "preparedExport": "outpost-prepared-export-1",
+  "preparedMetadataExport": "outpost-prepared-export-2",
   "processIsolation": "outpost-process-isolation-1",
   "recovery": "outpost-trusted-recovery-1",
   "replicaState": "outpost-replica-state-2",

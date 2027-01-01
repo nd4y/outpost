@@ -2,6 +2,9 @@ package filekit
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -109,6 +112,40 @@ func captureMetadata(f *os.File) (Metadata, error) {
 	}
 	return m, validateMetadata(m)
 }
+
+// FileMetadataDigest measures the same metadata that capture preserves. It
+// includes all visible attributes, even those not required by enrollment.
+// The caller checks file identity through the complete scan and capture.
+func FileMetadataDigest(f *os.File, required []string) (string, error) {
+	before, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	st, ok := before.Sys().(*syscall.Stat_t)
+	if !ok || !before.Mode().IsRegular() || st.Nlink != 1 {
+		return "", ErrInvalid
+	}
+	m, err := captureMetadata(f)
+	if err != nil {
+		return "", err
+	}
+	for _, name := range required {
+		if _, ok := m.Xattrs[name]; !ok {
+			return "", ErrInvalid
+		}
+	}
+	after, err := f.Stat()
+	if err != nil || !sameInodeSnapshot(before, after) {
+		return "", ErrInvalid
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:]), nil
+}
+
 func sameInodeSnapshot(a, b os.FileInfo) bool {
 	x, ok := a.Sys().(*syscall.Stat_t)
 	y, yes := b.Sys().(*syscall.Stat_t)

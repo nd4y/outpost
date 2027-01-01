@@ -104,7 +104,7 @@ READER_LISTS["peerJournalRead"] = ["outpost-peer-1", "outpost-peer-journal-2"]
 FORMAT_KEYS = {
     "cli", "worker", "managementService", "managementSnapshot", "ownerRecoveryPackage",
     "processIsolation", "recovery", "bootstrap", "config", "sourceSettlement", "sourceReceiptRecovery",
-    "sourcePrepared", "preparedExport", "generation", "fileKit", "replicaState", *READER_LISTS,
+    "sourcePrepared", "preparedExport", "preparedMetadataExport", "generation", "fileKit", "replicaState", *READER_LISTS,
 }
 BEGIN = "<!-- outpost-reader-contract-1 -->"
 END = "<!-- /outpost-reader-contract-1 -->"

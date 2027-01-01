@@ -412,6 +412,8 @@ For a [direct standby](docs/en/source-agent.md#standby-in-the-source-console), t
 
 Use the [local source console](docs/en/prepared-exports.md#local-source-console) to capture a signed export from an installed application or snapshot profile. It shows the producer sequence and original observation time. Checking the same export again preserves the previous generation and its age.
 
+A prepared source can [require file attributes](docs/en/prepared-exports.md) on every regular file. The producer and reader check the signed metadata even when the file contents are unchanged. A missing required access ACL or user attribute blocks completion.
+
 [Prepared application exports](docs/en/prepared-exports.md) bind a native producer's signed closed inventory to an immutable source operation, preserving original age and file history. Current/previous CLI and actual SIGKILL checks include independent restoration and reopening of two native SQLite exports. Read-only Btrfs snapshot capture uses the same signed inventory. Snapshot production and retention belong to the native producer.
 
 WebDAV targets without conditional `PUT` can use the explicit MOVE profile. Workers save each staging attempt, verify the ciphertext and publish with `Overwrite: F`. The process fixture restarts workers on both sides of MOVE and restores two retained generations independently. [External upload](docs/en/external-upload.md).

@@ -50,6 +50,16 @@ These are placeholders within the complete private bootstrap. Profile/origin mus
 
 The selected export must contain only the signed regular files and their necessary parent directories. Missing or extra files, extra empty directories, symbolic links, hardlink aliases, mount crossings, traversal, changed identity or changed content are refused. All selected entries must belong to the source's admitted domain. Split application exports into separate explicitly consistent profiles if their placement policies differ; silently excluding part of an admitted export is not allowed.
 
+## Required file attributes
+
+On a new private enrollment you may set `prepared.trust.requiredFileXattrs` to a sorted array such as `["system.posix_acl_access","user.backup"]`. Use the same trust settings on the native producer. Omit the field for the v1 contract. An empty list, null, duplicates, unknown namespaces and different ordering are refused. List 1 to 64 names in ascending ASCII order. Each name is at most 255 bytes. Use the exact Linux access ACL name shown above or `user.` followed by one or more letters, digits, dots, underscores or hyphens.
+
+Every regular file must expose every listed attribute. A mode alone cannot replace a required extended ACL. The producer uses `outpost-prepared-export-2` and signs the hash of the ordered list and a separate metadata digest for each file. The digest covers mode bits, numeric UID and GID, nanosecond mtime and **all** visible attributes and values, including optional ones. Inspection uses the open file descriptor and checks inode stability. The existing inventory and manifest size limits still apply. The rule does not require attributes on ancestor directories or cover values hidden from the reader. Both accounts need consistent filesystem views and identity mappings.
+
+A missing required attribute stops production before publication. A changed metadata digest stops consumption before seal. The CLI reports `REQUIRED_FILE_METADATA` for these conditions with exit code 4. A scheduled attempt records this reason in `RETRY_WAIT`. The previous completed checkpoint remains separate from the incomplete attempt. Keep the frozen export and restore the exact required view before retrying. Changing the live manifest pointer cannot repair an admitted operation. An unreadable source, lost authority or unstable inventory can stop verification earlier with a different error.
+
+Finish pending work before changing enrollment. Keep the old profile, producer and reader available for existing operations. Do not remove the field to retry a v2 operation with a v1 reader. New exports under the old profile still use the old contract. This change adds producer evidence only. Independent recovery uses the existing encrypted file metadata and still requires a destination capable of restoring it.
+
 ## Producer and capture
 
 The native producer creates and durably finishes a new immutable directory, such as `export-42`. It records an increasing `sequence`, the original `snapshotUnix`, `completedUnix` and relative `root` in a private claim. Completion cannot precede the snapshot or lie in the future. The private producer signing file contains a `privateKey` field; it is separate from source writer and recovery keys.
@@ -60,7 +70,7 @@ outpost source-prepared-export-create --bootstrap /private/source.json \
   --output /private/next-export.json
 ```
 
-The command measures the exact closed inventory, checks stable identities, signs `outpost-prepared-export-1`, and creates a new private output without overwrite. It uses only the producer key. The producer then atomically publishes this manifest at its configured `manifestFile` and retains the selected export until release. Establish producer retention before enabling capture.
+The command measures the exact closed inventory, checks stable identities, signs the enrolled manifest version, and creates a new private output without overwrite. It uses only the producer key. The producer then atomically publishes this manifest at its configured `manifestFile` and retains the selected export until release. Establish producer retention before enabling capture.
 
 ```sh
 outpost source-init --bootstrap /private/source.json

@@ -82,6 +82,36 @@ class SourcePreparedAgentTests(unittest.TestCase):
                 self.assertEqual((agent.export_method, agent.consistency), (method, level))
         self.assertEqual(self.commands, [])
 
+    def test_required_metadata_is_ordered_bounded_and_local(self):
+        acl = "system.posix_acl_access"
+        for policy in (None, {}, "", "user.f", [], [False], ["user."], ["user.é"], ["user.a/b"], ["security.a"],
+                       ["user.z", acl], [acl, acl], [acl, "user." + "a" * 251], [f"user.{i:02}" for i in range(65)]):
+            with self.subTest(policy=policy):
+                doc = deepcopy(self.bootstrap)
+                doc["prepared"]["trust"]["requiredFileXattrs"] = policy
+                self.reject(doc)
+        for policy in ([acl], [acl, "user.-a", "user." + "z" * 250], [f"user.{i:02}" for i in range(64)]):
+            doc = deepcopy(self.bootstrap)
+            doc["prepared"]["trust"]["requiredFileXattrs"] = policy
+            agent = self.fresh(doc)
+            with mock.patch.object(agent, "_call", return_value={"preparedMetadataExport": "outpost-prepared-export-2"}) as call:
+                self.assertEqual(agent.validate(), self.trust["maxBytes"])
+                call.assert_called_once_with("version")
+                self.assertIs(agent.required_metadata, True)
+                doc["prepared"]["trust"].pop("requiredFileXattrs")
+                fixture.write(agent.profile, doc)
+                with self.assertRaises(RuntimeError):
+                    agent.validate()
+                call.assert_called_once_with("version")
+
+    def test_metadata_policy_requires_capable_cli_before_initialization(self):
+        self.trust["requiredFileXattrs"] = ["user.data"]
+        for version in ({}, {"preparedMetadataExport": "outpost-prepared-export-1"}, {"preparedMetadataExport": False}):
+            agent = self.fresh(self.bootstrap)
+            with mock.patch.object(agent, "_call", return_value=version) as call, self.assertRaises(RuntimeError):
+                agent.validate()
+            call.assert_called_once_with("version")
+
     def test_trust_rejects_wrong_scope_method_producer_and_unbounded_limits(self):
         for key, values in (
                 ("profile", ("1" * 64,)), ("origin", ("5" * 64,)),

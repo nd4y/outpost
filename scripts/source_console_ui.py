@@ -643,6 +643,10 @@ def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False, prepared=
         ])
     if schedule["errorCode"]:
         stats.append((tr("Код ошибки", "Error code"), f'<code>{_text(schedule["errorCode"])}</code>'))
+        if schedule["errorCode"] == "REQUIRED_FILE_METADATA":
+            stats.append((tr("Экспорт", "Export"), tr(
+                "Копия не завершена. Обязательные метаданные файла недоступны или изменились.",
+                "Backup incomplete. Required file metadata is unavailable or has changed.")))
     info = _delegation_status(schedule, stats, tr) if delegated else ""
     rows = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in stats)
     if phase != "ABSENT" or delegated:
@@ -1182,6 +1186,10 @@ def render(view, token, lang) -> str:
         ])
         if kind:
             settings.append((kind, f'<code>{_text(profile["exportMethod"])}</code>'))
+            if profile.get("requiredMetadata") is True:
+                settings.append((tr("Метаданные файлов", "File metadata"), tr(
+                    "Обязательны. При потере атрибута или расхождении с подписанным экспортом копия останется незавершённой.",
+                    "Required. The backup stays incomplete if an attribute is lost or metadata differs from the signed export.")))
         elif profile.get("standby", False) is not False:
             rules = profile.get("exclusions", ())
             if isinstance(rules, (list, tuple)):

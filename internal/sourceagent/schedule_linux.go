@@ -137,7 +137,7 @@ func (a *Agent) loadSchedule() (scheduleState, error) {
 	if (s.LastSequence == 0) != (s.LastGeneration == "") || s.LastGeneration != "" && !storage.ID(s.LastGeneration) || (s.LastSequence == 0) != (s.LastCompletedUnix == 0) {
 		return s, ErrInvalid
 	}
-	if !scheduleCode(s.ErrorCode) {
+	if !scheduleCode(s.ErrorCode) || s.ErrorCode == "REQUIRED_FILE_METADATA" && (a.b.Prepared == nil || a.b.Prepared.Trust.RequiredFileXattrs == nil) {
 		return s, ErrInvalid
 	}
 	sig := s.Signature
@@ -262,13 +262,15 @@ func (s *scheduleState) configure(c Schedule, now int64) {
 }
 func scheduleCode(s string) bool {
 	switch s {
-	case "", "CANCELLED", "TIMEOUT", "COPY_THRESHOLD_PENDING", "AUTHORITY_UNAVAILABLE", "CAPACITY", "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED":
+	case "", "CANCELLED", "TIMEOUT", "COPY_THRESHOLD_PENDING", "AUTHORITY_UNAVAILABLE", "CAPACITY", "SOURCE_CHANGED", "IO_UNAVAILABLE", "SCHEDULE_CHANGED", "EXPORT_NOT_ADVANCED", "REQUIRED_FILE_METADATA":
 		return true
 	}
 	return false
 }
 func scheduleError(e error) string {
 	switch {
+	case errors.Is(e, capture.ErrRequiredMetadata):
+		return "REQUIRED_FILE_METADATA"
 	case errors.Is(e, ErrPreparedUnchanged):
 		return "EXPORT_NOT_ADVANCED"
 	case errors.Is(e, ErrScheduleChanged):
