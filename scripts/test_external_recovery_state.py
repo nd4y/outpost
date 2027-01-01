@@ -64,6 +64,17 @@ class ExternalRecoveryStateTests(unittest.TestCase):
                            target=target(self.profile), credentialFile=str(self.credential), caFile=str(self.ca))
         write(args.bootstrap, self.reader)
 
+        # A single-UID user namespace can map the interpreter's real owner
+        # to the overflow UID. This harness never launches the binary.
+        # Give the synthetic reader an owned marker in that case, leaving
+        # the production ownership and executable checks in force.
+        if args.outpost.stat().st_uid not in (0, os.geteuid()):
+            args.outpost = files / "reader-marker"
+            write(args.outpost, b"synthetic executable identity")
+            args.outpost.chmod(0o700)
+        # A negative case must not pass because its baseline was rejected.
+        state.Profile(args)
+
     def rejected(self):
         with self.assertRaises((ValueError, OSError)):
             state.Profile(self.args)
