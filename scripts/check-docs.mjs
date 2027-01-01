@@ -114,6 +114,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "operator distinguishes blocked peer transfers from retries and historical errors",
+  ],
+  [
     ["REQ-17", "REQ-45"],
     "cmd/outpost/manual_renewal_linux_test.go",
     "TestCLISourceManualRenewalRequiresExactAgreement",

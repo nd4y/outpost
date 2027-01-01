@@ -304,6 +304,8 @@ Owners can [inspect retention plans](docs/en/management-ui.md#review-a-retention
 
 [Opening the console in several tabs](docs/en/management-ui.md#loading-the-console-in-several-tabs) shares the existing request limit while allowing a short wait for scripts to load. The browser check verifies the complete node list separately in each tab.
 
+For a stalled transfer, [read the queue guidance](docs/en/management-ui.md) beside the original error code. It distinguishes a blocked job from an automatic retry and a previous error on a paused job.
+
 [Peer discovery](docs/en/management-ui.md#before-a-transfer-enters-the-queue) shows which peer the worker checked, when it last saved the result and why a transfer may have no queued job. Upgrade readers before enabling [version 7](docs/en/management-api.md#discovery-before-a-transfer-is-queued) on a worker. Use Python with assertions enabled to verify a downloaded candidate. Compare `managementReportRead` with the [declared formats](docs/en/release-notes.md#formats-this-candidate-can-read) and check the queue, registry and snapshots before rolling back.
 
 Enable [report v9](docs/en/management-api.md) after updating all readers. In the [queue](docs/en/management-ui.md), check which space limit blocked the receiver. The shortfalls for data, temporary storage and their shared budget can overlap. They describe the failed attempt.

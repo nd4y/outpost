@@ -720,6 +720,106 @@ async function checkExternalHistory(view, meta, domainURL) {
   assert.doesNotMatch(await view.locator("#external-state").innerText(), /Compare generations/);
 }
 
+async function checkPeerTransferGuidance(view, meta, domainURL) {
+  await view.goto(meta.url);
+  const url = domainURL + "/report";
+  const report = await readReply(view, url, "GET", 200, () => selectScope(view, meta));
+  // Keep the fixture's authenticated operator scope and both external jobs.
+  const cases = [
+    ["BLOCKED", "UPGRADE_REQUIRED", "blocked", "upgrade the node", "обновите узел"],
+    [
+      "BLOCKED",
+      "DATA_INCOMPLETE",
+      "blocked",
+      "check the copy for missing data",
+      "проверьте полноту копии",
+    ],
+    [
+      "BLOCKED",
+      "POLICY_BLOCKED",
+      "blocked",
+      "check the route and permissions",
+      "проверьте маршрут и права",
+    ],
+    ["BLOCKED", "FUTURE_PEER_REASON", "unknown", "Cause unknown", "Причина не определена"],
+    ["RETRY_WAIT", "RETRY_REQUIRED", "waiting", "Automatic retry", "Автоматический повтор"],
+    [
+      "PAUSED",
+      "RETRY_REQUIRED",
+      "paused",
+      "Previous error. Check job",
+      "Предыдущая ошибка. Проверьте паузу",
+    ],
+    [
+      "RUNNING",
+      "RETRY_REQUIRED",
+      "running",
+      "Previous error. A new attempt",
+      "Предыдущая ошибка. Идёт новая попытка",
+    ],
+    ["RETRY_WAIT", "UPGRADE_REQUIRED", "unknown", "Cause unknown", "Причина не определена"],
+  ];
+  const peers = report.jobs.filter((job) => job.kind === "PEER").slice(0, cases.length);
+  assert.equal(peers.length, cases.length);
+  report.sequence++;
+  report.documentDigest = "d".repeat(64);
+  report.observedUnix = Math.floor(Date.now() / 1000);
+  cases.forEach(([phase, errorCode], index) => {
+    Object.assign(peers[index], { phase, errorCode, updatedUnix: report.observedUnix });
+  });
+  const language = view.locator("#language");
+  for (const stale of [false, true]) {
+    await language.selectOption("en");
+    const state = stale ? "STALE" : "CURRENT";
+    await view.route(url, (route) => route.fulfill({ json: { ...report, state } }), { times: 1 });
+    await Promise.all([view.waitForRequest(url), view.locator("#refresh").press("Enter")]);
+    await contains(view, "#report-state", stale ? "STALE" : "Current when retrieved");
+    await contains(view, "#notice", "View loaded");
+    for (const ru of [false, true]) {
+      if (ru) await language.selectOption("ru");
+      const cells = await view.locator("#jobs tbody td[data-peer-guidance]").evaluateAll((items) =>
+        items.map((cell) => ({
+          id: cell.parentElement.cells[0].textContent,
+          marker: cell.dataset.peerGuidance,
+          text: cell.innerText,
+          fits:
+            cell.cellIndex === 6 && cell.clientWidth > 0 && cell.scrollWidth <= cell.clientWidth,
+        })),
+      );
+      assert.equal(cells.length, cases.length);
+      assert(
+        await view.evaluate(
+          () => innerWidth === 320 && document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      cases.forEach(([, code, marker, en, localized], index) => {
+        const cell = cells.find((item) => item.id === peers[index].operationId);
+        assert(cell?.fits);
+        assert.equal(cell.marker, stale ? "stale" : marker);
+        assert(cell.text.endsWith("(" + code + ")"));
+        const hint = stale ? (ru ? "Устаревший отчёт" : "Stale report") : ru ? localized : en;
+        assert(cell.text.includes(hint));
+        assert.equal(
+          cell.text.includes(ru ? "До повтора" : "Before retrying"),
+          !stale && marker === "blocked",
+        );
+        assert.equal(
+          cell.text.includes(ru ? "Автоматический повтор" : "Automatic retry"),
+          !stale && marker === "waiting",
+        );
+      });
+    }
+    if (!stale) {
+      await view.locator("#kind").selectOption("retry");
+      const choices = await view
+        .locator("#queue-job option")
+        .evaluateAll((items) => items.map((o) => o.value));
+      for (const job of peers)
+        assert.equal(choices.includes(job.operationId), job.phase === "BLOCKED");
+    }
+  }
+}
+
 async function checkPeerCapacity(view, meta, domainURL) {
   await view.goto(meta.url);
   const url = domainURL + "/report";
@@ -2854,6 +2954,16 @@ try {
     observePage(view);
     try {
       await checkExternalHistory(view, meta, domainURL);
+    } finally {
+      await isolated.close();
+    }
+  });
+  await test("operator distinguishes blocked peer transfers from retries and historical errors", async () => {
+    const isolated = await context("operator", { viewport: { width: 320, height: 800 } });
+    try {
+      const view = await isolated.newPage();
+      observePage(view);
+      await checkPeerTransferGuidance(view, meta, domainURL);
     } finally {
       await isolated.close();
     }

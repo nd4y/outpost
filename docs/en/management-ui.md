@@ -79,6 +79,17 @@ On the current queue page, find a peer transfer blocked for space. The details b
 
 An unknown amount can mean that the worker has no matching measurement or that reporting is disabled. A stale report describes an earlier attempt. Check the receiver again before retrying. Do not remove backups on the strength of a historical value.
 
+## Why a transfer between nodes stopped
+
+Check the report age and job phase in the queue. For a transfer between nodes the last column keeps the worker's error code and explains the next step.
+
+- `BLOCKED` requires attention before retry. For `UPGRADE_REQUIRED`, verify the reader version and preserve existing copies during the upgrade. For `DATA_INCOMPLETE`, check the source copy. For `POLICY_BLOCKED`, check the allowed route and permissions on both nodes.
+- `RETRY_WAIT` means the worker can retry automatically when conditions allow. Authorization must be valid. This report does not give a retry time.
+- `PAUSED`, `QUEUED` and `RUNNING` can carry a previous error. A new attempt can already be in progress.
+- If the report is stale or no longer matches the current policy, refresh before acting. For an unknown code or inconsistent phase, check the node log.
+
+These explanations do not change job eligibility or trigger a retry.
+
 ## Why an upload stopped
 
 Check the observation time, then the job’s error column. For `TARGET_CREDENTIALS_MISSING`, configure credentials locally on the worker assigned to that target. For `TARGET_AUTH`, check permissions. For `TARGET_CAPACITY`, check the target quota and object size limit before changing local storage. For conflicts or failed integrity checks, keep the existing copies and verify which objects the plan requires. The code remains visible alongside the explanation when you change languages. A queued retry clears the old error. Only a later observation can confirm completion.

@@ -197,6 +197,23 @@ const words = {
     discoveryIncomplete: "Check the peer's complete generation inventory.",
     discoveryUpgrade: "Check reader compatibility before retrying.",
     jobs: "Queue",
+    transferUpgrade:
+      "Before retrying, upgrade the node to a compatible version. Keep existing copies.",
+    transferIncomplete: "Before retrying, check the copy for missing data.",
+    transferPolicy: "Before retrying, check the route and permissions on both nodes.",
+    transferCapacity: "Before retrying, check space and quotas on the receiving node.",
+    transferConflict: "Before retrying, resolve the conflict using the node log.",
+    transferCanceled: "Transfer interrupted. Automatic retry pending. Check for pauses.",
+    transferDeadline: "Transfer timed out. Automatic retry pending. Check the connection.",
+    transferExpired: "Authorization expired. Automatic retry requires renewed authorization.",
+    transferRetry: "Automatic retry pending. Check peer availability if this persists.",
+    transferPaused: "Previous error. Check job and domain pauses.",
+    transferQueued: "Previous error. Check the active policy and queue.",
+    transferRunning: "Previous error. A new attempt is running.",
+    transferWithdrawn: "Job withdrawn by policy. Check the assigned route.",
+    transferStale: "Stale report. Refresh the queue.",
+    transferUnconfirmed: "Current status unconfirmed. Refresh the queue.",
+    transferUnknown: "Cause unknown. Check the node log.",
     peerCapacity: "Space shortfalls for jobs on this page",
     peerCapacityHint:
       "The limits overlap. Do not add the shortfalls. Check space and quotas on the receiving node before retrying.",
@@ -699,6 +716,22 @@ const words = {
     discoveryIncomplete: "Проверьте список полных поколений на соседнем узле.",
     discoveryUpgrade: "Проверьте совместимость версий перед повтором.",
     jobs: "Очередь",
+    transferUpgrade: "До повтора обновите узел до совместимой версии. Сохраните имеющиеся копии.",
+    transferIncomplete: "До повтора проверьте полноту копии.",
+    transferPolicy: "До повтора проверьте маршрут и права на обоих узлах.",
+    transferCapacity: "До повтора проверьте место и квоты на принимающем узле.",
+    transferConflict: "До повтора устраните конфликт по журналу узла.",
+    transferCanceled: "Передача прервана. Автоматический повтор запланирован. Проверьте паузы.",
+    transferDeadline: "Время истекло. Автоматический повтор запланирован. Проверьте соединение.",
+    transferExpired: "Срок полномочий истёк. Автоматический повтор возможен после их продления.",
+    transferRetry: "Автоматический повтор запланирован. Проверьте доступность соседнего узла.",
+    transferPaused: "Предыдущая ошибка. Проверьте паузу задания и домена.",
+    transferQueued: "Предыдущая ошибка. Проверьте действующую политику и очередь.",
+    transferRunning: "Предыдущая ошибка. Идёт новая попытка.",
+    transferWithdrawn: "Задание отозвано политикой. Проверьте назначенный маршрут.",
+    transferStale: "Устаревший отчёт. Обновите очередь.",
+    transferUnconfirmed: "Текущее состояние не подтверждено. Обновите очередь.",
+    transferUnknown: "Причина не определена. Проверьте журнал узла.",
     peerCapacity: "Нехватка места для заданий на этой странице",
     peerCapacityHint:
       "Лимиты пересекаются. Не складывайте значения. Перед повтором проверьте место и квоты на принимающем узле.",
@@ -1086,9 +1119,55 @@ try {
 }
 const tr = (key) => words[lang][key] || words.en[key] || key;
 const label = (value) => stateNames[lang][value] || value || tr("unknown");
-function jobError(job) {
+const peerJobReasons = new Map([
+  ["UPGRADE_REQUIRED", ["BLOCKED", "blocked", "transferUpgrade"]],
+  ["DATA_INCOMPLETE", ["BLOCKED", "blocked", "transferIncomplete"]],
+  ["POLICY_BLOCKED", ["BLOCKED", "blocked", "transferPolicy"]],
+  ["CAPACITY_BLOCKED", ["BLOCKED", "blocked", "transferCapacity"]],
+  ["CONFLICT", ["BLOCKED", "blocked", "transferConflict"]],
+  ["CANCELED", ["RETRY_WAIT", "waiting", "transferCanceled"]],
+  ["DEADLINE", ["RETRY_WAIT", "waiting", "transferDeadline"]],
+  ["POLICY_EXPIRED", ["RETRY_WAIT", "waiting", "transferExpired"]],
+  ["RETRY_REQUIRED", ["RETRY_WAIT", "waiting", "transferRetry"]],
+  ["POLICY_WITHDRAWN", ["WITHDRAWN", "withdrawn", "transferWithdrawn"]],
+]);
+function peerJobGuidance(job, report) {
+  const p = state.policy;
+  if (report.state === "STALE") return ["stale", "transferStale"];
+  if (
+    state.reportIssue ||
+    report.state !== "CURRENT" ||
+    !p ||
+    p.tenant !== report.tenant ||
+    p.node !== report.node ||
+    p.domain !== report.domain ||
+    !positiveInteger(p.configurationRevision) ||
+    p.configurationRevision !== report.configurationRevision
+  )
+    return ["stale", "transferUnconfirmed"];
+  const reason = peerJobReasons.get(job.errorCode);
+  if (reason && job.domain === report.domain) {
+    const [phase, mode, key] = reason;
+    if (job.phase === phase) return [mode, key];
+    // Both a pause and a new attempt can retain the previous attempt's error.
+    if (phase === "RETRY_WAIT" && job.phase === "PAUSED") return ["paused", "transferPaused"];
+    if (phase === "RETRY_WAIT" && job.phase === "RUNNING") return ["running", "transferRunning"];
+    if (phase === "RETRY_WAIT" && job.phase === "QUEUED" && job.errorCode !== "RETRY_REQUIRED")
+      return ["queued", "transferQueued"];
+  }
+  return ["unknown", "transferUnknown"];
+}
+function jobError(job, report) {
   const code = job.errorCode;
   if (!code) return "-";
+  if (job.kind === "PEER")
+    return (cell) => {
+      const [mode, key] = peerJobGuidance(job, report);
+      cell.dataset.peerGuidance = mode;
+      return typeof code === "string" && /^[A-Z0-9_]{1,48}$/.test(code)
+        ? `${tr(key)} (${code})`
+        : tr(key);
+    };
   if (
     job.kind === "UPLOAD" &&
     job.phase === "BLOCKED" &&
@@ -3695,7 +3774,7 @@ function renderReport() {
           : ""
       }`,
       date(j.updatedUnix),
-      jobError(j),
+      jobError(j, r),
     ]),
   );
   const restoreHelp = new Set();
