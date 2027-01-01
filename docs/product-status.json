@@ -12985,7 +12985,8 @@
         "internal/sourceagent/assignment_linux.go",
         "scripts/source_console_ui.py",
         "internal/worker/discovery_linux.go",
-        "internal/management/config_retained_volume_linux.go"
+        "internal/management/config_retained_volume_linux.go",
+        "internal/management/verified_restores_linux.go"
       ],
       "checks": [
         {
@@ -13815,10 +13816,18 @@
         {
           "path": "scripts/test_source_prepared_agent.py",
           "name": "test_manifest_may_rotate_or_disappear_but_prepared_configuration_is_pinned"
+        },
+        {
+          "path": "internal/management/latest_logical_browser_linux_test.go",
+          "name": "TestManagementLatestLogicalBrowserFixture"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "latest logical bytes use the retained whole restore for the current trusted generation"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
-      "remaining": "A complete, bounded sender report can establish the distinct encrypted object bytes and catalog sizes at observation time. Recipient reuse, growth and free space still need separate checks. A larger private web enrollment is bounded by the local installation and ingress grant. It cannot certify free space or reserve the destination. A prepared source over 64 MiB can use a longer locally confirmed attempt under existing authority deadlines. The small restart fixture with a 100 GiB profile does not certify large-volume throughput or free capacity. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
+      "remaining": "The selected holder and domain show the last complete generation's confirmed logical bytes with a separate measurement time. Other domains, unmeasured generations, and the total cost of future history are not inferred. A complete, bounded sender report can establish the distinct encrypted object bytes and catalog sizes at observation time. Recipient reuse, growth and free space still need separate checks. A larger private web enrollment is bounded by the local installation and ingress grant. It cannot certify free space or reserve the destination. A prepared source over 64 MiB can use a longer locally confirmed attempt under existing authority deadlines. The small restart fixture with a 100 GiB profile does not certify large-volume throughput or free capacity. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
     },
     {
       "id": "REQ-45",
@@ -14868,6 +14877,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "peer byte counts describe the current attempt without claiming publication"
+        },
+        {
+          "path": "internal/management/latest_logical_browser_linux_test.go",
+          "name": "TestManagementLatestLogicalBrowserFixture"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -17775,6 +17788,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "peer byte counts describe the current attempt without claiming publication"
+        },
+        {
+          "path": "internal/management/latest_logical_browser_linux_test.go",
+          "name": "TestManagementLatestLogicalBrowserFixture"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "latest logical bytes use the retained whole restore for the current trusted generation"
         }
       ],
       "acceptance": ["AT-31"],

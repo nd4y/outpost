@@ -206,6 +206,8 @@ New [direct upload plans](docs/en/external-upload.md) can use `plan.assignment` 
 
 [Copy verification](docs/en/copy-observations.md) can advance across several bounded batches per attempt after it saves progress. A signed observation retains the time of the oldest supporting read. The [asymmetric test profile](docs/en/asymmetric-source.md) records why the previous one-hour synthetic window could not finish a full-size case and defines the window for a corrected run.
 
+The [capacity view](docs/en/management-ui.md) shows the exact file bytes of the latest complete generation on the selected holder when a full restore confirms that size. The volume’s physical use stays separate.
+
 After a verified restore, the [command results](docs/en/management-ui.md) show how many bytes the worker restored and how long it held the command. Measure application recovery separately.
 
 The [management UI](docs/en/management-ui.md) shows the original verification time and scope of a confirmed restore. A verified whole-generation restore provides a dated measurement of logical bytes. The management API can also show the earliest full restore retained in the node's report. Even after a rotation, the service checks each result against the writer epoch in the original command's grant.

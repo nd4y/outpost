@@ -22,6 +22,11 @@ const verifiedRestoreLogicalBytes = int64(9007199254740993)
 
 func admitVerifiedRestoreObservation(t *testing.T, f *fixture, node Principal, request command.Request, wrongEpoch bool) (CommandObservation, []byte) {
 	t.Helper()
+	return admitVerifiedRestoreBytes(t, f, node, request, wrongEpoch, verifiedRestoreLogicalBytes)
+}
+
+func admitVerifiedRestoreBytes(t *testing.T, f *fixture, node Principal, request command.Request, wrongEpoch bool, logicalBytes int64) (CommandObservation, []byte) {
+	t.Helper()
 	ctx := context.Background()
 	_, err := f.r.AdmitCommand(ctx, f.p, f.e.Tenant, f.e.Node, request)
 	must(t, err)
@@ -39,7 +44,7 @@ func admitVerifiedRestoreObservation(t *testing.T, f *fixture, node Principal, r
 	if wrongEpoch {
 		epoch++
 	}
-	result := recovery.Receipt{Format: recovery.ReceiptFormat, Operation: request.Operation, Binding: storage.Hash(envelope), Preset: request.Preset, VerifiedUnix: verified, Restored: generation.RecoveryReceipt{Generation: request.Generation, Epoch: epoch, Sequence: 1, CheckpointMatch: true, Restored: filekit.RecoverySummary{Files: 1, Bytes: verifiedRestoreLogicalBytes}}}
+	result := recovery.Receipt{Format: recovery.ReceiptFormat, Operation: request.Operation, Binding: storage.Hash(envelope), Preset: request.Preset, VerifiedUnix: verified, Restored: generation.RecoveryReceipt{Generation: request.Generation, Epoch: epoch, Sequence: 1, CheckpointMatch: true, Restored: filekit.RecoverySummary{Files: 1, Bytes: logicalBytes}}}
 	payload, err := json.Marshal(result)
 	must(t, err)
 	ack := command.Ack{Format: command.AckFormat, Node: f.e.Node, Operation: request.Operation, EnvelopeDigest: result.Binding, State: "COMPLETE", StartedUnix: verified, ObservedUnix: finished, ControlRevision: 1, ResultDigest: storage.Hash(payload)}

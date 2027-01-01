@@ -171,6 +171,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-44", "REQ-45", "REQ-49"],
+    "internal/management/latest_logical_browser_linux_test.go",
+    "TestManagementLatestLogicalBrowserFixture",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "latest logical bytes use the retained whole restore for the current trusted generation",
+  ],
+  [
     ["REQ-41", "REQ-48", "REQ-50", "REQ-51"],
     "scripts/check-downloaded-install.py",
     "test_downloaded_candidate_roles",

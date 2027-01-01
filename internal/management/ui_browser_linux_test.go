@@ -237,6 +237,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 	meta["retainedVolume"] = retainedVolumeBrowserFixture(t, dir)
 	meta["retention"] = retentionBrowserFixture(t, dir)
 	meta["enrollment"] = enrollmentBrowserFixture(t, dir)
+	meta["latestLogical"] = latestLogicalBrowserFixture(t, dir)
 	raw, e = json.Marshal(meta)
 	must(t, e)
 	must(t, os.WriteFile(filepath.Join(dir, "ready.json"), raw, 0600))

@@ -3374,6 +3374,166 @@ try {
       await view.close();
     }
   };
+  await test("latest logical bytes use the retained whole restore for the current trusted generation", async () => {
+    const f = meta.latestLogical;
+    const isolated = await context("viewer", {
+      viewport: { width: 320, height: 800 },
+      clientCertificates: [{ origin: f.url, ...f.viewer }],
+    });
+    try {
+      const view = await isolated.newPage();
+      view.on("pageerror", () => pageErrors++);
+      view.on("request", (req) => {
+        if (new URL(req.url()).origin !== f.url || req.method() !== "GET") remote++;
+      });
+      const base = `${f.url}/api/v1/tenants/${f.tenant}/nodes/${f.node}/domains/${f.domain}`;
+      const url = base + "/report";
+      const proofURL = base + "/verified-restores";
+      const field = view.locator("#space #latest-logical-bytes");
+      const check = async (value) => {
+        assert.equal(await field.getAttribute("data-bytes"), value);
+        for (const locale of ["ru", "en"]) {
+          await view.locator("#language").selectOption(locale);
+          const ru = locale === "ru";
+          const actual = await field.evaluate(
+            (el, at) => ({
+              bytes: el.getAttribute("data-bytes"),
+              heading: el.previousElementSibling.textContent,
+              text: el.textContent,
+              date: new Date(at * 1000).toLocaleString(document.documentElement.lang, {
+                timeZoneName: "short",
+              }),
+              fits:
+                innerWidth === 320 &&
+                el.clientWidth > 0 &&
+                el.scrollWidth <= el.clientWidth &&
+                document.documentElement.scrollWidth <= innerWidth,
+            }),
+            f.measuredUnix,
+          );
+          assert(actual.fits);
+          assert.equal(actual.bytes, value);
+          assert.equal(
+            actual.heading,
+            ru
+              ? "Логический объём последней полной версии домена, байт"
+              : "Logical bytes in this domain’s latest complete version",
+          );
+          const unknown = ru ? "Неизвестно" : "Unknown";
+          const source = ru ? "Полное восстановление" : "Full restore";
+          assert.equal(
+            actual.text,
+            value === null ? unknown : `${value} · ${source} ${actual.date}`,
+          );
+        }
+      };
+
+      // Clone both unmodified replies consumed by this viewer, including when
+      // the single node and domain are selected automatically during startup.
+      await view.addInitScript(captureReply, {
+        url,
+        sessionURL: proofURL,
+        method: "GET",
+        status: 200,
+        startup: true,
+      });
+      await view.goto(f.url);
+      await view.waitForSelector(`#node option[value="${f.node}"]`, { state: "attached" });
+      if ((await view.locator("#node").inputValue()) !== f.node)
+        await view.locator("#node").selectOption(f.node);
+      if ((await view.locator("#domain").inputValue()) !== f.domain)
+        await view.locator("#domain").selectOption(f.domain);
+      await contains(view, "#report-state", "Current when retrieved");
+      await contains(view, "#notice", "View loaded");
+      const [original, verified] = await view.evaluate(async (proof) => {
+        const captured = window.outpostStartupReply;
+        captured.restore();
+        delete window.outpostStartupReply;
+        return Promise.all([captured.read(), captured.read(proof)]);
+      }, proofURL);
+      assert.equal(original.inventoryState, "OBSERVED");
+      assert.equal(original.state, "CURRENT");
+      assert.equal(verified.documentDigest, original.documentDigest);
+      const matches = (g) => g.target === f.node && g.generation === f.generation;
+      const local = (r) => r.generations.find(matches);
+      const observation = (p) => p.items.find(matches);
+      const selected = observation(verified);
+      const whole = selected.logicalMeasurement;
+      assert.equal(local(original).status, "COMPLETE");
+      assert.equal(selected.scope, "SELECTED_VERSIONS");
+      assert.notEqual(selected.operationId, whole.operationId);
+      assert(selected.verifiedUnix > whole.measuredUnix);
+      assert.equal(whole.measuredUnix, f.measuredUnix);
+      assert.equal(whole.logicalBytes, f.bytes);
+      assert.equal(f.bytes, "9007199254740993");
+      await check(f.bytes);
+
+      // Alter only projections of this pair. No additional restore is submitted.
+      let report, proof;
+      let sequence = original.sequence;
+      await view.route(url, (route) => route.fulfill({ json: report }));
+      await view.route(proofURL, (route) => route.fulfill({ json: proof }));
+      const refresh = async (change, value = null) => {
+        report = structuredClone(original);
+        proof = structuredClone(verified);
+        report.sequence = ++sequence;
+        report.documentDigest = proof.documentDigest = randomBytes(32).toString("hex");
+        const command = report.commands.find((c) => c.operationId === whole.operationId);
+        change(local(report), observation(proof), command.restore.restored);
+        await Promise.all([view.waitForResponse(url), view.locator("#refresh").press("Enter")]);
+        await contains(view, "#notice", "View loaded");
+        await check(value);
+      };
+      await refresh((g) => {
+        report.generations.push({
+          ...g,
+          generation: randomBytes(32).toString("hex"),
+          sequence: g.sequence + 1,
+        });
+      });
+      await refresh((g, entry, result) => {
+        entry.logicalMeasurement.logicalBytes = "0";
+        result.restored.bytes = 0;
+      }, "0");
+      await refresh((g) => {
+        report.generations.push({ ...g, generation: randomBytes(32).toString("hex") });
+      });
+      await refresh((g, entry) => {
+        g.target = entry.target = randomBytes(32).toString("hex");
+      });
+      await refresh(() => {
+        report.inventoryState = "UNAVAILABLE";
+      });
+      await refresh(() => {
+        report.state = "STALE";
+      });
+      await refresh(() => {
+        report.configurationRevision++;
+      });
+      await refresh(() => {
+        proof.documentDigest = original.documentDigest;
+      });
+      await refresh((g, entry, result) => {
+        result.epoch++;
+      });
+      await refresh((g, entry, result) => {
+        result.sequence++;
+      });
+      // A newer incomplete transfer is not the latest complete generation.
+      await refresh((g) => {
+        report.generations.push({
+          ...g,
+          generation: randomBytes(32).toString("hex"),
+          sequence: g.sequence + 1,
+          status: "INCOMPLETE",
+          verification: "NONE",
+          verifiedUnix: 0,
+        });
+      }, f.bytes);
+    } finally {
+      await isolated.close();
+    }
+  });
   await test("operator and recovery certificates limit keyboard previews to the permitted domain and actions", async () => {
     const actors = new Set();
     for (const [role, kinds] of [

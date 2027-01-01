@@ -407,6 +407,7 @@ function pairs(container, values) {
     dl.append(localized("dt", name), valueCell("dd", value));
   }
   container.append(dl);
+  return dl;
 }
 function labelTable(wrap) {
   const labels = Array.from(wrap.querySelectorAll("th"), (th) => th.textContent);
@@ -1578,6 +1579,7 @@ async function loadDomain(pull = null, prepared = null) {
   invalidateCommand();
   invalidateConfigPreview();
   state.loading = true;
+  showLatestLogicalBytes();
   clearRestoreControl();
   $("peer-capacity")?.remove();
   $("jobs").querySelector("table")?.removeAttribute("aria-describedby");
@@ -1666,6 +1668,7 @@ function checkDomainDeadline() {
   if (!warning.textContent) warning.textContent = tr("deadlineReached");
   if (state.deadlineReached) return;
   state.deadlineReached = true;
+  showLatestLogicalBytes();
   retentionPanel.sync();
   renderDiscovery();
   renderSchedule();
@@ -2697,7 +2700,7 @@ function generationLabel(g) {
 
 // As in latestCompleteSnapshotMetric, order the full local inventory by generation
 // sequence. Neither the report number nor a later scrub advances the snapshot.
-function latestKnownComplete(report) {
+function latestLocalComplete(report) {
   if (
     report.inventoryState !== "OBSERVED" ||
     !coverageTime(report.observedUnix) ||
@@ -2728,12 +2731,58 @@ function latestKnownComplete(report) {
       return null;
     if (!latest || g.sequence > latest.sequence) latest = g;
   }
+  return latest;
+}
+
+function latestKnownComplete(report, latest) {
   if (!latest) return null;
   return [
     generationLabel(latest),
     `${tr("snapshotTime")} ${date(latest.createdUnix)}`,
     `${tr("reportTime")} ${date(report.observedUnix)}`,
   ].join(" · ");
+}
+
+// A newer selected restore can coexist with the last whole restore. Use the
+// latter's exact count only for this copy, never as a filesystem total.
+function latestLogicalMeasurement(report, latest, copyObservedAt) {
+  const measurement = latest && report.verifiedRestores.get(latest.generation)?.logicalMeasurement;
+  const p = state.policy;
+  const until = p && domainDeadline(p);
+  if (
+    !measurement ||
+    !copyObservedAt ||
+    !until ||
+    commandsBlocked() ||
+    !positiveInteger(p.writerEpoch) ||
+    report.observedUnix >= until ||
+    measurement.measuredUnix < latest.createdUnix
+  )
+    return;
+  const matches = report.commands.filter((c) => c.operationId === measurement.operationId);
+  const [command] = matches;
+  if (
+    matches.length !== 1 ||
+    command.generation !== latest.generation ||
+    command.verifiedUnix !== measurement.measuredUnix ||
+    command.restore?.restored?.sequence !== latest.sequence ||
+    command.restore.restored.epoch !== p.writerEpoch ||
+    restoredCommandBytes(command, report) !== measurement.logicalBytes
+  )
+    return;
+  return measurement;
+}
+
+function showLatestLogicalBytes(measurement) {
+  const cell = $("latest-logical-bytes");
+  if (!cell) return;
+  if (!measurement) {
+    delete cell.dataset.bytes;
+    cell.textContent = tr("unknown");
+    return;
+  }
+  cell.dataset.bytes = measurement.logicalBytes;
+  cell.textContent = `${measurement.logicalBytes} · ${tr("fullRestore")} ${date(measurement.measuredUnix)}`;
 }
 
 function restoredCommandBytes(c, report) {
@@ -2855,7 +2904,8 @@ function renderReport() {
   renderExternalCopies();
   if (!r) return;
   const s = r.space || {};
-  pairs($("space"), [
+  const latest = latestLocalComplete(r);
+  const space = pairs($("space"), [
     ["space", label(s.state)],
     ["spaceScope", s.scope],
     ["accounted", s.accountedBytes],
@@ -2864,9 +2914,13 @@ function renderReport() {
     ["free", s.freeBytes],
     ["reserved", s.reservedBytes],
     ["observed", date(s.observedUnix)],
-    ["latestKnownComplete", latestKnownComplete(r)],
+    ["latestKnownComplete", latestKnownComplete(r, latest)],
   ]);
   const copyObservedAt = assignedCopyObservation(r);
+  const bytes = el("dd");
+  bytes.id = "latest-logical-bytes";
+  space.append(localized("dt", "latestLogicalBytes"), bytes);
+  showLatestLogicalBytes(latestLogicalMeasurement(r, latest, copyObservedAt));
   for (const g of r.generations)
     if (ID.test(g.generation)) $("generation-list").append(new Option(g.generation, g.generation));
   table(
