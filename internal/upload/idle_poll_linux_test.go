@@ -78,7 +78,7 @@ func TestWaitingUploadWorkerBoundsTargetPolling(t *testing.T) {
 				}
 				return false
 			})
-			raw := f.plan(t, target, 3, 180000)
+			raw := f.plan(t, target, 3, handoffSpanMillis)
 			worker := idleUploadWorker(t, f, raw)
 			workerProcess := f.prepare(t, target, raw, worker)
 			journal, err := Open(workerProcess.config.Directory, raw, workerProcess.config.Worker, f.authority, false)
@@ -129,7 +129,7 @@ func TestWaitingUploadBackoffCancellationKeepsPin(t *testing.T) {
 		}
 		return false
 	})
-	raw := f.plan(t, target, 3, 180000)
+	raw := f.plan(t, target, 3, handoffSpanMillis)
 	worker := idleUploadWorker(t, f, raw)
 	workerProcess := f.prepare(t, target, raw, worker)
 	j, err := Open(workerProcess.config.Directory, raw, workerProcess.config.Worker, f.authority, false)

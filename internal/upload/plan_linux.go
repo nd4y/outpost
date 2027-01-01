@@ -177,8 +177,43 @@ func BuildFromCatalog(ctx context.Context, trust generation.Trust, id string, ra
 	return buildCatalogPlan(ctx, trust, id, raw, p, planner, fetch)
 }
 
+// A new multi-worker assignment must leave 10 seconds of the 120 second
+// failover target for detecting the handoff and starting the next request.
+// A single executor has no failover target. Preserve all historical leases:
+// this is an issuance check, never a reinterpretation of signed bytes.
+const handoffSpanMillis = int64(110000)
+
+// longestOwnerRun bounds consecutive slots across every part's starting
+// offset and every possible rendezvous order. Each tier in owner is a
+// subsequence of the previous tier. While both contain multiple workers,
+// the last worker of one tier cannot also be first in the next. Only a
+// unique heaviest worker has a single-worker tail. It can touch the same
+// worker on one side of that tail, but not both: its heaviest competitor
+// comes either before it in both multi-worker tiers or after it in both.
+func (p Plan) longestOwnerRun() int64 {
+	if len(p.Workers) < 2 {
+		return 0
+	}
+	var first, second int
+	for _, w := range p.Workers {
+		weight := max(1, w.Weight)
+		if weight > first {
+			first, second = weight, first
+		} else if weight > second {
+			second = weight
+		}
+	}
+	return int64(first-second) + 1
+}
+
+// Call only after policy has checked the slot and weight bounds. The
+// publication assignment always rotates after one slot.
+func (p Plan) withinHandoffBudget() bool {
+	return p.SlotMillis*p.longestOwnerRun() <= handoffSpanMillis
+}
+
 func buildAllowed(trust generation.Trust, p Plan, planner ed25519.PrivateKey) bool {
-	return p.Format == Format && p.policy() == nil && len(planner) == ed25519.PrivateKeySize &&
+	return p.Format == Format && p.policy() == nil && p.withinHandoffBudget() && len(planner) == ed25519.PrivateKeySize &&
 		p.Profile.Namespace == storage.Hash([]byte(trust.Domain+"/"+trust.Repository))
 }
 

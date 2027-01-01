@@ -26,6 +26,14 @@ By default, rendezvous ordering assigns each physical part to one worker per tim
 
 Each worker has its own durable journal and source-generation pin. Journal writes flush the file, atomically rename it and flush the directory under a process lock. A restart resumes the same binding; changed plans cannot silently reuse the journal or remote operation ID. An interrupted initialization fails closed. Successful full verification releases the pin; interrupted work retains it. `CleanupPending` reports a failed release without undoing publication. Plan expiry stops further work; it does not retract ciphertext already sent. Credential distribution and automatic cleanup of abandoned journals, claims, probes and pins are not implemented.
 
+### Budget the handoff before signing
+
+To meet the 120-second failover target on a healthy system, new direct plans and delegations with at least two workers leave 10 seconds for detection and request startup. The remaining 110 seconds cover the longest possible run of consecutive slots for one part. For weights `a` and `b`, the two largest in descending order, require `(a - b + 1) * slotMillis <= 110000`. Use 1 for an omitted weight or zero. Each tier of the weighted cycle keeps the previous tier's relative order. Only the single heaviest worker can own a tail of consecutive slots, and that tail can join one neighboring slot, including at the wrap. Balanced plans and publication rotate every slot.
+
+With weights 4, 1, 1 the maximum slot is 27500 ms. At 27501 ms the signer rejects the plan before reading part payloads. Reduce the slot or the weight difference, ensure each slot still allows a claim and a part write, then issue a new operation. With equal weights the maximum is 110000 ms. A single worker still allows up to 300000 ms and has no automatic handoff.
+
+Existing signed plans, journal bindings and derivations from existing delegations retain their original timing. To shorten a legacy slot, issue a replacement. Assignment eligibility alone cannot establish the actual failover time. Keep a second admitted worker online with current credentials and sufficient time before expiry. Measure its first PUT after losing a worker on each target protocol under AT-15.
+
 ### Balanced assignment for a new signed plan
 
 To opt in, set `plan.assignment` to `balanced-v1` in the request for `outpost upload-plan-build`. Use a new `operationId` and first check that the planner and every participating worker support this mode. Only directly signed plans qualify. Delegated plans are excluded. Each worker must have effective weight 1. Omit `weight` or set it to 0 or 1. Omitting `assignment` or setting it to an empty string preserves the previous policy. Existing signed plans keep their original part assignments and claims.
@@ -316,7 +324,7 @@ Full network and cost accounting, real endpoint limits and ACLs, low-memory and 
 
 ## Controlled latency profile
 
-The opt-in `OUTPOST_UPLOAD_LATENCY_PROFILE=1` profile requires the admitted `OUTPOST_TEST_ROOT`, uses the same 3 MiB input and three independent worker processes, and fixes the part delay at150ms before execution. It checks a speedup of at least1.5 without changing the120s child timeout or180000ms assignment slot. The default40ms regression remains separate.
+The opt-in `OUTPOST_UPLOAD_LATENCY_PROFILE=1` profile requires the admitted `OUTPOST_TEST_ROOT`, uses the same 3 MiB input and three independent worker processes, and fixes the part delay at150ms before execution. It checks a speedup of at least1.5 with a 120-second child timeout and a 110000 ms assignment slot for both comparison arms. Earlier 180000 ms profiles describe historical runs. The default40ms regression remains separate.
 
 `TestThreeProcessesAndIndependentCloudRecovery` remains the original control. `TestBalancedThreeProcessesAndIndependentCloudRecovery` measures `balanced-v1` separately using the same input size, delays, timeouts, assignment slot and verification steps. Both tests require at least 1.5x speedup in the 150 ms profile for each protocol. Report each result separately. Earlier measurements, including failed runs, remain evidence for the original control only.
 

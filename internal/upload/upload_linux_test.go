@@ -369,7 +369,7 @@ func compareCloudRecovery(t *testing.T, assignment string, accounts bool) {
 			f := newFixture(t)
 			// Bound child execution and assignment independently of per-part delay.
 			f.childTimeout = 120 * time.Second
-			const slotMillis = 180000
+			const slotMillis = 110000
 			var restricted restrictedCloudHolder
 			denied := 0
 			baseline, singleGate := accountEndpoint(t, f, kind, latency, 1, accounts)

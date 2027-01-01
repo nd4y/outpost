@@ -6385,7 +6385,13 @@
       "id": "REQ-27",
       "workstream": "external",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/storage", "internal/upload", "internal/worker"],
+      "implementation": [
+        "internal/storage",
+        "internal/upload",
+        "internal/worker",
+        "internal/upload/plan_linux.go",
+        "internal/upload/delegation_linux.go"
+      ],
       "checks": [
         {
           "path": "internal/upload/queue_handoff_linux_test.go",
@@ -6642,10 +6648,30 @@
         {
           "path": "internal/worker/cloud_linux_test.go",
           "name": "TestWorkerPrefersAvailableUploadTarget"
+        },
+        {
+          "path": "internal/upload/handoff_bound_linux_test.go",
+          "name": "TestExecutorSpanBoundsAllWeightedCycles"
+        },
+        {
+          "path": "internal/upload/handoff_bound_linux_test.go",
+          "name": "TestExecutorSpanBalancedPublicationAndFallback"
+        },
+        {
+          "path": "internal/upload/handoff_issue_linux_test.go",
+          "name": "TestHandoffDirectSigningBudget"
+        },
+        {
+          "path": "internal/upload/handoff_issue_linux_test.go",
+          "name": "TestHandoffDelegationSigningBudget"
+        },
+        {
+          "path": "internal/upload/handoff_issue_linux_test.go",
+          "name": "TestHandoffHistoricalSignaturesRemainReadable"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
-      "remaining": "Measure concurrency, progress and resource costs for the admitted worker, account and link profiles. Target ordering is local and preserves signed assignments. It does not coordinate request budgets across different processes."
+      "remaining": "New multi-worker plans and delegations bound the worst consecutive assignment to 110 seconds, leaving ten seconds within the 120-second start target. Original signed leases remain readable. The actual first PUT still depends on healthy resources and authorization. Measure concurrency, progress and resource costs for the admitted worker, account and link profiles. Target ordering is local and preserves signed assignments. It does not coordinate request budgets across different processes."
     },
     {
       "id": "REQ-28",

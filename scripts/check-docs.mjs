@@ -147,6 +147,23 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-27"],
+    "internal/upload/handoff_bound_linux_test.go",
+    "TestExecutorSpanBoundsAllWeightedCycles",
+  ],
+  [
+    ["REQ-27"],
+    "internal/upload/handoff_bound_linux_test.go",
+    "TestExecutorSpanBalancedPublicationAndFallback",
+  ],
+  [["REQ-27"], "internal/upload/handoff_issue_linux_test.go", "TestHandoffDirectSigningBudget"],
+  [["REQ-27"], "internal/upload/handoff_issue_linux_test.go", "TestHandoffDelegationSigningBudget"],
+  [
+    ["REQ-27"],
+    "internal/upload/handoff_issue_linux_test.go",
+    "TestHandoffHistoricalSignaturesRemainReadable",
+  ],
+  [
     ["REQ-31", "REQ-45"],
     "internal/management/retention_policy_linux_test.go",
     "TestManagementDomainPolicyReportsSignedRetirementMinimum",

@@ -48,6 +48,9 @@ func SignDelegation(d Delegation, planner ed25519.PrivateKey) ([]byte, error) {
 	if e := d.validate(Authority{d.Trust, planner.Public().(ed25519.PublicKey)}); e != nil {
 		return nil, e
 	}
+	if !d.template().withinHandoffBudget() {
+		return nil, ErrDenied
+	}
 	d.Signature = nil
 	raw, e := json.Marshal(d)
 	if e != nil || len(raw) > MaxDelegation-128 {
