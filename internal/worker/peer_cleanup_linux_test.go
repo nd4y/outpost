@@ -105,6 +105,9 @@ func TestWorkerPullRetriesOnlyPendingLeaseAfterRestart(t *testing.T) {
 		}
 		var proof peer.Result
 		must(t, json.Unmarshal(j.Receipt, &proof))
+		if stableRepairReceipt(j, pull.Operation) == proof.CleanupPending {
+			t.Fatal("repair baseline did not distinguish pending and released transfer holds")
+		}
 		j.Receipt = nil // Compare the decoded result separately from the other job fields.
 		return j, proof
 	}

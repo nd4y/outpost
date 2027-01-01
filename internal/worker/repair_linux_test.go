@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/generation"
+	"github.com/nd4y/outpost/internal/peer"
 	"io"
 	"net/http"
 	"os"
@@ -134,7 +135,7 @@ func exerciseRepairWindow(t *testing.T, damage func(*testing.T, *fixture, int) g
 		a, _ := json.Marshal(pair[0])
 		b, _ := json.Marshal(pair[1])
 		if !bytes.Equal(a, b) {
-			t.Fatal("automatic repair rewrote original operation")
+			t.Fatalf("automatic repair changed a settled job (kind=%s binding=%t attempts=%t receipt=%t timestamp=%t)", pair[0].Job.Kind, pair[0].Binding != pair[1].Binding, pair[0].Attempts != pair[1].Attempts, !bytes.Equal(pair[0].Receipt, pair[1].Receipt), pair[0].UpdatedUnix != pair[1].UpdatedUnix)
 		}
 	}
 	stopA()
@@ -168,6 +169,16 @@ func exerciseRepairWindow(t *testing.T, damage func(*testing.T, *fixture, int) g
 
 // Each dependent transfer gets its own observation window. Keep the polls
 // sparse and bound contention on the same journal the workers are updating.
+// A committed transfer can still be releasing a hold. Its outer result
+// legitimately changes exactly once when that release is acknowledged.
+// Compare the entire original job byte for byte only after this boundary.
+func stableRepairReceipt(job JobState, operation string) bool {
+	var proof peer.Result
+	return job.Phase == "COMPLETE" && job.Job.Operation == operation && job.Job.Generation != "" &&
+		json.Unmarshal(job.Receipt, &proof) == nil && !proof.CleanupPending &&
+		proof.Receipt.Generation == job.Job.Generation && proof.Receipt.Operation == operation
+}
+
 func waitRepairReceipt(t *testing.T, w *Worker, operation, stage string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -190,8 +201,11 @@ func waitRepairReceipt(t *testing.T, w *Worker, operation, stage string) {
 			phase = "ABSENT"
 			if found {
 				phase = job.Phase
-				if phase == "COMPLETE" && len(job.Receipt) > 0 && !bytes.Equal(job.Receipt, []byte("null")) {
+				if stableRepairReceipt(job, operation) {
 					return
+				}
+				if phase == "COMPLETE" {
+					phase = "AWAITING_SETTLED_RECEIPT"
 				}
 			}
 		}
