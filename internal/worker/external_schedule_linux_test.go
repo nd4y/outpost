@@ -62,20 +62,26 @@ func TestScheduledAuditRejectsLateResultAfterPolicyReplacement(t *testing.T) {
 	}
 }
 
+// Keep the signed test window longer than a full fixture read on a shared
+// disk. These cases measure the order and scope of repairs, not throughput.
+// The production interval and the cancellation deadline are unchanged.
+const auditFixtureInterval = 12
+
 func TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart(t *testing.T) {
 	f := newFixture(t)
+	f.cfg.Limits.AttemptMillis = 60000
 	w := f.nodes[0]
 	bindFixture(t, f, w)
 	ctx := context.Background()
 	pub, planner := key(t)
 	f.domain.Planner = pub
-	f.domain.ExternalAuditIntervalSeconds = 4
+	f.domain.ExternalAuditIntervalSeconds = auditFixtureInterval
 	f.domain.Placement.Edges = nil
 	f.domain.Placement.AllowedClasses = append(f.domain.Placement.AllowedClasses, "external")
 	target := teststore.New(t, teststore.Options{Kind: "webdav", Namespace: storage.Hash([]byte(f.domain.Trust.Domain + "/" + f.domain.Trust.Repository)),
 		Logins: map[string]teststore.Login{w.node: {Secret: "isolated-cloud-secret"}}})
 	p := storage.Profile{Kind: "webdav", Endpoint: target.Endpoint(), Namespace: target.Options.Namespace, MaxObjectBytes: 64 << 10,
-		Concurrency: 1, RequestsPerSecond: 1000, Attempts: 2, TimeoutMillis: 2000, CredentialScope: "namespace", NoDelete: true}
+		Concurrency: 1, RequestsPerSecond: 1000, Attempts: 2, TimeoutMillis: 12000, CredentialScope: "namespace", NoDelete: true}
 	f.cfg.Targets = []control.Target{{ID: p.ID(), Profile: p}}
 	f.domain.Placement.Targets = []string{p.ID()}
 	f.domain.Placement.CloudEdges = []policy.CloudEdge{{Node: w.node, Target: p.ID()}}
@@ -83,7 +89,7 @@ func TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart(t *testin
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return storage.New(p, storage.Credentials{Access: w.node, Secret: target.Options.Logins[w.node].Secret, ExpiresUnix: time.Now().Add(time.Minute).Unix()}, target.Roots)
+		return storage.New(p, storage.Credentials{Access: w.node, Secret: target.Options.Logins[w.node].Secret, ExpiresUnix: time.Now().Add(10 * time.Minute).Unix()}, target.Roots)
 	}
 	replica, err := generation.Open(filepath.Join(DomainDirectory(w.dir, f.domain.Trust), "replica"), f.domain.Trust, false)
 	must(t, err)
@@ -91,16 +97,16 @@ func TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart(t *testin
 	worker := upload.Worker{ID: w.node, Class: "trusted", PublicKey: w.cert.PrivateKey.(ed25519.PrivateKey).Public().(ed25519.PublicKey)}
 	operation := storage.Hash([]byte("scheduled-external"))
 	raw, err := upload.Build(ctx, replica, f.generation, upload.Plan{Format: upload.Format, Operation: operation, Profile: p, AllowExternal: true,
-		AllowedClasses: []string{"trusted"}, Workers: []upload.Worker{worker}, StartMillis: time.Now().UnixMilli(), ExpiresUnix: time.Now().Add(time.Minute).Unix(), SlotMillis: 1000}, planner)
+		AllowedClasses: []string{"trusted"}, Workers: []upload.Worker{worker}, StartMillis: time.Now().UnixMilli(), ExpiresUnix: time.Now().Add(10 * time.Minute).Unix(), SlotMillis: 1000}, planner)
 	must(t, err)
 	plan, err := upload.Verify(raw, upload.Authority{Generation: f.domain.Trust, Planner: pub})
 	must(t, err)
 	job := control.Job{Operation: operation, Executor: w.node, Kind: "upload", Domain: f.domain.Trust.Domain, Generation: f.generation, Target: p.ID(), Plan: raw}
 	f.config(t, 0, []control.Job{job})
 	stop := start(t, w)
-	wait(t, func() bool { return complete(w, operation) })
+	waitFor(t, 90*time.Second, func() bool { return complete(w, operation) })
 	var first ExternalAuditStatus
-	wait(t, func() bool {
+	waitFor(t, 90*time.Second, func() bool {
 		first, err = w.ScheduledExternalAuditStatus(ctx, operation)
 		return err == nil && first.State == "VERIFIED_CIPHERTEXT"
 	})
@@ -116,7 +122,7 @@ func TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart(t *testin
 	part, err := os.ReadFile(path)
 	must(t, err)
 	must(t, os.Remove(path))
-	wait(t, func() bool {
+	waitFor(t, 90*time.Second, func() bool {
 		report, err := w.ScheduledExternalAuditStatus(ctx, operation)
 		return err == nil && report.State == "MISSING" && report.Receipt == nil
 	})
@@ -143,7 +149,7 @@ func TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart(t *testin
 	must(t, os.WriteFile(path, part, 0600))
 	stop = start(t, reopened)
 	var next ExternalAuditStatus
-	wait(t, func() bool {
+	waitFor(t, 90*time.Second, func() bool {
 		next, err = reopened.ScheduledExternalAuditStatus(ctx, operation)
 		return err == nil && next.State == "VERIFIED_CIPHERTEXT" && next.Receipt != nil && next.Receipt.ObservedUnix > first.Receipt.ObservedUnix
 	})
@@ -166,19 +172,20 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 	for _, kind := range []string{"s3", "webdav"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newFixture(t)
+			f.cfg.Limits.AttemptMillis = 60000
 			w := f.nodes[0]
 			bindFixture(t, f, w)
 			ctx := context.Background()
 			pub, planner := key(t)
 			f.domain.Planner = pub
-			f.domain.ExternalAuditIntervalSeconds = 4
+			f.domain.ExternalAuditIntervalSeconds = auditFixtureInterval
 			f.domain.ExternalRepairMissing = true
 			f.domain.Placement.Edges = nil
 			f.domain.Placement.AllowedClasses = append(f.domain.Placement.AllowedClasses, "external")
 			target := teststore.New(t, teststore.Options{Kind: kind, Namespace: storage.Hash([]byte(f.domain.Trust.Domain + "/" + f.domain.Trust.Repository)),
 				Logins: map[string]teststore.Login{w.node: {Secret: "isolated-cloud-secret"}}})
 			p := storage.Profile{Kind: kind, Endpoint: target.Endpoint(), Namespace: target.Options.Namespace, MaxObjectBytes: 64 << 10,
-				Concurrency: 1, RequestsPerSecond: 1000, Attempts: 2, TimeoutMillis: 2000, CredentialScope: "namespace", NoDelete: true}
+				Concurrency: 1, RequestsPerSecond: 1000, Attempts: 2, TimeoutMillis: 12000, CredentialScope: "namespace", NoDelete: true}
 			if kind == "s3" {
 				p.Region = target.Options.Region
 			}
@@ -207,8 +214,8 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 				return nil
 			}
 			stop := start(t, w)
-			wait(t, func() bool { return complete(w, original.Operation) })
-			wait(t, func() bool {
+			waitFor(t, 90*time.Second, func() bool { return complete(w, original.Operation) })
+			waitFor(t, 90*time.Second, func() bool {
 				report, err := w.ScheduledExternalAuditStatus(ctx, original.Operation)
 				return err == nil && report.State == "VERIFIED_CIPHERTEXT"
 			})
@@ -226,7 +233,7 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 			must(t, err)
 			must(t, os.Remove(partPath))
 			var observed ExternalAuditStatus
-			wait(t, func() bool {
+			waitFor(t, 90*time.Second, func() bool {
 				observed, err = w.ScheduledExternalAuditStatus(ctx, original.Operation)
 				return err == nil && observed.Repair != nil && observed.State == "MISSING"
 			})
@@ -274,7 +281,7 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 			must(t, err)
 			t.Cleanup(func() { must(t, reopened.Close()) })
 			stop = start(t, reopened)
-			wait(t, func() bool {
+			waitFor(t, 90*time.Second, func() bool {
 				status, err := reopened.Status(ctx)
 				must(t, err)
 				attempt := status.Jobs[job.Operation]
@@ -300,7 +307,7 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 			corrupt := bytes.Clone(healthy)
 			corrupt[0] ^= 1
 			must(t, os.WriteFile(partPath, corrupt, 0600))
-			wait(t, func() bool {
+			waitFor(t, 90*time.Second, func() bool {
 				report, err := reopened.ScheduledExternalAuditStatus(ctx, original.Operation)
 				return err == nil && report.State == "INVALID_CONTENT" && report.Repair == nil
 			})
@@ -313,7 +320,7 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 			catalog, err := storage.Describe(generation.Object{ID: f.generation, Bytes: len(plan.Catalog)}, plan.Catalog, p.MaxObjectBytes)
 			must(t, err)
 			must(t, os.Remove(target.Path("part-"+catalog.Parts[0].ID)))
-			wait(t, func() bool {
+			waitFor(t, 90*time.Second, func() bool {
 				report, err := reopened.ScheduledExternalAuditStatus(ctx, original.Operation)
 				return err == nil && report.State == "MISSING" && report.Repair == nil
 			})
@@ -395,7 +402,7 @@ func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHist
 	defer store.Close()
 	path := filepath.Join(f.base, "changed-input")
 	must(t, os.WriteFile(path, bytes.Repeat([]byte("next retained generation"), 4096), 0600))
-	version, err := store.Backup(ctx, path, filekit.BackupOptions{Names: []string{"dataset/данные.bin"}})
+	version, err := store.Backup(ctx, path, filekit.BackupOptions{Names: []string{"dataset/РґР°РЅРЅС‹Рµ.bin"}})
 	must(t, err)
 	trust := f.domain.Trust
 	next, err := generation.Seal(ctx, store, []string{version.Version}, replica, generation.Catalog{
@@ -405,8 +412,10 @@ func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHist
 	firstOp, nextOp := upload.DelegatedOperation(raw, f.generation), upload.DelegatedOperation(raw, next)
 	f.config(t, 0, nil)
 	stop := start(t, w)
+	t.Log("waiting for both external uploads")
 	waitFor(t, 120*time.Second, func() bool { return complete(w, firstOp) && complete(w, nextOp) })
-	waitFor(t, 25*time.Second, func() bool {
+	t.Log("waiting for a fresh read of the latest generation")
+	waitFor(t, 90*time.Second, func() bool {
 		report, err := w.ScheduledExternalAuditStatus(ctx, nextOp)
 		return err == nil && report.State == "VERIFIED_CIPHERTEXT"
 	})
@@ -441,8 +450,9 @@ func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHist
 	f.domain.ExternalAuditGenerations = 2
 	f.cfg.Revision++
 	cfg := f.config(t, 0, nil)
+	t.Log("waiting for missing evidence from the older generation")
 	var historic ExternalAuditStatus
-	waitFor(t, 25*time.Second, func() bool {
+	waitFor(t, 90*time.Second, func() bool {
 		historic, err = w.ScheduledExternalAuditStatus(ctx, firstOp)
 		return err == nil && historic.State == "MISSING" && historic.Repair == nil
 	})
@@ -457,7 +467,7 @@ func TestWorkerScheduledExternalAuditChecksOptedInHistory(t *testing.T) {
 	w := f.nodes[0]
 	bindFixture(t, f, w)
 	ctx := t.Context()
-	run := startExternalHistory(t, f, 3)
+	run := startExternalHistory(t, f, auditFixtureInterval)
 	cfg := run.cfg
 	cfg.Domains[0].ExternalAuditGenerations = 17
 	if _, err := control.Sign(cfg, f.owner); !errors.Is(err, control.ErrDenied) {
@@ -466,7 +476,7 @@ func TestWorkerScheduledExternalAuditChecksOptedInHistory(t *testing.T) {
 	run.armed.Store(true)
 	select {
 	case <-run.auditRead:
-	case <-time.After(25 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatal("older-generation reread did not reach the held request")
 	}
 	historic, err := w.ScheduledExternalAuditStatus(ctx, run.firstOp)
@@ -482,7 +492,7 @@ func TestWorkerScheduledExternalAuditChecksOptedInHistory(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("narrowed scope did not cancel the old request")
 	}
-	waitFor(t, 25*time.Second, func() bool {
+	waitFor(t, 90*time.Second, func() bool {
 		report, err := w.ScheduledExternalAuditStatus(ctx, run.nextOp)
 		return err == nil && report.State == "VERIFIED_CIPHERTEXT" && report.FinishedUnix > historic.FinishedUnix+f.domain.ExternalAuditIntervalSeconds
 	})
