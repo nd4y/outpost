@@ -1637,7 +1637,8 @@
         "internal/observation",
         "cmd/outpost",
         "internal/management/peer_discovery_view_linux.go",
-        "internal/worker/telemetry_discovery_linux.go"
+        "internal/worker/telemetry_discovery_linux.go",
+        "scripts/source_console.py"
       ],
       "checks": [
         {
@@ -1743,6 +1744,34 @@
         {
           "path": "internal/worker/telemetry_discovery_linux_test.go",
           "name": "TestWorkerTelemetryDiscoveryRequiresCompleteScope"
+        },
+        {
+          "path": "internal/sourceagent/standby_console_process_linux_test.go",
+          "name": "TestSourceConsoleStandbyRestoresThreeGenerations"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_both_target_orders_keep_the_primary_grant"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_requires_exactly_two_targets_and_one_copy"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_requires_distinct_https_origins_and_private_authorities"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_matches_revision_window_and_authority_scope"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_pins_companion_bytes_and_path_after_validation"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_excludes_schedule_renewal_and_prepared_exports"
         }
       ],
       "acceptance": ["AT-06", "AT-07", "AT-08", "AT-19", "AT-27"],
@@ -4853,6 +4882,58 @@
         {
           "path": "internal/sourceagent/schedule_renewal_process_linux_test.go",
           "name": "TestSourceConsoleScheduleRenewalRestoresBothGenerations"
+        },
+        {
+          "path": "internal/sourceagent/standby_console_process_linux_test.go",
+          "name": "TestSourceConsoleStandbyRestoresThreeGenerations"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_both_target_orders_keep_the_primary_grant"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_requires_exactly_two_targets_and_one_copy"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_requires_distinct_https_origins_and_private_authorities"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_matches_revision_window_and_authority_scope"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_pins_companion_bytes_and_path_after_validation"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_excludes_schedule_renewal_and_prepared_exports"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_only_a_reopened_complete_checkpoint_confirms_the_receiver"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_recovering_standby_completion_preserves_the_primary_checkpoint"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_active_standby_readback_keeps_the_previous_primary_receipt"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_unknown_receiver_is_never_an_admitted_operation"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_receipt_copies_and_milestones_must_agree"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_receiver_cannot_change_during_checkpoint_export"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -5518,7 +5599,9 @@
         "internal/management/external_history_linux.go",
         "internal/management/generation_external_coverage_linux.go",
         "internal/worker/reporting_linux.go",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "scripts/source_console.py",
+        "scripts/source_console_ui.py"
       ],
       "checks": [
         {
@@ -5992,10 +6075,58 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
+        },
+        {
+          "path": "internal/sourceagent/standby_console_process_linux_test.go",
+          "name": "TestSourceConsoleStandbyRestoresThreeGenerations"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_only_a_reopened_complete_checkpoint_confirms_the_receiver"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_recovering_standby_completion_preserves_the_primary_checkpoint"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_active_standby_readback_keeps_the_previous_primary_receipt"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_unknown_receiver_is_never_an_admitted_operation"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_standby_receipt_copies_and_milestones_must_agree"
+        },
+        {
+          "path": "scripts/test_source_standby_agent.py",
+          "name": "test_receiver_cannot_change_during_checkpoint_export"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_choice_and_capture_explain_single_copy_and_exact_predecessor"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_completed_generation_shows_only_the_confirmed_receiver_role"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_unbound_or_malformed_receipt_never_names_a_holder"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_resume_keeps_receiver_and_blocked_recheck_cannot_capture"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_receiver_head_confirmation_requires_explicit_new_backup"
         }
       ],
       "acceptance": ["AT-01", "AT-24"],
-      "remaining": "An upgraded observer can include recent scheduled external audits across an explicitly selected retained history. Each target and generation keeps its own observation and expiry. The owner view compares each generation with assignments under a selected active policy. Confirm behavior across the admitted topology during maintenance, epoch transitions and recovery after journal loss. Paired capture keeps independent readiness and the existing signed two-copy release threshold. Distributed coverage and full timing acceptance remain open. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
+      "remaining": "A local best-effort panel reopens the authenticated copy receipt for a single-copy standby. This historical evidence does not certify current availability or retention on either receiver. An upgraded observer can include recent scheduled external audits across an explicitly selected retained history. Each target and generation keeps its own observation and expiry. The owner view compares each generation with assignments under a selected active policy. Confirm behavior across the admitted topology during maintenance, epoch transitions and recovery after journal loss. Paired capture keeps independent readiness and the existing signed two-copy release threshold. Distributed coverage and full timing acceptance remain open. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
     },
     {
       "id": "REQ-24",
@@ -17317,6 +17448,30 @@
         {
           "path": "scripts/test_source_prepared_ui.py",
           "name": "test_export_head_confirmation_requires_separate_capture"
+        },
+        {
+          "path": "internal/sourceagent/standby_console_process_linux_test.go",
+          "name": "TestSourceConsoleStandbyRestoresThreeGenerations"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_choice_and_capture_explain_single_copy_and_exact_predecessor"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_completed_generation_shows_only_the_confirmed_receiver_role"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_unbound_or_malformed_receipt_never_names_a_holder"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_resume_keeps_receiver_and_blocked_recheck_cannot_capture"
+        },
+        {
+          "path": "scripts/test_source_standby_ui.py",
+          "name": "test_receiver_head_confirmation_requires_explicit_new_backup"
         }
       ],
       "acceptance": ["AT-31"],

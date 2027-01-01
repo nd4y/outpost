@@ -528,6 +528,8 @@ Review the paths, receiver, expiry and size. **Edit settings** returns to the fo
 
 #### Existing profile
 
+For a direct source with one required copy and a standby, [check both signed grants and the previous generation](source-agent.md#standby-in-the-source-console) before starting the local panel.
+
 For a signed application export or read-only filesystem view, follow [the producer profile instructions](prepared-exports.md#local-source-console) before opening the panel. Keep its signer and the publication of a new export separate from the capture action.
 
 If you prepared `source.json` manually, use `--config` instead. Keep both configuration files private to the operator (`0600`). In `/absolute/console.json`, set `op` to the verified executable and `revision` to its full commit.

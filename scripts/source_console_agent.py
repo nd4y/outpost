@@ -1,4 +1,4 @@
-"""Narrow Linux CLI adapter for one direct, single-receiver source."""
+"""Narrow Linux CLI adapter for direct, single-copy sources."""
 import base64
 import ctypes
 import errno
@@ -474,7 +474,7 @@ def check_grant(grant, local, profile):
     require(grant["notBefore"] <= int(time.time()) < grant["expiresUnix"])
 
 
-def _check_grant_fields(grant, local, profile):
+def _check_grant_fields(grant, local, profile, *, companion=None):
     # This profile carries an ingress identity, not a node class. The operator
     # verifies its trusted placement in the separately signed worker policy.
     require(grant["format"] == "outpost-ingress-authority-1" and grant["source"] == identifier(local["node"])
@@ -491,7 +491,13 @@ def _check_grant_fields(grant, local, profile):
     require(len({binary(local["ownerPublicKey"], 32), binary(trust["writer"], 32),
                  binary(trust["maintenance"], 32)}) == 3)
     domain = identifier(trust["domain"])
-    require(integer(profile["minimumCopies"]) == 1 and profile["copyTargets"] == [grant["ingress"]])
+    targets = profile["copyTargets"]
+    require(integer(profile["minimumCopies"]) == 1)
+    if companion is None:
+        require(targets == [grant["ingress"]])
+    else:
+        pair = [grant["ingress"], identifier(companion)]
+        require(pair[0] != pair[1] and (targets == pair or targets == pair[::-1]))
     selection = profile["selection"]
     integer(selection["entryLimit"], 1, 32768)
     require(set(selection) <= {"rules", "domains", "entryLimit", "labels"} and not selection.get("labels"))
@@ -617,6 +623,34 @@ def _prepared_status(result, method):
         require("milestones" not in result)
 
 
+def _direct_origin(origin):
+    require(type(origin) is str and origin.isascii() and all(32 < ord(c) < 127 for c in origin))
+    url = urlsplit(origin)
+    require(url.scheme == "https" and url.hostname and url.username is None and "\\" not in url.netloc
+            and origin == "https://" + url.netloc and (url.port is None or url.port > 0))
+    return url.hostname.rstrip("."), url.port or 443
+
+
+def _standby_grant(config, primary, source, runtime, checkpoints, files):
+    companion = config["companionIngress"]
+    require(set(companion) == {"endpoint", "authorityFile"}
+            and _direct_origin(companion["endpoint"]) != _direct_origin(config["endpoint"]))
+    path = absolute(companion["authorityFile"])
+    require(path not in files and not any(path.is_relative_to(p) for p in (source, runtime, checkpoints)))
+    raw = read(path, 16 << 10)
+    other = decode(raw)
+    # Mirror the pair admitted by the native agent. Go verifies both owner
+    # signatures before it selects an ingress or opens an existing head.
+    fields = {"format", "profile", "tenant", "source", "ingress", "revision", "maxBytes",
+              "maxObjects", "notBefore", "expiresUnix", "signature", "trust"}
+    require(set(primary) == set(other) == fields
+            and set(primary["trust"]) == {"domain", "repository", "epoch", "writer", "maintenance"})
+    for grant, partner in ((primary, other), (other, primary)):
+        _check_grant_fields(grant, config["local"], config["profile"], companion=partner["ingress"])
+    require(dict(primary, ingress=other["ingress"], signature=other["signature"]) == other)
+    return other, hashlib.sha256(raw).digest()
+
+
 class Agent:
     def __init__(self, op: Path, profile: Path, checkpoints: Path):
         self.op, self.profile, self.checkpoints = op, profile, checkpoints
@@ -626,6 +660,10 @@ class Agent:
         self.export_method = None
         self.consistency = None
         self._confirmed_export = None
+        self.standby = False
+        self._companion = None
+        self.standby_binding = None
+        self._confirmed_receiver = None
         self.schedule_owned = False
         self.policy_file: Path | None = None
         self._renewal_pin = None
@@ -658,17 +696,18 @@ class Agent:
         prepared = config["format"] == "outpost-source-agent-prepared-1"
         allowed = {"format", "profile", "tree", "local", "dataKeyFile", "writerKeyFile", "authorityFile",
                    "endpoint", "limits", "ingressBodyBytesPerSecond"}
+        standby = "standby" in config
+        if standby:
+            require(config["standby"] is True and not prepared and not self.schedule_owned
+                    and candidate_path is None and self._renewal_pin is None)
+            allowed.update(("standby", "companionIngress"))
         if prepared:
             require(candidate_path is None and not self.schedule_owned and self._renewal_pin is None)
             allowed.add("prepared")
         else:
             require(config["format"] == "outpost-source-agent-1")
         require(set(config) <= allowed)
-        origin = config["endpoint"]
-        require(origin.isascii() and all(32 < ord(c) < 127 for c in origin))
-        url = urlsplit(origin)
-        require(url.scheme == "https" and url.hostname and url.username is None and "\\" not in url.netloc
-                and origin == "https://" + url.netloc and (url.port is None or url.port > 0))
+        _direct_origin(config["endpoint"])
         rate = integer(config.get("ingressBodyBytesPerSecond", 0), 0, 1 << 30)
         require(rate == 0 or rate >= 1 << 20)
         check_limits(config["limits"])
@@ -707,14 +746,21 @@ class Agent:
             private(path, 1 << 20)
         signed = read(grant_path, 16 << 10)
         grant = decode(signed)
-        _check_grant_fields(grant, local, profile)
+        companion, second = None, None
+        if standby:
+            companion, second = _standby_grant(config, grant, source, runtime, self.checkpoints, (*files, self.op))
+        else:
+            _check_grant_fields(grant, local, profile)
         limit = integer(profile["maxSourceBytes"], 1, 1 << 60)
         method = _prepared_method(config, source, runtime, self.checkpoints, (*files, self.op), limit) if prepared else None
         digest = hashlib.sha256(signed).digest()
-        binding = (hashlib.sha256(raw).digest(), digest, directory.st_dev,
+        binding = (hashlib.sha256(raw).digest(), digest, second, directory.st_dev,
                    directory.st_ino, executable.st_dev, executable.st_ino, executable.st_ctime_ns)
         require(self._binding is None or self._binding == binding)
         self._binding = binding
+        self.standby = standby
+        self._companion = companion
+        self.standby_binding = digest + second if standby else None
         self.export_method = method
         self.consistency = profile["consistency"]
         self.exclusions = tuple(rule["prefix"] for rule in profile["selection"]["rules"][1:])
@@ -737,7 +783,7 @@ class Agent:
     def _expired_scope(self):
         require(self._renewal_pin is None)
         grant, limit, digest = self._profile_scope()
-        require(self.export_method is None)
+        require(self.export_method is None and not self.standby)
         require(int(time.time()) >= grant["expiresUnix"] and re.fullmatch("[0-9a-f]{40}", self.revision))
         entry = self._installed_entry()
         return (limit, grant["profile"], digest, grant["expiresUnix"], self.revision,
@@ -920,6 +966,12 @@ class Agent:
         require(help_info["format"] == "outpost-cli-1"
                 and help_info["sourceProgress"] == "outpost-source-progress-1")
 
+    def _receiver_grant(self, primary, node):
+        if node == primary["ingress"]:
+            return primary
+        require(self.standby and self._companion is not None and node == self._companion["ingress"])
+        return self._companion
+
     def _status(self, grant, command="source-status", *args, progress=None):
         require(self._scope()[0] == grant)
         if command == "source-status":
@@ -948,8 +1000,10 @@ class Agent:
         require(phase in ("IDLE", "PREPARING", "ACTIVE", "COMPLETE", "ABANDONED"))
         if phase == "IDLE":
             require(seq == 0 and "operation" not in result)
+            if self.standby:
+                require("receiver" not in result)
         else:
-            require(result["receiver"] == grant["ingress"])
+            self._receiver_grant(grant, result["receiver"])
             identifier(result["operation"])
         if phase in ("PREPARING", "ACTIVE"):
             pending = result["pending"]
@@ -959,7 +1013,7 @@ class Agent:
         if phase == "COMPLETE":
             require(seq > 0)
         _prepared_status(result, self.export_method)
-        if self.export_method is not None:
+        if self.export_method is not None or self.standby:
             require(not ({"receivers", "pendingReclaims", "supersededReceivers"} & set(result)))
         return result
 
@@ -993,8 +1047,14 @@ class Agent:
             return item[2].copy()
         return None
 
+    def confirmed_receiver(self, sequence, generation):
+        item = self._confirmed_receiver
+        if self.standby and item is not None and (sequence, generation) == item[:2]:
+            return dict(sequence=sequence, generation=generation, role=item[2])
+        return None
+
     def _existing_checkpoint(self, grant, state):
-        if self._renewed_head is not None or self.export_method is not None:
+        if self._renewed_head is not None or self.export_method is not None or self.standby:
             return self._verified_checkpoint(grant, state, False)
         return self._checkpoint(grant, state)
 
@@ -1011,12 +1071,20 @@ class Agent:
                 and cp["generation"] == generation and cp["view"] == identifier(cp["operation"]))
         binary(cp["signature"], 64)
         receipt = cp["receipt"]
+        if self.standby:
+            # An active successor may be using the other ingress. Its
+            # predecessor remains bound to the receiver in the signed head.
+            grant = self._receiver_grant(grant, receipt["ingress"])
+            if state["phase"] == "COMPLETE":
+                require(state["receiver"] == grant["ingress"])
         # A retained checkpoint can predate renewal. Only the exact signed
         # head reopened by Go is eligible, never a newly advanced capture.
         earliest = grant["notBefore"]
         if retained and self._renewed_head == (sequence, generation):
             earliest = self._anchor_not_before
         verified = integer(receipt["verifiedAt"], earliest, int(time.time()))
+        if self.standby:
+            require(verified < grant["expiresUnix"])
         require(receipt["operation"] == cp["operation"] and receipt["generation"] == generation
                 and receipt["ingress"] == grant["ingress"] and receipt["domain"] == trust["domain"]
                 and receipt["tenant"] == grant["tenant"])
@@ -1073,6 +1141,10 @@ class Agent:
                 and completed["sequence"] == previous + 1 and completed["generation"] != head.get("generation"))
         state = self._status(grant)
         require(all(state[key] == completed[key] for key in ("phase", "sequence", "generation", "operation")))
+        if self.standby:
+            require(state["receiver"] == completed["receiver"])
+            if pending["phase"] == "ACTIVE":
+                require(state["receiver"] == pending["receiver"])
         self._verified_checkpoint(grant, state, True)
         return dict(sequence=state["sequence"], generation=state["generation"])
 
@@ -1353,6 +1425,8 @@ class Agent:
         if "primaryIngressReadback" in state:
             # Go emits this additional evidence only while the job is ACTIVE.
             job = state["job"]
+            if self.standby:
+                grant = self._receiver_grant(grant, state["receiver"])
             receipt = job["receipt"]
             generation = identifier(job["generation"])
             verified = integer(receipt["verifiedAt"], grant["notBefore"], int(time.time()))
@@ -1372,6 +1446,10 @@ class Agent:
             export = Path(staging) / "checkpoint.json"
             latest = self._status(grant, "source-checkpoint", "--output", export)
             require(all(latest[k] == state[k] for k in ("sequence", "generation", "operation", "phase")))
+            if self.standby:
+                require(latest["receiver"] == state["receiver"])
+                if state["phase"] == "COMPLETE":
+                    require(latest["milestones"] == state["milestones"])
             raw = read(export, 65536)
             verified = self._checkpoint(grant, state, raw, retained=not advanced)
             if self.export_method is not None:
@@ -1387,6 +1465,9 @@ class Agent:
             require(read(destination, 65536) == raw)
         if self.export_method is not None and state["phase"] == "COMPLETE":
             self._confirmed_export = state["sequence"], state["generation"], state["prepared"].copy()
+        if self.standby and state["phase"] == "COMPLETE":
+            role = "primary" if state["receiver"] == grant["ingress"] else "standby"
+            self._confirmed_receiver = state["sequence"], state["generation"], role
         return verified
 
     @guarded

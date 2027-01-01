@@ -72,6 +72,10 @@ jobs:
           python3 -B -O scripts/test_source_prepared_agent.py
           python3 -B scripts/test_source_prepared_ui.py
           python3 -B -O scripts/test_source_prepared_ui.py
+          python3 -B scripts/test_source_standby_agent.py
+          python3 -B -O scripts/test_source_standby_agent.py
+          python3 -B scripts/test_source_standby_ui.py
+          python3 -B -O scripts/test_source_standby_ui.py
           python3 -B scripts/test_source_manual_ui.py
           python3 -B -O scripts/test_source_manual_ui.py
           python3 -B scripts/test_source_schedule_agent.py
@@ -409,6 +413,13 @@ jobs:
           cat "$RUNNER_TEMP/prepared-console.log"
           grep -q '^--- PASS: TestSourcePreparedConsoleRestoresBothGenerations ' "$RUNNER_TEMP/prepared-console.log"
           grep -q 'SOURCE_PREPARED_CONSOLE_PASS unchanged=true restart=true captures=2 restores=2' "$RUNNER_TEMP/prepared-console.log"
+
+          export OUTPOST_STANDBY_CONSOLE_FLOW=1
+          go test -count=1 -timeout=600s -run '^TestSourceConsoleStandbyRestoresThreeGenerations$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/standby-console.log" || { cat "$RUNNER_TEMP/standby-console.log"; exit 1; }
+          cat "$RUNNER_TEMP/standby-console.log"
+          grep -q '^--- PASS: TestSourceConsoleStandbyRestoresThreeGenerations ' "$RUNNER_TEMP/standby-console.log"
+          grep -q 'SOURCE_STANDBY_CONSOLE_PASS copies=1 rejected=true receivers=primary,standby,primary restores=3' "$RUNNER_TEMP/standby-console.log"
 
           export OUTPOST_SCHEDULE_RENEWAL_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleRenewalRestoresBothGenerations$' -v ./internal/sourceagent \

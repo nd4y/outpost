@@ -123,6 +123,18 @@ assert(
     "grep -q 'SOURCE_PREPARED_CONSOLE_PASS unchanged=true restart=true captures=2 restores=2'",
   ),
 );
+assert(consoleWorkflow.includes("export OUTPOST_STANDBY_CONSOLE_FLOW=1"));
+assert(consoleWorkflow.includes("-run '^TestSourceConsoleStandbyRestoresThreeGenerations$'"));
+assert(
+  consoleWorkflow.includes(
+    "grep -q '^--- PASS: TestSourceConsoleStandbyRestoresThreeGenerations '",
+  ),
+);
+assert(
+  consoleWorkflow.includes(
+    "grep -q 'SOURCE_STANDBY_CONSOLE_PASS copies=1 rejected=true receivers=primary,standby,primary restores=3'",
+  ),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -158,6 +170,96 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-15", "REQ-19", "REQ-23", "REQ-49"],
+    "internal/sourceagent/standby_console_process_linux_test.go",
+    "TestSourceConsoleStandbyRestoresThreeGenerations",
+  ],
+  [
+    ["REQ-15", "REQ-19"],
+    "scripts/test_source_standby_agent.py",
+    "test_both_target_orders_keep_the_primary_grant",
+  ],
+  [
+    ["REQ-15", "REQ-19"],
+    "scripts/test_source_standby_agent.py",
+    "test_standby_requires_exactly_two_targets_and_one_copy",
+  ],
+  [
+    ["REQ-15", "REQ-19"],
+    "scripts/test_source_standby_agent.py",
+    "test_standby_requires_distinct_https_origins_and_private_authorities",
+  ],
+  [
+    ["REQ-15", "REQ-19"],
+    "scripts/test_source_standby_agent.py",
+    "test_standby_matches_revision_window_and_authority_scope",
+  ],
+  [
+    ["REQ-15", "REQ-19"],
+    "scripts/test_source_standby_agent.py",
+    "test_standby_pins_companion_bytes_and_path_after_validation",
+  ],
+  [
+    ["REQ-15", "REQ-19"],
+    "scripts/test_source_standby_agent.py",
+    "test_standby_excludes_schedule_renewal_and_prepared_exports",
+  ],
+  [
+    ["REQ-19", "REQ-23"],
+    "scripts/test_source_standby_agent.py",
+    "test_only_a_reopened_complete_checkpoint_confirms_the_receiver",
+  ],
+  [
+    ["REQ-19", "REQ-23"],
+    "scripts/test_source_standby_agent.py",
+    "test_recovering_standby_completion_preserves_the_primary_checkpoint",
+  ],
+  [
+    ["REQ-19", "REQ-23"],
+    "scripts/test_source_standby_agent.py",
+    "test_active_standby_readback_keeps_the_previous_primary_receipt",
+  ],
+  [
+    ["REQ-19", "REQ-23"],
+    "scripts/test_source_standby_agent.py",
+    "test_unknown_receiver_is_never_an_admitted_operation",
+  ],
+  [
+    ["REQ-19", "REQ-23"],
+    "scripts/test_source_standby_agent.py",
+    "test_standby_receipt_copies_and_milestones_must_agree",
+  ],
+  [
+    ["REQ-19", "REQ-23"],
+    "scripts/test_source_standby_agent.py",
+    "test_receiver_cannot_change_during_checkpoint_export",
+  ],
+  [
+    ["REQ-23", "REQ-49"],
+    "scripts/test_source_standby_ui.py",
+    "test_choice_and_capture_explain_single_copy_and_exact_predecessor",
+  ],
+  [
+    ["REQ-23", "REQ-49"],
+    "scripts/test_source_standby_ui.py",
+    "test_completed_generation_shows_only_the_confirmed_receiver_role",
+  ],
+  [
+    ["REQ-23", "REQ-49"],
+    "scripts/test_source_standby_ui.py",
+    "test_unbound_or_malformed_receipt_never_names_a_holder",
+  ],
+  [
+    ["REQ-23", "REQ-49"],
+    "scripts/test_source_standby_ui.py",
+    "test_resume_keeps_receiver_and_blocked_recheck_cannot_capture",
+  ],
+  [
+    ["REQ-23", "REQ-49"],
+    "scripts/test_source_standby_ui.py",
+    "test_receiver_head_confirmation_requires_explicit_new_backup",
+  ],
   [
     ["REQ-02", "REQ-44", "REQ-49"],
     "internal/sourceagent/prepared_console_process_linux_test.go",
@@ -5105,6 +5207,8 @@ for (const item of product.requirements) {
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",
         "scripts/test_external_recovery_view.py",
+        "scripts/test_source_standby_agent.py",
+        "scripts/test_source_standby_ui.py",
         "scripts/test_source_prepared_agent.py",
         "scripts/test_source_prepared_ui.py",
         "scripts/test_recovery_child.py",
@@ -5115,6 +5219,9 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_source_standby_agent.py":
+          /^class SourceStandbyAgentTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_standby_ui.py": /^class SourceStandbyUITests\(unittest\.TestCase\):/u,
         "scripts/test_source_prepared_agent.py":
           /^class SourcePreparedAgentTests\(unittest\.TestCase\):/u,
         "scripts/test_source_prepared_ui.py":
@@ -5183,6 +5290,8 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_standby_agent.py",
+        "scripts/test_source_standby_ui.py",
         "scripts/test_source_prepared_agent.py",
         "scripts/test_source_prepared_ui.py",
         "scripts/test_recovery_child.py",

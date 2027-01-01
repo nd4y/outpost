@@ -78,7 +78,8 @@ class ManualCapture:
         self.deadline_unix = getattr(app.control, "end", 0)
         self.sequence, self.generation = app.state["sequence"], app.state["generation"]
         self.expected = app.state.get("manualOperation", "")
-        require((checking and not resume and (self.expected or getattr(agent, "export_method", None)))
+        recheck = getattr(agent, "export_method", None) is not None or getattr(agent, "standby", False) is True
+        require((checking and not resume and (self.expected or recheck))
                 or (not checking and (resume or not self.expected)))
         self.operation = ""
         self.lock = threading.Lock()
@@ -267,6 +268,14 @@ class Console:
                         and len(conf["profiles"]) == 1 and owned is None)
                 self._manual_only()
                 self.profiles[-1].update(exportMethod=agent.export_method, consistency=agent.consistency)
+            if getattr(agent, "standby", False) is True:
+                require(not enrolled and self.renewal_input is None and not self.scheduling
+                        and len(conf["profiles"]) == 1 and owned is None)
+                self._manual_only()
+                self.profiles[-1]["standby"] = True
+                # The profile fixes both origins. Also bind both signed
+                # grant files across a restart of the private panel.
+                digest.update(agent.standby_binding)
             digest.update(hashlib.sha256(profile.read_bytes()).digest())
         digest.update(json.dumps(conf["profiles"], sort_keys=True).encode())
         self.plan = digest.hexdigest()
@@ -524,7 +533,13 @@ class Console:
         if self.renewed is not None:
             view["renewed"] = self.renewed.copy()
         prepared = self._prepared_agent()
-        if self.state["phase"] == "BLOCKED" and ("manualOperation" in self.state or prepared):
+        standby = self._standby_agent()
+        view.pop("standbyReceipt", None)
+        if standby and self.state["phase"] == "COMPLETE":
+            verified = standby.confirmed_receiver(self.state["sequence"], self.state["generation"])
+            if verified is not None:
+                view["standbyReceipt"] = verified
+        if self.state["phase"] == "BLOCKED" and ("manualOperation" in self.state or prepared or standby):
             view["canRecheck"] = True
         if prepared and self.state["phase"] == "COMPLETE":
             verified = prepared.confirmed_export(self.state["sequence"], self.state["generation"])
@@ -535,6 +550,10 @@ class Console:
         elif self.scheduler and (self.scheduler.owned or self.state["phase"] in ("READY", "COMPLETE")):
             view["schedule"] = self.scheduler.view()
         return view
+
+    def _standby_agent(self):
+        agent = self.agents.get(self.state.get("selected"))
+        return agent if getattr(agent, "standby", False) is True else None
 
     def _prepared_agent(self):
         agent = self.agents.get(self.state.get("selected"))
@@ -552,21 +571,26 @@ class Console:
         previous = self.state["sequence"]
         unchanged = result.get("unchanged") is True
         if unchanged or (checking and "manualOperation" not in self.state):
-            # A failed producer read can precede source-next admission. This
-            # branch cannot adopt an advance or launch anything on its own.
-            prepared = self._prepared_agent()
-            require(prepared and "manualOperation" not in self.state and self.state["phase"] == "RUNNING"
+            # Reading an export or checking both receivers can fail before
+            # admission. Reopen only an unchanged head on an explicit check.
+            prepared, standby = self._prepared_agent(), self._standby_agent()
+            require((prepared or standby) and "manualOperation" not in self.state and self.state["phase"] == "RUNNING"
                     and type(result["sequence"]) is int and result["sequence"] == previous
                     and result["generation"] == self.state["generation"])
             if unchanged:
-                require(not checking and previous > 0 and set(result) == {"sequence", "generation", "unchanged"})
+                require(prepared and not checking and previous > 0
+                        and set(result) == {"sequence", "generation", "unchanged"})
             else:
                 require(checking and result.get("resumable") is False
                         and result.get("phase") == ("COMPLETE" if previous else "IDLE"))
             if previous:
-                require(prepared.confirmed_export(previous, result["generation"]) is not None)
+                if prepared:
+                    require(prepared.confirmed_export(previous, result["generation"]) is not None)
+                else:
+                    require(standby.confirmed_receiver(previous, result["generation"]) is not None)
+            message = "EXPORT_HEAD_CONFIRMED" if prepared else "RECEIVER_HEAD_CONFIRMED"
             self.save(phase="COMPLETE" if previous else "READY",
-                      message="EXPORT_NOT_ADVANCED" if unchanged else "EXPORT_HEAD_CONFIRMED")
+                      message="EXPORT_NOT_ADVANCED" if unchanged else message)
             return
         if result.get("resumable") is True:
             require(result["sequence"] == previous and result["generation"] == self.state["generation"])
@@ -575,6 +599,9 @@ class Console:
         require("manualOperation" in self.state and type(result["sequence"]) is int
                 and result["sequence"] == previous + 1 and re.fullmatch("[0-9a-f]{64}", result["generation"])
                 and result["generation"] != self.state["generation"])
+        standby = self._standby_agent()
+        if standby:
+            require(standby.confirmed_receiver(result["sequence"], result["generation"]) is not None)
         row = dict(sequence=result["sequence"], generation=result["generation"],
                    when=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
         self.save(phase="COMPLETE", message="", sequence=row["sequence"], generation=row["generation"],
@@ -667,10 +694,10 @@ class Console:
             require((action == "capture" and phase in ("READY", "COMPLETE")) or
                     (action == "resume" and phase == "FAILED" and self.state["message"] == "RESUME") or
                     (action == "check-capture" and phase == "BLOCKED"
-                     and ("manualOperation" in self.state or self._prepared_agent())))
+                     and ("manualOperation" in self.state or self._prepared_agent() or self._standby_agent())))
         agent = self.agents[selected]
         require(hashlib.sha256(private(self.paths[selected]).read_bytes()).digest() == self.profile_pins[selected])
-        if getattr(agent, "export_method", None) is not None:
+        if getattr(agent, "export_method", None) is not None or getattr(agent, "standby", False) is True:
             self._manual_only()
         if action != "check-capture" and self.control and not self.control.refresh():
             # Consume this confirmation. A later policy recovery needs a fresh review.
@@ -902,7 +929,8 @@ def application(args):
             if not args.config:
                 require(args.enroll == Path("/private"))
             if isinstance(app, Console):
-                require(not any(getattr(agent, "export_method", None) for agent in app.agents.values()))
+                require(not any(getattr(agent, "export_method", None) or getattr(agent, "standby", False) is True
+                                for agent in app.agents.values()))
             app.control = PinnedControl(args.control_endpoint, app.dir, persist)
             if isinstance(app, Console):
                 for path in app.paths.values():

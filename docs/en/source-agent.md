@@ -89,6 +89,16 @@ For a fresh operation, `source-next` probes the primary with an authenticated, r
 
 With `standby` alone, a failed admission or transfer after `ACTIVE` stays with the chosen receiver.
 
+### Standby in the source console
+
+Open one installed best-effort profile with `source_console.py --config /absolute/console.json` using the [existing profile instructions](worker-install.md). Keep the primary and companion on distinct HTTPS origins and place their signed grants in different private files outside the source. Check both receivers' trust and placement in the signed policy. Use `standby: true`, `minimumCopies: 1` and both target IDs in either order. The grant scopes, revision and time windows must match apart from receiver identity. The console binds both grants when creating its plan.
+
+Before capture, check that a candidate already holds the exact preceding generation. If both readiness checks fail before admission, inspect the cause. An explicit status check can confirm the previously recorded state. It cannot adopt a new operation. Bring the intended receiver up to date using authorized replication and confirm a new capture separately.
+
+During a pending operation, its receiver can differ from the one that confirmed the previous head. After `ACTIVE`, restore access to the selected receiver and resume the same operation. The console identifies the last confirmed holder as primary or standby only after comparing the stored checkpoint with an authenticated export. This does not establish a second copy, current availability or retention of older generations.
+
+Use this local panel only for manual capture. Initial enrollment, central assignment, schedule changes, renewal, prepared exports, a second required copy and replacement after `ACTIVE` need other workflows. Do not edit the installed grants to force a switch. Keep the previous console directory, bootstrap and compatible binary for recovery.
+
 ## Automatic replacement after ACTIVE
 
 Set `activeFailover` to `true` in a new standby installation. For two copies, use `companionIngress` for the second active holder and add `reserveIngress` with its own HTTPS `endpoint` and owner-signed `authorityFile`. List all three IDs in `profile.copyTargets`. The reserve installation uses authenticated receipts from the selected receivers and omits `observationFile`. Give all three holders matching grant scope, revision and validity, independent push admissions and signed pull routes between each potential pair. Keep the reserve caught up through ordinary replication so its readiness check can verify the exact predecessor.

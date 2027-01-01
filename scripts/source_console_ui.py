@@ -101,7 +101,7 @@ def _limit(profile, tr):
 
 def _export_kind(profile, tr):
     method = profile.get("exportMethod")
-    if type(method) is not str or not re.fullmatch(r"[a-z0-9._-]{1,64}", method):
+    if profile.get("standby", False) is not False or type(method) is not str or not re.fullmatch(r"[a-z0-9._-]{1,64}", method):
         return ""
     # Match capture.PreparedTrust. Only the native Btrfs method attests a filesystem view.
     if method == "btrfs-readonly-snapshot-v1":
@@ -117,6 +117,50 @@ def _export_hint(tr):
               "Панель не создаёт снимок.",
               "For prepared exports, the agent copies the data listed in the producer-signed manifest. "
               "The console does not create a snapshot.")
+
+
+def _standby_profile(profile):
+    return profile.get("standby") is True and "exportMethod" not in profile and "consistency" not in profile
+
+
+def _standby_hint(tr):
+    return tr("Для профиля с резервным приёмником требуется одна копия. До этапа ACTIVE агент может "
+              "выбрать другой приёмник. Для продолжения цепочки на нём должно быть в точности предыдущее "
+              "полное поколение. С этапа ACTIVE перенос невозможен. При повторе задание остаётся у того же приёмника.",
+              "A profile with a standby receiver requires one copy. Before ACTIVE, the agent can select "
+              "the other receiver. To continue a backup chain, that receiver must have the exact previous "
+              "complete generation. From ACTIVE onward, the job cannot move. Retries use the same receiver.")
+
+
+def _receiver_label(profile, tr):
+    if _standby_profile(profile):
+        return tr("Основной или резервный приёмник", "Primary or standby receiver")
+    if profile.get("standby", False) is not False:
+        return tr("Неизвестно", "Unknown")
+    return _text(profile["target"])
+
+
+def _valid_generation(view):
+    return (type(view["sequence"]) is int and 0 < view["sequence"] < (1 << 64)
+            and type(view["generation"]) is str and re.fullmatch("[0-9a-f]{64}", view["generation"]) is not None)
+
+
+def _standby_receiver(view, tr):
+    receipt = view.get("standbyReceipt")
+    if (not _valid_generation(view) or type(receipt) is not dict or set(receipt) != {"role", "generation", "sequence"}
+            or type(receipt["role"]) is not str or receipt["role"] not in ("primary", "standby")
+            or type(receipt["sequence"]) is not int or receipt["sequence"] != view["sequence"]
+            or type(receipt["generation"]) is not str or receipt["generation"] != view["generation"]):
+        return ""
+    role = receipt["role"]
+    holder = (tr("Основной приёмник", "Primary receiver") if role == "primary"
+              else tr("Резервный приёмник", "Standby receiver"))
+    return f"""
+  <section id="standby-receiver" data-receiver-role="{role}" data-generation="{receipt["generation"]}"
+           class="history" aria-labelledby="standby-title">
+    <h2 id="standby-title">{tr("Кто подтвердил приём поколения", "Confirmed receiver for generation")} #{receipt["sequence"]}</h2>
+    <p>{holder}</p>
+  </section>"""
 
 
 def _attempt_label(tr):
@@ -164,7 +208,7 @@ def _exclusion_effect(tr, view):
               "all its names. The scan limit is 128 entries, including excluded entries.")
 
 
-def _controls(view, token, lang, tr, *, attempt_choice=False, prepared=False):
+def _controls(view, token, lang, tr, *, attempt_choice=False, prepared=False, standby=False):
     phase = view["phase"]
     fields = ""
     if phase == "UNCONFIGURED":
@@ -172,19 +216,22 @@ def _controls(view, token, lang, tr, *, attempt_choice=False, prepared=False):
             return f'<p class="notice" role="alert">{tr("Нет доступных профилей.", "No profiles available.")}</p>'
         action = "configure"
         options = []
-        hint = ""
+        hints = {}
         for profile in view["profiles"]:
             selected = " selected" if profile["id"] == view["selected"] else ""
             kind = _export_kind(profile, tr)
             extra = ""
             if kind:
                 extra = f' · {kind} · {_text(profile["exportMethod"])}'
-                hint = f'<p id="export-hint">{_export_hint(tr)}</p>'
+                hints["export-hint"] = _export_hint(tr)
+            elif _standby_profile(profile):
+                hints["standby-hint"] = _standby_hint(tr)
             options.append(
                 f'<option value="{_text(profile["id"])}"{selected}>'
-                f'{_text(profile["label"])} · {_text(profile["target"])} · {_limit(profile, tr)}{extra}</option>'
+                f'{_text(profile["label"])} · {_receiver_label(profile, tr)} · {_limit(profile, tr)}{extra}</option>'
             )
-        described = ' aria-describedby="export-hint"' if hint else ""
+        described = f' aria-describedby="{" ".join(hints)}"' if hints else ""
+        hint = "".join(f'<p id="{name}">{text}</p>' for name, text in hints.items())
         fields = f"""
 <label for="profile">{tr("Профиль, приёмник и лимит", "Profile, receiver and limit")}</label>
 <select id="profile" name="profile" required{described}>
@@ -192,11 +239,17 @@ def _controls(view, token, lang, tr, *, attempt_choice=False, prepared=False):
   {''.join(options)}
 </select>{hint}"""
         confirm = tr("Подтверждаю выбор профиля и приёмника.", "I confirm the profile and receiver.")
+        if "standby-hint" in hints:
+            confirm = tr("Подтверждаю профиль и его правила выбора приёмника.",
+                         "I confirm the profile and its receiver selection rules.")
         submit = tr("Настроить источник", "Configure source")
     elif phase in ("READY", "COMPLETE"):
         action = "capture"
         confirm = tr("Подтверждаю отправку новой копии на указанный приёмник.",
                      "I confirm sending a new backup to the listed receiver.")
+        if standby:
+            confirm = tr("Подтверждаю отправку одной копии на основной или резервный приёмник.",
+                         "I confirm sending one copy to the primary or standby receiver.")
         submit = tr("Создать резервную копию", "Start backup")
     elif phase == "FAILED" and view["message"] == "RESUME":
         action = "resume"
@@ -204,7 +257,7 @@ def _controls(view, token, lang, tr, *, attempt_choice=False, prepared=False):
         submit = tr("Продолжить задание", "Resume job")
     elif phase == "BLOCKED" and view.get("canRecheck") is True:
         action = "check-capture"
-        if prepared:
+        if prepared or standby:
             confirm = tr("Перечитать состояние источника без запуска копирования. Операция могла ещё не начаться.",
                          "Read the source status again without starting a backup. The operation may not have started.")
         else:
@@ -242,9 +295,7 @@ def _prepared_export(view, profile, tr):
     if (type(data) is not dict or set(data) != {"method", "producerSequence", "snapshotUnix",
                                                 "completedUnix", "attestation"}
             or data["attestation"] != "producer-signed" or type(data["method"]) is not str
-            or data["method"] != profile["exportMethod"]
-            or type(view["sequence"]) is not int or not 0 < view["sequence"] < (1 << 64)
-            or type(view["generation"]) is not str or not re.fullmatch("[0-9a-f]{64}", view["generation"])):
+            or data["method"] != profile["exportMethod"] or not _valid_generation(view)):
         return ""
     number, snapshot, completed = data["producerSequence"], data["snapshotUnix"], data["completedUnix"]
     if (not all(type(n) is int for n in (number, snapshot, completed))
@@ -975,8 +1026,18 @@ def render(view, token, lang) -> str:
         phase = "RUNNING"
     matches = [p for p in view["profiles"] if p["id"] == view["selected"]]
     profile = matches[0] if matches else None
-    kind = _export_kind(profile, tr) if view["selected"] and len(matches) == 1 else ""
+    selected = bool(view["selected"]) and len(matches) == 1
+    kind = _export_kind(profile, tr) if selected else ""
     prepared = _prepared_export(view, profile, tr) if kind and phase == "COMPLETE" else ""
+    standby = selected and _standby_profile(profile)
+    receiver = _standby_receiver(view, tr) if standby and phase == "COMPLETE" else ""
+    if standby and phase in ("READY", "COMPLETE"):
+        previous = (tr("Проверена только прежняя копия.", "Only the previous backup was checked.")
+                    if phase == "COMPLETE" else tr("Проверено только прежнее состояние источника.",
+                                                   "Only the previous source state was checked."))
+        messages["RECEIVER_HEAD_CONFIRMED"] = previous + " " + tr(
+            "Новая передача не запускалась. Для новой копии отдельно подтвердите запуск.",
+            "No new transfer was started. Confirm a new backup separately.")
     if kind and phase in ("READY", "COMPLETE"):
         messages["EXPORT_HEAD_CONFIRMED"] = tr(
             "Панель перечитала прежнее состояние. Новая передача не запускалась. "
@@ -1007,7 +1068,8 @@ def render(view, token, lang) -> str:
     elif kind and phase == "COMPLETE" and message == "EXPORT_NOT_ADVANCED":
         status = tr("Показано последнее подтверждённое поколение. Дождитесь следующего экспорта.",
                     "The last confirmed generation is shown. Wait for the next export.")
-    elif kind and phase == "COMPLETE" and message == "EXPORT_HEAD_CONFIRMED":
+    elif phase == "COMPLETE" and ((kind and message == "EXPORT_HEAD_CONFIRMED")
+                                  or (standby and message == "RECEIVER_HEAD_CONFIRMED")):
         status = tr("Показано последнее подтверждённое поколение.", "The last confirmed generation is shown.")
     elif phase == "COMPLETE":
         status = tr("Приём резервной копии подтверждён.", "The receiver confirmed receipt of the backup.")
@@ -1022,7 +1084,7 @@ def render(view, token, lang) -> str:
                                "Refresh the status to check the result.")
 
     generation = ""
-    if view["sequence"] or view["generation"]:
+    if (view["sequence"] or view["generation"]) and (not standby or _valid_generation(view)):
         name = tr("Последнее завершённое поколение", "Last completed generation")
         generation = f'<p>{name} #{_text(view["sequence"])}'
         if view["generation"]:
@@ -1035,17 +1097,22 @@ def render(view, token, lang) -> str:
     if profile:
         settings.extend([
             (tr("Профиль", "Profile"), _text(profile["label"])),
-            (tr("Приёмник", "Receiver"), _text(profile["target"])),
+            (tr("Приёмник", "Receiver"), _receiver_label(profile, tr)),
             (tr("Лимит", "Limit"), _limit(profile, tr)),
         ])
         if kind:
             settings.append((kind, f'<code>{_text(profile["exportMethod"])}</code>'))
+        elif profile.get("standby", False) is not False:
+            rules = profile.get("exclusions", ())
+            if isinstance(rules, (list, tuple)):
+                settings.append((tr("Число исключений", "Exclusion count"), len(rules)))
         elif "exportMethod" not in profile and profile.get("consistency", "best-effort") == "best-effort":
             settings.append((tr("Исключения", "Exclusions"), _exclusions(profile.get("exclusions"), tr)))
+    placement = tr("Одна обязательная копия", "One required copy") if standby else tr("1 доверенный приёмник", "1 trusted receiver")
     settings.extend([
         (tr("Запуск", "Trigger"), tr("По расписанию", "Scheduled") if scheduled else tr("Вручную", "Manual")),
         (tr("Путь источника", "Source path"), tr("Только чтение", "Read only")),
-        (tr("Размещение", "Placement"), tr("1 доверенный приёмник", "1 trusted receiver")),
+        (tr("Размещение", "Placement"), placement),
         (tr("Облако", "Cloud storage"), tr("Не используется", "Not used")),
     ])
     rows = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in settings)
@@ -1058,8 +1125,10 @@ def render(view, token, lang) -> str:
     )
     title = tr("Резервное копирование", "Source backup")
     controls = "" if scheduled or manual is not None else _controls(
-        view, token, lang, tr, attempt_choice=attempt_choice, prepared=bool(kind))
+        view, token, lang, tr, attempt_choice=attempt_choice, prepared=bool(kind), standby=standby)
     hint = f'<p>{_export_hint(tr)}</p>' if kind else ""
+    if standby:
+        hint = f'<p>{_standby_hint(tr)}</p>'
     body = f"""
   <div class="heading">
     <h1>{title}</h1>
@@ -1082,7 +1151,7 @@ def render(view, token, lang) -> str:
       <h2 id="settings">{tr("Параметры", "Settings")}</h2>
       <dl>{rows}</dl>{hint}
     </section>
-  </div>{prepared}
+  </div>{prepared}{receiver}
   {_schedule_card(schedule, token, lang, tr, attempt_choice=attempt_choice) if schedule is not None else ""}
   <section class="history" aria-labelledby="history">
     <h2 id="history">{tr("История поколений", "Generation history")}</h2>
