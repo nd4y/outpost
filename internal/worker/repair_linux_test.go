@@ -70,8 +70,26 @@ func damageWorkerCatalog(t *testing.T, f *fixture, index int) generation.RepairN
 	}
 	return needs[0]
 }
+func TestIntegrityRepairWithSeparateOperationWindow(t *testing.T) {
+	exerciseRepairWindow(t, damageWorkerReplica, false, 60000)
+}
+
+func TestCatalogRepairWithSeparateOperationWindow(t *testing.T) {
+	exerciseRepairWindow(t, damageWorkerCatalog, true, 60000)
+}
+
 func exerciseAutonomousRepair(t *testing.T, damage func(*testing.T, *fixture, int) generation.RepairNeed, catalog bool) {
+	exerciseRepairWindow(t, damage, catalog, 0)
+}
+
+func exerciseRepairWindow(t *testing.T, damage func(*testing.T, *fixture, int) generation.RepairNeed, catalog bool, operationMillis int64) {
 	f := newFixture(t)
+	// Preserve the per-request deadline and the independent receipt check.
+	// Only the signed budget for a sequence of requests and disk commits differs.
+	f.cfg.Limits.OperationMillis = operationMillis
+	if f.cfg.Limits.AttemptMillis != 5000 {
+		t.Fatal("repair fixture requires five-second request limits")
+	}
 	f.endpoint(t, nil)
 	push, pull := f.rules()
 	push.Repair = true

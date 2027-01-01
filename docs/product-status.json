@@ -6128,6 +6128,14 @@
         {
           "path": "internal/worker/repair_queue_linux_test.go",
           "name": "TestRepairQueueStalledProbeAdmitsOrdinaryThenResumes"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestIntegrityRepairWithSeparateOperationWindow"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestCatalogRepairWithSeparateOperationWindow"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -7667,6 +7675,14 @@
         {
           "path": "internal/worker/repair_queue_linux_test.go",
           "name": "TestRepairQueueConflictAndWithdrawalLeaveBatchIntact"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestIntegrityRepairWithSeparateOperationWindow"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestCatalogRepairWithSeparateOperationWindow"
         }
       ],
       "acceptance": ["AT-13"],
@@ -12609,6 +12625,14 @@
         {
           "path": "internal/worker/repair_queue_linux_test.go",
           "name": "TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestIntegrityRepairWithSeparateOperationWindow"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestCatalogRepairWithSeparateOperationWindow"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

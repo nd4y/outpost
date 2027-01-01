@@ -136,6 +136,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 const requiredFlows = [
   [
     ["REQ-26", "REQ-35", "REQ-44"],
+    "internal/worker/repair_linux_test.go",
+    "TestIntegrityRepairWithSeparateOperationWindow",
+  ],
+  [
+    ["REQ-26", "REQ-35", "REQ-44"],
+    "internal/worker/repair_linux_test.go",
+    "TestCatalogRepairWithSeparateOperationWindow",
+  ],
+  [
+    ["REQ-26", "REQ-35", "REQ-44"],
     "internal/worker/repair_queue_linux_test.go",
     "TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart",
   ],

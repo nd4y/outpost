@@ -40,6 +40,8 @@ With `repair: true` the worker checks the receiver's needs before it reserves qu
 
 The needs request uses at most three quarters of the time remaining in the discovery attempt. If the request fails, the worker still tries to queue ordinary copies before the deadline and reports the failure. Check discovery again after connectivity returns. A queued repair still has to run and pass verification. A full journal has no free slot, even if some jobs are complete.
 
+Each repair can involve several requests and durable writes. When diagnosing a deadline, check both the signed `attemptMillis` per request and `operationMillis` for the whole attempt. Omitting the latter gives the entire attempt the same time as one request. The two repair fixtures cover both settings with a five-second request limit and the same receipt checks.
+
 ## Unreadable catalogs
 
 An unreadable or missing catalog isolates its generation, without hiding healthy history. Opening a replica performs no diagnosis writes: the first admitted operation persists the damage in `outpost-replica-state-5` or later. A recorded conflict or retired sequence stays in state 6. The original sequence fence and retention pins survive. Garbage collection refuses to infer dependencies from missing metadata and stops until catalog repair. Existing state4 remains readable; state5 must not be downgraded.
