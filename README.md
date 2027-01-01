@@ -82,6 +82,8 @@ Once a holder accepts a new policy, the [running worker](docs/en/worker-install.
 
 Outgoing [peer requests](docs/en/peer-transfer.md) check the holder's accepted policy on each attempt. A stale sender cannot use its next retry to continue through a withdrawn route.
 
+When a receiver is updating its slot registry, a new capture can retry the same intent after the indicated delay. A successful readiness check alone does not reserve a slot.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

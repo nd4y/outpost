@@ -364,6 +364,12 @@ The check finishes before the worker accesses the network or stored objects for 
 
 The busy-volume observation checks use a separate signed 60-second attempt limit, allow 180 seconds for initial replication and allow 30 seconds for shutdown. The normal profile keeps its 5, 12 and 8 seconds respectively. Both require the same retained signatures and overload behavior. Once blocked observation requests occupy the slots, both still require the new policy to take effect within 3 seconds.
 
+### Busy receiver registry
+
+The readiness check for a new capture uses the reservation for `ingress/state/registry.json`, the same file the worker updates on admission. While another write holds that reservation, the receiver responds with `503` and `Retry-After: 1`. Retry the same signed intent after the delay. The rejected attempt does not advance the registry or occupy a slot. A reservation for a different file still counts against total capacity but does not lock the registry.
+
+Readiness is a point-in-time check. Another request can acquire the reservation before the actual write. An insufficient capacity response (`507`) still requires a new capacity assessment.
+
 ## Start and check one worker
 
 An optional background writer records the most recent accepted ingress or

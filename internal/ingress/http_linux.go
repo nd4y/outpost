@@ -45,6 +45,8 @@ func statusError(e error) int {
 	switch {
 	case errors.Is(e, ErrDenied):
 		return http.StatusForbidden
+	case errors.Is(e, diskbudget.ErrBusy):
+		return http.StatusServiceUnavailable
 	case errors.Is(e, volume.ErrUnavailable), errors.Is(e, ErrUnavailable):
 		// Losing a mount marker can wrap ENOENT. It says nothing about
 		// whether the requested object exists on the bound volume.
@@ -67,6 +69,9 @@ func statusError(e error) int {
 }
 func fail(w http.ResponseWriter, e error) {
 	status := statusError(e)
+	if status == http.StatusServiceUnavailable && errors.Is(e, diskbudget.ErrBusy) {
+		w.Header().Set("Retry-After", "1")
+	}
 	if status == http.StatusUnprocessableEntity {
 		peer.WriteCatalogUpgrade(w)
 		return

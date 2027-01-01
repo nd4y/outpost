@@ -198,6 +198,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-05", "REQ-19", "REQ-44"],
+    "internal/worker/registry_readiness_linux_test.go",
+    "TestReceiverReadinessUsesRegistryStateReservation",
+  ],
+  [
     ["REQ-42", "REQ-48"],
     "internal/worker/body_observation_pressure_linux_test.go",
     "TestObjectBodyWriterToleratesSlowAdmissionAndStopsWithView",

@@ -555,7 +555,7 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 				if w.budget == nil {
 					return ErrDenied
 				}
-				return w.budget.CheckWrite(ctx, filepath.ToSlash(filepath.Join(relative, "registry.json")), size)
+				return w.budget.CheckWrite(ctx, filepath.ToSlash(filepath.Join(relative, "state", "registry.json")), size)
 			}, CheckPublication: w.checkPublication, RemoveObject: func(ctx context.Context, name string, size int64) error {
 				if e := w.check(ctx); e != nil {
 					return e
