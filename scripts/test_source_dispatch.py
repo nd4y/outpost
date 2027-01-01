@@ -582,6 +582,141 @@ class SourceDispatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.delegate()
 
+    def refused_order(self):
+        self.install()
+        original = self.control.assignment.return_value
+        self.agent.refuse_assignment = mock.Mock(return_value="signed-refusal")
+
+        def refused(_):
+            self.assertEqual(self.clock.record["dispatch"]["refused"]["revision"], 2)
+            return None
+
+        self.control.refuse = mock.Mock(side_effect=refused)
+        self.order(2, intervalMinutes=15)
+        document = self.control.assignment.return_value
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertFalse(self.clock.view()["acknowledged"])
+        self.control.refuse.assert_called_once_with("signed-refusal")
+        return original, document
+
+    def test_refusal_fences_rollback_empty_and_changed_order_across_restart(self):
+        original, refused = self.refused_order()
+        self.agent.schedule["nextUnix"] = self.now - 1
+        self.order(2, intervalMinutes=30)
+        replacement = self.control.assignment.return_value
+        self.order(2, intervalMinutes=15, enabled=False)
+        for document in (original, "", replacement, self.control.assignment.return_value):
+            self.open()
+            self.control.assignment.return_value = document
+            self.poll()
+            self.assertTrue(self.clock.view()["blocked"])
+            self.assertFalse(self.agent.passes)
+            self.assertEqual(self.agent.schedule["config"]["assignmentRevision"], 1)
+        self.control.refuse.assert_called_once()
+        self.control.assignment.return_value = refused
+        self.poll()
+        self.assertEqual(self.control.refuse.call_count, 2)
+        self.assertTrue(self.clock.view()["blocked"])
+        self.order(3, enabled=False)
+        self.poll()
+        self.assertNotIn("refused", self.clock.record["dispatch"])
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.assertEqual(self.agent.schedule["config"]["assignmentRevision"], 3)
+        self.assertFalse(self.agent.passes)
+
+    def test_refusal_fence_survives_hold_until_newer_reviewed_order(self):
+        original, _ = self.refused_order()
+        self.act("schedule-hold")
+        self.open()
+        self.order(2, intervalMinutes=30)
+        for document in (self.control.assignment.return_value, original, ""):
+            self.control.assignment.return_value = document
+            with self.assertRaises(ValueError):
+                self.act("schedule-release")
+            self.assertTrue(self.clock.view()["hold"])
+        self.agent.review_assignment.assert_not_called()
+        self.order(3)
+        self.act("schedule-release")
+        self.assertEqual(self.clock.record["dispatch"]["floor"], 3)
+        self.assertNotIn("refused", self.clock.record["dispatch"])
+        self.open()
+        self.poll()
+        self.assertFalse(self.agent.schedule["config"]["enabled"])
+        self.assertFalse(self.agent.passes)
+
+    def test_refusal_fence_requires_consistent_local_state(self):
+        from source_dispatch import validate
+        self.refused_order()
+        record = self.clock.record
+        state = record["dispatch"]
+        validate(record, self.service)
+        for change in (dict(refused=None), dict(blocked=False), dict(acknowledged=True),
+                       dict(refused=dict(state["refused"], orderDigest="bad")),
+                       dict(refused=dict(state["refused"], revision=1)),
+                       dict(refused=dict(state["refused"], revision=True))):
+            with self.assertRaises(ValueError):
+                validate(dict(record, dispatch=dict(state, **change)), self.service)
+
+    def test_refusal_blocks_before_signing_and_survives_lost_reply_and_restart(self):
+        self.install()
+        current = self.agent.schedule["config"].copy()
+        self.order(2, intervalMinutes=15)
+        refused = self.control.assignment.return_value
+
+        def sign(document, expected, service, minimum):
+            self.assertEqual((document, expected, service, minimum), (refused, current, self.service, 30))
+            self.assertTrue(self.clock.record["dispatch"]["blocked"])
+            return "signed-refusal"
+
+        self.agent.refuse_assignment = mock.Mock(side_effect=sign)
+        self.control.refuse = mock.Mock(return_value=None)
+        self.poll()
+        self.agent.refuse_assignment.assert_called_once()
+        self.control.refuse.assert_called_once_with("signed-refusal")
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertEqual(self.agent.schedule["config"], current)
+        self.open()
+        self.control.status = "offline"
+        self.agent.schedule["nextUnix"] = self.now - 1
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertFalse(self.agent.passes)
+        self.control.status = "match"
+        self.control.refuse.return_value = {"revision": 2}
+        self.poll()
+        self.assertEqual(self.control.refuse.call_count, 2)
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertEqual(self.agent.schedule["config"], current)
+        self.assertEqual(self.control.acknowledge.call_count, 1)
+        self.order(3, intervalMinutes=30, enabled=False)
+        self.poll()
+        self.assertFalse(self.clock.view()["blocked"])
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.assertEqual(self.agent.schedule["config"]["assignmentRevision"], 3)
+        self.assertFalse(self.agent.passes)
+
+    def test_refusal_fails_closed_on_unsupported_signer_and_never_overrides_hold(self):
+        self.install()
+        self.agent.refuse_assignment = mock.Mock(side_effect=RuntimeError("unsupported command"))
+        self.control.refuse = mock.Mock()
+        self.order(2, intervalMinutes=15)
+        self.poll()
+        self.agent.refuse_assignment.assert_called_once()
+        self.control.refuse.assert_not_called()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.order(1, intervalMinutes=15)
+        self.poll()
+        self.agent.refuse_assignment.assert_called_once()
+        self.act("schedule-hold")
+        self.order(3, intervalMinutes=15)
+        self.poll()
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertFalse(self.agent.schedule["config"]["enabled"])
+        self.agent.refuse_assignment.assert_called_once()
+        self.control.refuse.assert_not_called()
+        self.assertFalse(self.agent.passes)
+
     def test_conflict_and_local_minimum_block_cached_work_until_corrected(self):
         self.install()
         for values in (dict(intervalMinutes=15), dict(service="1" * 64),

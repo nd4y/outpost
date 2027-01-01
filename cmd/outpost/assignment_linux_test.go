@@ -20,6 +20,11 @@ func TestCLISourceAssignmentReviewRequiresPrivateInputsOnly(t *testing.T) {
 	checkAssignmentFlags(t, "source-schedule-review")
 }
 
+func TestCLISourceAssignmentRefusalRequiresPrivateInputsOnly(t *testing.T) {
+	checkAssignmentFlags(t, "source-schedule-refuse")
+	checkAssignmentInput(t, "source-schedule-refuse")
+}
+
 func TestCLISourceObservationRequiresPrivateInputsOnly(t *testing.T) {
 	checkAssignmentFlags(t, "source-schedule-observe")
 	dir := teststore.Root(t)

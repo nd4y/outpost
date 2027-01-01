@@ -104,7 +104,8 @@ func dispatchManagement(t *testing.T, f *fixture, service tls.Certificate, polic
 		// reach the client. The real handler still owns framing and deadlines.
 		call := dispatchCall{route: r.Method + " " + strings.TrimPrefix(r.URL.Path, prefix)}
 		var raw bytes.Buffer
-		if call.route == "PUT /observation" {
+		captureDocument := call.route == "PUT /observation" || call.route == "PUT /refusal"
+		if captureDocument {
 			r.Body = struct {
 				io.Reader
 				io.Closer
@@ -112,10 +113,10 @@ func dispatchManagement(t *testing.T, f *fixture, service tls.Certificate, polic
 		}
 		handler.ServeHTTP(dispatchResponse{w, func(status int) {
 			call.status = status
-			if call.route == "PUT /observation" {
+			if captureDocument {
 				var upload struct{ Document []byte }
 				if json.Unmarshal(raw.Bytes(), &upload) != nil || len(upload.Document) == 0 {
-					t.Error("invalid observation upload")
+					t.Error("invalid source schedule document upload")
 				}
 				call.document = upload.Document
 			}
@@ -140,6 +141,15 @@ func dispatchManagement(t *testing.T, f *fixture, service tls.Certificate, polic
 // Exercise owner HTTP admission, real source mTLS, console consent, selected
 // CLI and signed receipt readback. Installation is not a successful backup.
 func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
+	checkSourceAssignmentConsoleProcess(t, false)
+}
+
+func TestSourceAssignmentRefusalConsoleProcess(t *testing.T) {
+	checkSourceAssignmentConsoleProcess(t, true)
+}
+
+func checkSourceAssignmentConsoleProcess(t *testing.T, refusal bool) {
+	t.Helper()
 	if os.Getenv("OUTPOST_DISPATCH_CONSOLE_FLOW") != "1" {
 		t.Skip("selected CLI and admitted fixture root required")
 	}
@@ -244,6 +254,9 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 		defer cancel()
 		cmd := exec.CommandContext(timeout, "python3", "-I", "-B", filepath.Join(scripts, "source_dispatch_flow.py"),
 			binary, revision, profile, server.URL, serviceID, fmt.Sprint(step))
+		if refusal {
+			cmd.Args = append(cmd.Args, "refusal")
+		}
 		cmd.Dir = f.base
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + root, "HOME=" + f.base}
 		out, err := cmd.CombinedOutput()
@@ -251,11 +264,11 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 			t.Fatalf("dispatch cycle %d: %v, %.1400s", step, err, out)
 		}
 	}
-	checkAudit := func(wantOrders, wantReceipts int) {
+	checkAudit := func(wantOrders, wantReceipts, wantRefusals int) {
 		t.Helper()
 		events, _, err := registry.Audit(ctx, owner, g.Tenant, 0, 50)
 		must(t, err)
-		var orders, receipts int
+		var orders, receipts, refusals int
 		for _, event := range events {
 			switch event.Action {
 			case "SOURCE_SCHEDULE":
@@ -268,10 +281,15 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 					t.Fatal("receipt not attributed to the source")
 				}
 				receipts++
+			case "SOURCE_SCHEDULE_REFUSAL":
+				if event.Actor != g.Source {
+					t.Fatal("refusal not attributed to the source")
+				}
+				refusals++
 			}
 		}
-		if orders != wantOrders || receipts != wantReceipts {
-			t.Fatalf("expected %d orders and %d installations, got %d and %d", wantOrders, wantReceipts, orders, receipts)
+		if orders != wantOrders || receipts != wantReceipts || refusals != wantRefusals {
+			t.Fatalf("expected %d orders, %d installations, %d refusals, got %d, %d, %d", wantOrders, wantReceipts, wantRefusals, orders, receipts, refusals)
 		}
 	}
 	remote := exchange(nil)
@@ -280,11 +298,15 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 	}
 	var ready, held ScheduleStatus
 	var installed management.SourceScheduleStatus
-	for step := 1; step <= 10; step++ {
+	steps := 10
+	if refusal {
+		steps = 3
+	}
+	for step := 1; step <= steps; step++ {
 		if step == 7 {
 			// Renew only the signed revision at the same management service.
 			// The original private mount must remain unchanged across restarts.
-			checkAudit(4, 3)
+			checkAudit(4, 3, 0)
 			receiverPolicy.Revision++
 			policy, err = control.Sign(receiverPolicy, f.ownerSigner)
 			must(t, err)
@@ -302,8 +324,8 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 				t.Fatal("renewal inherited a receipt or lost assignment history")
 			}
 		}
-		// Enabled orders 2 and 6 arrive during local holds. Neither may
-		// start work on release, even after another process restart.
+		// In the ordinary flow, enabled orders 2 and 6 arrive during local holds.
+		// In the refusal flow, only step 3 corrects the first order.
 		switch step {
 		case 1, 3, 5, 6, 7, 9, 10:
 			control := management.SourceScheduleControl{
@@ -311,9 +333,13 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 				ExpectedRevision: remote.Revision, Source: g.Source, Profile: g.Profile,
 				ConfigurationDigest: storage.Hash(policy), Enabled: step != 6 && step != 7, IntervalMinutes: 15,
 			}
+			if refusal && step == 3 {
+				control.IntervalMinutes = 30
+			}
 			remote = exchange(&control)
 			if remote.Phase != "PENDING" || remote.OperationID != control.OperationID || remote.Revision != control.ExpectedRevision+1 ||
-				remote.Enabled != control.Enabled || remote.IntervalMinutes != 15 || remote.AppliedUnix != 0 || !storage.ID(remote.OrderDigest) {
+				remote.Enabled != control.Enabled || remote.IntervalMinutes != control.IntervalMinutes || remote.AppliedUnix != 0 ||
+				remote.LocalRevision != 0 || remote.RefusalReason != "" || remote.MinimumMinutes != 0 || !storage.ID(remote.OrderDigest) {
 				t.Fatalf("step %d: new order was not pending", step)
 			}
 		}
@@ -335,6 +361,68 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 		if head.Phase != "IDLE" || head.Sequence != 0 || head.Generation != "" || local.Operation != "" || local.PassID != "" ||
 			local.LastSequence != 0 || local.Attempts != 0 || local.RetryUnix != 0 || local.ErrorCode != "" {
 			t.Fatalf("step %d: installation unexpectedly attempted a capture", step)
+		}
+		expect := func(route string, status int) []byte {
+			t.Helper()
+			select {
+			case call := <-calls:
+				if call.route != route || call.status != status {
+					t.Fatalf("step %d: expected %s HTTP %d, received a different request or status %d", step, route, status, call.status)
+				}
+				return call.document
+			default:
+				t.Fatalf("step %d: missing %s", step, route)
+				return nil
+			}
+		}
+		if refusal {
+			var latest []byte
+			switch step {
+			case 1:
+				expect("GET /assignment", http.StatusOK)
+				raw := expect("PUT /refusal", http.StatusOK)
+				cert, err := tls.LoadX509KeyPair(f.b.Local.CertificateFile, f.b.Local.PrivateKeyFile)
+				must(t, err)
+				want, err := sourceorder.SignRefusal(sourceorder.Refusal{
+					Tenant: g.Tenant, Node: g.Ingress, Domain: g.Trust.Domain, Source: g.Source, Profile: g.Profile,
+					OperationID: remote.OperationID, Revision: 1, OrderDigest: remote.OrderDigest,
+					Reason: sourceorder.IntervalBelowLocalMinimum, MinimumMinutes: 30,
+				}, cert.PrivateKey.(ed25519.PrivateKey))
+				must(t, err)
+				remote.Phase, remote.RefusalReason, remote.MinimumMinutes = "REFUSED", sourceorder.IntervalBelowLocalMinimum, 30
+				if !bytes.Equal(raw, want) || observed != remote || local.Phase != "PAUSED" || local.Config.Enabled ||
+					local.Config.Revision != 1 || local.Config.managed() || local.Config.IntervalSeconds != 1800 {
+					t.Fatal("refusal changed the initial local schedule or did not match the order")
+				}
+				held = local
+				checkAudit(1, 0, 1)
+			case 2:
+				expect("GET /assignment", http.StatusConflict)
+				if observed != remote || local != held {
+					t.Fatal("restart changed or installed the refused assignment")
+				}
+				checkAudit(1, 0, 1)
+			case 3:
+				expect("GET /assignment", http.StatusOK)
+				expect("PUT /receipt", http.StatusOK)
+				latest = expect("PUT /observation", http.StatusOK)
+				cfg := local.Config
+				remote.Phase, remote.LocalRevision, remote.AppliedUnix = "APPLIED", 2, cfg.AssignmentAppliedUnix
+				if observed != remote || remote.Revision != 2 || local.Phase != "READY" || !cfg.Enabled ||
+					cfg.Revision != 2 || cfg.AssignmentRevision != remote.Revision || cfg.AssignmentService != serviceID ||
+					cfg.AssignmentPolicy != storage.Hash(policy) || cfg.AssignmentDigest != remote.OrderDigest ||
+					cfg.AssignmentUntilUnix != remote.ExpiresUnix || cfg.IntervalSeconds != 1800 ||
+					remote.AppliedUnix < remote.IssuedUnix || remote.AppliedUnix >= remote.ExpiresUnix ||
+					cfg.StartUnix != remote.AppliedUnix+1800 || local.NextUnix != cfg.StartUnix {
+					t.Fatal("corrected order was not acknowledged with its own local revision and first interval")
+				}
+				checkAudit(2, 1, 1)
+			}
+			if len(calls) != 0 {
+				t.Fatalf("step %d: unexpected request in refusal flow", step)
+			}
+			checkReadback(step, observed, latest)
+			continue
 		}
 		switch step {
 		case 2, 3, 4:
@@ -382,19 +470,6 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 			cfg.AssignmentUntilUnix != installed.ExpiresUnix || cfg.IntervalSeconds != 900 || cfg.StartUnix != installed.AppliedUnix+900 ||
 			local.NextUnix != cfg.StartUnix {
 			t.Fatalf("step %d: changed assignment binding or initial delay", step)
-		}
-		expect := func(route string, status int) []byte {
-			t.Helper()
-			select {
-			case call := <-calls:
-				if call.route != route || call.status != status {
-					t.Fatalf("step %d: expected %s HTTP %d, received a different request or status %d", step, route, status, call.status)
-				}
-				return call.document
-			default:
-				t.Fatalf("step %d: missing %s", step, route)
-				return nil
-			}
 		}
 		upload := func(status int, schedule ScheduleStatus, hold bool) ([]byte, int64) {
 			t.Helper()
@@ -453,5 +528,9 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 		}
 		checkReadback(step, observed, latest)
 	}
-	checkAudit(7, 5)
+	if refusal {
+		t.Log("SOURCE_ASSIGNMENT_REFUSAL_CONSOLE_PASS")
+	} else {
+		checkAudit(7, 5, 0)
+	}
 }

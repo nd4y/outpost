@@ -47,6 +47,9 @@ const words = {
     scheduleNone: "No schedule assigned for the current policy.",
     schedulePending: "Waiting for the source to confirm installation.",
     scheduleApplied: "The source confirmed schedule installation.",
+    scheduleRefused:
+      "The source refused this request because the interval is below its local minimum of {minutes} min. The request was not applied. A local pause is unconfirmed. Choose an action and an interval at or above the minimum, then confirm and send a new request.",
+    scheduleMinimum: "Local minimum interval (minutes)",
     scheduleService: "Service ID for local approval",
     scheduleIssued: "Issued",
     scheduleInstalled: "Installed",
@@ -571,6 +574,9 @@ const words = {
     scheduleNone: "Для действующей политики расписание не назначено.",
     schedulePending: "Ожидается подтверждение установки расписания от источника.",
     scheduleApplied: "Источник подтвердил установку расписания.",
+    scheduleRefused:
+      "Источник отклонил запрос. Интервал меньше локального минимума в {minutes} мин. Запрос не применён, пауза на источнике не подтверждена. Выберите действие и интервал не ниже минимума, затем подтвердите и отправьте новый запрос.",
+    scheduleMinimum: "Минимальный интервал на источнике (мин)",
     scheduleService: "Идентификатор сервиса для согласования на источнике",
     scheduleIssued: "Время выдачи",
     scheduleInstalled: "Время установки",
@@ -1888,6 +1894,7 @@ const schedulePhases = {
   NONE: "scheduleNone",
   PENDING: "schedulePending",
   APPLIED: "scheduleApplied",
+  REFUSED: "scheduleRefused",
 };
 const scheduleFields = new Set([
   "format",
@@ -1908,6 +1915,8 @@ const scheduleFields = new Set([
   "issuedUnix",
   "appliedUnix",
   "localRevision",
+  "refusalReason",
+  "minimumMinutes",
 ]);
 const scheduleTime = (n) => Number.isSafeInteger(n) && n > 0 && n <= 2 ** 40;
 const scheduleInterval = (n) => Number.isInteger(n) && n >= 15 && n <= 525600;
@@ -1960,6 +1969,14 @@ function checkedSchedule(result, s, grant, policy) {
     !Object.hasOwn(schedulePhases, result.phase)
   )
     throw new Error("INVALID");
+  if (result.phase === "REFUSED") {
+    if (
+      result.refusalReason !== "INTERVAL_BELOW_LOCAL_MINIMUM" ||
+      !scheduleInterval(result.minimumMinutes) ||
+      result.minimumMinutes <= result.intervalMinutes
+    )
+      throw new Error("INVALID");
+  } else if ("refusalReason" in result || "minimumMinutes" in result) throw new Error("INVALID");
   if (result.phase === "NONE") {
     // A changed grant invalidates the order but retains its revision fence.
     if (
@@ -2012,29 +2029,38 @@ function scheduleDraft(s) {
     minutes: $("schedule-minutes").value,
   };
 }
+function sameScheduleOrder(a, b) {
+  // An installation receipt can arrive without changing the order. A refusal
+  // changes what the owner must review, even when the revision stays the same.
+  return [
+    "tenant",
+    "node",
+    "domain",
+    "source",
+    "profile",
+    "service",
+    "configurationDigest",
+    "expiresUnix",
+    "revision",
+    "operationId",
+    "orderDigest",
+    "issuedUnix",
+    "intervalMinutes",
+    "enabled",
+    "refusalReason",
+    "minimumMinutes",
+  ].every((key) => a[key] === b[key]);
+}
 function resetScheduleForm(status, draft = null) {
-  // Keep only unsent choices after a report refresh with the same authority
-  // and order. A receipt can arrive in the meantime. Never carry consent over.
+  // Keep only unsent choices after a report refresh. Never carry consent over.
   const keep =
-    draft &&
-    draft.actor === state.session?.actor &&
-    [
-      "tenant",
-      "node",
-      "domain",
-      "source",
-      "profile",
-      "service",
-      "configurationDigest",
-      "expiresUnix",
-      "revision",
-      "operationId",
-      "orderDigest",
-      "intervalMinutes",
-      "enabled",
-    ].every((key) => draft.status[key] === status[key]);
+    draft && draft.actor === state.session?.actor && sameScheduleOrder(draft.status, status);
   $("schedule-mode").value = keep ? draft.mode : "";
-  $("schedule-minutes").value = keep ? draft.minutes : String(status?.intervalMinutes || 1440);
+  $("schedule-minutes").value = keep
+    ? draft.minutes
+    : status?.phase === "REFUSED"
+      ? ""
+      : String(status?.intervalMinutes || 1440);
   $("schedule-confirm").checked = false;
 }
 const observationPhases = {
@@ -2265,11 +2291,20 @@ function renderSchedule() {
   renderSourceObservation();
   details.replaceChildren();
   message.textContent = "";
+  if (active && (p?.expiresUnix ?? view.grant.expiresUnix) * 1000 <= Date.now())
+    view.expired = true;
+  const refused = active && !view.error && !view.expired && p?.phase === "REFUSED";
+  const interval = $("schedule-minutes");
+  interval.min = refused ? String(p.minimumMinutes) : "15";
+  interval.labels[0].querySelector("span").textContent = refused
+    ? `${tr("scheduleInterval")} (${interval.min}-${interval.max})`
+    : tr("scheduleMinutes");
+  if (refused) interval.setAttribute("aria-describedby", "schedule-status");
+  else interval.removeAttribute("aria-describedby");
   if (!active) {
     resetScheduleForm(null);
     return;
   }
-  if ((p?.expiresUnix ?? view.grant.expiresUnix) * 1000 <= Date.now()) view.expired = true;
   const issue = view.expired ? "scheduleExpired" : view.error;
   const focusExpired = view.expired && $("schedule-form").contains(document.activeElement);
   if (issue) resetScheduleForm(null);
@@ -2280,8 +2315,9 @@ function renderSchedule() {
   $("schedule-send").setAttribute("aria-disabled", String(blocked));
   $("schedule-refresh").setAttribute("aria-disabled", String(Boolean(view.busy || view.expired)));
   $("schedule-confirm-text").textContent = tr("scheduleConfirm");
-  message.dataset.level = issue ? "error" : "info";
-  message.textContent = tr(issue || view.busy || schedulePhases[p?.phase] || "pullInvalid");
+  message.dataset.level = issue || (refused && !view.busy) ? "error" : "info";
+  const status = tr(issue || view.busy || schedulePhases[p?.phase] || "pullInvalid");
+  message.textContent = refused ? status.replace("{minutes}", interval.min) : status;
   if (focusExpired) {
     message.tabIndex = -1;
     message.focus();
@@ -2307,6 +2343,7 @@ function renderSchedule() {
     );
     if (p.phase === "APPLIED")
       rows.push(["scheduleInstalled", date(p.appliedUnix)], ["scheduleLocal", p.localRevision]);
+    if (refused) rows.push(["scheduleMinimum", p.minimumMinutes]);
   }
   if (view.operation && view.operation !== p.operationId)
     rows.push(["scheduleLastRequest", view.operation]);
@@ -2368,6 +2405,7 @@ async function sendSourceSchedule() {
     view.expired ||
     !["enable", "pause"].includes(mode) ||
     !scheduleInterval(minutes) ||
+    (p.phase === "REFUSED" && minutes < p.minimumMinutes) ||
     !$("schedule-confirm").checked
   )
     return;
@@ -2412,13 +2450,7 @@ async function sendSourceSchedule() {
         if (!current()) return;
         const latest = check(await api(url, { signal }));
         if (!current()) return;
-        if (
-          latest.service !== p.service ||
-          latest.revision !== p.revision ||
-          latest.expiresUnix !== p.expiresUnix ||
-          latest.orderDigest !== p.orderDigest ||
-          p.expiresUnix * 1000 <= Date.now()
-        )
+        if (!sameScheduleOrder(latest, p) || p.expiresUnix * 1000 <= Date.now())
           throw new Error("CONFLICT");
         view.operation = body.operationId;
         let result;

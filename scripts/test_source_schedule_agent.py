@@ -112,7 +112,7 @@ class SourceScheduleAgentTests(unittest.TestCase):
             self.assertTrue(self.schedule.is_file())
             result = self.status
         elif command in ("source-schedule-policy-preview", "source-schedule-policy-apply",
-                         "source-schedule-assignment"):
+                         "source-schedule-assignment", "source-schedule-refuse"):
             flag, file = args
             self.assertEqual((flag, file.parent, kwargs["env"]), ("--input", self.checkpoints, {}))
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
@@ -461,6 +461,57 @@ class SourceScheduleAgentTests(unittest.TestCase):
             self.assertEqual(len(self.changes), count)
             paused = dict(managed, enabled=False, assignmentUntilUnix=now)
             self.assertEqual(adapter.schedule_timeout(paused, self.grant, 0), 60)
+
+    def refusal_fixture(self):
+        self.policy_fixture()
+        expected, service = self.args[2:4]
+        self.order.update(configurationDigest=expected["assignmentPolicy"], intervalMinutes=15)
+        document = signed(self.order)
+        self.refusal = {k: self.order[k] for k in ("tenant", "node", "domain", "source", "profile",
+                                                 "operationId", "revision")}
+        self.refusal.update(format="outpost-source-assignment-refusal-1", minimumMinutes=30,
+                            orderDigest=hashlib.sha256(base64.b64decode(document)).hexdigest(),
+                            signature=encoded(7, 64), reason="INTERVAL_BELOW_LOCAL_MINIMUM")
+        self.policy_reply = lambda: dict(format="outpost-source-assignment-refusal-result-1",
+                                         document=signed(self.refusal))
+        return document, expected, service, 30
+
+    def test_refusal_uses_private_signer_for_only_a_new_interval_violation(self):
+        args = self.refusal_fixture()
+        before = self.schedule.read_bytes()
+        self.assertEqual(self.agent.refuse_assignment(*args), signed(self.refusal))
+        self.assertEqual(self.changes, [("source-schedule-refuse", dict(
+            format="outpost-source-assignment-input-1", service=args[2], minimumMinutes=30,
+            configurationFile=str(self.previous), document=args[0], expected=args[1]))])
+        self.assertEqual(self.schedule.read_bytes(), before)
+        for changes in (dict(intervalMinutes=30), dict(intervalMinutes=31), dict(revision=2),
+                        dict(tenant="0" * 64), dict(node="5" * 64), dict(configurationDigest="1" * 64),
+                        dict(expiresUnix=self.now + 3), dict(source="4" * 64)):
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                self.agent.refuse_assignment(signed(dict(self.order, **changes)), *args[1:])
+        for call in (self.agent.review_assignment, self.agent.apply_assignment):
+            with self.assertRaises(RuntimeError):
+                call(*args)
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.schedule.read_bytes(), before)
+
+    def test_refusal_rejects_mismatched_signer_scope_and_drift_before_delivery(self):
+        args = self.refusal_fixture()
+        for change in (dict(orderDigest="0" * 64), dict(operationId="0" * 64), dict(revision=4),
+                       dict(minimumMinutes=31), dict(profile="2" * 64), dict(signature=encoded(3)),
+                       dict(reason="OTHER"), dict(extra="untrusted")):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.policy_reply = lambda: dict(format="outpost-source-assignment-refusal-result-1",
+                                                 document=signed(dict(self.refusal, **change)))
+                self.agent.refuse_assignment(*args)
+
+        def drift():
+            self.previous.write_bytes(self.candidate.read_bytes())
+            return dict(format="outpost-source-assignment-refusal-result-1", document=signed(self.refusal))
+
+        self.policy_reply = drift
+        with self.assertRaises(RuntimeError):
+            self.agent.refuse_assignment(*args)
 
     def test_assignment_and_policy_replay_preserve_local_attempt(self):
         prepare_limit(self.agent, 65 << 20)

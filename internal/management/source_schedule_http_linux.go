@@ -72,7 +72,7 @@ func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var control *SourceScheduleControl
-	var receipt []byte
+	var response []byte
 	switch {
 	case !fromSource && r.Method == http.MethodGet, fromSource && suffix[0] == "assignment" && r.Method == http.MethodGet:
 		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
@@ -85,9 +85,14 @@ func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request
 			failHTTP(w, err)
 			return
 		}
-	case fromSource && suffix[0] == "receipt" && r.Method == http.MethodPut:
+	case fromSource && (suffix[0] == "receipt" || suffix[0] == "refusal") && r.Method == http.MethodPut:
+		format := "outpost-source-assignment-ack-1"
+		if suffix[0] == "refusal" {
+			access.refusal = true
+			format = "outpost-source-assignment-refusal-upload-1"
+		}
 		var err error
-		receipt, err = readSourceDocument(w, r, "outpost-source-assignment-ack-1")
+		response, err = readSourceDocument(w, r, format)
 		if err != nil {
 			failHTTP(w, err)
 			return
@@ -96,7 +101,7 @@ func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request
 		failHTTP(w, ErrInvalid)
 		return
 	}
-	status, document, err := h.registry.sourceSchedule(r.Context(), access, control, receipt)
+	status, document, err := h.registry.sourceSchedule(r.Context(), access, control, response)
 	if err != nil {
 		failHTTP(w, err)
 		return
@@ -104,7 +109,14 @@ func (h *httpService) serveSourceSchedule(w http.ResponseWriter, r *http.Request
 	switch {
 	case !fromSource:
 		writeHTTP(w, http.StatusOK, status)
-	case receipt != nil:
+	case access.refusal:
+		writeHTTP(w, http.StatusOK, struct {
+			Format         string `json:"format"`
+			OrderDigest    string `json:"orderDigest"`
+			Revision       uint64 `json:"revision"`
+			MinimumMinutes int64  `json:"minimumMinutes"`
+		}{"outpost-source-assignment-refused-1", status.OrderDigest, status.Revision, status.MinimumMinutes})
+	case response != nil:
 		writeHTTP(w, http.StatusOK, struct {
 			Format        string `json:"format"`
 			OrderDigest   string `json:"orderDigest"`

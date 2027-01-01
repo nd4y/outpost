@@ -12,7 +12,7 @@ import (
 	"github.com/nd4y/outpost/internal/storage"
 )
 
-// Assignments and their installation receipts are small, self-contained
+// Assignments and their signed responses are small, self-contained
 // registry events. They share registry admission and its atomic commit.
 const maxSourceAssignments = 256
 
@@ -52,6 +52,8 @@ type SourceScheduleStatus struct {
 	IssuedUnix          int64  `json:"issuedUnix,omitempty"`
 	AppliedUnix         int64  `json:"appliedUnix,omitempty"`
 	LocalRevision       uint64 `json:"localRevision,omitempty"`
+	RefusalReason       string `json:"refusalReason,omitempty"`
+	MinimumMinutes      int64  `json:"minimumMinutes,omitempty"`
 }
 
 type sourceAssignment struct {
@@ -62,6 +64,8 @@ type sourceAssignment struct {
 	Receipt            *sourceorder.Receipt `json:"receipt,omitempty"`
 	ReceiptSequence    uint64               `json:"receiptSequence,omitempty"`
 	ReceivedUnix       int64                `json:"receivedUnix,omitempty"`
+	Refusal            *sourceorder.Refusal `json:"refusal,omitempty"`
+	RefusalSequence    uint64               `json:"refusalSequence,omitempty"`
 }
 
 func (a sourceAssignment) control() SourceScheduleControl {
@@ -72,7 +76,7 @@ func (a sourceAssignment) control() SourceScheduleControl {
 }
 
 // Keep schedule operation IDs out of the legacy command/intent namespace.
-// The order and its receipt are separate immutable audit events.
+// The order and its response are separate immutable audit events.
 func sourceEventID(action, operation string) string {
 	return storage.Hash([]byte(action + "\x00" + operation))
 }
@@ -87,6 +91,10 @@ func (a sourceAssignment) auditEvents() []Audit {
 		events = append(events, Audit{Sequence: a.ReceiptSequence, Actor: o.Source, Tenant: o.Tenant, Domain: o.Domain,
 			Operation: sourceEventID("SOURCE_SCHEDULE_RECEIPT", o.OperationID), Reason: "POLICY_CHANGE", Action: "SOURCE_SCHEDULE_RECEIPT",
 			State: "COMPLETE", ObservedUnix: a.ReceivedUnix, RequestDigest: orderDigest, ResultDigest: configDigest(a.Receipt)})
+	} else if a.Refusal != nil {
+		events = append(events, Audit{Sequence: a.RefusalSequence, Actor: o.Source, Tenant: o.Tenant, Domain: o.Domain,
+			Operation: sourceEventID("SOURCE_SCHEDULE_REFUSAL", o.OperationID), Reason: "POLICY_CHANGE", Action: "SOURCE_SCHEDULE_REFUSAL",
+			State: "COMPLETE", ObservedUnix: a.ReceivedUnix, RequestDigest: orderDigest, ResultDigest: configDigest(a.Refusal)})
 	}
 	return events
 }
@@ -130,20 +138,39 @@ func validateSourceAssignments(s registryState) error {
 			source.Tenant != o.Tenant || receiver.Tenant != o.Tenant || source.Revision < a.SourceEnrollment || receiver.Revision < a.ReceiverEnrollment {
 			return ErrInvalid
 		}
-		if a.Receipt == nil {
-			if a.ReceiptSequence != 0 || a.ReceivedUnix != 0 {
+		if a.Receipt != nil && a.Refusal != nil || (a.Receipt != nil) != (a.ReceiptSequence != 0) ||
+			(a.Refusal != nil) != (a.RefusalSequence != 0) {
+			return ErrInvalid
+		}
+		responseSequence := max(a.ReceiptSequence, a.RefusalSequence)
+		if responseSequence == 0 {
+			if a.ReceivedUnix != 0 {
 				return ErrInvalid
 			}
 		} else {
-			raw, err := json.Marshal(a.Receipt)
-			if err != nil || a.ReceiptSequence <= a.Sequence || a.ReceiptSequence > s.Revision || seen[a.ReceiptSequence] ||
-				a.ReceivedUnix < a.Receipt.AppliedUnix || a.ReceivedUnix >= o.ExpiresUnix || a.ReceivedUnix > s.ObservedUnix {
+			if responseSequence <= a.Sequence || responseSequence > s.Revision || seen[responseSequence] ||
+				a.ReceivedUnix < o.IssuedUnix || a.ReceivedUnix >= o.ExpiresUnix || a.ReceivedUnix > s.ObservedUnix {
 				return ErrInvalid
 			}
-			if _, err = sourceorder.VerifyReceipt(raw, source.PublicKey, o); err != nil {
-				return ErrInvalid
+			if a.Receipt != nil {
+				raw, err := json.Marshal(a.Receipt)
+				if err != nil || a.ReceivedUnix < a.Receipt.AppliedUnix {
+					return ErrInvalid
+				}
+				_, err = sourceorder.VerifyReceipt(raw, source.PublicKey, o)
+				if err != nil {
+					return ErrInvalid
+				}
+			} else {
+				raw, err := json.Marshal(a.Refusal)
+				if err != nil {
+					return ErrInvalid
+				}
+				if _, err = sourceorder.VerifyRefusal(raw, source.PublicKey, o); err != nil {
+					return ErrInvalid
+				}
 			}
-			seen[a.ReceiptSequence] = true
+			seen[responseSequence] = true
 		}
 		history = append(history, a)
 	}
@@ -151,7 +178,7 @@ func validateSourceAssignments(s registryState) error {
 	latest := map[sourceScheduleKey]sourceAssignment{}
 	for _, a := range history {
 		previous := latest[a.key()]
-		if a.Order.Revision != previous.Order.Revision+1 || previous.ReceiptSequence >= a.Sequence ||
+		if a.Order.Revision != previous.Order.Revision+1 || max(previous.ReceiptSequence, previous.RefusalSequence) >= a.Sequence ||
 			a.Order.IssuedUnix < max(previous.Order.IssuedUnix, previous.ReceivedUnix) ||
 			a.SourceEnrollment < previous.SourceEnrollment || a.ReceiverEnrollment < previous.ReceiverEnrollment {
 			return ErrInvalid
@@ -165,6 +192,7 @@ type sourceScheduleAccess struct {
 	tenant, node, domain string
 	principal            Principal
 	fromSource           bool
+	refusal              bool
 	permitsSource        func(string) bool
 }
 
@@ -286,7 +314,7 @@ func (r *Registry) assignSource(s *registryState, b sourceScheduleBinding, curre
 }
 
 func (r *Registry) acknowledgeSource(s *registryState, b sourceScheduleBinding, a sourceAssignment, raw []byte, now int64) (sourceAssignment, error) {
-	if a.Sequence == 0 {
+	if a.Sequence == 0 || a.Refusal != nil {
 		return sourceAssignment{}, ErrConflict
 	}
 	if a.Receipt != nil {
@@ -314,12 +342,41 @@ func (r *Registry) acknowledgeSource(s *registryState, b sourceScheduleBinding, 
 	return a, r.save(*s)
 }
 
+func (r *Registry) refuseSource(s *registryState, b sourceScheduleBinding, a sourceAssignment, raw []byte, now int64) (sourceAssignment, error) {
+	if a.Sequence == 0 || a.Receipt != nil {
+		return sourceAssignment{}, ErrConflict
+	}
+	if a.Refusal != nil {
+		existing, err := json.Marshal(a.Refusal)
+		if err != nil || !bytes.Equal(existing, raw) {
+			return sourceAssignment{}, ErrConflict
+		}
+		return a, nil
+	}
+	var claim sourceorder.Refusal
+	if canonical(raw, &claim, sourceorder.MaxDocument) != nil || claim.Format != sourceorder.RefusalFormat {
+		return sourceAssignment{}, ErrInvalid
+	}
+	if claim.Revision != a.Order.Revision || claim.OperationID != a.Order.OperationID {
+		return sourceAssignment{}, ErrConflict
+	}
+	refusal, err := sourceorder.VerifyRefusal(raw, b.source.PublicKey, a.Order)
+	if err != nil {
+		return sourceAssignment{}, ErrDenied
+	}
+	a.Refusal = &refusal
+	a.ReceivedUnix = now
+	a.RefusalSequence = s.Revision + 1
+	s.SourceAssignments[a.Order.OperationID] = a
+	return a, r.save(*s)
+}
+
 // A nil input is a read. Resolve the active policy, actor, relay and both
-// enrollments under the same lock as the optional append or acknowledgment.
-func (r *Registry) sourceSchedule(ctx context.Context, access sourceScheduleAccess, control *SourceScheduleControl, receipt []byte) (SourceScheduleStatus, []byte, error) {
+// enrollments under the same lock as the optional append or source response.
+func (r *Registry) sourceSchedule(ctx context.Context, access sourceScheduleAccess, control *SourceScheduleControl, response []byte) (SourceScheduleStatus, []byte, error) {
 	var status SourceScheduleStatus
 	var document []byte
-	if control != nil && access.fromSource || receipt != nil && !access.fromSource {
+	if control != nil && access.fromSource || response != nil && !access.fromSource || access.refusal && response == nil {
 		return status, nil, ErrDenied
 	}
 	err := r.store.WithLock(ctx, func() error {
@@ -345,8 +402,12 @@ func (r *Registry) sourceSchedule(ctx context.Context, access sourceScheduleAcce
 		switch {
 		case control != nil:
 			a, err = r.assignSource(&s, b, a, access.principal.Actor, *control, now)
-		case receipt != nil:
-			a, err = r.acknowledgeSource(&s, b, a, receipt, now)
+		case access.refusal:
+			a, err = r.refuseSource(&s, b, a, response, now)
+		case response != nil:
+			a, err = r.acknowledgeSource(&s, b, a, response, now)
+		case access.fromSource && a.Refusal != nil:
+			return ErrConflict
 		}
 		if err != nil {
 			return err
@@ -371,6 +432,11 @@ func (r *Registry) sourceSchedule(ctx context.Context, access sourceScheduleAcce
 			status.Phase = "APPLIED"
 			status.AppliedUnix = a.Receipt.AppliedUnix
 			status.LocalRevision = a.Receipt.LocalRevision
+		} else if a.Refusal != nil {
+			status.Phase = "REFUSED"
+			status.RefusalReason = a.Refusal.Reason
+			status.MinimumMinutes = a.Refusal.MinimumMinutes
+			document = nil
 		}
 		return nil
 	})

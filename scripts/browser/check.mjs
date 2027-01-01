@@ -1684,6 +1684,228 @@ async function checkSourceSchedule(view, meta, domainURL) {
     release.resolve();
   }
 }
+async function checkScheduleRefusal(view, meta, domainURL) {
+  const url = domainURL + "/source-schedule";
+  const otherURL = url.replace("/" + meta.domain + "/", "/" + meta.otherDomain + "/");
+  const field = (name) => view.locator("#schedule-" + name);
+  const mode = field("mode");
+  const minutes = field("minutes");
+  const confirm = field("confirm");
+  const send = field("send");
+  const result = (text) => contains(view, "#schedule-status", text);
+  const row = (key) => field("details").locator(`dt[data-i18n="${key}"] + dd`);
+  const language = view.locator("#language");
+  await view.goto(meta.url);
+  await language.selectOption("en");
+  let policy;
+  const initial = await readReply(view, url, "GET", 404, async () => {
+    policy = await readReply(view, domainURL + "/policy", "GET", 200, () =>
+      selectScope(view, meta),
+    );
+  });
+  assert.deepEqual(initial, unavailableError);
+  const [grant] = policy.sources;
+  const issuedUnix = Math.floor(Date.now() / 1000) - 5;
+  const common = {
+    format: "outpost-source-schedule-status-1",
+    tenant: meta.tenant,
+    node: meta.node,
+    domain: meta.domain,
+    source: grant.node,
+    profile: grant.profile,
+    service: "3".repeat(64),
+    configurationDigest: policy.configurationDigest,
+    expiresUnix: Math.min(grant.expiresUnix, policy.offlineUntilUnix),
+  };
+  const pending = {
+    ...common,
+    phase: "PENDING",
+    revision: 6,
+    operationId: "4".repeat(64),
+    orderDigest: "5".repeat(64),
+    issuedUnix,
+    enabled: false,
+    intervalMinutes: 30,
+  };
+  const refusal = {
+    phase: "REFUSED",
+    refusalReason: "INTERVAL_BELOW_LOCAL_MINIMUM",
+    minimumMinutes: 90,
+  };
+  const refused = { ...pending, ...refusal };
+  const writes = [],
+    calls = [],
+    unexpected = [];
+  let status = pending;
+  // Only the owner projection is synthetic. The UI never supplies a signed
+  // refusal or a local authorization when it submits a replacement order.
+  await view.route(/\/source-schedule(?:[/?]|$)/, (route) => {
+    const request = route.request();
+    if (request.url() === otherURL && request.method() === "GET") return route.continue();
+    if (request.url() !== url || !["GET", "POST"].includes(request.method())) {
+      unexpected.push(request.method());
+      return route.abort("blockedbyclient");
+    }
+    calls.push(request.method());
+    if (request.method() === "GET") return route.fulfill({ json: status });
+    const body = request.postDataJSON();
+    writes.push(body);
+    status = {
+      ...common,
+      phase: "PENDING",
+      revision: status.revision + 1,
+      operationId: body.operationId,
+      orderDigest: String(writes.length).repeat(64),
+      issuedUnix: Math.floor(Date.now() / 1000),
+      enabled: body.enabled,
+      intervalMinutes: body.intervalMinutes,
+    };
+    if (writes.length === 1) {
+      // The reply was lost and the source has since supplied a higher minimum.
+      status = { ...status, ...refusal, minimumMinutes: 120 };
+      return route.abort("timedout");
+    }
+    return route.fulfill({ json: status });
+  });
+  const reload = async (text) => {
+    const start = calls.length;
+    await field("refresh").press("Enter");
+    await result(text);
+    assert.deepEqual(calls.slice(start), ["GET"]);
+  };
+  const choose = async (action, interval) => {
+    await mode.selectOption(action);
+    await minutes.fill(String(interval));
+    await confirm.check();
+  };
+  const checkRefusal = async (minimum) => {
+    await result(`local minimum of ${minimum} min`);
+    await result("A local pause is unconfirmed");
+    assert.equal(await field("status").getAttribute("data-level"), "error");
+    assert.equal(await row("scheduleMinimum").innerText(), String(minimum));
+    assert.equal(await row("scheduleInterval").innerText(), String(status.intervalMinutes));
+    assert.equal(await row("operationId").innerText(), status.operationId);
+    assert.equal(await row("revision").innerText(), String(status.revision));
+    assert.equal(await row("scheduleInstalled").count(), 0);
+    assert.equal(await row("scheduleLocal").count(), 0);
+    assert(await view.locator("#source-observation").isHidden());
+    assert.equal(await mode.inputValue(), "");
+    assert.equal(await minutes.inputValue(), "");
+    assert.equal(await minutes.getAttribute("min"), String(minimum));
+    assert.equal(await minutes.getAttribute("aria-describedby"), "schedule-status");
+    assert(!(await confirm.isChecked()));
+    assert(await send.isEnabled());
+  };
+  await view.locator("#refresh").click();
+  await result("Waiting for the source");
+  await choose("enable", 45);
+  // Same revision and order digest, but a newly arrived signed refusal.
+  status = refused;
+  await send.press("Enter");
+  await result("schedule or policy changed");
+  assert.equal(writes.length, 0);
+  await reload("The source refused");
+  await checkRefusal(90);
+  assert.equal(await row("scheduleIntent").innerText(), "Pause scheduled backups");
+  await language.selectOption("ru");
+  await result("Интервал меньше локального минимума в 90 мин");
+  await result("пауза на источнике не подтверждена");
+  await result("подтвердите и отправьте новый запрос");
+  assert.equal(await row("scheduleIntent").innerText(), "Приостановить копирование по расписанию");
+  await choose("enable", 89);
+  assert(await minutes.evaluate((input) => input.validity.rangeUnderflow));
+  const before = calls.length;
+  await send.press("Enter");
+  // Check the JS guard independently of native number input validation.
+  await field("form").dispatchEvent("submit");
+  assert(await send.isEnabled());
+  assert.equal(calls.length, before);
+  await minutes.fill("90");
+  assert(!(await confirm.isChecked()));
+  await confirm.check();
+  await language.selectOption("en");
+  await view.locator("#domain").selectOption(meta.otherDomain);
+  await contains(view, "#report-state", "No signed report");
+  assert(await view.locator("#source-schedule").isHidden());
+  assert.equal(await row("scheduleMinimum").count(), 0);
+  assert.equal(await minutes.getAttribute("min"), "15");
+  assert.equal(await minutes.getAttribute("aria-describedby"), null);
+  assert(!(await confirm.isChecked()));
+  await view.locator("#domain").selectOption(meta.domain);
+  await checkRefusal(90);
+
+  const applied = { ...pending, phase: "APPLIED", appliedUnix: issuedUnix, localRevision: 7 };
+  for (const invalid of [
+    { ...refused, refusalReason: undefined },
+    { ...refused, refusalReason: "OTHER" },
+    ...[undefined, null, true, "90", 30, 29, 90.5, 525601].map((minimumMinutes) => ({
+      ...refused,
+      minimumMinutes,
+    })),
+    { ...refused, operationId: undefined },
+    { ...refused, appliedUnix: issuedUnix },
+    { ...refused, localRevision: 7 },
+    { ...pending, minimumMinutes: 90 },
+    { ...applied, refusalReason: refusal.refusalReason },
+    {
+      ...common,
+      phase: "NONE",
+      revision: 6,
+      intervalMinutes: 0,
+      enabled: false,
+      minimumMinutes: 90,
+    },
+  ]) {
+    status = invalid;
+    await reload("request or response is invalid");
+    assert(await field("form").isHidden());
+    assert.equal(await field("details").textContent(), "");
+    assert.equal(await minutes.getAttribute("min"), "15");
+  }
+  status = { ...refused, minimumMinutes: 525600 };
+  await reload("The source refused");
+  await checkRefusal(525600);
+  await choose("pause", 525600);
+  // A concurrent owner replaced the order before this submission.
+  status = { ...refused, revision: 7, operationId: "6".repeat(64), orderDigest: "7".repeat(64) };
+  await send.press("Enter");
+  await result("schedule or policy changed");
+  assert.equal(writes.length, 0);
+  assert.equal(await row("scheduleMinimum").count(), 0);
+  assert(!(await confirm.isChecked()));
+  await reload("The source refused");
+  await checkRefusal(90);
+  for (const [i, interval] of [90, 120].entries()) {
+    const old = status;
+    const start = calls.length;
+    await choose(i ? "pause" : "enable", interval);
+    await send.press("Enter");
+    if (!i) await checkRefusal(120);
+    else {
+      await result("Waiting for the source");
+      assert.equal(await row("scheduleMinimum").count(), 0);
+      assert.equal(await minutes.getAttribute("min"), "15");
+      assert.equal(await row("revision").innerText(), "9");
+      assert(!(await confirm.isChecked()));
+    }
+    assert.deepEqual(calls.slice(start), i ? ["GET", "POST"] : ["GET", "POST", "GET"]);
+    assert.equal(writes.length, i + 1);
+    assert.match(status.operationId, /^[0-9a-f]{64}$/);
+    assert.notEqual(status.operationId, old.operationId);
+    assert.deepEqual(writes[i], {
+      format: "outpost-source-schedule-control-1",
+      operationId: status.operationId,
+      expectedRevision: old.revision,
+      source: grant.node,
+      profile: grant.profile,
+      configurationDigest: policy.configurationDigest,
+      enabled: !i,
+      intervalMinutes: interval,
+    });
+  }
+  assert.deepEqual(unexpected, []);
+}
+
 async function checkSchedulePairs(view, meta) {
   const tenant = meta.tenant,
     source = "a".repeat(64),
@@ -3298,6 +3520,16 @@ try {
       await checkSourceSchedule(view, meta, domainURL);
     } finally {
       await view.close();
+    }
+  });
+  await test("owner reviews a signed interval refusal before replacing the source schedule", async () => {
+    const isolated = await context("owner", { viewport: { width: 375, height: 800 } });
+    try {
+      const view = await isolated.newPage();
+      observePage(view);
+      await checkScheduleRefusal(view, meta, domainURL);
+    } finally {
+      await isolated.close();
     }
   });
   await test("source schedule dispatch isolates two receivers sharing one source profile", async () => {

@@ -293,13 +293,14 @@ def assignment_metadata(document, service, policy):
     return value, hashlib.sha256(raw).hexdigest()
 
 
-def bound_assignment(grant, document, service, policy, minimum_minutes):
+def bound_assignment(grant, document, service, policy, minimum_minutes, *, refusing=False):
     order, digest = assignment_metadata(document, service, policy)
     require(order["tenant"] == grant["tenant"] and order["source"] == grant["source"]
             and order["profile"] == grant["profile"] and order["node"] == grant["ingress"]
             and order["domain"] == grant["trust"]["domain"]
-            and order["intervalMinutes"] >= integer(minimum_minutes, 15, 525600)
             and order["issuedUnix"] <= time.time() < order["expiresUnix"])
+    below_limit = order["intervalMinutes"] < integer(minimum_minutes, 15, 525600)
+    require(below_limit is refusing)
     return order, digest
 
 
@@ -325,6 +326,24 @@ def check_installation(document, config, order=None):
             and integer(value["revision"]) == config["assignmentRevision"]
             and integer(value["localRevision"]) == config["revision"]
             and integer(value["appliedUnix"]) == config["assignmentAppliedUnix"])
+
+
+def refusal_data(document, grant):
+    """Allow only the signed, public response to cross the control channel."""
+    value = decode(assignment_bytes(document))
+    scope = dict(tenant=grant["tenant"], node=grant["ingress"], domain=grant["trust"]["domain"],
+                 source=grant["source"], profile=grant["profile"])
+    require(set(value) == {"format", *scope, "operationId", "revision", "orderDigest",
+                           "reason", "minimumMinutes", "signature"}
+            and value["format"] == "outpost-source-assignment-refusal-1"
+            and value["reason"] == "INTERVAL_BELOW_LOCAL_MINIMUM"
+            and all(value[key] == identifier(expected) for key, expected in scope.items()))
+    identifier(value["operationId"])
+    identifier(value["orderDigest"])
+    integer(value["revision"], 1, (1 << 53) - 1)
+    integer(value["minimumMinutes"], 16, 525600)
+    binary(value["signature"], 64)
+    return value
 
 
 def observation_data(document, grant):
@@ -1013,16 +1032,33 @@ class Agent:
         from source_control import POLICY
         return absolute(POLICY if self.policy_file is None else self.policy_file)
 
-    def _assignment_input(self, document, expected, service, minimum_minutes):
+    def _assignment_input(self, document, expected, service, minimum_minutes, *, refusing=False):
         from source_control import LIMIT
         grant, _ = self._schedule_scope()
         path = self._policy_path()
         policy = hashlib.sha256(read(path, LIMIT)).hexdigest()
-        order, digest = bound_assignment(grant, document, service, policy, minimum_minutes)
+        order, digest = bound_assignment(grant, document, service, policy, minimum_minutes, refusing=refusing)
         request = dict(format="outpost-source-assignment-input-1", service=service,
                        configurationFile=str(path), minimumMinutes=minimum_minutes,
                        document=document, expected=validate_schedule_config(expected))
         return request, order, digest, grant, path
+
+    @guarded
+    def refuse_assignment(self, document, expected, service, minimum_minutes):
+        from source_control import LIMIT
+        request, order, digest, grant, path = self._assignment_input(
+            document, expected, service, minimum_minutes, refusing=True)
+        require(order["revision"] > expected.get("assignmentRevision", 0))
+        reply = self._schedule_command("source-schedule-refuse", request)
+        require(set(reply) == {"format", "document"}
+                and reply["format"] == "outpost-source-assignment-refusal-result-1")
+        value = refusal_data(reply["document"], grant)
+        require(value["operationId"] == order["operationId"] and value["orderDigest"] == digest
+                and value["revision"] == order["revision"] and value["minimumMinutes"] == minimum_minutes
+                and self._schedule_status(*self._schedule_scope())["config"] == expected
+                and hashlib.sha256(read(path, LIMIT)).hexdigest() == order["configurationDigest"]
+                and order["issuedUnix"] <= time.time() < order["expiresUnix"])
+        return reply["document"]
 
     @guarded
     def review_assignment(self, document, expected, service, minimum_minutes):

@@ -10,7 +10,7 @@ import source_control
 from source_schedule_flow import check, request, submit
 
 
-def run(binary, revision, profile, endpoint, service, step):
+def run(binary, revision, profile, endpoint, service, step, *, refusal=False):
     base = Path(profile).parent
     source_control.PRIVATE = base
     source_control.POLICY = base / "receiver-policy.json"
@@ -57,8 +57,46 @@ def run(binary, revision, profile, endpoint, service, step):
             check(app.state["phase"] == "READY",
                   f"source setup {app.state['phase']}, policy {app.control.status}, reason {app.state['message']}")
             check(service in request(server), "review the pinned service ID")
-            submit(server, "schedule-delegate", intervalMinutes="15")
+            submit(server, "schedule-delegate", intervalMinutes="30" if refusal else "15")
             check(clock.view()["phase"] == "PAUSED" and clock.view()["revision"] == 1, "initial local consent")
+        if refusal:
+            check(step in (1, 2, 3) and clock.view()["minimumMinutes"] == 30
+                  and clock.view()["blocked"] == (step != 1), "lost local minimum or refusal on restart")
+            # A local signing or response-decoding failure would also leave
+            # the schedule blocked. Require the real mTLS acknowledgement.
+            replies = []
+            send_refusal = app.control.refuse
+
+            def record_reply(document):
+                reply = send_refusal(document)
+                replies.append(reply)
+                return reply
+
+            app.control.refuse = record_reply
+            clock.check_at = 0
+            console.Server.service_actions(server)
+            status = clock.view()
+            check(len(replies) == (1 if step == 1 else 0), "unexpected refusal delivery count")
+            if replies:
+                check(replies[0] and replies[0]["revision"] == 1 and replies[0]["minimumMinutes"] == 30,
+                      "source did not confirm the signed refusal")
+            check(status["delegated"] and not status["hold"] and not status["offline"]
+                  and clock.job is None and not clock.record["inFlight"] and not status["attempts"]
+                  and not app.state["history"], "refusal or correction admitted a capture")
+            if step < 3:
+                check(clock.error and status["blocked"] and not status["enabled"] and not status["acknowledged"]
+                      and status["revision"] == 1 and status["assignmentRevision"] == 0
+                      and not clock.record["dispatch"]["receipt"] and status["observationState"] == "NONE",
+                      "an invalid interval or a refused revision bypassed the local block")
+            else:
+                check(not clock.error and not status["blocked"] and status["enabled"] and status["acknowledged"]
+                      and status["phase"] == "READY" and status["intervalMinutes"] == 30
+                      and status["revision"] == 2 and status["assignmentRevision"] == 2
+                      and not clock.record["dispatch"]["receipt"] and status["nextUnix"] > time.time(),
+                      "corrected schedule was not installed with a delayed first run")
+                wait_delivery("CURRENT", False)
+            return
+        if step == 1:
             # The registry stores the first receipt, but the client loses its
             # response. Restart before retrying to exercise the durable outbox.
             send = app.control.acknowledge
@@ -147,5 +185,6 @@ def run(binary, revision, profile, endpoint, service, step):
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:6], int(sys.argv[6]))
+    check(sys.argv[7:] in ([], ["refusal"]), "unknown dispatch flow")
+    run(*sys.argv[1:6], int(sys.argv[6]), refusal=bool(sys.argv[7:]))
     print("ok")

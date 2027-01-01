@@ -78,7 +78,7 @@ func (r Receipt) valid(key ed25519.PublicKey) bool {
 }
 
 func message(format string, unsigned any) []byte {
-	// Both wire structs contain only strings, bounded integers, booleans and bytes.
+	// Wire structs contain only strings, bounded integers, booleans and bytes.
 	raw, _ := json.Marshal(unsigned)
 	return append([]byte(format+"\x00"), raw...)
 }
@@ -130,20 +130,25 @@ func SignReceipt(r Receipt, key ed25519.PrivateKey) ([]byte, error) {
 	return json.Marshal(r)
 }
 
+// Both installation and refusal cover the exact signed order, not just its scope.
+func (o Order) matchesResponse(tenant, node, domain, source, profile, operation string, revision uint64, digest string) bool {
+	if tenant != o.Tenant || node != o.Node || domain != o.Domain || source != o.Source ||
+		profile != o.Profile || operation != o.OperationID || revision != o.Revision ||
+		!o.valid(o.Service) || !ed25519.Verify(o.PublicKey, o.message(), o.Signature) {
+		return false
+	}
+	signed, err := json.Marshal(o)
+	return err == nil && digest == storage.Hash(signed)
+}
+
 // VerifyReceipt binds the enrolled source key and every identifier to the
 // previously accepted order, including its signature in the document digest.
 func VerifyReceipt(raw []byte, key ed25519.PublicKey, o Order) (Receipt, error) {
 	var r Receipt
 	if storage.Decode(raw, &r, MaxDocument) != nil || !r.valid(key) ||
-		!o.valid(o.Service) || !ed25519.Verify(o.PublicKey, o.message(), o.Signature) ||
-		r.Tenant != o.Tenant || r.Node != o.Node || r.Domain != o.Domain || r.Source != o.Source ||
-		r.Profile != o.Profile || r.OperationID != o.OperationID || r.Revision != o.Revision ||
+		!o.matchesResponse(r.Tenant, r.Node, r.Domain, r.Source, r.Profile, r.OperationID, r.Revision, r.OrderDigest) ||
 		r.AppliedUnix < o.IssuedUnix || r.AppliedUnix >= o.ExpiresUnix ||
 		!ed25519.Verify(key, r.message(), r.Signature) {
-		return Receipt{}, ErrInvalid
-	}
-	signed, err := json.Marshal(o)
-	if err != nil || r.OrderDigest != storage.Hash(signed) {
 		return Receipt{}, ErrInvalid
 	}
 	return r, nil

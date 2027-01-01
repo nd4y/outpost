@@ -12507,7 +12507,13 @@
         "internal/sourceagent/policy_review_linux.go",
         "cmd/outpost/source_progress_linux.go",
         "scripts/source_console_agent.py",
-        "cmd/outpost/main_linux.go"
+        "cmd/outpost/main_linux.go",
+        "internal/sourceorder/refusal.go",
+        "internal/management/source_schedule_linux.go",
+        "internal/management/ui/app.js",
+        "internal/sourceagent/assignment_linux.go",
+        "scripts/source_dispatch.py",
+        "scripts/source_control.py"
       ],
       "checks": [
         {
@@ -13325,10 +13331,86 @@
         {
           "path": "scripts/test_source_renewal_agent.py",
           "name": "test_applied_pending_resume_uses_renewed_deadline_and_checks_revision"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourceAssignmentRefusalRequiresPrivateInputsOnly"
+        },
+        {
+          "path": "internal/sourceorder/refusal_test.go",
+          "name": "TestSourceAssignmentRefusalWireAndSignature"
+        },
+        {
+          "path": "internal/sourceagent/assignment_refusal_linux_test.go",
+          "name": "TestSourceAssignmentRefusalReplaysWithoutInstallation"
+        },
+        {
+          "path": "internal/sourceagent/assignment_refusal_linux_test.go",
+          "name": "TestSourceAssignmentRefusalRequiresValidSuccessorAndLock"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_process_linux_test.go",
+          "name": "TestSourceAssignmentRefusalConsoleProcess"
+        },
+        {
+          "path": "internal/management/source_schedule_refusal_linux_test.go",
+          "name": "TestSourceScheduleHTTPRefusalAndCorrectedAssignment"
+        },
+        {
+          "path": "internal/management/source_schedule_refusal_linux_test.go",
+          "name": "TestSourceScheduleHTTPRefusalRequiresRelayAndBoundDocument"
+        },
+        {
+          "path": "internal/management/source_schedule_refusal_linux_test.go",
+          "name": "TestSourceScheduleRefusalDurableReplayAuditAndSnapshot"
+        },
+        {
+          "path": "internal/management/source_schedule_refusal_linux_test.go",
+          "name": "TestSourceScheduleRefusalHistoryRejectsDamageAndConflictingResults"
+        },
+        {
+          "path": "internal/management/source_schedule_refusal_linux_test.go",
+          "name": "TestSourceScheduleRefusalRequiresCurrentAuthority"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_refusal_uses_private_signer_for_only_a_new_interval_violation"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_refusal_rejects_mismatched_signer_scope_and_drift_before_delivery"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_schedule_refusal_transports_only_the_exact_source_statement"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_refusal_blocks_before_signing_and_survives_lost_reply_and_restart"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_refusal_fails_closed_on_unsupported_signer_and_never_overrides_hold"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_refusal_fences_rollback_empty_and_changed_order_across_restart"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_refusal_fence_survives_hold_until_newer_reviewed_order"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_refusal_fence_requires_consistent_local_state"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews a signed interval refusal before replacing the source schedule"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
+      "remaining": "The source can report a signed refusal for an interval below its local minimum. A blocked source keeps a verified order fence across restart. Other communication failures and policy disagreements can still leave the owner waiting for a receipt. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
     },
     {
       "id": "REQ-46",
@@ -15739,6 +15821,14 @@
         {
           "path": "scripts/test_external_recovery_view.py",
           "name": "test_reject_invalid_or_mixed_sources"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_process_linux_test.go",
+          "name": "TestSourceAssignmentRefusalConsoleProcess"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews a signed interval refusal before replacing the source schedule"
         }
       ],
       "acceptance": ["AT-31"],

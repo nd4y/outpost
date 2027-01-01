@@ -255,6 +255,40 @@ class SourceControlTests(unittest.TestCase):
         self.assertEqual(self.client.close.call_count, 3)
         self.assertFalse(self.config.marker.exists())
 
+    def test_schedule_refusal_transports_only_the_exact_source_statement(self):
+        value = dict(format="outpost-source-assignment-refusal-1", tenant=self.tenant, node=self.receiver,
+                     domain="d" * 64, source="e" * 64, profile="f" * 64, operationId="2" * 64, revision=2,
+                     orderDigest="3" * 64, reason="INTERVAL_BELOW_LOCAL_MINIMUM", minimumMinutes=30,
+                     signature=base64.b64encode(bytes(64)).decode())
+        document = base64.b64encode(json.dumps(value).encode()).decode()
+        ack = dict(format="outpost-source-assignment-refused-1", orderDigest=value["orderDigest"],
+                   revision=2, minimumMinutes=30)
+        self.reply.read.return_value = json.dumps(ack).encode()
+        self.assertEqual(self.config.refuse(document), ack)
+        path = f"/api/v1/tenants/{self.tenant}/nodes/{self.receiver}/domains/{'d' * 64}/source-schedule/refusal"
+        self.client.request.assert_called_once_with(
+            "PUT", path,
+            body=b'{"format":"outpost-source-assignment-refusal-upload-1","document":"' + document.encode() + b'"}',
+            headers={"Accept": "application/json", "Content-Type": "application/json", "X-Outpost-Request": "1"})
+        for changes in (dict(source="5" * 64), dict(node="7" * 64), dict(profile="6" * 64),
+                        dict(domain="1" * 64), dict(path="/private"), dict(reason="OTHER"),
+                        dict(revision=True), dict(minimumMinutes=15), dict(signature="e30=")):
+            bad = base64.b64encode(json.dumps(dict(value, **changes)).encode()).decode()
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.config.refuse(bad)
+        self.assertEqual(self.client.request.call_count, 1)
+        for changes in (dict(format="unknown"), dict(orderDigest="0" * 64), dict(revision=3),
+                        dict(minimumMinutes=31), dict(minimumMinutes=True), dict(extra=1)):
+            self.reply.read.return_value = json.dumps(dict(ack, **changes)).encode()
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.config.refuse(document)
+        self.reply.status = 503
+        self.assertIsNone(self.config.refuse(document))
+        for status in (301, 400, 403, 404, 405, 409, 501):
+            self.reply.status = status
+            with self.assertRaises(ValueError):
+                self.config.refuse(document)
+
     def test_schedule_offline_is_distinct_from_rejection_and_tls_errors(self):
         for action in (self.config.assignment, lambda: self.config.acknowledge("e30=")):
             for status in (502, 503, 504):

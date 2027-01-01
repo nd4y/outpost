@@ -3842,7 +3842,7 @@
       "get": {
         "operationId": "sourceScheduleStatus",
         "summary": "Read the source schedule for the current receiver policy",
-        "description": "Report the desired revision and any signed installation receipt. This read does not contact the source or attest a backup.",
+        "description": "Report the desired revision and any signed installation receipt or interval refusal. This read does not contact the source or attest a backup.",
         "x-required-roles": ["owner"],
         "parameters": [
           {
@@ -4071,7 +4071,7 @@
       "get": {
         "operationId": "fetchSourceSchedule",
         "summary": "Pull the signed source schedule",
-        "description": "Only the enrolled source matching the active grant and the explicit policy relay can fetch this assignment. Empty delivery means there is no assignment for this policy.",
+        "description": "Only the enrolled source matching the active grant and the explicit policy relay can fetch this assignment. An empty delivery means there is no assignment for this policy. A refused assignment returns HTTP 409 without a document.",
         "x-required-roles": ["node"],
         "parameters": [
           {
@@ -4121,7 +4121,7 @@
             }
           },
           "403": {
-            "description": "Owner role and permission for this scope are required",
+            "description": "The enrolled source and its explicit relay permission for this receiver are required",
             "content": {
               "application/json": {
                 "schema": {
@@ -4131,7 +4131,17 @@
             }
           },
           "404": {
-            "description": "Report collection is unavailable for this scope",
+            "description": "A current receiver policy with a direct source is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The source already refused the current assignment. No order is returned until a new assignment is available.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4201,7 +4211,7 @@
             "schema": {
               "const": "1"
             },
-            "description": "Browser requests must use the configured public origin."
+            "description": "Required on writes from the authorized source."
           }
         ],
         "responses": {
@@ -4226,7 +4236,7 @@
             }
           },
           "403": {
-            "description": "Owner role and permission for this scope are required",
+            "description": "The enrolled source and its explicit relay permission for this receiver are required",
             "content": {
               "application/json": {
                 "schema": {
@@ -4236,7 +4246,7 @@
             }
           },
           "404": {
-            "description": "Report collection is unavailable for this scope",
+            "description": "A current receiver policy with a direct source is unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -4246,7 +4256,7 @@
             }
           },
           "409": {
-            "description": "The expected revision differs from the current revision. Read the status again before submitting another action.",
+            "description": "No matching current assignment, a different installation receipt or an existing signed refusal",
             "content": {
               "application/json": {
                 "schema": {
@@ -4256,7 +4266,7 @@
             }
           },
           "413": {
-            "description": "Request body exceeds 1024 bytes",
+            "description": "Request body exceeds 16384 bytes",
             "content": {
               "application/json": {
                 "schema": {
@@ -4292,6 +4302,141 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SourceAssignmentAck"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule/refusal": {
+      "put": {
+        "operationId": "refuseSourceSchedule",
+        "summary": "Record the source's signed interval refusal",
+        "description": "Only the exact enrolled mTLS source with an active explicit relay may refuse the current order. The browser displays the refusal through owner status only. The service verifies the signature and checks that minimumMinutes exceeds the assigned interval. An identical retry of the current refusal returns the original confirmation without another audit entry. Refusal and installation are mutually exclusive. No local schedule or backup outcome is asserted.",
+        "x-required-roles": ["node"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "X-Outpost-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Required on writes from the authorized source."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Record the source's signed interval refusal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceAssignmentRefused"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The enrolled source and its explicit relay permission for this receiver are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A current receiver policy with a direct source is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No matching current assignment, a different refusal or an existing installation receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceAssignmentRefusalUpload"
               }
             }
           }
@@ -8754,7 +8899,8 @@
             "maximum": 9007199254740991
           },
           "phase": {
-            "enum": ["NONE", "PENDING", "APPLIED"]
+            "type": "string",
+            "enum": ["NONE", "PENDING", "APPLIED", "REFUSED"]
           },
           "enabled": {
             "type": "boolean"
@@ -8784,8 +8930,116 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "refusalReason": {
+            "type": "string",
+            "const": "INTERVAL_BELOW_LOCAL_MINIMUM"
+          },
+          "minimumMinutes": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 525600
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "NONE"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "enabled": {
+                  "const": false
+                },
+                "intervalMinutes": {
+                  "const": 0
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["operationId"]
+                  },
+                  {
+                    "required": ["orderDigest"]
+                  },
+                  {
+                    "required": ["issuedUnix"]
+                  }
+                ]
+              }
+            },
+            "else": {
+              "required": ["operationId", "orderDigest", "issuedUnix"],
+              "properties": {
+                "revision": {
+                  "minimum": 1
+                },
+                "intervalMinutes": {
+                  "minimum": 15
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "APPLIED"
+                }
+              }
+            },
+            "then": {
+              "required": ["appliedUnix", "localRevision"]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["appliedUnix"]
+                  },
+                  {
+                    "required": ["localRevision"]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "phase": {
+                  "const": "REFUSED"
+                }
+              }
+            },
+            "then": {
+              "required": ["refusalReason", "minimumMinutes"],
+              "properties": {
+                "intervalMinutes": {
+                  "maximum": 525599
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["refusalReason"]
+                  },
+                  {
+                    "required": ["minimumMinutes"]
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Owner view of the current assignment. NONE retains the last revision even after policy changes. For a current order, enabled and intervalMinutes describe the requested schedule. Only APPLIED confirms installation. REFUSED reports the source's signed local minimum, which must strictly exceed intervalMinutes. The service checks that comparison against the exact order. No phase proves a backup."
       },
       "SourceAssignment": {
         "type": "object",
@@ -8995,6 +9249,123 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          }
+        }
+      },
+      "SourceAssignmentRefusal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "tenant",
+          "node",
+          "domain",
+          "source",
+          "profile",
+          "operationId",
+          "revision",
+          "orderDigest",
+          "reason",
+          "minimumMinutes",
+          "signature"
+        ],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-refusal-1"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "orderDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "reason": {
+            "type": "string",
+            "const": "INTERVAL_BELOW_LOCAL_MINIMUM"
+          },
+          "minimumMinutes": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 525600
+          },
+          "signature": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 88,
+            "maxLength": 88,
+            "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$"
+          }
+        },
+        "description": "The enrolled source signs the format string, a zero byte and compact UTF-8 JSON in the listed field order without signature using Ed25519. The order digest covers the exact signed order. All identifiers and the revision must match it. The local minimum must exceed the order's interval. No timestamp is included, so the same signed document can be retried after a lost response."
+      },
+      "SourceAssignmentRefusalUpload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "document"],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-refusal-upload-1"
+          },
+          "document": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "application/json",
+            "contentSchema": {
+              "$ref": "#/components/schemas/SourceAssignmentRefusal"
+            },
+            "minLength": 4,
+            "maxLength": 10924,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$",
+            "if": {
+              "minLength": 10924
+            },
+            "then": {
+              "pattern": "=$"
+            },
+            "description": "Canonical standard base64 of the exact signed SourceAssignmentRefusal UTF-8 JSON, at most 8192 decoded bytes."
+          }
+        }
+      },
+      "SourceAssignmentRefused": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "orderDigest", "revision", "minimumMinutes"],
+        "properties": {
+          "format": {
+            "const": "outpost-source-assignment-refused-1"
+          },
+          "orderDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "minimumMinutes": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 525600
           }
         }
       },

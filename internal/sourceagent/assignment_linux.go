@@ -213,9 +213,9 @@ func (a *Agent) withAssignmentState(ctx context.Context, file, policy string, fr
 	})
 }
 
-// Both operations require the same current authority and revision chain.
+// All responses require the same current authority and revision chain.
 // Only the apply callback signs a receipt or changes the schedule.
-func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput, use func(scheduleState, sourceorder.Order, string, int64, ed25519.PrivateKey) error) error {
+func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput, refusing bool, use func(scheduleState, sourceorder.Order, string, int64, ed25519.PrivateKey) error) error {
 	if !in.valid() {
 		return ErrInvalid
 	}
@@ -227,7 +227,7 @@ func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput
 	g := a.grant
 	if order.Service != in.Service || order.Node != g.Ingress || order.Source != g.Source ||
 		order.Profile != g.Profile || order.Tenant != g.Tenant || order.Domain != g.Trust.Domain ||
-		order.IntervalMinutes < in.MinimumMinutes || order.IntervalMinutes > 525600 {
+		(order.IntervalMinutes < in.MinimumMinutes) != refusing || order.IntervalMinutes > 525600 {
 		return ingress.ErrDenied
 	}
 	digest := storage.Hash(in.Document)
@@ -238,6 +238,9 @@ func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput
 			return ingress.ErrDenied
 		}
 		if current.AssignmentDigest == digest {
+			if refusing {
+				return ingress.ErrConflict
+			}
 			installed := current.assigned(order, digest, current.Revision, current.AssignmentAppliedUnix)
 			// A local emergency pause changes only the local revision and
 			// enabled bit. It may be reviewed but never replayed to resume.
@@ -259,7 +262,7 @@ func (c *ScheduleControl) withAssignment(ctx context.Context, in AssignmentInput
 // owner releases a local hold. It never installs or acknowledges that order.
 func (c *ScheduleControl) ReviewAssignment(ctx context.Context, in AssignmentInput) (AssignmentReview, error) {
 	var review AssignmentReview
-	err := c.withAssignment(ctx, in, func(s scheduleState, order sourceorder.Order, digest string, _ int64, _ ed25519.PrivateKey) error {
+	err := c.withAssignment(ctx, in, false, func(s scheduleState, order sourceorder.Order, digest string, _ int64, _ ed25519.PrivateKey) error {
 		if s.Config != in.Expected {
 			return ingress.ErrConflict
 		}
@@ -272,12 +275,34 @@ func (c *ScheduleControl) ReviewAssignment(ctx context.Context, in AssignmentInp
 	return review, err
 }
 
+// RefuseAssignment reports only the local minimum for an otherwise admissible
+// successor. The signed schedule and its current installation remain intact.
+func (c *ScheduleControl) RefuseAssignment(ctx context.Context, in AssignmentInput) ([]byte, error) {
+	var raw []byte
+	err := c.withAssignment(ctx, in, true, func(s scheduleState, order sourceorder.Order, digest string, now int64, key ed25519.PrivateKey) error {
+		if !s.Config.assigned(order, digest, s.Config.Revision+1, now).valid() {
+			return ErrInvalid
+		}
+		var err error
+		raw, err = sourceorder.SignRefusal(sourceorder.Refusal{
+			Tenant: order.Tenant, Node: order.Node, Domain: order.Domain, Source: order.Source, Profile: order.Profile,
+			OperationID: order.OperationID, Revision: order.Revision, OrderDigest: digest,
+			Reason: sourceorder.IntervalBelowLocalMinimum, MinimumMinutes: in.MinimumMinutes,
+		}, key)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 // ApplyAssignment only uses the short control lock. The execution lease can
 // remain held by a capture while its owner installs a new revision or pause.
 func (c *ScheduleControl) ApplyAssignment(ctx context.Context, in AssignmentInput) (AssignmentResult, error) {
 	var result AssignmentResult
 	a := c.agent
-	err := c.withAssignment(ctx, in, func(s scheduleState, order sourceorder.Order, digest string, now int64, key ed25519.PrivateKey) error {
+	err := c.withAssignment(ctx, in, false, func(s scheduleState, order sourceorder.Order, digest string, now int64, key ed25519.PrivateKey) error {
 		return a.installAssignment(ctx, in, s, order, digest, now, key, &result)
 	})
 	return result, err

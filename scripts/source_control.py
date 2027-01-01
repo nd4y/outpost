@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 from source_console_agent import (absolute, assignment_metadata, binary, decode, identifier,
-                                  integer, observation_data, private, read, receiver_window, require)
+                                  integer, observation_data, private, read, receiver_window, refusal_data, require)
 
 
 PRIVATE = Path("/private")
@@ -250,6 +250,20 @@ class PinnedControl:
                 and envelope["format"] == "outpost-source-assignment-delivery-1")
         document = envelope["document"]
         return "" if document == "" else schedule_document(document)
+
+    def refuse(self, document: str) -> dict | None:
+        value = refusal_data(document, decode(self.authority))
+        body = json.dumps(dict(format="outpost-source-assignment-refusal-upload-1", document=document),
+                          separators=(",", ":")).encode("ascii")
+        envelope = self._schedule_exchange("PUT", "/refusal", 4096, body)
+        if envelope is None:
+            return None
+        require(set(envelope) == {"format", "orderDigest", "revision", "minimumMinutes"}
+                and envelope["format"] == "outpost-source-assignment-refused-1"
+                and envelope["orderDigest"] == value["orderDigest"]
+                and integer(envelope["revision"]) == value["revision"]
+                and integer(envelope["minimumMinutes"]) == value["minimumMinutes"])
+        return envelope
 
     def acknowledge(self, document: str) -> dict | None:
         body = json.dumps({"format": "outpost-source-assignment-ack-1", "document": schedule_document(document)},

@@ -120,9 +120,111 @@ assert(
 assert(read("scripts/source_schedule_flow.py").includes("console.Server.service_actions(server)"));
 assert(consoleWorkflow.includes("export OUTPOST_DISPATCH_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProcess$'"));
+assert(consoleWorkflow.includes("-run '^TestSourceAssignmentRefusalConsoleProcess$'"));
+assert(
+  read("internal/sourceagent/dispatch_process_linux_test.go").includes(
+    "SOURCE_ASSIGNMENT_REFUSAL_CONSOLE_PASS",
+  ),
+);
+assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.control.refuse"));
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-45"],
+    "cmd/outpost/assignment_linux_test.go",
+    "TestCLISourceAssignmentRefusalRequiresPrivateInputsOnly",
+  ],
+  [
+    ["REQ-45"],
+    "internal/sourceorder/refusal_test.go",
+    "TestSourceAssignmentRefusalWireAndSignature",
+  ],
+  [
+    ["REQ-45"],
+    "internal/sourceagent/assignment_refusal_linux_test.go",
+    "TestSourceAssignmentRefusalReplaysWithoutInstallation",
+  ],
+  [
+    ["REQ-45"],
+    "internal/sourceagent/assignment_refusal_linux_test.go",
+    "TestSourceAssignmentRefusalRequiresValidSuccessorAndLock",
+  ],
+  [
+    ["REQ-45", "REQ-49"],
+    "internal/sourceagent/dispatch_process_linux_test.go",
+    "TestSourceAssignmentRefusalConsoleProcess",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/source_schedule_refusal_linux_test.go",
+    "TestSourceScheduleHTTPRefusalAndCorrectedAssignment",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/source_schedule_refusal_linux_test.go",
+    "TestSourceScheduleHTTPRefusalRequiresRelayAndBoundDocument",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/source_schedule_refusal_linux_test.go",
+    "TestSourceScheduleRefusalDurableReplayAuditAndSnapshot",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/source_schedule_refusal_linux_test.go",
+    "TestSourceScheduleRefusalHistoryRejectsDamageAndConflictingResults",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/source_schedule_refusal_linux_test.go",
+    "TestSourceScheduleRefusalRequiresCurrentAuthority",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_refusal_uses_private_signer_for_only_a_new_interval_violation",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_refusal_rejects_mismatched_signer_scope_and_drift_before_delivery",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_control.py",
+    "test_schedule_refusal_transports_only_the_exact_source_statement",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_refusal_blocks_before_signing_and_survives_lost_reply_and_restart",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_refusal_fails_closed_on_unsupported_signer_and_never_overrides_hold",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_refusal_fences_rollback_empty_and_changed_order_across_restart",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_refusal_fence_survives_hold_until_newer_reviewed_order",
+  ],
+  [
+    ["REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_refusal_fence_requires_consistent_local_state",
+  ],
+  [
+    ["REQ-45", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner reviews a signed interval refusal before replacing the source schedule",
+  ],
   [
     ["REQ-23", "REQ-36", "REQ-37", "REQ-38"],
     "scripts/browser/check.mjs",

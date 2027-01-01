@@ -22,6 +22,10 @@ def initial(service, minimum):
                 hold=False, blocked=False, floor=0, transaction=None, receipt=None, acknowledged=False)
 
 
+def _refused_revision(state):
+    return state.get("refused", {}).get("revision", 0)
+
+
 def _change(record, state, current):
     if "policyChange" not in record:
         return False
@@ -46,7 +50,7 @@ def _change(record, state, current):
         require(digest != record["policy"])
         order, _ = assignment_metadata(pending["document"], state["service"], digest)
         require(not order["enabled"] and order["intervalMinutes"] >= state["minimumMinutes"]
-                and order["revision"] > max(current["assignmentRevision"], state["floor"]))
+                and order["revision"] > max(current["assignmentRevision"], state["floor"], _refused_revision(state)))
     return (active is not None and not current["enabled"] and record["desired"] is None
             and state["transaction"] is None
             and change["installed"] == current["assignmentDigest"]
@@ -92,12 +96,19 @@ def _place(path, raw, expected, digest):
 
 def validate(record, authority):
     state = record["dispatch"]
-    require(type(state) is dict and set(state) == set(initial(authority, state["minimumMinutes"]))
+    require(type(state) is dict and set(state) - {"refused"} == set(initial(authority, state["minimumMinutes"]))
             and state["service"] == authority)
     for name in ("hold", "blocked", "acknowledged"):
         require(type(state[name]) is bool)
     integer(state["floor"], 0, (1 << 53) - 1)
     current, desired = record["current"], record["desired"]
+    if "refused" in state:
+        fence = state["refused"]
+        require(type(fence) is dict and set(fence) == {"revision", "orderDigest"} and current
+                and state["blocked"] and not state["acknowledged"] and state["receipt"] is None)
+        identifier(fence["orderDigest"])
+        require(integer(fence["revision"], 1, (1 << 53) - 1)
+                > max(state["floor"], current.get("assignmentRevision", 0)))
     if desired is not None:
         require(not desired["enabled"] and (current is None and "assignmentDigest" not in desired
                 or state["hold"] and desired == dict(current, revision=current["revision"] + 1, enabled=False)))
@@ -110,7 +121,7 @@ def validate(record, authority):
     if state["transaction"] is not None:
         require(desired is None and current is not None and not state["acknowledged"] and not state["receipt"])
         value, _ = assignment_metadata(state["transaction"], authority, record["policy"])
-        require(value["revision"] > max(state["floor"], current.get("assignmentRevision", 0)))
+        require(value["revision"] > max(state["floor"], current.get("assignmentRevision", 0), _refused_revision(state)))
     held_pause = _change(record, state, current)
     if state["receipt"] is not None:
         require(not state["acknowledged"] and (not state["hold"] or held_pause))
@@ -195,6 +206,8 @@ class Dispatch:
 
     def _save(self, *, schedule=None, **changes):
         updated = dict(self.state, **changes)
+        if "refused" in changes and changes["refused"] is None:
+            updated.pop("refused")
         if schedule or updated != self.state:
             self.clock._save(dispatch=updated, **(schedule or {}))
 
@@ -241,7 +254,7 @@ class Dispatch:
         raw, document = self.control.candidate()
         digest = hashlib.sha256(raw).hexdigest()
         order, order_digest = assignment_metadata(document, state["service"], digest)
-        require(not order["enabled"] and order["revision"] > max(state["floor"], old["assignmentRevision"])
+        require(not order["enabled"] and order["revision"] > max(state["floor"], old["assignmentRevision"], _refused_revision(state))
                 and digest != self.clock.record["policy"] and 0 < len(raw) <= LIMIT)
         # Preview is volatile. No pin, assignment or approval survives it.
         with tempfile.NamedTemporaryFile(dir=self.clock.app.dir) as f:
@@ -303,7 +316,7 @@ class Dispatch:
         spare = self.clock.record["policy"] if change["active"] is not None else None
         updated = dict(active=slot, installed=order_digest, spare=spare, pending=None)
         self._save(schedule=dict(policyChange=updated, policy=digest, current=config), receipt=receipt,
-                   acknowledged=False, blocked=False)
+                   acknowledged=False, blocked=False, refused=None)
         self.clock.status = status
         self.restore_policy()
 
@@ -374,7 +387,7 @@ class Dispatch:
         if self.state["hold"] or time.time() >= order["expiresUnix"]:
             # An emergency stop never needs a remote round trip or a new
             # receipt. This exact installation is already signed on disk.
-            self._save(schedule=dict(current=config), transaction=None, blocked=True)
+            self._save(schedule=dict(current=config), transaction=None, blocked=True, refused=None)
             return
         self._install(pending)
 
@@ -390,7 +403,7 @@ class Dispatch:
         self._successor(config)
         check_assignment(config, order, digest)
         check_installation(receipt, config, order)
-        self._save(schedule=dict(current=config), transaction=None, receipt=receipt, blocked=False)
+        self._save(schedule=dict(current=config), transaction=None, receipt=receipt, blocked=False, refused=None)
         self.clock.status = status
 
     def _acknowledge(self):
@@ -437,6 +450,8 @@ class Dispatch:
         require(document is not None)
         current = self.current.get("assignmentRevision", 0)
         floor = max(self.state["floor"], current)
+        if "refused" in self.state:
+            require(document and self._metadata(document)[0]["revision"] > _refused_revision(self.state))
         if document:
             order, digest = self._metadata(document)
             require(order["revision"] >= floor)
@@ -451,7 +466,7 @@ class Dispatch:
         if self.state["receipt"] and floor == current:
             self._held_receipt()
             require(not self.state["receipt"])
-        self._save(hold=False, floor=floor, blocked=False, receipt=None, acknowledged=False)
+        self._save(hold=False, floor=floor, blocked=False, receipt=None, acknowledged=False, refused=None)
         self.offline = False
 
     def poll(self):
@@ -470,6 +485,7 @@ class Dispatch:
                 require(not self.state["blocked"])
             elif not document:
                 # A revocation or re-enrollment cannot erase a local fence.
+                require("refused" not in self.state)
                 require(not self.current.get("assignmentRevision") or not self.current["enabled"]
                         and self.state["floor"] >= self.current["assignmentRevision"])
                 self._save(blocked=False)
@@ -477,11 +493,30 @@ class Dispatch:
                 order, digest = self._metadata(document)
                 previous = self.current.get("assignmentRevision", 0)
                 require(order["revision"] >= previous)
+                fence = self.state.get("refused")
+                if fence:
+                    # Only the identical refused order can be reported again.
+                    # Neither a registry rollback nor a fork clears the block.
+                    require(order["revision"] > fence["revision"]
+                            or order["revision"] == fence["revision"] and digest == fence["orderDigest"]
+                            and order["intervalMinutes"] < self.state["minimumMinutes"])
                 if order["revision"] <= self.state["floor"]:
                     require(not self.current["enabled"])
                     return status
-                require(order["issuedUnix"] <= time.time() < order["expiresUnix"]
-                        and order["intervalMinutes"] >= self.state["minimumMinutes"])
+                require(order["issuedUnix"] <= time.time() < order["expiresUnix"])
+                if order["intervalMinutes"] < self.state["minimumMinutes"]:
+                    # Fence earlier work before signing or sending. A lost
+                    # reply must never re-enable the last cached assignment.
+                    self._save(blocked=True)
+                    require(order["revision"] > previous)
+                    refusal = self.clock.agent.refuse_assignment(
+                        document, self.current, self.state["service"], self.state["minimumMinutes"])
+                    # The signer verified the order. Persist its identity before
+                    # sending, even if the HTTP response never reaches us.
+                    self._save(refused=dict(revision=order["revision"], orderDigest=digest),
+                               receipt=None, acknowledged=False, blocked=True)
+                    self.control.refuse(refusal)
+                    raise ValueError("source interval below local minimum")
                 if order["revision"] == previous:
                     check_assignment(self.current, order, digest)
                     require(self.state["acknowledged"] or self.state["receipt"])
@@ -502,7 +537,8 @@ class Dispatch:
         return status
 
     def admit(self):
-        require(not self.state["hold"] and not self.state["blocked"] and not self.state["transaction"]
+        require(not self.state["hold"] and not self.state["blocked"] and "refused" not in self.state
+                and not self.state["transaction"]
                 and self.current["assignmentRevision"] > self.state["floor"]
                 and self.current["assignmentAppliedUnix"] <= time.time() < self.current["assignmentUntilUnix"])
 
