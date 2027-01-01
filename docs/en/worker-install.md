@@ -362,6 +362,8 @@ A separate `config-apply` process may finish while the worker still has the prec
 
 The check finishes before the worker accesses the network or stored objects for the request. A newer policy prevents admission through the older view even if the new start time is in the future. While the worker refreshes, the caller can see HTTP 503. Once the new view is active, only requests it authorizes can proceed. A request admitted before the change remains subject to cancellation and its existing deadline. This does not recall data already sent or prove that an offline peer received the policy.
 
+The busy-volume observation checks use a separate signed 60-second attempt limit, allow 180 seconds for initial replication and allow 30 seconds for shutdown. The normal profile keeps its 5, 12 and 8 seconds respectively. Both require the same retained signatures and overload behavior. Once blocked observation requests occupy the slots, both still require the new policy to take effect within 3 seconds.
+
 ## Start and check one worker
 
 Proceed **only with separate approval** for the worker and its private Docker bridge. Use a fresh shell in the verified extraction, the enrollment UID/GID and Docker Compose v2 with `COMPOSE_DISABLE_ENV_FILE` support. Restore the reviewed values of `OUTPOST_IMAGE`, `OUTPOST_DATA`, `OUTPOST_PRIVATE`, `DATA_FSID`, `REVISION` and `NODE_ID`. Match both directories and the mount to the enrollment receipt. Use the same trusted local socket as enrollment. Adjust the socket line below if needed. Stop if anything differs or another worker uses this volume.

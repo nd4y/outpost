@@ -2271,6 +2271,14 @@
         {
           "path": "internal/worker/accepted_view_ingress_linux_test.go",
           "name": "TestIngressAdmissionRejectsStaleActiveView"
+        },
+        {
+          "path": "internal/worker/observations_linux_test.go",
+          "name": "TestObservationRelayOnBusyVolume"
+        },
+        {
+          "path": "internal/worker/observations_linux_test.go",
+          "name": "TestObservationRevocationOnBusyVolume"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
@@ -3578,6 +3586,14 @@
         {
           "path": "internal/worker/accepted_view_ingress_linux_test.go",
           "name": "TestIngressAdmissionRejectsStaleActiveView"
+        },
+        {
+          "path": "internal/worker/observations_linux_test.go",
+          "name": "TestObservationRelayOnBusyVolume"
+        },
+        {
+          "path": "internal/worker/observations_linux_test.go",
+          "name": "TestObservationRevocationOnBusyVolume"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],

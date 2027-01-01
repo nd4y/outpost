@@ -18,7 +18,16 @@ import (
 )
 
 func TestOutboundOnlyNodePublishesOriginalObservationThroughCollector(t *testing.T) {
+	checkObservationRelay(t, 5000, 12*time.Second, 8*time.Second)
+}
+
+func TestObservationRelayOnBusyVolume(t *testing.T) {
+	checkObservationRelay(t, 60000, 180*time.Second, 30*time.Second)
+}
+
+func checkObservationRelay(t *testing.T, attemptMillis int64, convergence, shutdown time.Duration) {
 	f := newFixture(t)
+	f.cfg.Limits.AttemptMillis = attemptMillis
 	server := f.endpoint(t, nil)
 	ctx := context.Background()
 	push, pull := f.rules()
@@ -40,14 +49,14 @@ func TestOutboundOnlyNodePublishesOriginalObservationThroughCollector(t *testing
 	configure(0, 1, nil, push)
 	configure(1, 1, []json.RawMessage{grant}, push, pull)
 	configure(2, 1, []json.RawMessage{grant}, pull)
-	stopB := start(t, f.nodes[1])
-	start(t, f.nodes[0])
-	stopC := start(t, f.nodes[2])
+	stopB := startWithJoinTimeout(t, f.nodes[1], shutdown)
+	startWithJoinTimeout(t, f.nodes[0], shutdown)
+	stopC := startWithJoinTimeout(t, f.nodes[2], shutdown)
 	reader, e := observation.NewClient(server.URL, grant, f.owner.Public().(ed25519.PublicKey), f.nodes[0].cert, f.ca.pool, time.Second)
 	must(t, e)
 	defer reader.Close()
 	var original []byte
-	wait(t, func() bool {
+	waitFor(t, convergence, func() bool {
 		proofs, e := reader.Read(ctx, f.generation)
 		if e != nil || len(proofs) != 1 {
 			return false
@@ -63,7 +72,7 @@ func TestOutboundOnlyNodePublishesOriginalObservationThroughCollector(t *testing
 	// Both replicas can stop; the collector reopens exact stored signed bytes.
 	stopC()
 	stopB()
-	stopB = start(t, f.nodes[1])
+	stopB = startWithJoinTimeout(t, f.nodes[1], shutdown)
 	defer stopB()
 	wait(t, func() bool {
 		proofs, e := reader.Read(ctx, f.generation)
@@ -87,7 +96,16 @@ func TestOutboundOnlyNodePublishesOriginalObservationThroughCollector(t *testing
 }
 
 func TestObservationOverloadIsBoundedAndRevocationJoinsBlockedBodies(t *testing.T) {
+	checkObservationRevocation(t, 5000, 12*time.Second, 8*time.Second)
+}
+
+func TestObservationRevocationOnBusyVolume(t *testing.T) {
+	checkObservationRevocation(t, 60000, 180*time.Second, 30*time.Second)
+}
+
+func checkObservationRevocation(t *testing.T, attemptMillis int64, convergence, shutdown time.Duration) {
 	f := newFixture(t)
+	f.cfg.Limits.AttemptMillis = attemptMillis
 	server := f.endpoint(t, nil)
 	ctx := context.Background()
 	push, _ := f.rules()
@@ -103,9 +121,9 @@ func TestObservationOverloadIsBoundedAndRevocationJoinsBlockedBodies(t *testing.
 	must(t, e)
 	must(t, f.nodes[1].Accept(ctx, raw))
 	f.replicationConfig(t, 0, 1, push)
-	start(t, f.nodes[1])
-	start(t, f.nodes[0])
-	wait(t, func() bool { return complete(f.nodes[0], push.Job(f.domain.Trust, f.generation).Operation) })
+	startWithJoinTimeout(t, f.nodes[1], shutdown)
+	startWithJoinTimeout(t, f.nodes[0], shutdown)
+	waitFor(t, convergence, func() bool { return complete(f.nodes[0], push.Job(f.domain.Trust, f.generation).Operation) })
 	reader, e := observation.NewClient(server.URL, grant, f.owner.Public().(ed25519.PublicKey), f.nodes[0].cert, f.ca.pool, time.Second)
 	must(t, e)
 	defer reader.Close()

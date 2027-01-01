@@ -198,6 +198,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-16", "REQ-18"],
+    "internal/worker/observations_linux_test.go",
+    "TestObservationRelayOnBusyVolume",
+  ],
+  [
+    ["REQ-16", "REQ-18"],
+    "internal/worker/observations_linux_test.go",
+    "TestObservationRevocationOnBusyVolume",
+  ],
+  [
     ["REQ-16", "REQ-18", "REQ-21"],
     "internal/worker/accepted_view_peer_linux_test.go",
     "TestPeerAdmissionUsesDurablePolicyBeforeViewRefresh",
