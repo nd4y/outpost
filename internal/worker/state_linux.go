@@ -91,7 +91,15 @@ func (w *Worker) load() (Status, error) {
 			return s, ErrDenied
 		}
 		switch j.Phase {
-		case "QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED", "COMPLETE", "WITHDRAWN":
+		case "QUEUED", "WITHDRAWN":
+			// Older workers persisted never-started jobs without an admission
+			// time. Pin the last durable observation on the next normal save,
+			// without touching an attempt, a receipt or the time on disk here.
+			if j.UpdatedUnix == 0 && j.Attempts == 0 && len(j.Receipt) == 0 && s.UpdatedUnix > 0 {
+				j.UpdatedUnix = s.UpdatedUnix
+				s.Jobs[id] = j
+			}
+		case "RUNNING", "RETRY_WAIT", "BLOCKED", "COMPLETE":
 		default:
 			return s, ErrDenied
 		}
@@ -140,12 +148,34 @@ func (w *Worker) Status(ctx context.Context) (Status, error) {
 	e := w.state.WithLock(ctx, func() error { var e error; s, e = w.load(); return e })
 	return s, e
 }
+
+// requeue records a real transition. Reapplying the same configuration must
+// not make a long wait look recent.
+func (j *JobState) requeue(now int64) {
+	j.Phase = "QUEUED"
+	j.ErrorCode = ""
+	j.NextMillis = 0
+	j.UpdatedUnix = now
+}
+
+// Reflect only applied holds on jobs waiting to start. The durable queue
+// keeps its original retry, reason, timestamp and attempt count.
+func (s Status) observedJob(j JobState) JobState {
+	waiting := j.Phase == "QUEUED" || j.Phase == "RETRY_WAIT"
+	if waiting && s.Controls != nil && s.Controls.Applied == s.Controls.Revision &&
+		s.Controls.paused(j.Job.Domain, j.Job.Operation) {
+		j.Phase = "PAUSED"
+	}
+	return j
+}
+
 func (w *Worker) admit(ctx context.Context, c control.Config) error {
 	autonomy, e := c.CompileAutonomy()
 	if e != nil {
 		return e
 	}
 	return w.update(ctx, func(s *Status) error {
+		now := time.Now().Unix()
 		s.Rejected = map[string]string{}
 		current := map[string]bool{}
 		for _, j := range c.Jobs {
@@ -162,11 +192,10 @@ func (w *Worker) admit(ctx context.Context, c control.Config) error {
 				if len(s.Jobs) >= MaxJobs {
 					return ErrCapacity
 				}
-				old = JobState{Job: publicJob(j), Binding: binding(j), Phase: "QUEUED"}
+				old = JobState{Job: publicJob(j), Binding: binding(j), Phase: "QUEUED", UpdatedUnix: now}
 			}
 			if old.Phase == "RUNNING" || old.Phase == "WITHDRAWN" {
-				old.Phase = "QUEUED"
-				old.NextMillis = 0
+				old.requeue(now)
 			}
 			s.Jobs[j.Operation] = old
 		}
@@ -174,15 +203,15 @@ func (w *Worker) admit(ctx context.Context, c control.Config) error {
 			if autonomy.Permits(j.Job) && j.Binding == binding(j.Job) {
 				current[op] = true
 				if j.Phase == "RUNNING" || j.Phase == "WITHDRAWN" {
-					j.Phase = "QUEUED"
-					j.NextMillis = 0
-					j.ErrorCode = ""
+					j.requeue(now)
 					s.Jobs[op] = j
 				}
 			}
-			if !current[op] && j.Phase != "COMPLETE" {
+			if !current[op] && j.Phase != "COMPLETE" && j.Phase != "WITHDRAWN" {
 				j.Phase = "WITHDRAWN"
 				j.ErrorCode = "POLICY_WITHDRAWN"
+				j.UpdatedUnix = now
+				j.NextMillis = 0
 				s.Jobs[op] = j
 			}
 		}

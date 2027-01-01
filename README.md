@@ -118,6 +118,8 @@ Set [an offline deadline per domain](docs/en/management-api.md) to pause one dom
 
 The [browser evidence archive](docs/en/component-acceptance.md) includes the Chromium version and eight keyboard focus contrast measurements.
 
+The [job report](docs/en/management-api.md) includes work still waiting for its first transfer slot. A confirmed pause remains visible until every applicable hold is released.
+
 The [Go test report](docs/en/component-acceptance.md) lists skipped and partially exercised checks for each tested revision. Use the exact source tree to interpret the result.
 
 [Operational checks](docs/en/component-acceptance.md) sample the free space on the volume holding replica B before maintenance and after reopening. Concurrent writes can reduce free space even if the replica removes objects.

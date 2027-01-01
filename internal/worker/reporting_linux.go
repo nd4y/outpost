@@ -163,6 +163,7 @@ func (w *Worker) ManagementSnapshot(ctx context.Context, enrollment []byte, doma
 		if j.Job.Domain != domain {
 			continue
 		}
+		j = status.observedJob(j)
 		kind := "PEER"
 		switch j.Job.Kind {
 		case "push", "pull":

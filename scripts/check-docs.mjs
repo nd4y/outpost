@@ -57,6 +57,31 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-49"],
+    "internal/worker/queue_reporting_linux_test.go",
+    "TestWorkerPullReportsQueuedAndWithdrawnBeforeFirstAttempt",
+  ],
+  [
+    ["REQ-26", "REQ-37"],
+    "internal/worker/queue_reporting_linux_test.go",
+    "TestWorkerDiscoveryDatesQueuedJobsAndReinstatement",
+  ],
+  [
+    ["REQ-18", "REQ-37"],
+    "internal/worker/queue_reporting_linux_test.go",
+    "TestWorkerLegacyAdmissionTimeUsesDurableObservationOnly",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "internal/worker/queue_pause_reporting_linux_test.go",
+    "TestWorkerQueuePauseReportSurvivesReopenAndDomainResume",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "internal/worker/queue_pause_reporting_linux_test.go",
+    "TestObservedJobProjectsOnlyAppliedWaitingHolds",
+  ],
+  [
     ["REQ-22", "REQ-08", "REQ-10"],
     "internal/filekit/descriptor_budget_linux_test.go",
     "TestDescriptorBudgetSealAndRecoveryAgree",

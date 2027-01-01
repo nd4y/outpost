@@ -428,12 +428,10 @@ func (w *Worker) admitDerived(ctx context.Context, v *view, jobs []control.Job) 
 				if len(s.Jobs) >= MaxJobs {
 					return ErrCapacity
 				}
-				old = JobState{Job: j, Binding: binding(j), Phase: "QUEUED"}
+				old = JobState{Job: j, Binding: binding(j), Phase: "QUEUED", UpdatedUnix: time.Now().Unix()}
 			}
 			if old.Phase == "WITHDRAWN" {
-				old.Phase = "QUEUED"
-				old.NextMillis = 0
-				old.ErrorCode = ""
+				old.requeue(time.Now().Unix())
 			}
 			s.Jobs[j.Operation] = old
 		}
