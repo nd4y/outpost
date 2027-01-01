@@ -46,7 +46,7 @@ async function journey(browser, lang) {
     });
   });
   const service = spawn(binary, ["-test.run=^" + scenario + "$", "-test.v", "-test.timeout=90s"], {
-    env: { ...process.env, OUTPOST_RESERVE_FIXTURE: dir, OUTPOST_TEST_ROOT: root },
+    env: { ...process.env, OUTPOST_RESERVE_FIXTURE: dir, OUTPOST_TEST_ROOT: root, TMPDIR: root },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const done = once(service, "exit");
@@ -90,6 +90,39 @@ async function journey(browser, lang) {
     const report = base + "/domains/" + meta.domain + "/report";
     const route = base + "/commands";
     const session = origin + "/api/v1/session";
+    // Retain copies of the application's own no-store replies. Chromium can
+    // evict a body before an independent DevTools read. Never retry a command.
+    await page.addInitScript(
+      (targets) => {
+        if (window !== window.top) return;
+        const fetch = window.fetch;
+        const replies = new Map(targets.map((url) => [url, []]));
+        window.fetch = function (input, init) {
+          const result = fetch.call(this, input, init);
+          const url = input instanceof Request ? input.url : new URL(input, location.href).href;
+          const queue = replies.get(url);
+          if (queue) {
+            queue.push(
+              result
+                .then((r) => {
+                  if (!r.ok || r.redirected || r.url !== url) throw new Error("unexpected reply");
+                  return r.clone().json();
+                })
+                .catch(() => null),
+            );
+          }
+          return result;
+        };
+        window.reserveReply = (url) => replies.get(url).shift();
+      },
+      [session, report, route],
+    );
+    const read = async (r, status) => {
+      assert.equal(r.status(), status);
+      const value = await page.evaluate((url) => window.reserveReply(url), r.url());
+      assert(value);
+      return value;
+    };
     const assets = new Set();
     page.on("response", (response) => {
       if (response.ok() && response.url().startsWith(origin + "/ui/"))
@@ -98,12 +131,12 @@ async function journey(browser, lang) {
     const first = page.waitForResponse(session);
     const initial = await page.goto(origin + "/");
     assert.equal(initial.status(), 200);
-    const principal = await (await first).json();
+    const principal = await read(await first, 200);
     assert.deepEqual(principal.roles, ["operator"]);
     assert(assets.has("/ui/locales.js") && assets.has("/ui/app.js"));
     const seen = page.waitForResponse(report);
     await page.locator("#node").selectOption(meta.node);
-    assert.equal((await (await seen).json()).state, "STALE");
+    assert.equal((await read(await seen, 200)).state, "STALE");
     assert.equal(await page.locator("#domain").inputValue(), meta.domain);
     await page.locator("#kind").selectOption("pause");
     await page.locator("#command-form button[type=submit]").press("Enter");
@@ -132,24 +165,29 @@ async function journey(browser, lang) {
     page.on("request", (r) => {
       if (r.url() === session || r.url() === route) order.push([r.method(), r.url()]);
     });
-    const renewed = page.waitForResponse(session);
+    const renewals = [];
+    page.on("response", (r) => {
+      if (r.url() === session) renewals.push(r);
+    });
     const answer = page.waitForResponse(
       (r) => r.url() === route && r.request().method() === "POST",
     );
     await submit.press("Enter");
-    const [identity, response] = await Promise.all([renewed, answer]);
-    assert.deepEqual(await identity.json(), principal);
+    const response = await answer;
+    assert.equal(renewals.length, 2);
+    for (const identity of renewals) assert.deepEqual(await read(identity, 200), principal);
     assert.equal(response.status(), 202);
     const command = response.request().postDataJSON();
     assert.equal(command.kind, "pause");
     assert.equal(command.operationId, operation);
     assert.equal(command.domain, meta.domain);
     assert.equal(command.tenant, meta.tenant);
-    const receipt = await response.json();
+    const receipt = await read(response, 202);
     assert.equal(receipt.state, "ADMITTED");
     assert.equal(receipt.operationId, operation);
     assert.match(receipt.requestDigest, /^[a-f0-9]{64}$/);
     assert.deepEqual(order, [
+      ["GET", session],
       ["GET", session],
       ["POST", route],
     ]);
@@ -190,7 +228,7 @@ async function journey(browser, lang) {
     assert(serviceLog.includes("--- PASS: " + scenario + " "));
     if (proxyExit) assert.deepEqual(proxyExit, [0, null]);
   }
-  console.log("COMMAND_RESERVE_PASS", lang, "busy=3 session=1 pause=1 receipt=ADMITTED");
+  console.log("COMMAND_RESERVE_PASS", lang, "busy=3 session=2 pause=1 receipt=ADMITTED");
 }
 
 const browser = await chromium.launch();
