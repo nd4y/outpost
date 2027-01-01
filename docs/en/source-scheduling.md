@@ -80,6 +80,12 @@ The registry, signed agent journal and private console state must be preserved t
 
 The console hides the schedule panel when the service confirms that the selected scope is unsupported. It reads the complete HTTP 404 response and checks the management error format and `UNAVAILABLE` code. If a proxy returns HTML, a partial response or an unknown document, the panel shows a read error. The owner can refresh without sending an order.
 
+#### Exercise assigned backups through a control outage
+
+Run `TestSourceAssignedOfflineConsoleProcessRestoresBothGenerations` separately in a private Linux test directory and an isolated network with loopback. Select a CLI and scripts from the same commit using `OUTPOST_FLOW_CURRENT_CLI`, `OUTPOST_FLOW_CURRENT_SHA256`, `OUTPOST_FLOW_REVISION`, `OUTPOST_SCHEDULE_SCRIPTS` and `OUTPOST_TEST_ROOT`. Set `OUTPOST_ASSIGNED_OFFLINE_LONG=1` only for this check and allow 45 minutes. Keep the fixture port available for reopening the local management listener. A skipped case provides no evidence.
+
+The owner sends one enabled assignment over mutual TLS. The source accepts local delegation through its web form and issues one installation receipt. Four console processes cover installation, the first scheduled capture, restart during the outage and reconnection. The receiver stays reachable. The test changes the input between two real 15-minute intervals, leaves the clocks and signed state intact and checks the owner observation before and after the return. After both listeners close and the input is removed, each version must restore independently with a matching checkpoint and exact bytes. This covers one valid offline interval. Longer outages and operation after policy expiry have separate checks.
+
 `TestSourceAssignmentDispatchConsoleProcess` covers owner requests, authenticated policy and assignment delivery, ten console starts, a lost receipt response, a local hold and a later remote pause. It also checks review of a new policy, receipt recovery after restart and the revision barrier after release. It compares the signed observation with the owner's readback, checks rejection after a revision change and expects zero capture attempts. The separate two-version recovery test above checks actual backup and restore.
 
 ### An accepted copy is ahead of the paused schedule

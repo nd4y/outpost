@@ -2416,6 +2416,10 @@
         {
           "path": "scripts/test_source_schedule_agent.py",
           "name": "test_expiry_during_progress_handshake_never_starts_either_child"
+        },
+        {
+          "path": "internal/sourceagent/assigned_offline_process_linux_test.go",
+          "name": "TestSourceAssignedOfflineConsoleProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2865,10 +2869,14 @@
         {
           "path": "scripts/test_source_schedule_agent.py",
           "name": "test_expiry_during_progress_handshake_never_starts_either_child"
+        },
+        {
+          "path": "internal/sourceagent/assigned_offline_process_linux_test.go",
+          "name": "TestSourceAssignedOfflineConsoleProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "A local web-scheduled attempt carries the earlier signed receiver cutoff to both scheduler leases and the actual transfer. Long offline recovery still requires separate acceptance. The selected single-receiver source can inspect an expired original grant locally after restart. A local diagnostic neither extends authority nor confirms current remote copies. A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
+      "remaining": "A real assigned schedule can capture after control is disconnected and the process restarts in a valid window. A single isolated interval does not establish a multi-month outage. A local web-scheduled attempt carries the earlier signed receiver cutoff to both scheduler leases and the actual transfer. Long offline recovery still requires separate acceptance. The selected single-receiver source can inspect an expired original grant locally after restart. A local diagnostic neither extends authority nor confirms current remote copies. A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
     },
     {
       "id": "REQ-19",
@@ -4537,6 +4545,10 @@
         {
           "path": "scripts/test_source_schedule_agent.py",
           "name": "test_expiry_during_progress_handshake_never_starts_either_child"
+        },
+        {
+          "path": "internal/sourceagent/assigned_offline_process_linux_test.go",
+          "name": "TestSourceAssignedOfflineConsoleProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -13509,6 +13521,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner reviews a signed interval refusal before replacing the source schedule"
+        },
+        {
+          "path": "internal/sourceagent/assigned_offline_process_linux_test.go",
+          "name": "TestSourceAssignedOfflineConsoleProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
