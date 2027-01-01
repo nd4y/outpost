@@ -409,8 +409,21 @@ jobs:
           export OUTPOST_TEST_ROOT="$TMPDIR"
           export OUTPOST_EXTERNAL_RECOVERY_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
           "$OUTPOST_EXTERNAL_RECOVERY_CLI" version
-          go test -count=1 -timeout=110s -run 'CLIExternalRestore|CLIArchiveRetrieval|CLIUploadPlan|WorkerOwnerAdmitsMissingRepair|TargetAuditWindowResumesAfterSIGKILL|WorkerScheduledExternalAudit|WorkerScheduledExternalRepair|SignedWeightedAssignments|WeightedWorkerSIGKILL' \
+          go test -count=1 -timeout=110s -run 'CLIExternalRestore|CLIArchiveRetrieval|CLIUploadPlan|WorkerOwnerAdmitsMissingRepair|TargetAuditWindowResumesAfterSIGKILL|SignedWeightedAssignments|WeightedWorkerSIGKILL' \
             -v ./cmd/outpost ./internal/worker ./internal/upload
+          # Separate clocks for independent scheduler loops. A repair on both
+          # transports must not exhaust the time available for a history audit.
+          set -o pipefail
+          go test -count=1 -timeout=110s -run 'WorkerScheduledExternalAudit' -v ./internal/worker \
+            | tee "$TMPDIR/audit.log"
+          grep -q '^--- PASS: TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart ' "$TMPDIR/audit.log"
+          grep -q '^--- PASS: TestWorkerScheduledExternalAuditChecksOptedInHistory ' "$TMPDIR/audit.log"
+          go test -count=1 -timeout=110s -run 'WorkerScheduledExternalRepair' -v ./internal/worker \
+            | tee "$TMPDIR/repair.log"
+          grep -q '^--- PASS: TestWorkerScheduledExternalRepairReplaysDurableMissingPart ' "$TMPDIR/repair.log"
+          for target in s3 webdav; do
+            grep -q "^[[:space:]]*--- PASS: TestWorkerScheduledExternalRepairReplaysDurableMissingPart/$target " "$TMPDIR/repair.log"
+          done
       - name: Verify independent owner domains with identical file input
         run: |
           mkdir -m 700 "$RUNNER_TEMP/domain-isolation-tests"

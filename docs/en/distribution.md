@@ -21,6 +21,8 @@ Keep the manifest hash separately from the downloaded or copied artifact. Comput
 
 Each architecture archive contains both binaries and license notices. Timestamps, ownership, ordering and compression headers are normalized. Repeated build equality and hostile-artifact checks run separately from executing the product. The independent reader needs selected keys/checkpoints according to the [file-kit contract](file-kit-format.md); no running service or repository-wide catalog is introduced by packaging.
 
+On each native architecture the external recovery step runs scheduled audits and scheduled repair in separate test processes. Each process has a 110-second limit. CI requires explicit passes for loss detection after restart, history coverage and repair on both transports. A skipped case cannot satisfy this check. These limits apply only to CI.
+
 ## Software inventory
 
 Create a CycloneDX 1.6 SBOM for each selected executable and architecture. Use the [official cyclonedx-gomod 1.12.0 release archive](https://github.com/CycloneDX/cyclonedx-gomod/releases/tag/v1.12.0) for the Linux machine generating the inventories. The script checks the pinned archive SHA-256 and reads the exact verified binaries without executing them or downloading modules. The Go command on the path must support reading the selected binary build information.

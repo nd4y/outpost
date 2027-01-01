@@ -42,6 +42,26 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // These checks exercise the executable, restart boundary or operator workflow.
 // A lower-level library symbol alone cannot cover the same scenario.
 const consoleWorkflow = read(".github/workflows/distribution.yml");
+const externalStep = consoleWorkflow
+  .split("- name: Audit, restore and plan external repair")[1]
+  .split("- name:")[0];
+for (const [family, cases] of [
+  ["WorkerScheduledExternalAudit", ["DetectsLossAndResumesAfterRestart", "ChecksOptedInHistory"]],
+  ["WorkerScheduledExternalRepair", ["ReplaysDurableMissingPart"]],
+]) {
+  const commands = externalStep
+    .split("\n")
+    .filter((line) => line.includes("go test ") && line.includes(family));
+  assert.equal(commands.length, 1);
+  assert(commands[0].includes("-run '" + family + "' -v ./internal/worker"));
+  for (const suffix of cases)
+    assert(externalStep.includes("grep -q '^--- PASS: Test" + family + suffix + " '"));
+}
+assert(externalStep.includes("set -o pipefail"));
+assert(externalStep.includes("for target in s3 webdav"));
+assert(
+  externalStep.includes("TestWorkerScheduledExternalRepairReplaysDurableMissingPart/$target "),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
