@@ -28,6 +28,8 @@ After a trusted administrator prepares the source and grants, open the [first-ru
 
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.
 
+The [asymmetric transfer check](docs/en/asymmetric-source.md) counts only successful primary object writes for that capture. Each must finish before the catalog becomes durable. Later replication to the slower holder is measured separately.
+
 With [two full copies](docs/en/asymmetric-source.md#waiting-for-the-second-receiver), the source checks reused blocks on both receivers in parallel. Once the first receiver has confirmed the catalog, the source waits for the second without resending the catalog to the first in the same session.
 
 With split coverage, a receiver checks its assigned blocks again before returning a receipt, including on retries. A lost block or a missing pin on a reused generation prevents that receipt from authorizing snapshot release.

@@ -286,7 +286,8 @@
         "internal/recoverybundle",
         "internal/ingress",
         "internal/observation",
-        "internal/policy"
+        "internal/policy",
+        "scripts/asymmetric-serial-evidence.mjs"
       ],
       "checks": [
         {
@@ -456,6 +457,18 @@
         {
           "path": "scripts/test_guest_storage.py",
           "name": "test_btrfs_pressure_isolated_profile_and_numeric_transcript"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_put_linux_test.go",
+          "name": "TestAsymmetricDirectPutScope"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_put_linux_test.go",
+          "name": "TestAsymmetricDirectPutTiming"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_put_linux_test.go",
+          "name": "TestAsymmetricDirectPutUTC"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -476,7 +489,8 @@
         "internal/observation",
         "internal/policy",
         "internal/generation",
-        "internal/storage"
+        "internal/storage",
+        "scripts/asymmetric-serial-evidence.mjs"
       ],
       "checks": [
         {
@@ -750,6 +764,18 @@
         {
           "path": "internal/sourceagent/asymmetric_pull_linux_test.go",
           "name": "TestAsymmetricFollowerRequestTiming"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_put_linux_test.go",
+          "name": "TestAsymmetricDirectPutScope"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_put_linux_test.go",
+          "name": "TestAsymmetricDirectPutTiming"
+        },
+        {
+          "path": "internal/sourceagent/asymmetric_put_linux_test.go",
+          "name": "TestAsymmetricDirectPutUTC"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],

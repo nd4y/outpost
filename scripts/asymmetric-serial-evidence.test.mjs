@@ -14,6 +14,11 @@ const commit = "1".repeat(40);
 const readerCommit = "2".repeat(40);
 const epoch = hash("fixture");
 const contentSHA256 = { base: hash("base"), patched: hash("patched") };
+const captureStartMS = (i) => Date.UTC(2026, 0, 1, 0, 2 * i);
+function captureUTC(index, ns) {
+  const second = new Date(captureStartMS(index) + Math.floor(ns / 1e9) * 1000).toISOString();
+  return second.replace(".000Z", "." + String(ns % 1e9).padStart(9, "0") + "Z");
+}
 const [a, b, c, source] = ["1", "2", "3", "4"].map((n) => n.repeat(64));
 
 function readerLog(value) {
@@ -83,7 +88,8 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
         );
       }
       const generation = hash(name + phase);
-      const start = Date.UTC(2026, 0, 1, 0, 2 * i);
+      const operation = hash("operation/" + name + "/" + phase);
+      const start = captureStartMS(i);
       const utc = (s) => new Date(start + s * 1000).toISOString();
       const unix = (s) => start / 1000 + s;
       const initial = [0, 0];
@@ -98,14 +104,17 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
           handoffs++;
           forwarded += bytes;
         }
-        const t = paired ? Math.floor(n / 2) : n;
+        const ms = (paired ? Math.floor(n / 2) : n) * 1000 + 1;
         return {
+          Operation: operation,
           Node: [a, b][node],
           Object: String(owner) + hash(phase + n).slice(1),
           Bytes: bytes,
           Status: 200,
-          Start: utc(t),
-          End: utc(t + 0.9),
+          Start: new Date(start + ms).toISOString(),
+          End: new Date(start + ms + 900).toISOString(),
+          StartNS: ms * 1e6,
+          EndNS: (ms + 900) * 1e6,
         };
       });
       const total = initial[0] + initial[1];
@@ -113,6 +122,7 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
         Strategy: paired ? "paired-adaptive" : "single-initial-recipient-reference",
         ReleasePolicy: split ? "paired-split-coverage" : "",
         Generation: generation,
+        Operation: operation,
         InputSHA256: inputs[phase],
         SourceBytes: size,
         InitialBytes: total,
@@ -123,6 +133,8 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
         SourceReadBytesPerSecond: size / 20,
         InitialBodyBytesPerSecond: total / 20,
         SealedSeconds: 20,
+        SealedNS: 20e9,
+        SealedUTC: utc(20),
         ReleasedSeconds: split ? 22 : 29,
         CompleteSeconds: 30,
         FollowerStartedNS: 30e9 + i,
@@ -422,6 +434,107 @@ function alterProducer(row, change, phase = "patched") {
   row.producerLogSHA256 = save(updated.replace(old, JSON.stringify(result.Results[phase])));
 }
 
+// Rewrite both artifacts so a stale digest or a mismatched log cannot be
+// the reason a forged interval or a transplanted PUT is rejected.
+function withTraffic(edit, phase = "patched", index = 0) {
+  const changed = structuredClone(data);
+  alterProducer(
+    changed.cases[index],
+    (log, { Results }) => {
+      const capture = Results[phase];
+      edit(capture, capture.Traffic.Puts[0], Results.base);
+      return log;
+    },
+    phase,
+  );
+  return changed;
+}
+
+for (const phase of ["base", "patched"]) {
+  const index = phase === "base" ? 0 : 1;
+  for (const bad of [
+    undefined,
+    null,
+    "",
+    "invalid",
+    captureUTC(index, 0),
+    captureUTC(index, 45e9 + 1),
+  ]) {
+    rejectBoth(withTraffic((r) => (r.SealedUTC = bad), phase));
+  }
+  for (const bad of [undefined, null, 0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
+    rejectBoth(withTraffic((r) => (r.SealedNS = bad), phase));
+    for (const key of ["StartNS", "EndNS"]) {
+      rejectBoth(withTraffic((r, put) => (put[key] = bad), phase));
+    }
+  }
+  for (const bad of [undefined, null, "0".repeat(64), "A".repeat(64), "a".repeat(63)]) {
+    rejectBoth(
+      withTraffic((r) => {
+        r.Operation = bad;
+        for (const put of r.Traffic.Puts) put.Operation = bad;
+      }, phase),
+    );
+  }
+  for (const edit of [
+    (r) => r.SealedNS++,
+    (r, put) => delete put.Operation,
+    (r, put) => (put.Operation = hash("other operation")),
+    (r, put) => (put.StartNS = put.EndNS),
+    (r, put) => (put.StartNS = put.EndNS + 1),
+    (r) => (r.Traffic.Puts.at(-1).EndNS = r.SealedNS + 1),
+    (r, put) => (put.Start = new Date(captureStartMS(index) - 1).toISOString()),
+    (r) => (r.Traffic.Puts.at(-1).End = captureUTC(index, r.SealedNS + 1)),
+    (r) => (r.SealedUTC = captureUTC(index, r.Traffic.Puts.at(-1).EndNS - 1)),
+  ]) {
+    rejectBoth(withTraffic(edit, phase));
+  }
+  for (const offset of [-1, 0, 1]) {
+    const boundary = withTraffic((r, firstPut) => {
+      firstPut.Start = captureUTC(index, 0);
+      const last = r.Traffic.Puts.at(-1);
+      last.EndNS = r.SealedNS;
+      // The same instant can have different elapsed offsets on the two clocks.
+      last.End = r.SealedUTC = captureUTC(index, r.SealedNS + offset);
+    }, phase);
+    validateAsymmetricSerialCaseEvidence(single(boundary), caseOptions);
+    validateAsymmetricSerialEvidence(boundary, options);
+  }
+}
+
+// A PUT after the seal but before follower completion must be rejected
+// even if its operation, monotonic offsets and all hashes still agree.
+const afterSeal = withTraffic((r, put) => {
+  put.Start = captureUTC(1, 32e9);
+  put.End = captureUTC(1, 33e9);
+});
+assert.throws(() => validateAsymmetricSerialEvidence(afterSeal, options), /UTC capture window/);
+assert.throws(
+  () => validateAsymmetricSerialCaseEvidence(single(afterSeal), caseOptions),
+  /UTC capture window/,
+);
+
+// The first base PUT and the sole patched PUT have identical route, size
+// and monotonic offsets. Repeated content alone is not a repeated operation.
+const recurring = withTraffic((r, put, base) => (put.Object = base.Traffic.Puts[0].Object));
+validateAsymmetricSerialEvidence(recurring, options);
+for (const edit of [
+  (r, put, base) => Object.assign(put, base.Traffic.Puts[0]),
+  (r, put, base) => Object.assign(put, base.Traffic.Puts[0], { Operation: r.Operation }),
+  (r, put, base) => (put.Operation = base.Operation),
+  (r, put, base) => (r.Operation = put.Operation = base.Operation),
+]) {
+  rejectBoth(withTraffic(edit));
+}
+{
+  const reused = withTraffic(
+    (r, put) => (r.Operation = put.Operation = hash("operation/" + first + "/base")),
+    "patched",
+    1,
+  );
+  assert.throws(() => validateAsymmetricSerialEvidence(reused, options), /repeated operation/);
+}
+
 // Rehash the capture and its log together. Both validators must enforce
 // publication windows even when all other evidence agrees.
 for (const [index, published, valid] of [
@@ -470,6 +583,8 @@ for (const [index, published, valid] of [
   alterProducer(different.cases[1], (log, result) => {
     const x = result.Results.patched;
     x.SealedSeconds = 10;
+    x.SealedNS = 10e9;
+    x.SealedUTC = captureUTC(1, x.SealedNS);
     x.SourceReadBytesPerSecond = x.SourceBytes / x.SealedSeconds;
     x.InitialBodyBytesPerSecond = x.InitialBytes / x.SealedSeconds;
     x.ReleasedSeconds = 29.5;
@@ -506,10 +621,12 @@ for (const index of [1, 3]) {
       (log, result) => {
         const base = result.Results.base;
         const puts = base.Traffic.Puts;
-        const start = Date.parse(puts[0].Start);
+        const start = captureStartMS(0) + 1000;
         for (const [i, put] of puts.entries()) {
           put.Start = new Date(start + i * 1000).toISOString();
           put.End = new Date(start + (i + 1) * 1000).toISOString();
+          put.StartNS = (i + 1) * 1e9;
+          put.EndNS = (i + 2) * 1e9;
         }
         edit(puts);
         base.LargeWriteOverlap = claim;
@@ -521,6 +638,7 @@ for (const index of [1, 3]) {
   }
   const overlapByOne = (puts) => {
     puts[0].End = puts[0].End.replace(".000Z", ".000000001Z");
+    puts[0].EndNS++;
   };
   for (const [manifest, overlap] of [
     [timeline(false), false],
@@ -541,12 +659,33 @@ for (const index of [1, 3]) {
     puts[2].Start = start;
     puts[0].End = end;
     puts[1].End = end;
+    puts[1].StartNS = puts[2].StartNS = puts[0].StartNS;
+    puts[0].EndNS = puts[1].EndNS = puts[2].EndNS;
   });
   const result = one(nested).captures.find((r) => r.phase === "base");
   assert.equal(result.largePutOverlapNS, 3e9);
+  // Both clocks agree on the overlapping pair, even if UTC accumulated
+  // one extra nanosecond. Only the monotonic duration enters the report.
+  const drift = timeline(true, (puts) => {
+    overlapByOne(puts);
+    puts[0].End = puts[0].End.replace("000000001Z", "000000002Z");
+  });
+  assert.equal(one(drift).captures.find((r) => r.phase === "base").largePutOverlapNS, 1);
   for (const manifest of [
     timeline(true),
     timeline(false, overlapByOne),
+    // Ordering and positive durations alone do not prove the same pairs.
+    timeline(true, (puts) => {
+      overlapByOne(puts);
+      puts[0].EndNS--;
+      puts[1].EndNS++;
+    }),
+    timeline(false, (puts) => {
+      puts[0].EndNS++;
+    }),
+    timeline(false, (puts) => {
+      puts[0].EndNS = puts[1].EndNS + 1;
+    }),
     // Reversing completion order used to make disjoint PUTs look concurrent.
     timeline(true, (puts) => {
       [puts[0], puts[1]] = [puts[1], puts[0]];
@@ -584,9 +723,13 @@ for (const [receiver, bytes] of [
           const at = start + Math.floor(i / 2) * 200;
           put.Start = new Date(at).toISOString();
           put.End = new Date(at + 180).toISOString();
+          put.StartNS = (at - start + 1) * 1e6;
+          put.EndNS = put.StartNS + 180e6;
         }
         const ns = 16 * bytes - earlyNS;
         base.SealedSeconds = ns / 1e9;
+        base.SealedNS = ns;
+        base.SealedUTC = captureUTC(0, ns);
         assert.equal(Math.round(base.SealedSeconds * 1e9), ns);
         base.SourceReadBytesPerSecond = base.SourceBytes / base.SealedSeconds;
         base.InitialBodyBytesPerSecond = base.InitialBytes / base.SealedSeconds;

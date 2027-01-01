@@ -53,6 +53,21 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-04", "REQ-05"],
+    "internal/sourceagent/asymmetric_put_linux_test.go",
+    "TestAsymmetricDirectPutScope",
+  ],
+  [
+    ["REQ-04", "REQ-05"],
+    "internal/sourceagent/asymmetric_put_linux_test.go",
+    "TestAsymmetricDirectPutTiming",
+  ],
+  [
+    ["REQ-04", "REQ-05"],
+    "internal/sourceagent/asymmetric_put_linux_test.go",
+    "TestAsymmetricDirectPutUTC",
+  ],
+  [
     ["REQ-52"],
     "packaging/monitoring/rules.test.yml",
     "Expected external audit moves between unknown failure and recovery",

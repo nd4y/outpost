@@ -233,11 +233,12 @@ func (w *asymmetricResponse) Write(b []byte) (int, error) {
 }
 
 type asymmetricEvent struct {
-	Node, Object string
-	Bytes        int64
-	Start, End   time.Time
-	Status       int
-	scope        string // capture route, excluded from the result document
+	Node, Object, Operation string
+	Bytes                   int64
+	Start, End              time.Time
+	StartNS, EndNS          int64 // monotonic offsets from the same origin as SealedNS
+	Status                  int
+	scope                   string // capture route, excluded from the result document
 }
 
 type asymmetricRelay struct {
@@ -257,7 +258,7 @@ type asymmetricTraffic struct {
 	relays              map[asymmetricRelay]bool
 	peerBytes           int64
 	forwardedBeforeSeal int64
-	sealed              bool
+	sealedAt            time.Time
 	follower            asymmetricPull
 }
 
@@ -321,10 +322,19 @@ func (m *asymmetricTraffic) watch(node string, next http.Handler) http.HandlerFu
 		m.observeFollower(node, actor, r, entered, out, written)
 		m.observeRelay(node, actor, r, out.status, written)
 		if actor == m.source && r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/objects/") {
+			// Bind the operation to the request itself. Keep malformed PUTs in
+			// the observations so they fail validation rather than disappearing.
+			scope, object := path.Dir(path.Dir(r.URL.Path)), path.Base(r.URL.Path)
+			var operation string
+			if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && !out.failed &&
+				r.URL.RequestURI() == scope+"/objects/"+object && storage.ID(path.Base(scope)) {
+				operation = path.Base(scope)
+			}
 			m.mu.Lock()
+			// Read End while holding the same lock that orders the appends.
 			m.puts = append(m.puts, asymmetricEvent{
-				Node: node, Object: path.Base(r.URL.Path), Bytes: received, Start: started, End: time.Now(), Status: out.status,
-				scope: path.Dir(path.Dir(r.URL.Path)),
+				Node: node, Object: object, Operation: operation, Bytes: received,
+				Start: started, End: time.Now(), Status: out.status, scope: scope,
 			})
 			m.mu.Unlock()
 		}
@@ -348,7 +358,7 @@ func (m *asymmetricTraffic) observeRelay(node, actor string, r *http.Request, st
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.sealed {
+	if !m.sealedAt.IsZero() {
 		return
 	}
 	if m.relays == nil {
@@ -416,7 +426,18 @@ func (m *asymmetricTraffic) begin() {
 	m.follower = asymmetricPull{}
 	m.requests, m.responses = map[string]int64{}, map[string]int64{}
 	m.transfers = map[string]int64{}
-	m.puts, m.relays, m.peerBytes, m.forwardedBeforeSeal, m.sealed = nil, nil, 0, 0, false
+	m.puts, m.relays, m.peerBytes, m.forwardedBeforeSeal, m.sealedAt = nil, nil, 0, 0, time.Time{}
+}
+
+// Order the first seal with relay admission and PUT completion. Retain both
+// clocks from the same observation, even if the durable hook is retried.
+func (m *asymmetricTraffic) seal() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sealedAt.IsZero() {
+		m.sealedAt = time.Now()
+	}
+	return m.sealedAt
 }
 
 // The same generation can be acknowledged repeatedly. Observe its first
@@ -735,7 +756,7 @@ func newAsymmetricFixtureOptions(t *testing.T, epoch *fixtureEpoch, split bool, 
 }
 
 type asymmetricResult struct {
-	Strategy, ReleasePolicy, Generation                              string
+	Strategy, ReleasePolicy, Generation, Operation                   string
 	InputSHA256                                                      string
 	SourceBytes, InitialBytes, RetryBytes                            int64
 	CiphertextReadbackBytes                                          int64
@@ -743,6 +764,8 @@ type asymmetricResult struct {
 	LargeWriteOverlap                                                bool
 	SourceReadBytesPerSecond, InitialBodyBytesPerSecond              float64
 	SealedSeconds, ReleasedSeconds, CompleteSeconds, FollowerSeconds float64
+	SealedNS                                                         int64 // source-catalog-durable, before catalog publication
+	SealedUTC                                                        time.Time
 	PublishedNS                                                      [3]int64 // A, B and C, monotonic offsets from capture start
 	FollowerStartedNS, FollowerRequestNS                             int64    // C startup and first successful catalog GET at A, same origin
 	Milestones                                                       *Milestones
@@ -992,11 +1015,10 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	started := time.Now()
 	must(t, f.a.Next(ctx))
 	pause := errors.New("test durable boundary")
+	var sealedAt time.Time
 	f.a.Fault = func(point string) error {
 		if point == "source-catalog-durable" {
-			x.traffic.mu.Lock()
-			x.traffic.sealed = true
-			x.traffic.mu.Unlock()
+			sealedAt = x.traffic.seal()
 			return pause
 		}
 		return nil
@@ -1007,7 +1029,9 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	if err := run(); !errors.Is(err, pause) {
 		t.Fatal("capture did not reach durable seal", err)
 	}
-	r := asymmetricResult{Strategy: "paired-adaptive", ReleasePolicy: f.b.Profile.ReleasePolicy, SealedSeconds: time.Since(started).Seconds(), SourceBytes: c.cache.Stats.SourceBytes}
+	sealed := sealedAt.Sub(started)
+	r := asymmetricResult{Strategy: "paired-adaptive", ReleasePolicy: f.b.Profile.ReleasePolicy,
+		SealedSeconds: sealed.Seconds(), SealedNS: sealed.Nanoseconds(), SealedUTC: sealedAt.UTC(), SourceBytes: c.cache.Stats.SourceBytes}
 	r.InputSHA256 = expected.SHA256
 	r.CiphertextReadbackBytes = c.cache.Stats.VerifiedReadBytes
 	if single {
@@ -1075,7 +1099,10 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	if len(verified.Copies) != 2 {
 		t.Fatal("complete-copy threshold changed")
 	}
-	r.Generation = verified.Generation
+	if verified.Operation != s.Operation || verified.Receipt.Tenant != f.grant.Tenant || verified.Generation != s.Job.Generation {
+		t.Fatal("checkpoint differs from active capture")
+	}
+	r.Generation, r.Operation = verified.Generation, verified.Operation
 	x.retained[r.Generation] = expected
 	c.close()
 	// Use the normal coordinator to advance lineage from the actual completed
@@ -1124,6 +1151,7 @@ func (x *asymmetricFixture) capture(t *testing.T, ctx context.Context, single bo
 	must(t, x.traffic.followerTiming(started, &r))
 	cObserved, cUpdatedUnix := completion.first.Sub(started), completion.updatedUnix
 	r.Traffic = x.traffic.snapshot()
+	must(t, r.directPutTiming(started, f.grant.Tenant, f.grant.Trust.Domain, x.ids))
 	seen := map[string]bool{}
 	latest := map[string]time.Time{}
 	for _, event := range r.Traffic.Puts {
@@ -1318,13 +1346,18 @@ func TestAsymmetricPreSealEvidence(t *testing.T) {
 	read()
 	observe("a", "source", http.MethodPut, "/queued-imports/", http.StatusAccepted, 0)
 	check(false, -1)
-	m.sealed = true
+	seal := m.seal()
 	accept()
+	if seal.IsZero() || m.seal() != seal {
+		t.Fatal("retry moved the pre-seal boundary")
+	}
 	check(true, -1)
 
 	begin("b")
 	read()
 	accept()
+	m.seal()
+	check(true, 1)
 	m.puts[0].scope = scope + "-another"
 	check(true, -1)
 	m.puts[0].scope = scope

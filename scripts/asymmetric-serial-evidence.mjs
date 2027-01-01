@@ -36,6 +36,7 @@ function document(text) {
 
 function timestamp(value) {
   // Millisecond rounding can hide a short overlap between two PUTs.
+  assert(typeof value === "string", "Missing timestamp");
   const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
   assert(match, "Missing timestamp");
   const ms = Date.parse(match[1] + match[3]);
@@ -84,7 +85,21 @@ function count(s) {
   return Number(s);
 }
 
-// Count wall-clock time with at least one large initial PUT on each path.
+// Both clocks must identify the same overlapping pairs. Since the handler
+// appends under its completion lock, earlier PUTs overlapping this one form
+// a suffix. Compare its boundary without assuming identical clock rates.
+function firstOverlapping(ends, start) {
+  let low = 0;
+  let high = ends.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (ends[mid] <= start) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+// Count monotonic time with at least one large initial PUT on each path.
 // Concurrent requests to the same receiver share their active interval.
 function overlapNanoseconds(events) {
   events.sort(([t], [u]) => (t < u ? -1 : t > u ? 1 : 0));
@@ -100,7 +115,7 @@ function overlapNanoseconds(events) {
   return Number(total);
 }
 
-function traffic(r, log, i, name, phase) {
+function traffic(r, log, i, name, phase, captureStart, sealedUTC) {
   const body = tags(log.bodies[i], [
     "case",
     "phase",
@@ -125,13 +140,20 @@ function traffic(r, log, i, name, phase) {
   const largest = [0, 0];
   const forwardedTo = [0, 0, 0];
   const largeWrites = [];
-  let lastStop = 0n;
+  const wallEnds = [];
+  const monotonicEnds = [];
   const objects = new Set();
   let handoffs = 0;
   let forwarded = 0;
   const t = r.Traffic;
+  const sealedNS = r.SealedNS;
+  assert(
+    positive(sealedNS) && Math.round(r.SealedSeconds * 1e9) === sealedNS,
+    "Invalid capture seal time",
+  );
   assert(Array.isArray(t.Puts) && t.Puts.length > 0);
   for (const put of t.Puts) {
+    assert(put.Operation === r.Operation, "PUT belongs to another operation");
     const n = ids.indexOf(put.Node);
     assert(n === 0 || (!single && n === 1));
     assert(digest(put.Object) && !objects.has(put.Object), "Repeated source object");
@@ -142,11 +164,27 @@ function traffic(r, log, i, name, phase) {
     const start = timestamp(put.Start);
     const stop = timestamp(put.End);
     assert(start < stop, "Expected a positive PUT duration");
+    assert(start >= captureStart && stop <= sealedUTC, "PUT outside UTC capture window");
+    assert(
+      positive(put.StartNS) &&
+        positive(put.EndNS) &&
+        put.StartNS < put.EndNS &&
+        put.EndNS <= sealedNS,
+      "Invalid monotonic PUT interval",
+    );
     // The producer appends PUTs in completion order, including small bodies.
-    assert(stop >= lastStop, "PUT completion times out of order");
-    lastStop = stop;
+    assert(
+      stop >= (wallEnds.at(-1) ?? 0n) && put.EndNS >= (monotonicEnds.at(-1) ?? 0),
+      "PUT completion times out of order",
+    );
+    assert(
+      firstOverlapping(wallEnds, start) === firstOverlapping(monotonicEnds, put.StartNS),
+      "Conflicting PUT overlaps",
+    );
+    wallEnds.push(stop);
+    monotonicEnds.push(put.EndNS);
     if (put.Bytes > MiB) {
-      largeWrites.push([start, n, 1], [stop, n, -1]);
+      largeWrites.push([BigInt(put.StartNS), n, 1], [BigInt(put.EndNS), n, -1]);
     }
     // Same deterministic partition as ingress.CoverageHolder.
     const assignedToA = "02468ace".includes(put.Object[0]) === a < b;
@@ -170,8 +208,6 @@ function traffic(r, log, i, name, phase) {
   // A holder's initial PUTs and required staged reads use the same
   // 500 Mbit/s input gate. Both have completed by the durable seal.
   // A and B have independent gates, so their times may overlap.
-  const sealedNS = Math.round(r.SealedSeconds * 1e9);
-  assert(positive(sealedNS));
   for (const [k, holder] of ["A", "B"].entries()) {
     const bytes = BigInt(initial[k]) + BigInt(forwardedTo[k]);
     assert(BigInt(sealedNS) >= 16n * bytes, `${holder} delivery exceeds 500 Mbit/s before seal`);
@@ -255,7 +291,6 @@ function capture(data, name, phase, r, log) {
       `generation=${r.Generation} bytes=${data.sourceBytes} retained=${i + 1} holders=3 mode=fresh-executable-required`,
   );
 
-  const metrics = traffic(r, log, i, name, phase);
   const timing = tags(log.timing[i], [
     "case",
     "phase",
@@ -274,7 +309,18 @@ function capture(data, name, phase, r, log) {
   assert(timing["independent-process-consumers"] === "pending");
   const ready = timestamp(timing.caseArtifactsReadyUTC);
   const observed = timestamp(timing.cCompleteObservedUTC);
-  assert(timestamp(timing.captureStartedUTC) < observed && observed <= ready);
+  const captureStart = timestamp(timing.captureStartedUTC);
+  // The host clock can step during capture. Use the actual UTC seal rather
+  // than projecting a monotonic elapsed time onto the wall clock.
+  const sealedUTC = timestamp(r.SealedUTC);
+  assert(
+    r.SealedUTC.endsWith("Z") &&
+      captureStart < sealedUTC &&
+      sealedUTC <= observed &&
+      observed <= ready,
+    "Invalid UTC capture boundaries",
+  );
+  const metrics = traffic(r, log, i, name, phase, captureStart, sealedUTC);
   const elapsed = count(timing.cCompleteObservedNS);
   const [sealedNS, releasedNS, completeNS, followerNS] = times.map((n) => Math.round(n * 1e9));
   assert(elapsed >= completeNS && elapsed <= followerNS);
@@ -514,6 +560,7 @@ function validateCases(data, commit, readBytes, expectedNames) {
   assert(Array.isArray(data.cases) && data.cases.length === expectedNames.length);
   const remaining = new Set(expectedNames);
   const captures = [];
+  const operations = new Set();
   for (const row of data.cases) {
     fields(row, ["name", "producerLogSHA256", "resultSHA256", "readers"]);
     const { name } = row;
@@ -544,6 +591,8 @@ function validateCases(data, commit, readBytes, expectedNames) {
     fields(result.Results, phases);
     const [base, patched] = phases.map((phase) => {
       const r = result.Results[phase];
+      assert(digest(r.Operation) && !operations.has(r.Operation), "Invalid or repeated operation");
+      operations.add(r.Operation);
       const { metrics, timing, publishedNS, follower } = capture(data, name, phase, r, log);
       const { ids, ...totals } = metrics;
       captures.push({
