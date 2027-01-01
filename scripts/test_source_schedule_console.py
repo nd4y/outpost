@@ -72,7 +72,8 @@ class Agent:
             raise RuntimeError("reply lost")
         return self.schedule_status()
 
-    def schedule_pass(self, config, head, *, pass_id, reconcile_only=False, progress=None):
+    def schedule_pass(self, config, head, *, pass_id, reconcile_only=False, progress=None, deadline_unix=0):
+        self.deadline = deadline_unix
         self.observer = progress
         self.passes.append((head.copy(), reconcile_only))
         if self.no_progress:
@@ -118,7 +119,8 @@ class ScheduleConsoleTests(unittest.TestCase):
                                         profiles=[dict(id="documents", label="Documents", target="Trusted",
                                                        bootstrap=str(profile))]))
         self.agent = Agent()
-        self.control = SimpleNamespace(pin=b"signed policy", refresh=mock.Mock(return_value=True))
+        self.control = SimpleNamespace(pin=b"signed policy", refresh=mock.Mock(return_value=True),
+                                       end=int(time.time()) + 3600)
         patch = mock.patch.object(console, "Agent", return_value=self.agent)
         patch.start()
         self.addCleanup(patch.stop)
@@ -189,6 +191,25 @@ class ScheduleConsoleTests(unittest.TestCase):
         self.assertEqual([x["revision"] for x in self.agent.sets], [1, 2, 3])
         self.assertFalse(self.agent.sets[-1]["enabled"])
         self.assertFalse(self.agent.passes)
+
+    def test_default_pass_rechecks_cutoff_before_reserving_inflight(self):
+        self.enable()
+        self.assertEqual(self.agent.schedule["config"]["attemptSeconds"], 600)
+        # A long refresh can consume the remaining offline window.
+        for cutoff in (int(time.time()), True, 0, 1 << 41):
+            self.control.end = cutoff
+            self.due()
+            self.assertEqual(self.clock.error, "CHECK_SOURCE")
+            self.assertFalse(self.agent.passes)
+            self.assertFalse(self.clock.record["inFlight"])
+        self.control.end = int(time.time()) + 45
+        self.due()
+        self.join()
+        self.clock.tick()
+        self.assertEqual(self.agent.deadline, self.control.end)
+        self.assertEqual(self.app.state["sequence"], 1)
+        self.assertEqual(len(self.agent.passes), 1)
+        self.assertFalse(self.clock.record["inFlight"])
 
     def test_extended_window_keeps_receiver_deadline_on_scheduled_capture(self):
         self.agent.validate = mock.Mock(return_value=100 << 30)

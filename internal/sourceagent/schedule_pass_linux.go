@@ -23,6 +23,8 @@ type SchedulePass struct {
 	Generation    string   `json:"generation,omitempty"`
 	Operation     string   `json:"operation,omitempty"`
 	ReconcileOnly bool     `json:"reconcileOnly,omitempty"`
+	// DeadlineUnix can only shorten this pass. It never changes the signed schedule.
+	DeadlineUnix int64 `json:"deadlineUnix,omitempty"`
 }
 
 // RunSchedulePass checks both leases before admitting a single step. A stale
@@ -38,7 +40,8 @@ func (a *Agent) RunSchedulePassWithCaptureProgress(ctx context.Context, expected
 	var out ScheduleStatus
 	paused := !expected.Config.Enabled
 	if expected.Format != SchedulePassFormat || !storage.ID(expected.Profile) || !storage.ID(expected.PassID) || expected.Sequence == nil ||
-		!expected.Config.valid() || paused && (!expected.Config.managed() || !expected.ReconcileOnly) ||
+		!expected.Config.valid() || expected.DeadlineUnix < 0 || expected.DeadlineUnix > 1<<40 ||
+		paused && (!expected.Config.managed() || !expected.ReconcileOnly || expected.DeadlineUnix != 0) ||
 		expected.Config.RelayAuthorityFile != "" || expected.Config.RelayAuthoritySHA256 != "" ||
 		expected.Operation != "" && !storage.ID(expected.Operation) {
 		return out, ErrInvalid
@@ -72,6 +75,15 @@ func (a *Agent) RunSchedulePassWithCaptureProgress(ctx context.Context, expected
 		} else if until := time.Unix(expected.Config.AssignmentUntilUnix, 0); !now.Before(until) {
 			return out, ingress.ErrDenied
 		} else if until.Before(deadline) {
+			deadline = until
+		}
+	}
+	if expected.DeadlineUnix != 0 {
+		until := time.Unix(expected.DeadlineUnix, 0)
+		if !now.Before(until) {
+			return out, ingress.ErrDenied
+		}
+		if until.Before(deadline) {
 			deadline = until
 		}
 	}
@@ -116,6 +128,11 @@ func (a *Agent) RunSchedulePassWithCaptureProgress(ctx context.Context, expected
 				}
 			} else if status.PassID == expected.PassID {
 				return ErrScheduleChanged
+			}
+			// Loading the signed head after acquiring both leases can itself
+			// consume the remaining policy window.
+			if expected.DeadlineUnix != 0 && time.Now().Unix() >= expected.DeadlineUnix {
+				return context.DeadlineExceeded
 			}
 			if expected.ReconcileOnly {
 				// This request can only acknowledge a durable successor. A

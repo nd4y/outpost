@@ -120,7 +120,7 @@ def observed_run(argv, progress):
     return _observed_child(argv, progress.observe, deadline, stop=progress.stop, end=end)
 
 
-def observed_pass(argv, progress, timeout):
+def observed_pass(argv, progress, timeout, *, end=0):
     def observe(sample):
         try:
             progress(sample)
@@ -128,7 +128,7 @@ def observed_pass(argv, progress, timeout):
             # A failed display update must not interrupt the scheduled operation.
             pass
 
-    return _observed_child(argv, observe, time.monotonic() + timeout)
+    return _observed_child(argv, observe, time.monotonic() + timeout, end=end + 60 if end else 0)
 
 
 def _observed_child(argv, observe, deadline, *, stop=None, end=0):
@@ -251,19 +251,22 @@ def validate_schedule_config(config):
 
 def schedule_timeout(config, grant, deadline_unix):
     seconds = attempt_seconds(config["attemptSeconds"])
-    if seconds == 600:
-        return 660
+    integer(deadline_unix, 0, 1 << 40)
     if not config["enabled"]:
         # A paused pass only reconciles an already committed head locally.
+        require(deadline_unix == 0)
         return 60
     until = min(grant["expiresUnix"], config.get("assignmentUntilUnix", grant["expiresUnix"]))
     now = time.time()
     require(now < until)
     timeout = min(seconds, until - now) + 60
-    if integer(deadline_unix, 0, 1 << 40) and deadline_unix < until:
-        # The CLI cannot account for an earlier local policy cutoff.
+    if deadline_unix:
+        # Account for the pinned policy even on a ten-minute pass. Carry
+        # the absolute cutoff separately across CLI capability negotiation.
         require(now < deadline_unix)
-        timeout = min(timeout, deadline_unix - now)
+        # Go ends I/O at the cutoff. Allow the same local result write
+        # margin as a grant or managed assignment timeout.
+        timeout = min(timeout, deadline_unix - now + 60)
     return timeout
 
 
@@ -753,7 +756,7 @@ class Agent:
         self._renewed_head = (result["sequence"], result.get("generation", ""))
         return result
 
-    def _call(self, command, *args, progress=None, pass_timeout=660):
+    def _call(self, command, *args, progress=None, pass_timeout=660, pass_end=0):
         options = () if command in ("version", "help") else ("--bootstrap", self.profile, *args)
         argv = [self.op, command, *options]
         timeout = {"source-run": 600, "source-schedule-pass": pass_timeout, "source-schedule-observe": 10}.get(command, 60)
@@ -767,8 +770,13 @@ class Agent:
                 progress = None
             else:
                 require(capabilities["scheduleProgress"] == "outpost-source-progress-1")
+        if pass_end:
+            require(command == "source-schedule-pass")
+            remaining = pass_end - time.time()
+            require(remaining > 0)
+            timeout = min(timeout, remaining + 60)
         if progress is not None and command == "source-schedule-pass":
-            raw = observed_pass(argv, progress, timeout)
+            raw = observed_pass(argv, progress, timeout, end=pass_end)
         elif progress is not None:
             require(command == "source-run" and not args and self.schedule_owned is False)
             raw = observed_run(argv, progress)
@@ -985,14 +993,23 @@ class Agent:
         return self._schedule_status(*self._schedule_scope())
 
     def _schedule_command(self, command, document, *, deadline_unix=0, progress=None):
+        if command == "source-schedule-pass":
+            grant, _ = self._schedule_scope(document["config"])
+            if integer(deadline_unix, 0, 1 << 40):
+                # The input is specific to one pass. Never persist this
+                # deadline in the schedule or change its signed assignment.
+                deadline_unix = min(deadline_unix, grant["expiresUnix"],
+                                    document["config"].get("assignmentUntilUnix", deadline_unix))
+                document = dict(document, deadlineUnix=deadline_unix)
         with tempfile.NamedTemporaryFile(dir=self.checkpoints, mode="wb") as stream:
             os.fchmod(stream.fileno(), 0o600)
             stream.write(json.dumps(document, separators=(",", ":"), allow_nan=False).encode())
             stream.flush()
             if command == "source-schedule-pass":
-                grant, _ = self._schedule_scope(document["config"])
+                require(self._schedule_scope(document["config"])[0] == grant)
                 timeout = schedule_timeout(document["config"], grant, deadline_unix)
-                return self._call(command, "--input", Path(stream.name), pass_timeout=timeout, progress=progress)
+                return self._call(command, "--input", Path(stream.name), pass_timeout=timeout,
+                                  pass_end=deadline_unix, progress=progress)
             self._schedule_scope(document if command == "source-schedule-set" else document["expected"])
             return self._call(command, "--input", Path(stream.name))
 

@@ -1941,7 +1941,8 @@
         "scripts/source_console_agent.py",
         "internal/sourceagent/schedule_pass_linux.go",
         "internal/sourceagent/expired_status_linux.go",
-        "internal/sourceagent/manual_renewal_linux.go"
+        "internal/sourceagent/manual_renewal_linux.go",
+        "scripts/source_console_schedule.py"
       ],
       "checks": [
         {
@@ -2391,6 +2392,30 @@
         {
           "path": "scripts/test_source_renewal_console.py",
           "name": "test_review_excludes_controlled_installations_even_without_endpoint"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineValidation"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineBoundsBothLeases"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineInterruptsTransferAndResumesSameOperation"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_default_pass_rechecks_cutoff_before_reserving_inflight"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_default_pass_carries_absolute_policy_cutoff_only_in_the_pass"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_expiry_during_progress_handshake_never_starts_either_child"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2816,10 +2841,34 @@
         {
           "path": "scripts/test_source_renewal_console.py",
           "name": "test_review_excludes_controlled_installations_even_without_endpoint"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineValidation"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineBoundsBothLeases"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineInterruptsTransferAndResumesSameOperation"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_default_pass_rechecks_cutoff_before_reserving_inflight"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_default_pass_carries_absolute_policy_cutoff_only_in_the_pass"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_expiry_during_progress_handshake_never_starts_either_child"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "The selected single-receiver source can inspect an expired original grant locally after restart. A local diagnostic neither extends authority nor confirms current remote copies. A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
+      "remaining": "A local web-scheduled attempt carries the earlier signed receiver cutoff to both scheduler leases and the actual transfer. Long offline recovery still requires separate acceptance. The selected single-receiver source can inspect an expired original grant locally after restart. A local diagnostic neither extends authority nor confirms current remote copies. A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
     },
     {
       "id": "REQ-19",
@@ -4464,6 +4513,30 @@
         {
           "path": "scripts/test_source_renewal_console.py",
           "name": "test_review_excludes_controlled_installations_even_without_endpoint"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineValidation"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineBoundsBothLeases"
+        },
+        {
+          "path": "internal/sourceagent/schedule_deadline_linux_test.go",
+          "name": "TestSourceSchedulePassDeadlineInterruptsTransferAndResumesSameOperation"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_default_pass_rechecks_cutoff_before_reserving_inflight"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_default_pass_carries_absolute_policy_cutoff_only_in_the_pass"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_expiry_during_progress_handshake_never_starts_either_child"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],

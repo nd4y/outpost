@@ -366,17 +366,17 @@ class ConsoleSchedule:
                 self.error = "IO_UNAVAILABLE"
                 self.check_at = time.monotonic() + config["retrySeconds"]
                 return
+            deadline = 0
             if not local:
                 if not self.app.control.refresh():
                     self.error = "AUTHORITY_UNAVAILABLE"
                     return
                 if self.delegated:
                     self.dispatch.admit()
+                if config["enabled"]:
+                    deadline = integer(self.app.control.end, int(time.time()) + 1, 1 << 40)
                 if not self.record["inFlight"]:
                     self._save(inFlight=secrets.token_hex(32))
-            deadline = 0
-            if config["enabled"] and config["attemptSeconds"] > 600:
-                deadline = integer(self.app.control.end, int(time.time()) + 1, 1 << 40)
             progress = PassProgress(reconcile)
             task = threading.Thread(target=run_pass,
                                     args=(self.agent, config, self.head, reconcile, self.record["inFlight"], progress, deadline),

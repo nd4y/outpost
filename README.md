@@ -26,6 +26,8 @@ A successful empty attribute list is valid even when the filesystem initially re
 
 After a trusted administrator prepares the source and grants, open the [first-run wizard](docs/en/worker-install.md#first-run-wizard) over SSH. Choose the folder, check the receiver against its signed policy and set the backup limit. You can also use an existing profile. Confirm setup and each manual backup separately, then check the receipt and test recovery.
 
+Each [scheduled source pass](docs/en/source-scheduling.md) observes the local policy deadline, including the default ten-minute attempt. If publication stops, the source keeps the previous checkpoint and can resume the same operation once authorized.
+
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.
 
 The [asymmetric transfer check](docs/en/asymmetric-source.md) counts only successful primary object writes for that capture. Each must finish before the catalog becomes durable. Later replication to the slower holder is measured separately.

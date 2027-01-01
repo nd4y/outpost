@@ -135,6 +135,36 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_deadline_linux_test.go",
+    "TestSourceSchedulePassDeadlineValidation",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_deadline_linux_test.go",
+    "TestSourceSchedulePassDeadlineBoundsBothLeases",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_deadline_linux_test.go",
+    "TestSourceSchedulePassDeadlineInterruptsTransferAndResumesSameOperation",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "scripts/test_source_schedule_console.py",
+    "test_default_pass_rechecks_cutoff_before_reserving_inflight",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_default_pass_carries_absolute_policy_cutoff_only_in_the_pass",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_expiry_during_progress_handshake_never_starts_either_child",
+  ],
+  [
     ["REQ-44", "REQ-49"],
     "internal/sourceagent/enrollment_limits_process_linux_test.go",
     "TestSourceConsoleExtendedEnrollmentRestoresBothGenerations",

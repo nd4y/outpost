@@ -427,6 +427,54 @@ class SourceScheduleAgentTests(unittest.TestCase):
         self.assertEqual(self.changes, [])
         self.assertEqual(list(self.checkpoints.iterdir()), [])
 
+    def test_default_pass_carries_absolute_policy_cutoff_only_in_the_pass(self):
+        self.agent.schedule_owned = True
+        write(self.schedule, self.status)
+        head = self.agent.schedule_head(0, "")
+        now = self.now + 12
+        with mock.patch.object(adapter.time, "time", return_value=now):
+            for cutoff in (now + 45, now + 800, self.grant["expiresUnix"] + 20):
+                self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, deadline_unix=cutoff)
+                command, doc, timeout = self.changes[-1]
+                end = min(cutoff, self.grant["expiresUnix"])
+                self.assertEqual(command, "source-schedule-pass")
+                self.assertEqual(timeout, min(660, end - now + 60))
+                self.assertEqual(doc["deadlineUnix"], end)
+                self.assertEqual(doc["config"], self.config)
+                self.assertNotIn("deadlineUnix", self.config)
+                self.assertEqual(doc["passID"], self.pass_id)
+            before = len(self.changes)
+            for bad in (now, now - 1, True, 1.0, -1, 1 << 41):
+                with self.assertRaises(RuntimeError):
+                    self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, deadline_unix=bad)
+            self.assertEqual(len(self.changes), before)
+        self.assertFalse(list(self.checkpoints.iterdir()))
+
+    def test_expiry_during_progress_handshake_never_starts_either_child(self):
+        self.agent.schedule_owned = True
+        write(self.schedule, self.status)
+        head = self.agent.schedule_head(0, "")
+        now = self.now + 11
+        call = self.agent._call
+        end = now + 4
+        with mock.patch.object(adapter.time, "time", return_value=now) as clock, \
+                mock.patch.object(adapter.subprocess, "Popen") as popen:
+            def slow_help(command, *args, **kwargs):
+                reply = call(command, *args, **kwargs)
+                if command == "help":
+                    clock.return_value = end
+                return reply
+
+            for mode in ({}, dict(scheduleProgress="outpost-source-progress-1")):
+                self.help_result = dict(format="outpost-cli-1", **mode)
+                clock.return_value = now
+                with mock.patch.object(self.agent, "_call", side_effect=slow_help), self.assertRaises(RuntimeError):
+                    self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, deadline_unix=end,
+                                             progress=mock.Mock())
+                popen.assert_not_called()
+                self.assertNotIn("source-schedule-pass", self.commands)
+                self.assertFalse(list(self.checkpoints.iterdir()))
+
     def test_extended_pass_uses_verified_attempt_and_earliest_deadline(self):
         self.agent.schedule_owned = True
         prepare_limit(self.agent, (64 << 20) + 1)
@@ -444,14 +492,15 @@ class SourceScheduleAgentTests(unittest.TestCase):
                            assignmentDigest="7" * 64, assignmentRevision=1, assignmentAppliedUnix=self.now,
                            assignmentUntilUnix=now + 720, startUnix=self.now + 900)
             for plan, cutoff, timeout in ((config, 0, 1260), (full, 0, self.grant["expiresUnix"] - now + 60),
-                                          (managed, 0, 780), (managed, now + 500, 500),
-                                          (full, now + 300, 300), (self.config, 0, 660)):
+                                          (managed, 0, 780), (managed, now + 500, 560),
+                                          (full, now + 300, 360), (self.config, 0, 660)):
                 self.status["config"] = plan
                 write(self.schedule, self.status)
                 self.agent.schedule_pass(plan, head, pass_id=self.pass_id, deadline_unix=cutoff)
                 command, request, actual = self.changes[-1]
                 self.assertEqual((command, request["config"], actual), ("source-schedule-pass", plan, timeout))
-                self.assertNotIn("deadlineUnix", request)
+                self.assertEqual(request.get("deadlineUnix", 0), cutoff)
+                self.assertNotIn("deadlineUnix", request["config"])
             count = len(self.changes)
             for bad, cutoff in ((full, now), (managed, True), (dict(managed, assignmentUntilUnix=now), 0)):
                 self.status["config"] = bad
@@ -670,8 +719,8 @@ class SourceScheduleAgentTests(unittest.TestCase):
         complete = dict(phase="COMPLETE", completedFiles=1, totalFiles=1, observedUnix=self.now)
         observe = mock.Mock()
 
-        def inconsistent(argv, callback, timeout):
-            self.assertEqual(timeout, 660)
+        def inconsistent(argv, callback, timeout, *, end):
+            self.assertEqual((timeout, end), (660, 0))
             callback(complete)
             reply = self.cli(argv, timeout=timeout)
             self.status.update(attempts=1, passID=self.pass_id)

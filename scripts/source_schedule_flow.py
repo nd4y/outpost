@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import source_console as console
+from source_console_agent import receiver_window
 from source_console_schedule import PassProgress
 
 
@@ -75,7 +76,8 @@ def exclusion_console(binary, revision, installation, step):
             check(boot["authorityFile"] == str(installation / "authority.json") and
                   boot["profile"]["copyTargets"] == [console.read(policy)["node"]], "changed setup scope")
 
-        app.control = SimpleNamespace(pin=pin, refresh=lambda: policy.read_bytes() == pin, bind=bind,
+        _, end = receiver_window(console.read(policy), console.read(installation / "authority.json"))
+        app.control = SimpleNamespace(pin=pin, refresh=lambda: policy.read_bytes() == pin, bind=bind, end=end,
                                       decorate=lambda page, lang: page)
         if step == 1:
             form, = re.findall(r'<form\b[^>]*action="/setup"[^>]*>.*?</form>', request(server), re.S)
