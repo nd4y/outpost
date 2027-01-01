@@ -163,25 +163,57 @@ groups:
         annotations:
           runbook: integrity
 
+      # Match all collector labels before checking the scope. Count raw
+      # series before any value filter so a second, even invalid, observation
+      # cannot supply or hide one of the four fields of the same report.
+      - record: outpost:external_audit_observed_result
+        expr: |
+          ((outpost_external_audit_result == 1)
+            or (outpost_external_audit_result == 2)
+            or (outpost_external_audit_result == 3)
+            or (outpost_external_audit_result == 4))
+            and (outpost_external_audit_result_known == 1)
+            and (outpost_external_audit_expires_timestamp_seconds > time())
+            and (outpost_external_audit_expires_timestamp_seconds_known == 1)
+            and (timestamp(outpost_external_audit_result_known) == timestamp(outpost_external_audit_result))
+            and (timestamp(outpost_external_audit_expires_timestamp_seconds) == timestamp(outpost_external_audit_result))
+            and (timestamp(outpost_external_audit_expires_timestamp_seconds_known) == timestamp(outpost_external_audit_result))
+            and (timestamp(outpost_external_audit_result{outpost_target!=""})
+              == ignoring (outpost_target) group_left()
+                ((timestamp(outpost_report_observed_timestamp_seconds{outpost_target=""}) == outpost_report_observed_timestamp_seconds)
+                  and on (outpost_node, outpost_domain)
+                    (count by (outpost_node, outpost_domain) (outpost_report_observed_timestamp_seconds) == 1)))
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_result) == 1)
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_result_known) == 1)
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds) == 1)
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds_known) == 1)
+
       - alert: OutpostExternalAuditFailed
         expr: |
-          (outpost_external_audit_result >= 2)
-            and on (outpost_node, outpost_domain) outpost:telemetry_fresh
-            and on (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_result_known == 1)
-            and on (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds > time())
-            and on (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds_known == 1)
-            and on (outpost_node, outpost_domain, outpost_target)
-              (timestamp(outpost_external_audit_result)
-                == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
-            and on (outpost_node, outpost_domain, outpost_target)
-              (timestamp(outpost_external_audit_result_known)
-                == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
-            and on (outpost_node, outpost_domain, outpost_target)
-              (timestamp(outpost_external_audit_expires_timestamp_seconds)
-                == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
-            and on (outpost_node, outpost_domain, outpost_target)
-              (timestamp(outpost_external_audit_expires_timestamp_seconds_known)
-                == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
+          (outpost:external_audit_observed_result >= 2)
+            and (timestamp(outpost:external_audit_observed_result) == time())
+        labels:
+          severity: warning
+        annotations:
+          runbook: integrity
+
+      # Expectations are independent of collector labels. A current failure
+      # is still a known result, and has its own alert even without an expectation.
+      - alert: OutpostExternalAuditUnknown
+        expr: |
+          (max by (outpost_node, outpost_domain, outpost_target) (
+            outpost_expected_external_audit{outpost_node!="",outpost_domain!="",outpost_target!=""} == 1
+          )
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and on (outpost_node, outpost_domain)
+              (count by (outpost_node, outpost_domain) (outpost_report_observed_timestamp_seconds) == 1))
+            unless on (outpost_node, outpost_domain, outpost_target)
+              (timestamp(outpost:external_audit_observed_result) == time())
         labels:
           severity: warning
         annotations:

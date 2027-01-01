@@ -15,6 +15,8 @@ NOW = 1_800_000_000
 SCOPE = 'outpost_node="node",outpost_domain="domain"'
 REPLICA = SCOPE + ',outpost_target="replica"'
 OVERDUE = "OutpostReplicaVerificationOverdue"
+AUDIT = SCOPE + ',outpost_target="external"'
+AUDIT_UNKNOWN = "OutpostExternalAuditUnknown"
 # Alert, source reading, healthy, first fault, continued fault.
 PRIMARY = (
     ("OutpostInventoryUnknown", "inventory_available", 1, 0, 0),
@@ -28,6 +30,8 @@ def notification(alert, phase):
               "outpost_node": "node", "outpost_domain": "domain"}
     if alert == OVERDUE:
         labels["outpost_target"] = "replica"
+    elif alert == AUDIT_UNKNOWN:
+        labels["outpost_target"] = "external"
     return {"commonLabels": labels, "status": phase}
 
 
@@ -138,6 +142,115 @@ class MonitoringDeliveryTests(unittest.TestCase):
                     self.assertEqual(fixture.events, before)
                     clock.time.return_value = observed + checks.TELEMETRY_MAX_AGE
                     self.assertTrue(fixture.receive("/primary", message))
+
+    def assert_audit_metrics(self, fixture, observed, state):
+        lines = fixture.metrics("/primary-metrics").splitlines()
+        stamp = observed * 1000
+        self.assertIn(f"outpost_report_observed_timestamp_seconds{{{SCOPE}}} {observed} {stamp}", lines)
+        expiry = observed - 1 if state == "expired" else observed + 60
+        expected = [
+            f"outpost_expected_external_audit{{{AUDIT}}} 1",
+            f"outpost_external_audit_result{{{AUDIT}}} 1 {stamp}",
+            f"outpost_external_audit_expires_timestamp_seconds{{{AUDIT}}} {expiry} {stamp}",
+            f"outpost_external_audit_expires_timestamp_seconds_known{{{AUDIT}}} 1 {stamp}",
+        ]
+        if state != "missing":
+            expected.append(f"outpost_external_audit_result_known{{{AUDIT}}} 1 {stamp}")
+        prefixes = ("outpost_expected_external_audit", "outpost_external_audit_")
+        self.assertCountEqual([line for line in lines if line.startswith(prefixes)], expected)
+
+    def test_external_audit_unknown_requires_observed_missing_then_fresh_success(self):
+        self.assertEqual(checks.PRIMARY_TRANSITIONS[AUDIT_UNKNOWN],
+                         ("external_audit_state", "missing", "expired", "external"))
+        fixture = checks.Fixture()
+        firing, resolved = (notification(AUDIT_UNKNOWN, phase) for phase in ("firing", "resolved"))
+        with mock.patch.object(checks, "time") as clock:
+            clock.time.return_value = NOW
+            self.assertEqual(fixture.samples["external_audit_state"], "known")
+            self.assertFalse(fixture.receive("/primary", firing))
+            self.assert_audit_metrics(fixture, NOW, "known")
+            self.assertFalse(fixture.receive("/primary", resolved))
+            fixture.samples["external_audit_state"] = "missing"
+            self.assertFalse(fixture.receive("/primary", firing))
+            clock.time.return_value += 1
+            self.assert_audit_metrics(fixture, NOW + 1, "missing")
+            self.assertTrue(fixture.receive("/primary", firing))
+            self.assertFalse(fixture.receive("/primary", firing))
+            self.assertFalse(fixture.receive("/primary", resolved))
+            # The known marker returns, but expiry keeps the same alert active.
+            fixture.samples["external_audit_state"] = "expired"
+            clock.time.return_value += 1
+            self.assert_audit_metrics(fixture, NOW + 2, "expired")
+            self.assertFalse(fixture.receive("/primary", firing))
+            self.assertFalse(fixture.receive("/primary", resolved))
+            fixture.samples["external_audit_state"] = "known"
+            self.assertFalse(fixture.receive("/primary", resolved))
+            clock.time.return_value += 1
+            self.assert_audit_metrics(fixture, NOW + 3, "known")
+            self.assertTrue(fixture.receive("/primary", resolved))
+            self.assertFalse(fixture.receive("/primary", resolved))
+            self.assertEqual(fixture.events, [(AUDIT_UNKNOWN, "firing"), (AUDIT_UNKNOWN, "resolved")])
+
+    def test_external_audit_unknown_rejects_wrong_target_stale_or_replayed_report(self):
+        fixture = checks.Fixture()
+        with mock.patch.object(checks, "time") as clock:
+            for phase, state, observed in (("firing", "missing", NOW), ("resolved", "known", NOW + 60)):
+                with self.subTest(phase=phase):
+                    clock.time.return_value = observed
+                    fixture.samples["external_audit_state"] = state
+                    self.assert_audit_metrics(fixture, observed, state)
+                    valid = notification(AUDIT_UNKNOWN, phase)
+                    before = fixture.events.copy()
+                    self.assertFalse(fixture.receive("/watchdog", valid))
+                    for field in ("outpost_monitor", "outpost_node", "outpost_domain", "outpost_target"):
+                        invalid = notification(AUDIT_UNKNOWN, phase)
+                        invalid["commonLabels"][field] = "replica"
+                        self.assertFalse(fixture.receive("/primary", invalid), field)
+                        del invalid["commonLabels"][field]
+                        self.assertFalse(fixture.receive("/primary", invalid), field)
+                    for age in (-1, checks.TELEMETRY_MAX_AGE + 1):
+                        clock.time.return_value = observed + age
+                        self.assertFalse(fixture.receive("/primary", valid), age)
+                    clock.time.return_value = observed + 1
+                    fixture.replay_report = True
+                    self.assert_audit_metrics(fixture, observed, state)
+                    self.assertFalse(fixture.receive("/primary", valid))
+                    self.assertEqual(fixture.events, before)
+                    fixture.replay_report = False
+                    self.assert_audit_metrics(fixture, observed + 1, state)
+                    clock.time.return_value += checks.TELEMETRY_MAX_AGE
+                    self.assertTrue(fixture.receive("/primary", valid))
+
+    def test_external_audit_unknown_rejects_false_recovery(self):
+        fixture = checks.Fixture()
+        firing, resolved = (notification(AUDIT_UNKNOWN, phase) for phase in ("firing", "resolved"))
+        with mock.patch.object(checks, "time") as clock:
+            clock.time.return_value = NOW - 1
+            fixture.samples["external_audit_state"] = "missing"
+            fixture.samples["external_audit_result"] = 2
+            fixture.metrics("/primary-metrics")
+            self.assertFalse(fixture.receive("/primary", firing))
+            clock.time.return_value = NOW
+            fixture.samples["external_audit_result"] = 1
+            fixture.metrics("/primary-metrics")
+            self.assertTrue(fixture.receive("/primary", firing))
+            fixture.samples["external_audit_state"] = "known"
+            # A success with an earlier or identical observation time cannot clear this alert.
+            for observed in (NOW - 1, NOW):
+                clock.time.return_value = observed
+                self.assert_audit_metrics(fixture, observed, "known")
+                clock.time.return_value = NOW + 1
+                self.assertFalse(fixture.receive("/primary", resolved))
+            for code in (0, 2, 3, 4, 5):
+                clock.time.return_value += 1
+                fixture.samples["external_audit_result"] = code
+                fixture.metrics("/primary-metrics")
+                fixture.samples["external_audit_result"] = 1
+                self.assertFalse(fixture.receive("/primary", resolved), code)
+            self.assertEqual(fixture.events, [(AUDIT_UNKNOWN, "firing")])
+            clock.time.return_value += 1
+            self.assert_audit_metrics(fixture, clock.time.return_value, "known")
+            self.assertTrue(fixture.receive("/primary", resolved))
 
     def test_watchdog_delivery_requires_observed_heartbeat_age(self):
         alert = "OutpostMonitoringDeliveryMissing"

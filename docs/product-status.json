@@ -13522,7 +13522,9 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "packaging/monitoring/outpost.rules.yml",
+        "scripts/check-monitoring-delivery.py"
       ],
       "checks": [
         {
@@ -13596,6 +13598,34 @@
         {
           "path": "cmd/outpost/cli_flow_linux_test.go",
           "name": "TestCLIProcessSourceAndOutboundFollowerKeepIndependentHistory"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Expected external audit moves between unknown failure and recovery"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "External audit rejects fields from another observation or collector"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "External audit rejects duplicate evidence and collapses expected targets"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "External audit unknown requires an expected target and a fresh report"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_external_audit_unknown_requires_observed_missing_then_fresh_success"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_external_audit_unknown_rejects_wrong_target_stale_or_replayed_report"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_external_audit_unknown_rejects_false_recovery"
         }
       ],
       "acceptance": ["AT-26", "AT-35"],

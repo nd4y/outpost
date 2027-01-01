@@ -31,10 +31,13 @@ SPACE_UNKNOWN_ALERT = "OutpostSpaceUnknown"
 VERIFICATION_ALERT = "OutpostReplicaVerificationOverdue"
 VERIFICATION_SECONDS = 120
 REPLICA_TARGET = "replica"
+AUDIT_TARGET = "external"
+AUDIT_UNKNOWN_ALERT = "OutpostExternalAuditUnknown"
 PRIMARY_TRANSITIONS = {
     INVENTORY_ALERT: ("inventory_available", 0, 0, None),
     SPACE_UNKNOWN_ALERT: ("space_free_bytes_known", 0, 0, None),
     VERIFICATION_ALERT: ("copy_lag_seconds", VERIFICATION_SECONDS * 2, VERIFICATION_SECONDS * 3, REPLICA_TARGET),
+    AUDIT_UNKNOWN_ALERT: ("external_audit_state", "missing", "expired", AUDIT_TARGET),
 }
 HEALTHY_SAMPLES = {
     "inventory_available": 1,
@@ -42,10 +45,10 @@ HEALTHY_SAMPLES = {
     "copy_lag_seconds": 10,
     "space_free_bytes": SPACE_MINIMUM,
     "external_audit_result": 1,
+    "external_audit_state": "known",
     "complete_generations": COMPLETE_MINIMUM,
     "snapshot_lag_seconds": 10,
 }
-AUDIT_TARGET = "external"
 USER = "synthetic"
 PASSWORD = secrets.token_urlsafe(24)
 AUTH = "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
@@ -69,6 +72,7 @@ class Fixture:
         self.report = None
         self.replay_report = False
         self.replayed_scrapes = 0
+        self.audit_unknown_fired_at = None
         self.last_heartbeat = None
         self.watchdog_scrapes = 0
         self.events = []
@@ -98,6 +102,11 @@ class Fixture:
                 damage = optional("outpost_damaged_local_generations", damaged, inventory)
                 space = optional("outpost_space_free_bytes", samples["space_free_bytes"], samples["space_free_bytes_known"])
                 verified = observed - samples["copy_lag_seconds"]
+                audit = samples["external_audit_state"]
+                audit_known = "" if audit == "missing" else (
+                    f"outpost_external_audit_result_known{{{target}}} 1 {observed * 1000}\n"
+                )
+                expires = observed - 1 if audit == "expired" else observed + 60
                 return (
                     f"outpost_expected_telemetry_max_age_seconds{{{scope}}} {TELEMETRY_MAX_AGE}\n"
                     f"outpost_report_observed_timestamp_seconds{{{scope}}} {observed} {observed * 1000}\n"
@@ -111,9 +120,10 @@ class Fixture:
                     f"outpost_expected_copy_max_age_seconds{{{replica}}} {VERIFICATION_SECONDS}\n"
                     f"outpost_copy_verified_timestamp_seconds{{{replica}}} {verified} {observed * 1000}\n"
                     f"outpost_copy_verified_timestamp_seconds_known{{{replica}}} 1 {observed * 1000}\n"
+                    f"outpost_expected_external_audit{{{target}}} 1\n"
                     f"outpost_external_audit_result{{{target}}} {samples['external_audit_result']} {observed * 1000}\n"
-                    f"outpost_external_audit_result_known{{{target}}} 1 {observed * 1000}\n"
-                    f"outpost_external_audit_expires_timestamp_seconds{{{target}}} {observed + 60} {observed * 1000}\n"
+                    f"{audit_known}"
+                    f"outpost_external_audit_expires_timestamp_seconds{{{target}}} {expires} {observed * 1000}\n"
                     f"outpost_external_audit_expires_timestamp_seconds_known{{{target}}} 1 {observed * 1000}\n"
                     f"outpost_jobs_blocked{{{scope}}} {blocked} {observed * 1000}\n"
                     f"{damage}"
@@ -161,6 +171,15 @@ class Fixture:
                         or samples[sample] != expected_value
                         or not 0 <= time.time() - observed <= TELEMETRY_MAX_AGE):
                     return False
+                if alert == AUDIT_UNKNOWN_ALERT:
+                    # A lost report or a new, known failure can also clear
+                    # Unknown. Neither is the successful recovery under test.
+                    if self.replay_report or samples["external_audit_result"] != 1:
+                        return False
+                    if phase == "firing":
+                        self.audit_unknown_fired_at = observed
+                    elif self.audit_unknown_fired_at is None or observed <= self.audit_unknown_fired_at:
+                        return False
             if alert == RPO_ALERT:
                 if self.report is None:
                     return False
@@ -386,6 +405,38 @@ def primary_fresh_observation(port, sample, value, after=0):
         f"and ((time() - {report} >= 0) <= {TELEMETRY_MAX_AGE}) "
         'and on (job, instance) (up{job="fixture"} == 1)'
     )
+    if sample == "external_audit_state":
+        if value not in ("known", "missing", "expired"):
+            return False
+        target = f'{{{scope},outpost_target="{AUDIT_TARGET}"}}'
+        result = f"outpost_external_audit_result{target}"
+        known = f"outpost_external_audit_result_known{target}"
+        expires = f"outpost_external_audit_expires_timestamp_seconds{target}"
+        expires_known = f"outpost_external_audit_expires_timestamp_seconds_known{target}"
+        lifetime = -1 if value == "expired" else 60
+        query = (
+            f"({result} == 1) and (outpost_expected_external_audit{target} == 1) "
+            f"and ({expires_known} == 1) "
+            f"and ({expires} - ignoring (outpost_target) group_left {report} == {lifetime}) "
+            f"and ignoring (outpost_target) ({fresh})"
+        )
+        for field in (result, expires, expires_known):
+            query += f" and (timestamp({field}) == ignoring (outpost_target) group_left {report})"
+        if value == "missing":
+            # A previous explicitly timestamped marker may stay in lookback.
+            query += f" unless (timestamp({known}) >= ignoring (outpost_target) group_left {report})"
+        else:
+            query += f" and ({known} == 1) and (timestamp({known}) == ignoring (outpost_target) group_left {report})"
+        if value == "known":
+            # A scrape may already be ahead of the evaluator. Both readings
+            # must be fresh and newer than the switch back to healthy input.
+            current = f"outpost:external_audit_observed_result{target}"
+            query += (
+                f" and ({current} == 1) and (timestamp({current}) > {after})"
+                f" and ((time() - timestamp({current}) >= 0) <= {TELEMETRY_MAX_AGE})"
+            )
+        return matches_sample(primary_query(port, query), 1, AUDIT_TARGET)
+
     if sample == "copy_lag_seconds":
         replica = f'{{{scope},outpost_target="{REPLICA_TARGET}"}}'
         verified = f"outpost_copy_verified_timestamp_seconds{replica}"
@@ -426,9 +477,9 @@ def check_primary_alert(fixture, port, alert, sample, fault, changed, target=Non
         'outpost_node="node",outpost_domain="domain"}'
     )
 
-    def observed(value):
+    def observed(value, after=0):
         if alert in PRIMARY_TRANSITIONS:
-            return primary_fresh_observation(port, sample, value)
+            return primary_fresh_observation(port, sample, value, after=after)
         if sample == "complete_generations":
             return primary_complete_observation(port, value)
         if sample == "snapshot_lag_seconds":
@@ -447,6 +498,7 @@ def check_primary_alert(fixture, port, alert, sample, fault, changed, target=Non
             if (fixture.events.count((alert, "firing")), fixture.events.count((alert, "resolved"))) != (firing, resolved):
                 raise AssertionError(f"{alert} expected {firing} firing and {resolved} resolved notifications")
             fixture.samples[sample] = value
+            return time.time() if alert == AUDIT_UNKNOWN_ALERT else 0
 
     with fixture.lock:
         healthy = fixture.samples[sample]
@@ -480,9 +532,10 @@ def check_primary_alert(fixture, port, alert, sample, fault, changed, target=Non
                 and observed(changed) and matches_sample(primary_query(port, active), 1, target))
 
     wait_for(quiet, f"{alert} did not remain active during the quiet interval")
-    transition(healthy, 1, 0)
+    recovery_started = transition(healthy, 1, 0)
     wait_for(
-        lambda: observed(healthy) and primary_query(port, active) == [] and fixture.count(alert, "resolved") == 1,
+        lambda: observed(healthy, after=recovery_started) and primary_query(port, active) == []
+        and fixture.count(alert, "resolved") == 1,
         f"{alert} did not resolve after recovery",
     )
 
@@ -691,6 +744,8 @@ def test_delivery(prometheus, alertmanager, rules, work):
                 "spaceLowResolved": fixture.count(low, "resolved"),
                 "externalAuditFailedFiring": fixture.count(audit, "firing"),
                 "externalAuditFailedResolved": fixture.count(audit, "resolved"),
+                "externalAuditUnknownFiring": fixture.count(AUDIT_UNKNOWN_ALERT, "firing"),
+                "externalAuditUnknownResolved": fixture.count(AUDIT_UNKNOWN_ALERT, "resolved"),
                 "blockedFiring": fixture.count(blocked, "firing"),
                 "blockedResolved": fixture.count(blocked, "resolved"),
                 "localCorruptionFiring": fixture.count(corrupt, "firing"),

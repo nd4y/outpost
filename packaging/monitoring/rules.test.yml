@@ -261,6 +261,373 @@ tests:
         alertname: OutpostExternalAuditFailed
         exp_alerts: []
 
+  - name: Expected external audit moves between unknown failure and recovery
+    start_timestamp: 2000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x12"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "2000+60x10 2540 2720"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external",job="policy"}'
+        values: "1+0x12"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "0 2 2 2 3 4 1 5 2.5 1 _ _ 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x9 _ _ 1"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "2180+0x3 3000+0x5 _ _ 3000"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x9 _ _ 1"
+    # At 3m the failure expires exactly at evaluation time. Only codes 2, 3 and 4 are failures.
+    # At 10m the entire quartet is old. At 11m the report value matches that quartet,
+    # but the timestamp of the report itself does not.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: &auditAlert
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 7m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 8m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 10m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 11m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+
+  - name: External audit rejects fields from another observation or collector
+    start_timestamp: 3000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x10"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "3000+60x10"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x10"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "3 _ 3 3 3 stale 3 3 3 3 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "1 1 _ 1 1 stale _ 1 0 1 1"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "4000 4000 4000 _ 4000 stale 4000 4000 4000 4000 4000"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "1 1 1 1 _ stale 1 1 1 0 1"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 3 stale"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 1 1 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 4000 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 1 stale"
+    # At 1m through 4m each field in turn is still selectable from the preceding report.
+    # At 5m another collector supplies all four fields. At 6m it supplies only one.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: &auditFromOneCollectorFailure
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                instance: one,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: &auditFromOneCollector
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditFromOneCollectorFailure
+      - eval_time: 8m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 8m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 9m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+
+  - name: External audit rejects duplicate evidence and collapses expected targets
+    start_timestamp: 4000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x6"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "4000+60x6"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="first"}'
+        values: "1+0x6"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="second"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "4+0x6"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "5000+0x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ 0 stale _ _ 4 stale"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ _ 0 stale _ 1 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ _ _ 4000 stale 5000 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ _ _ _ 0 1 stale"
+    # Count duplicates before filtering. Even a second identical quartet at 5m is ambiguous.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: &auditOneTarget
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditOneTarget
+
+  - name: External audit unknown requires an expected target and a fresh report
+    start_timestamp: 5000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "60+0x9"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "5000 5060 5120 _ _ 5350 5360 stale 5480 5540"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "0 2 1 1 1 1 1 1 1 stale"
+      - series: 'outpost_expected_external_audit{outpost_node="other",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x9"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="other",outpost_target="external"}'
+        values: "1+0x9"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "1+0x9"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "1+0x9"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "6000+0x9"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "1+0x9"
+    # The report is still fresh at 3m, too old at 4m, in the future at 5m and absent at 7m.
+    # A successful audit of another target cannot satisfy the missing one.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: &auditMissing
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditMissing
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditMissing
+      - eval_time: 7m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditMissing
+      - eval_time: 9m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+
   - name: Free space requires a known marker from the same report
     start_timestamp: 1000
     interval: 1m

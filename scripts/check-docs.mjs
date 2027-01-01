@@ -53,6 +53,41 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Expected external audit moves between unknown failure and recovery",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "External audit rejects fields from another observation or collector",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "External audit rejects duplicate evidence and collapses expected targets",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "External audit unknown requires an expected target and a fresh report",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_external_audit_unknown_requires_observed_missing_then_fresh_success",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_external_audit_unknown_rejects_wrong_target_stale_or_replayed_report",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_external_audit_unknown_rejects_false_recovery",
+  ],
+  [
     ["REQ-48", "REQ-49"],
     "cmd/outpost/source_progress_linux_test.go",
     "TestSourceProgressSocketScope",

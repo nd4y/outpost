@@ -300,6 +300,8 @@ The [Linux distribution candidate](docs/en/distribution.md) builds source-bound 
 
 The [durable telemetry process](docs/en/telemetry.md) provides a signed bounded OTLP queue, retained source positions, explicit scope renewal and independent delivery. A transport outage keeps accepted records pending across restart for delivery to the same admitted recipient; arbitrary recipient diagnostics are excluded from the journal and status. Short checks include a real collector and backup/restore during a slow sink; complete instrumentation and operational acceptance remain open.
 
+For each external target that requires an audit, set `outpost_expected_external_audit` to 1 in the monitoring inventory. `OutpostExternalAuditUnknown` warns when the current report cannot establish the outcome. A successful audit requires a fresh, unexpired result of 1.
+
 The [monitoring rules](docs/en/telemetry.md#monitoring-rules-and-independent-watchdog) distinguish missing telemetry from measured failures, including an observed shortfall of expected complete local copies. A separate watchdog checks receipt of the monitoring heartbeat. The isolated delivery test checks low space and a failed external audit through recovery. If a sender crashes after the receiver has read a log, the queue retries that log without resending acknowledged metrics. The verification time, audit result and audit expiry must each have a matching known flag from the same observation for that target. The operator drills cover all six runbook keys.
 
 With `observeLocalReplicaDamage` enabled, `OutpostLocalReplicaCorrupt` reports damage recorded in the latest known local inventory. The worker keeps damage unknown when the inventory cannot be read.
