@@ -220,7 +220,7 @@ class SourceDispatchTests(unittest.TestCase):
         before = self.app.path.read_bytes()
         for extra in (dict(approval="a" * 64), dict(confirm="no"), dict(path="private"), dict(token="bad")):
             with self.assertRaises(ValueError):
-                self.act("schedule-review-policy", **extra)
+                self.app.act(dict(self.form("schedule-review-policy"), **extra))
         self.control.candidate.assert_not_called()
         approval = self.preview()
         self.assertEqual(self.app.path.read_bytes(), before)
