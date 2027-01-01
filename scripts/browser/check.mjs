@@ -824,6 +824,8 @@ async function checkSourceSchedule(view, meta, domainURL) {
   await view.route(/\/source-schedule(?:[/?]|$)/, async (route) => {
     const request = route.request();
     requests.push([request.url(), request.method()]);
+    if (request.url() === url + "/observation" && request.method() === "GET")
+      return route.fulfill({ status: 404, json: unavailableError });
     // Both fixture domains have a visible direct grant. The full policy has
     // two grants, so the real service has no single-source schedule for either.
     if (
@@ -1004,6 +1006,7 @@ async function checkSourceSchedule(view, meta, domainURL) {
     status = { ...status, phase: "APPLIED", localRevision: 8, appliedUnix: status.issuedUnix };
     await reload.click();
     await result("confirmed schedule installation");
+    await view.locator('#observation-status[data-state="UNAVAILABLE"]').waitFor();
     assert.equal(await view.locator("#report-age").innerText(), observed);
     await lang.selectOption("ru");
     await result("Источник подтвердил установку расписания");
@@ -1046,7 +1049,10 @@ async function checkSourceSchedule(view, meta, domainURL) {
     await contains(view, "#report-state", "STALE");
     assert.deepEqual(
       requests.filter(([target]) => target !== url),
-      [[otherURL, "GET"]],
+      [
+        [otherURL, "GET"],
+        [url + "/observation", "GET"],
+      ],
     );
     assert(requests.every(([, method]) => ["GET", "POST"].includes(method)));
     assert.equal(writes.length, 2);
