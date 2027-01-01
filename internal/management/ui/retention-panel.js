@@ -1,4 +1,34 @@
 const messages = {
+  selectionTitle: ["Prepare a step offline", "Подготовить шаг вне браузера"],
+  selectionHint: [
+    "Choose a command for the selected node. Save the private selection file in a protected folder. Combine it with a separately signed grant or permit using retention-step-build. This download sends no command.",
+    "Выберите команду для текущего узла. Сохраните файл выбора в защищённом каталоге. С помощью retention-step-build объедините его с отдельно подписанным разрешением. При скачивании команда не отправляется.",
+  ],
+  selectionLabel: ["Action and reference", "Действие и основание"],
+  selectionChoose: ["Choose an action", "Выберите действие"],
+  selectionLimit: ["Command expiry in UTC", "Срок действия команды по UTC"],
+  selectionSave: ["Download selection", "Скачать файл выбора"],
+  selectionNone: [
+    "No new step is available on this node. Check the plan and the authority of the selected node. For a held copy, select its holder.",
+    "На этом узле нет доступных новых шагов. Проверьте план и полномочия выбранного узла. Для закреплённой копии выберите узел, где она хранится.",
+  ],
+  selectionDone: [
+    "Selection prepared. Keep it with the original signed documents. Return here to review the resulting step.",
+    "Файл выбора подготовлен. Храните его с исходными подписанными документами. Вернитесь сюда для проверки готового шага.",
+  ],
+  selectionInvalid: [
+    "Check the selected node, plan, command expiry and authority. Reload before preparing the step again.",
+    "Сверьте узел, план, срок команды и полномочия. Перед следующей попыткой обновите план.",
+  ],
+  priorClosure: [
+    "A close request already exists. Check its receipt before preparing a replacement. For an uncertain result, reuse the original request.",
+    "Запрос закрытия уже есть. Проверьте его квитанцию перед заменой. При неизвестном результате повторите исходный запрос.",
+  ],
+  selectionCheck: [
+    "Rechecking the plan and current authority…",
+    "Повторно проверяем план и полномочия…",
+  ],
+
   heading: ["Retention plans", "Планы хранения"],
   intro: [
     "Check plans across the selected domain. Registration and staging receipts do not confirm deletion.",
@@ -141,6 +171,7 @@ const messages = {
   no: ["No", "Нет"],
   expiry: ["Expires", "Срок действия"],
   start: ["Window opens", "Начало окна"],
+  fileDigest: ["File SHA-256", "SHA-256 файла"],
   digest: ["Request digest", "Хеш запроса"],
   saved: ["Staged at", "Время сохранения"],
   seq: ["Staging revision", "Ревизия сохранения"],
@@ -394,6 +425,80 @@ function allowed(status, step, matchesRetentionRelease) {
   }
 }
 
+// Every selection must target the node whose policy is on screen. An
+// authorization for that node cannot be reused on a different holder.
+export function retentionOptions(status, steps, policy, selected, nowUnix) {
+  const plan = status.plan;
+  const p = plan.request.preview;
+  if (
+    !policy ||
+    policy.configurationState !== "ACTIVE" ||
+    policy.transferState !== "ACTIVE" ||
+    policy.node !== selected.node ||
+    policy.tenant !== selected.tenant ||
+    policy.domain !== selected.domain ||
+    plan.tenant !== selected.tenant ||
+    p.domain !== selected.domain ||
+    p.repository !== policy.repository ||
+    p.epoch !== policy.writerEpoch ||
+    !positive(policy.configurationRevision) ||
+    !instant(policy.expiresUnix) ||
+    !instant(policy.offlineUntilUnix) ||
+    !id(policy.configurationDigest) ||
+    policy.placement?.domain !== p.domain ||
+    !bounded(policy.placement.allowedClasses) ||
+    !policy.placement.allowedClasses.includes("trusted") ||
+    !bounded(policy.placement.holders) ||
+    !policy.placement.holders.includes(selected.node) ||
+    !bounded(policy.nodes) ||
+    policy.nodes.filter((n) => n?.id === selected.node).length !== 1 ||
+    !policy.nodes.some((n) => n?.id === selected.node && n.class === "trusted") ||
+    !bounded(policy.capabilities) ||
+    status.state === "COMMAND_CONFLICT" ||
+    status.state === "SETTLED" ||
+    steps.steps.length >= 128
+  )
+    return [];
+  const taken = new Set(steps.steps.map((item) => item.receipt.operationId));
+  const options = [];
+  function add(action, ref, earliest = 0) {
+    const kind = action === "RETIRE" ? "maintenance" : "retention";
+    const deadlines = policy.capabilities
+      .filter((c) => Array.isArray(c?.kinds) && c.kinds.includes(kind) && instant(c.expiresUnix))
+      .map((c) => c.expiresUnix);
+    const limit = Math.min(
+      nowUnix + 86400,
+      policy.offlineUntilUnix,
+      policy.expiresUnix,
+      Math.max(0, ...deadlines),
+    );
+    // The form accepts whole UTC minutes only. The first representable
+    // instant must be strictly after both the clock and the action start.
+    if (Math.floor(limit / 60) <= Math.floor(Math.max(nowUnix, earliest) / 60)) return;
+    options.push({ key: action + ":" + ref, action, ref, limit, earliest });
+  }
+  if (selected.node === p.window.node) {
+    if (
+      status.state === "READY_TO_SIGN" &&
+      status.draft.targetConfigurationRevision === policy.configurationRevision &&
+      nowUnix < p.window.expiresUnix &&
+      !taken.has(p.operation)
+    )
+      add("RETIRE", p.operation, p.window.startUnix);
+    // Staging is not execution. A rejected or expired CLOSE can leave a
+    // receipt in the index while the plan still requires closure.
+    if (allowed(status, { action: "CLOSE" })) add("CLOSE", p.operation);
+  } else if (status.state === "WAITING_FOR_HOLDS" && nowUnix < p.window.expiresUnix) {
+    for (const command of plan.request.holdCommands) if (!taken.has(command)) add("HOLD", command);
+  } else if (status.state === "CLOSED_AWAITING_RELEASES") {
+    for (const hold of status.holds) {
+      if (hold.node === selected.node && ["HELD", "HOLD_UNCONFIRMED"].includes(hold.state))
+        add("RELEASE", hold.holdDigest);
+    }
+  }
+  return options;
+}
+
 export function createRetentionPanel({
   api,
   scope,
@@ -403,6 +508,7 @@ export function createRetentionPanel({
   currentAuthority,
   journal,
   readRetentionStep,
+  encodeRetentionInput,
   matchesRetentionReceipt,
   matchesRetentionRelease,
 }) {
@@ -510,6 +616,10 @@ export function createRetentionPanel({
     $("details").hidden = true;
     $("info").replaceChildren();
     $("staged").replaceChildren();
+    exportChoice.replaceChildren();
+    $("export-scope").textContent = "";
+    feedback($("export-state"), "");
+    until.value = until.min = until.max = "";
     file.value = "";
     file.disabled = true;
     $("step-review").disabled = true;
@@ -526,6 +636,10 @@ export function createRetentionPanel({
       v.status.state === "SETTLED" ||
       v.status.state === "COMMAND_CONFLICT" ||
       !current(v);
+    const noSelection = disabled || v?.prepared || v?.review || !v?.options?.length;
+    exportChoice.disabled = !!noSelection;
+    until.disabled = !!noSelection || !exportChoice.value;
+    $("export-save").disabled = until.disabled || !until.value || !until.validity.valid;
     file.disabled = disabled;
     $("step-review").disabled = disabled;
     $("send").disabled = disabled || !v.review || !$("confirm").checked;
@@ -533,6 +647,140 @@ export function createRetentionPanel({
     $("cancel").disabled = !!v?.sent;
     $("load").disabled = busy;
     choice.disabled = busy || !v?.index?.plans.length;
+  }
+  const exportChoice = $("export-choice"),
+    until = $("export-until");
+  const minute = (seconds) => new Date(Math.floor(seconds / 60) * 60000).toISOString().slice(0, 16);
+  function exportFeedback(v, key) {
+    v.selectionMessage = key;
+    feedback($("export-state"), key);
+  }
+  function displayExport(v) {
+    const selected = exportChoice.value;
+    v.options = retentionOptions(v.status, v.steps, state.policy, v.scope, now());
+    exportChoice.replaceChildren(new Option(tr("selectionChoose"), ""));
+    for (const opt of v.options) {
+      exportChoice.add(new Option(opt.action + " · " + tr(opt.action) + " · " + opt.ref, opt.key));
+    }
+    exportChoice.value = v.options.some((opt) => opt.key === selected) ? selected : "";
+    $("export-scope").textContent = tr("node") + " " + v.scope.node;
+    feedback($("export-state"), v.selectionMessage || (v.options.length ? "" : "selectionNone"));
+  }
+  function selectionWarning(v) {
+    return exportChoice.value.startsWith("CLOSE:") &&
+      v.steps.steps.some((x) => x.node === v.scope.node && x.kind === "retention")
+      ? "priorClosure"
+      : "";
+  }
+  function chooseExport() {
+    const v = view;
+    if (!v?.status || !current(v) || busy) return;
+    const value = v.options.find((x) => x.key === exportChoice.value);
+    until.value = until.min = until.max = "";
+    if (value) {
+      const start = Math.max(now(), value.earliest);
+      until.min = minute(start + 60);
+      until.max = minute(value.limit);
+      until.value = minute(Math.min(value.limit, Math.max(start + 60, now() + 900)));
+    }
+    exportFeedback(v, selectionWarning(v));
+    enable(v);
+  }
+  async function saveSelection() {
+    const v = view;
+    const key = exportChoice.value;
+    const stamp = until.value;
+    if (
+      !v?.status ||
+      !current(v) ||
+      busy ||
+      blocked() ||
+      v.review ||
+      v.reading ||
+      v.mustRefresh ||
+      !key ||
+      v.prepared
+    )
+      return;
+    const active = () =>
+      current(v) &&
+      !blocked() &&
+      !v.mustRefresh &&
+      !v.review &&
+      !v.reading &&
+      key === exportChoice.value &&
+      stamp === until.value;
+    busy = true;
+    enable(v);
+    exportFeedback(v, "selectionCheck");
+    try {
+      check(until.validity.valid && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(stamp));
+      const expiry = Date.parse(stamp + ":00Z") / 1000;
+      check(instant(expiry) && minute(expiry) === stamp && expiry > now());
+      const signal = v.abort.signal;
+      await currentAuthority(
+        { type: "retention-step", tenant: v.scope.tenant, accessDomains: [v.scope.domain] },
+        signal,
+      );
+      if (!active()) return;
+      const freshPolicy = await api(
+        `/api/v1/tenants/${v.scope.tenant}/nodes/${v.scope.node}/domains/${v.scope.domain}/policy`,
+        { signal },
+      );
+      check(
+        active() &&
+          freshPolicy.configurationRevision === state.policy.configurationRevision &&
+          freshPolicy.configurationDigest === state.policy.configurationDigest,
+      );
+      const fresh = await detail(v);
+      check(
+        active() &&
+          fresh.status.state === v.status.state &&
+          JSON.stringify(fresh.status.plan) === JSON.stringify(v.status.plan) &&
+          JSON.stringify(fresh.steps.steps) === JSON.stringify(v.steps.steps),
+      );
+      const opt = retentionOptions(fresh.status, fresh.steps, freshPolicy, v.scope, now()).find(
+        (row) => row.key === key,
+      );
+      check(opt && expiry <= opt.limit && expiry > opt.earliest);
+      const release = opt.action === "RELEASE";
+      const operationId =
+        opt.action === "HOLD" || opt.action === "RETIRE"
+          ? opt.ref
+          : Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) =>
+              x.toString(16).padStart(2, "0"),
+            ).join("");
+      check(!fresh.steps.steps.some((x) => x.receipt.operationId === operationId));
+      if (release) check(fresh.status.closure.digest === v.status.closure.digest);
+      const bytes = await encodeRetentionInput(
+        {
+          plan: fresh.status.plan,
+          policy: freshPolicy,
+          operationId,
+          action: opt.action,
+          expiresUnix: expiry,
+          ...(release ? { holdDigest: opt.ref, closureDigest: fresh.status.closure.digest } : {}),
+        },
+        now(),
+      );
+      check(active() && now() < expiry);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/json" }));
+      try {
+        const link = element("a");
+        link.href = url;
+        link.download = "outpost-retention-input.json";
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      v.prepared = true;
+      exportFeedback(v, "selectionDone");
+    } catch {
+      if (current(v)) exportFeedback(v, "selectionInvalid");
+    } finally {
+      busy = false;
+      enable(view);
+    }
   }
   function paintReview(v) {
     const r = v.review;
@@ -557,6 +805,7 @@ export function createRetentionPanel({
           ]
         : []),
       ["expiry", date(c.expiresUnix)],
+      ["fileDigest", r.fileDigest],
       ["digest", r.requestDigest],
     ]);
     $("review").hidden = false;
@@ -610,6 +859,7 @@ export function createRetentionPanel({
       ]);
       stage.append(details);
     }
+    displayExport(v);
     paintReview(v);
     $("details").hidden = false;
   }
@@ -872,7 +1122,15 @@ export function createRetentionPanel({
       enable(view);
     }
   }
+  exportChoice.addEventListener("change", chooseExport);
+  until.addEventListener("input", () => {
+    if (view?.status && !busy) {
+      exportFeedback(view, selectionWarning(view));
+      enable(view);
+    }
+  });
   $("load").addEventListener("click", list);
+  $("export-save").addEventListener("click", saveSelection);
   choice.addEventListener("change", choose);
   file.addEventListener("change", resetFile);
   $("step-review").addEventListener("click", review);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import {
+  encodeRetentionInput,
   matchesRetentionReceipt,
   matchesRetentionRelease,
   readRetentionStep,
@@ -151,6 +152,203 @@ function changed(action, field, edit) {
   return input;
 }
 
+function selection(action) {
+  const { node, command } = step(action);
+  const policy = {
+    format: "outpost-management-domain-policy-1",
+    tenant,
+    node,
+    domain: scope.domain,
+    repository: scope.repository,
+    writerEpoch: scope.epoch,
+    configurationRevision: 27,
+    configurationDigest: hash("policy"),
+    configurationState: "ACTIVE",
+    expiresUnix: now + 90000,
+    offlineUntilUnix: now + 86400,
+    transferState: "ACTIVE",
+    placement: {
+      domain: scope.domain,
+      allowedClasses: ["trusted"],
+      holders: [peer, target],
+      transit: [],
+      targets: [],
+      edges: [],
+      cloudEdges: [],
+    },
+    nodes: [peer, target].map((id) => ({ id, class: "trusted" })),
+    sources: [],
+    targets: [],
+    capabilities: [
+      {
+        authority: command.authority,
+        kinds: ["maintenance", "retention"],
+        expiresUnix: now + 86400,
+      },
+    ],
+  };
+  return {
+    plan: structuredClone(plan),
+    policy,
+    operationId: command.operationId,
+    action,
+    expiresUnix: command.expiresUnix,
+    ...(action === "RELEASE"
+      ? { holdDigest, closureDigest: hash(JSON.stringify(proof(false))) }
+      : {}),
+  };
+}
+
+test("retention input preserves Go field order and the original selection for all four actions", async () => {
+  const reverse = (value) => Object.fromEntries(Object.entries(value).reverse());
+  for (const action of ["HOLD", "RETIRE", "CLOSE", "RELEASE"]) {
+    const input = selection(action);
+    const p = input.plan.request.preview;
+    p.window = reverse(p.window);
+    input.plan.request.preview = reverse(p);
+    input.plan.request = reverse(input.plan.request);
+    input.plan = reverse(input.plan);
+    const pending = encodeRetentionInput(input, now);
+    input.plan.request.holdCommands.length = 0;
+    input.policy.capabilities[0].authority = "";
+    input.policy.configurationRevision++;
+    const bytes = await pending;
+    const { node, command } = step(action);
+    const expected = {
+      format: "outpost-retention-step-input-1",
+      plan,
+      authority: command.authority,
+      expectedConfigurationRevision: 27,
+      operationId: command.operationId,
+      action,
+      expiresUnix: now + 900,
+      node,
+      ...(action === "RELEASE"
+        ? { holdDigest, closureDigest: hash(JSON.stringify(proof(false))) }
+        : {}),
+    };
+    assert.deepEqual(bytes, new TextEncoder().encode(JSON.stringify(expected)));
+  }
+});
+
+test("retention input binds the recipient, operation and retirement window", async () => {
+  for (const action of ["HOLD", "RETIRE", "CLOSE", "RELEASE"]) {
+    const input = selection(action);
+    const other = selection(input.policy.node === peer ? "CLOSE" : "HOLD");
+    await invalid(encodeRetentionInput({ ...input, policy: other.policy }, now));
+    const wrong = [operation, holdCommand].filter((value) => value !== input.operationId);
+    if (action === "HOLD" || action === "RETIRE") wrong.push(hash("fresh"));
+    for (const operationId of [...wrong, "not an ID"]) {
+      await invalid(encodeRetentionInput({ ...input, operationId }, now));
+    }
+    const atEnd = encodeRetentionInput(input, preview.window.expiresUnix);
+    if (action === "HOLD" || action === "RETIRE") await invalid(atEnd);
+    else await atEnd;
+  }
+  const retire = selection("RETIRE");
+  retire.expiresUnix = preview.window.startUnix;
+  await invalid(encodeRetentionInput(retire, now));
+  retire.expiresUnix++;
+  await encodeRetentionInput(retire, now);
+});
+
+test("retention input requires an active trusted holder and matching domain policy", async () => {
+  const { placement } = selection("HOLD").policy;
+  for (const patch of [
+    { format: "other" },
+    { tenant: actor },
+    { domain: peer },
+    { repository: actor },
+    { writerEpoch: scope.epoch + 1 },
+    { configurationRevision: 0 },
+    { configurationRevision: 2 ** 53 },
+    { configurationDigest: "" },
+    { configurationState: "INACTIVE" },
+    { transferState: "INACTIVE" },
+    { expiresUnix: now + 899 },
+    { offlineUntilUnix: now + 899 },
+    { offlineUntilUnix: now + 90001 },
+    { nodes: [{ id: peer, class: "untrusted" }] },
+    { placement: { ...placement, domain: actor } },
+    { placement: { ...placement, holders: [target] } },
+    { placement: { ...placement, allowedClasses: ["untrusted"] } },
+    { capabilities: [] },
+  ]) {
+    const input = selection("HOLD");
+    Object.assign(input.policy, patch);
+    await invalid(encodeRetentionInput(input, now));
+  }
+  const input = selection("CLOSE");
+  input.policy.offlineUntilUnix = input.policy.capabilities[0].expiresUnix = now + 86401;
+  for (const expiresUnix of [now, now + 0.1, now + 86401, String(now + 60)]) {
+    await invalid(encodeRetentionInput({ ...input, expiresUnix }, now));
+  }
+  await invalid(encodeRetentionInput(input, now + 0.5));
+  await encodeRetentionInput({ ...input, expiresUnix: now + 86400 }, now);
+});
+
+test("retention input uses the first matching capability and checks its signed scope", async () => {
+  for (const action of ["HOLD", "RETIRE"]) {
+    const input = selection(action);
+    const cap = input.policy.capabilities[0];
+    const other = action === "HOLD" ? "maintenance" : "retention";
+    const original = unpack(cap.authority);
+    const alternate = encode({ ...original, authorityEpoch: 2 });
+    input.policy.capabilities = [
+      { ...cap, authority: alternate, kinds: [other] },
+      { ...cap, authority: alternate, expiresUnix: input.expiresUnix - 1 },
+      { ...cap, expiresUnix: input.expiresUnix },
+      { ...cap, authority: alternate },
+    ];
+    const result = await encodeRetentionInput(input, now);
+    assert.equal(JSON.parse(new TextDecoder().decode(result)).authority, cap.authority);
+    for (const patch of [
+      { kinds: [other] },
+      { node: actor },
+      { writerEpoch: scope.epoch + 1 },
+      { notBefore: now + 1 },
+      { expiresUnix: input.expiresUnix - 1 },
+      { signature: "" },
+      { privateKey: "unexpected" },
+    ]) {
+      input.policy.capabilities = [{ ...cap, authority: encode({ ...original, ...patch }) }];
+      await invalid(encodeRetentionInput(input, now));
+    }
+    input.policy.capabilities = [{ ...cap, kinds: [other] }];
+    await invalid(encodeRetentionInput(input, now));
+    input.policy.capabilities = [{ ...cap, expiresUnix: input.expiresUnix - 1 }];
+    await invalid(encodeRetentionInput(input, now));
+  }
+});
+
+test("retention input rejects unknown fields, ambiguous plans and misplaced evidence", async () => {
+  for (const field of ["holdDigest", "closureDigest"]) {
+    const release = selection("RELEASE");
+    delete release[field];
+    await invalid(encodeRetentionInput(release, now));
+    await invalid(encodeRetentionInput({ ...release, [field]: "bad" }, now));
+    for (const action of ["HOLD", "RETIRE", "CLOSE"]) {
+      await invalid(encodeRetentionInput({ ...selection(action), [field]: holdDigest }, now));
+    }
+  }
+  for (const edit of [
+    (s) => (s.node = peer),
+    (s) => (s.action = "UNKNOWN"),
+    (s) => (s.plan.registeredUnix = now + 1),
+    (s) => (s.plan.registrationRevision = 2 ** 53),
+    (s) => (s.plan.privateKey = "unexpected"),
+    (s) => (s.plan.request.extra = true),
+    (s) => s.plan.request.holdCommands.push(holdCommand),
+    (s) => (s.plan.request.preview.signature = signature),
+    (s) => (s.plan.request.preview.window.extra = true),
+    (s) => (s.policy.capabilities[0].privateKey = "unexpected"),
+  ]) {
+    const input = selection("HOLD");
+    edit(input);
+    await invalid(encodeRetentionInput(input, now));
+  }
+});
+
 test("all four actions hash the exact Go command wrapper and preserve the original input", async () => {
   for (const action of ["HOLD", "CLOSE", "RELEASE", "RETIRE"]) {
     const input = step(action);
@@ -167,6 +365,7 @@ test("all four actions hash the exact Go command wrapper and preserve the origin
       `"${key}":"${c[key]}","expiresUnix":${now + 900}}}`;
     assert.deepEqual(reviewed, {
       input,
+      fileDigest: hash(JSON.stringify(input) + "\n"),
       requestDigest: hash(wire),
       action,
       ...(["HOLD", "RELEASE"].includes(action) ? { generation } : {}),
@@ -174,7 +373,10 @@ test("all four actions hash the exact Go command wrapper and preserve the origin
         ? { holdDigest, closureDigest: hash(JSON.stringify(proof(false))) }
         : {}),
     });
-    assert.equal((await read(input)).requestDigest, reviewed.requestDigest);
+    const compact = await read(input);
+    assert.equal(compact.requestDigest, reviewed.requestDigest);
+    assert.equal(compact.fileDigest, hash(JSON.stringify(input)));
+    assert.notEqual(compact.fileDigest, reviewed.fileDigest);
     assert.notEqual(
       (await read(input, now, plan, plan.actor)).requestDigest,
       reviewed.requestDigest,

@@ -53,6 +53,41 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-31", "REQ-32"],
+    "internal/management/retention_step_build_linux_test.go",
+    "TestBuildRetentionStepExactRequests",
+  ],
+  [
+    ["REQ-31", "REQ-48"],
+    "internal/management/retention_step_build_linux_test.go",
+    "TestBuildRetentionStepScopeAndSignatures",
+  ],
+  [
+    ["REQ-31", "REQ-48"],
+    "internal/management/retention_step_build_linux_test.go",
+    "TestBuildRetentionStepSignedAuthority",
+  ],
+  [
+    ["REQ-31", "REQ-32"],
+    "internal/management/retention_step_build_linux_test.go",
+    "TestBuildRetentionStepWindows",
+  ],
+  [
+    ["REQ-31", "REQ-32"],
+    "internal/management/retention_step_build_linux_test.go",
+    "TestBuildRetentionStepReleaseEvidence",
+  ],
+  [
+    ["REQ-31", "REQ-37", "REQ-48"],
+    "cmd/outpost/retention_step_linux_test.go",
+    "TestRetentionStepBuildCLI",
+  ],
+  [
+    ["REQ-31", "REQ-37", "REQ-48"],
+    "scripts/browser/check.mjs",
+    "owner exports a Go selection and reconciles a real signed hold after response loss",
+  ],
+  [
     ["REQ-37", "REQ-48"],
     "scripts/browser/check.mjs",
     "startup checks bind one complete node list to each tab",

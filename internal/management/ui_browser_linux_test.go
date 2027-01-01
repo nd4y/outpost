@@ -233,6 +233,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 	meta["maintenancePermit"], meta["maintenanceOperation"] = permit, operation
 	meta["otherPermit"] = other
 	meta["routeConfig"] = routeConfig
+	meta["retention"] = retentionBrowserFixture(t, dir)
 	raw, e = json.Marshal(meta)
 	must(t, e)
 	must(t, os.WriteFile(filepath.Join(dir, "ready.json"), raw, 0600))

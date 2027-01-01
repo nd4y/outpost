@@ -115,6 +115,25 @@ Choose the tenant, node and domain with an owner certificate. Under **Retention 
 3. Confirm only the reviewed action. **Store reviewed step** authorizes subsequent automatic execution under the worker's checks. You can cancel review until dispatch. After dispatch, wait for the receipt. Registration and storage alone do not prove execution.
 4. If the reply is lost, the page reads the index once without repeating the submission. A matching actor, command, plan, target and digest establishes storage. If the result remains uncertain, reload the plan and compare the original file and receipt. Do not issue a replacement command on that basis alone. The local review does not verify signatures. The registry performs that check.
 
+### Prepare a retention step offline
+
+Select the intended node and plan. Under **Prepare a step offline**, choose an action and a command expiry in whole UTC minutes. The download rechecks the owner, active configuration, plan and receipts. Save **Download selection** as `selection.json` in a private directory. This is a local input for the builder. Downloading it does not sign, submit or schedule an operation.
+
+Use an independent, trusted copy of the domain trust record and the owner's public key. Supply a separate, already signed protection grant for `HOLD`, `CLOSE` or `RELEASE`. For `RETIRE` use the signed retirement permit. Keep signed bytes unchanged. For `RELEASE` also pass `--hold /private/original-hold.json` with the signed original hold, even if it has expired. Check the exact hold and closure digests. Never supply a private key to the builder or browser.
+
+```sh
+outpost retention-step-build \
+  --input /private/selection.json \
+  --trust /private/trust.json \
+  --owner-public /private/public.json \
+  --signed /private/approved.json \
+  --output /private/new-step.json
+```
+
+Use absolute paths, a protected output directory (mode `0700`) and private regular input files (for example `0600`). The compact `outpost-retention-step-input-1` selection is limited to 256 KiB. The builder checks signatures, identity, scope and deadlines offline. It creates a new file with mode `0600` and refuses to replace an existing one. Compare the printed `digest` with **File SHA-256** in the review. The separate **Request digest** binds the operator to the command and is used to match the receipt.
+
+A stored step can expire without execution. If another `CLOSE` is needed, first check whether the previous request took effect. Preserve the original file on any uncertain outcome. Reload the plan to make a new selection only after resolving that uncertainty.
+
 ## Review a maintenance permit
 
 As an owner, choose the node and domain, select maintenance and load the signed permit (up to 64 KiB). Compare the operation ID, repository, writer epoch, replica revision, generation IDs and any time window with the intended cleanup. The configuration revision identifies the policy. The replica revision identifies the state used to select generations. Shared objects make the freed space unknown until cleanup. If the permit requires other copies, review the minimum and the number of witnesses. The service and the worker validate the original signed file.

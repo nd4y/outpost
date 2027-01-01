@@ -56,26 +56,33 @@ function sortedIDs(ids) {
   for (const [i, value] of ids.entries()) check(id(value) && (!i || ids[i - 1] < value));
 }
 
-function validPlan(plan) {
-  fields(plan, "format tenant actor registeredUnix registrationRevision request", false);
+// API object order is immaterial. The private CLI input must follow the Go
+// struct order at every level, including the unsigned permit preview.
+function planFields(value, names) {
+  fields(value, names, false);
+  return Object.fromEntries(names.split(" ").map((name) => [name, value[name]]));
+}
+
+function canonicalPlan(value) {
+  const plan = planFields(value, "format tenant actor registeredUnix registrationRevision request");
   check(plan.format === "outpost-retention-plan-1" && id(plan.tenant) && id(plan.actor));
   check(time(plan.registeredUnix) && positive(plan.registrationRevision));
-  const r = plan.request;
-  fields(r, "format preview holdCommands", false);
+  const r = planFields(plan.request, "format preview holdCommands");
   check(r.format === "outpost-retention-plan-request-1");
-  const p = r.preview;
-  fields(p, "format domain repository epoch revision operation retire window", false);
+  const p = planFields(
+    r.preview,
+    "format domain repository epoch revision operation retire window",
+  );
   check(p.format === "outpost-maintenance-permit-2" && id(p.domain) && id(p.repository));
   check(id(p.operation) && positive(p.epoch) && positive(p.revision));
   sortedIDs(p.retire);
   sortedIDs(r.holdCommands);
   check(!r.holdCommands.includes(p.operation));
-  const w = p.window;
-  fields(w, "node startUnix expiresUnix", false);
+  const w = planFields(p.window, "node startUnix expiresUnix");
   check(id(w.node) && time(w.startUnix) && time(w.expiresUnix));
   check(w.startUnix < w.expiresUnix && w.expiresUnix - w.startUnix <= 86400);
   check(plan.registeredUnix < w.expiresUnix);
-  return p;
+  return { ...plan, request: { ...r, preview: { ...p, window: w } } };
 }
 
 function scope(doc, p) {
@@ -103,6 +110,86 @@ async function authority(input, p, now) {
   check(a.kinds.every((k) => kinds.includes(k)) && new Set(a.kinds).size === a.kinds.length);
   decode(a.signature, 64, true);
   check((await identity(a.servicePublicKey)) !== node);
+}
+
+function inputCapability(policy, plan, kind, expiresUnix) {
+  const p = plan.request.preview;
+  const { node, placement, nodes, capabilities } = policy;
+  check(policy.format === "outpost-management-domain-policy-1" && id(node));
+  check(policy.tenant === plan.tenant && policy.domain === p.domain);
+  check(policy.repository === p.repository && policy.writerEpoch === p.epoch);
+  check(positive(policy.configurationRevision) && id(policy.configurationDigest));
+  check(policy.configurationState === "ACTIVE" && policy.transferState === "ACTIVE");
+  check(time(policy.expiresUnix) && time(policy.offlineUntilUnix));
+  check(expiresUnix <= policy.offlineUntilUnix && policy.offlineUntilUnix <= policy.expiresUnix);
+  check(placement.domain === p.domain && Array.isArray(placement.allowedClasses));
+  check(placement.allowedClasses.includes("trusted") && Array.isArray(placement.holders));
+  check(placement.holders.length <= 128 && placement.holders.includes(node));
+  check(Array.isArray(nodes) && nodes.length <= 128);
+  const matches = nodes.filter((n) => n.id === node);
+  check(matches.length === 1 && matches[0].class === "trusted");
+  check(Array.isArray(capabilities) && capabilities.length <= 128);
+  for (const cap of capabilities) {
+    fields(cap, "authority kinds expiresUnix", false);
+    check(Array.isArray(cap.kinds) && cap.kinds.length > 0 && cap.kinds.length <= kinds.length);
+    check(
+      cap.kinds.every((k) => kinds.includes(k)) && new Set(cap.kinds).size === cap.kinds.length,
+    );
+    check(time(cap.expiresUnix) && cap.expiresUnix <= policy.offlineUntilUnix);
+    if (cap.kinds.includes(kind) && cap.expiresUnix >= expiresUnix) return cap;
+  }
+  throw new Error("INVALID");
+}
+
+// Export only the selection and the existing public command authority. The
+// offline builder verifies the signatures and binds the separate grant or permit.
+export async function encodeRetentionInput(selection, nowUnix) {
+  try {
+    const { policy, operationId, action, expiresUnix, holdDigest, closureDigest } = selection;
+    const release = action === "RELEASE";
+    fields(
+      selection,
+      "plan policy operationId action expiresUnix" + (release ? " holdDigest closureDigest" : ""),
+      false,
+    );
+    check(["HOLD", "RETIRE", "CLOSE", "RELEASE"].includes(action) && id(operationId));
+    check(time(nowUnix) && time(expiresUnix));
+    check(nowUnix < expiresUnix && expiresUnix <= nowUnix + 86400);
+    const plan = canonicalPlan(structuredClone(selection.plan));
+    check(plan.registeredUnix <= nowUnix);
+    const { preview: p, holdCommands } = plan.request;
+    const { node, configurationRevision } = policy;
+    const retire = action === "RETIRE";
+    check((node === p.window.node) === (retire || action === "CLOSE"));
+    check((operationId === p.operation) === retire);
+    check(holdCommands.includes(operationId) === (action === "HOLD"));
+    if (retire || action === "HOLD") check(nowUnix < p.window.expiresUnix);
+    if (retire) check(p.window.startUnix < expiresUnix);
+    if (release) check(id(holdDigest) && id(closureDigest));
+    const kind = retire ? "maintenance" : "retention";
+    const cap = inputCapability(policy, plan, kind, expiresUnix);
+    const command = {
+      authority: cap.authority,
+      tenant: plan.tenant,
+      kind,
+      expiresUnix: cap.expiresUnix,
+    };
+    await authority({ node, command }, p, nowUnix);
+    const input = {
+      format: "outpost-retention-step-input-1",
+      plan,
+      authority: command.authority,
+      expectedConfigurationRevision: configurationRevision,
+      operationId,
+      action,
+      expiresUnix,
+      node,
+      ...(release ? { holdDigest, closureDigest } : {}),
+    };
+    return new TextEncoder().encode(JSON.stringify(input));
+  } catch {
+    throw new Error("INVALID");
+  }
 }
 
 async function proof(value, p, state) {
@@ -219,11 +306,12 @@ export async function readRetentionStep(bytes, actor, plan, nowUnix) {
   try {
     check(bytes instanceof Uint8Array && bytes.byteLength > 0 && bytes.byteLength <= maxStepBytes);
     check(id(actor) && time(nowUnix));
-    const input = parse(new Uint8Array(bytes), true);
+    const raw = new Uint8Array(bytes);
+    const input = parse(raw, true);
     fields(input, "format node command");
     check(input.format === "outpost-retention-step-request-1" && id(input.node));
     const snapshot = structuredClone(plan);
-    const p = validPlan(snapshot);
+    const p = canonicalPlan(snapshot).request.preview;
     const c = input.command;
     const maintenance = c.kind === "maintenance";
     check(maintenance || c.kind === "retention");
@@ -246,7 +334,12 @@ export async function readRetentionStep(bytes, actor, plan, nowUnix) {
     const requestDigest = await hash(new TextEncoder().encode(wire));
     Object.freeze(c);
     Object.freeze(input);
-    const reviewed = Object.freeze({ input, requestDigest, ...details });
+    const reviewed = Object.freeze({
+      input,
+      fileDigest: await hash(raw),
+      requestDigest,
+      ...details,
+    });
     reviews.set(reviewed, {
       actor,
       operation: p.operation,

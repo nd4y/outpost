@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkPlan, checkPlans, checkSteps } from "../../internal/management/ui/retention-panel.js";
+import {
+  checkPlan,
+  checkPlans,
+  checkSteps,
+  retentionOptions,
+} from "../../internal/management/ui/retention-panel.js";
 
 const id = (n) => n.toString(16).padStart(64, "0");
 const scope = { tenant: id(1), domain: id(2) };
@@ -196,4 +201,178 @@ test("settlement requires closure and the release of every tracked hold", () => 
   invalid(() => read({ ...settled, holds: [held] }));
   invalid(() => read({ ...settled, closure: proof(peer) }));
   invalid(() => read({ ...settled, holds: [{ ...released, release: proof(node) }] }));
+});
+
+const waiting = {
+  ...status,
+  state: "WAITING_FOR_HOLDS",
+  closeRequired: false,
+  draft: {
+    ...common,
+    format: "outpost-retention-draft-1",
+    state: "INSUFFICIENT_EVIDENCE",
+    minimumCopies: 1,
+    evaluatedUnix: 111,
+    targetConfigurationRevision: 7,
+    missingGenerations: preview.retire,
+    sources: [],
+  },
+};
+const ready = {
+  ...waiting,
+  state: "READY_TO_SIGN",
+  draft: {
+    ...waiting.draft,
+    state: "READY_TO_SIGN",
+    missingGenerations: [],
+    permit: { ...preview, format: "outpost-maintenance-permit-3" },
+  },
+};
+const cap = (kind, expiresUnix) => ({ authority: "e30=", kinds: [kind], expiresUnix });
+function options(s, selected, { now = 115, rows = [], policy = {} } = {}) {
+  const pair = read(s, { ...steps, steps: rows, registryRevision: s.registryRevision });
+  const selection = { ...scope, node: selected };
+  const current = {
+    ...selection,
+    format: "outpost-management-domain-policy-1",
+    configurationState: "ACTIVE",
+    transferState: "ACTIVE",
+    configurationRevision: 7,
+    configurationDigest: id(27),
+    repository: preview.repository,
+    writerEpoch: preview.epoch,
+    placement: { domain: scope.domain, holders: [node, peer], allowedClasses: ["trusted"] },
+    nodes: [node, peer].map((id) => ({ id, class: "trusted" })),
+    expiresUnix: 840,
+    offlineUntilUnix: 720,
+    capabilities: [cap("retention", 540), cap("maintenance", 360)],
+    ...policy,
+  };
+  return retentionOptions(pair.status, pair.steps, current, selection, now);
+}
+const option = (action, ref, limit = 540, earliest = 0) => ({
+  key: action + ":" + ref,
+  action,
+  ref,
+  limit,
+  earliest,
+});
+const close = option("CLOSE", operationId);
+
+test("HOLD uses unused command IDs across all peers and stops at window expiry", () => {
+  const holds = plan.request.holdCommands.map((ref) => option("HOLD", ref));
+  assert.deepEqual(options(waiting, peer), holds);
+  assert.deepEqual(options(waiting, node), [close]);
+  assert.deepEqual(options(waiting, peer, { rows: [{ ...step(11), node: id(28) }] }), [holds[1]]);
+  assert.deepEqual(options(waiting, peer, { rows: steps.steps }), []);
+  assert.deepEqual(options(waiting, peer, { now: preview.window.expiresUnix }), []);
+  assert.deepEqual(options(ready, peer), []);
+});
+
+test("RETIRE requires the target revision, an unused operation and a reachable window", () => {
+  const retire = option("RETIRE", operationId, 360, preview.window.startUnix);
+  const staged = { node, kind: "maintenance", receipt: { ...step(13).receipt, operationId } };
+  assert.deepEqual(options(ready, node), [retire, close]);
+  assert.deepEqual(options(ready, node, { rows: [...steps.steps, staged] }), [close]);
+  assert.deepEqual(options(ready, node, { policy: { configurationRevision: 8 } }), [close]);
+  assert.deepEqual(options(ready, node, { now: preview.window.expiresUnix }), [close]);
+  const policy = { capabilities: [cap("maintenance", preview.window.startUnix)] };
+  assert.deepEqual(options(ready, node, { policy }), []);
+  assert.deepEqual(options(ready, node, { policy: { capabilities: [cap("maintenance", 360)] } }), [
+    retire,
+  ]);
+});
+
+test("selection requires the current node, policy scope and a live grant of the right kind", () => {
+  for (const policy of [
+    { tenant: peer },
+    { domain: peer },
+    { node },
+    { writerEpoch: 2 },
+    { repository: peer },
+    { configurationRevision: 0 },
+    { configurationState: "INACTIVE" },
+    { transferState: "INACTIVE" },
+    { nodes: [{ id: peer, class: "untrusted" }] },
+    {
+      nodes: [
+        { id: peer, class: "trusted" },
+        { id: peer, class: "trusted" },
+      ],
+    },
+    { placement: { domain: scope.domain, holders: [node], allowedClasses: ["trusted"] } },
+    { placement: { domain: scope.domain, holders: [peer], allowedClasses: ["untrusted"] } },
+    { expiresUnix: 115 },
+    { offlineUntilUnix: 115 },
+    { capabilities: [] },
+    { capabilities: [cap("maintenance", 540), cap("retention", 115)] },
+  ])
+    assert.deepEqual(options(waiting, peer, { policy }), []);
+});
+
+test("the deadline must allow a whole minute after the current time and action start", () => {
+  const available = (kind, end) => ({ capabilities: [cap(kind, end)] });
+  assert.deepEqual(options(waiting, peer, { policy: available("retention", 119) }), []);
+  assert.equal(options(waiting, peer, { policy: available("retention", 120) }).length, 2);
+  assert.deepEqual(options(ready, node, { policy: available("maintenance", 179) }), []);
+  assert.deepEqual(options(ready, node, { policy: available("maintenance", 180) }), [
+    option("RETIRE", operationId, 180, 120),
+  ]);
+});
+
+test("a previous staging receipt is not evidence that the target has closed", () => {
+  const rows = [{ ...step(16), node }];
+  assert.deepEqual(options(status, node, { rows, now: 240 }), [close]);
+  assert.deepEqual(options({ ...status, state: "CLOSURE_PENDING" }, node, { rows, now: 240 }), [
+    close,
+  ]);
+});
+
+test("the command deadline respects the capability, domain, node and one-day ceiling", () => {
+  const limits = (policy) => options(waiting, peer, { policy }).map((o) => o.limit);
+  assert.deepEqual(
+    limits({ capabilities: [cap("retention", 240), cap("retention", 420)] }),
+    [420, 420],
+  );
+  assert.deepEqual(limits({ offlineUntilUnix: 300 }), [300, 300]);
+  assert.deepEqual(limits({ expiresUnix: 240 }), [240, 240]);
+  const long = {
+    expiresUnix: 100000,
+    offlineUntilUnix: 99000,
+    capabilities: [cap("retention", 96000)],
+  };
+  assert.deepEqual(limits(long), [115 + 86400, 115 + 86400]);
+});
+
+test("only confirmed closure enables RELEASE, keyed by each outstanding local hold digest", () => {
+  const held = { node: peer, holdDigest: id(29), state: "HELD" };
+  const unconfirmed = { ...held, holdDigest: id(30), state: "HOLD_UNCONFIRMED" };
+  const released = { ...held, holdDigest: id(31), state: "RELEASED", release: proof(peer) };
+  const closed = {
+    ...status,
+    state: "CLOSED_AWAITING_RELEASES",
+    closeRequired: false,
+    closure: proof(node),
+    holds: [held, unconfirmed, released, { ...held, node: id(33), holdDigest: id(32) }],
+  };
+  const after = { now: 240 };
+  assert.deepEqual(options(status, node, after), [close]);
+  assert.deepEqual(options(status, peer, after), []);
+  assert.deepEqual(options({ ...status, state: "CLOSURE_PENDING" }, peer, after), []);
+  assert.deepEqual(options(closed, peer, after), [
+    option("RELEASE", held.holdDigest),
+    option("RELEASE", unconfirmed.holdDigest),
+  ]);
+  assert.deepEqual(options(closed, node, after), []);
+  assert.deepEqual(options({ ...closed, state: "SETTLED", holds: [released] }, peer, after), []);
+});
+
+test("conflicted, policy-blocked or full plans cannot offer a new action", () => {
+  for (const state of ["COMMAND_CONFLICT", "POLICY_BLOCKED"]) {
+    for (const selected of [node, peer])
+      assert.deepEqual(options({ ...status, state, closeRequired: false }, selected), []);
+  }
+  const full = { ...status, registryRevision: 138 };
+  const rows = Array.from({ length: 128 }, (_, i) => step(i + 11));
+  assert.deepEqual(options(full, node, { now: 240, rows }), []);
 });

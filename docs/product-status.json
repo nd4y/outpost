@@ -5482,7 +5482,9 @@
         "internal/management/retention_index_linux.go",
         "internal/management/retention_dispatch_linux.go",
         "internal/management/ui/retention.js",
-        "internal/management/ui/retention-panel.js"
+        "internal/management/ui/retention-panel.js",
+        "cmd/outpost/retention_step_linux.go",
+        "internal/management/retention_step_build_linux.go"
       ],
       "checks": [
         {
@@ -5664,6 +5666,34 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepExactRequests"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepScopeAndSignatures"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepSignedAuthority"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepWindows"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepReleaseEvidence"
+        },
+        {
+          "path": "cmd/outpost/retention_step_linux_test.go",
+          "name": "TestRetentionStepBuildCLI"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner exports a Go selection and reconciles a real signed hold after response loss"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-18"],
@@ -5680,7 +5710,8 @@
         "internal/management/retention_index_linux.go",
         "internal/management/retention_dispatch_linux.go",
         "internal/management/ui/retention.js",
-        "internal/management/ui/retention-panel.js"
+        "internal/management/ui/retention-panel.js",
+        "internal/management/retention_step_build_linux.go"
       ],
       "checks": [
         {
@@ -5786,6 +5817,18 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner discovers retention plans and reconciles an interrupted step in the same scope"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepExactRequests"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepWindows"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepReleaseEvidence"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -6679,7 +6722,9 @@
         "internal/management/peer_discovery_view_linux.go",
         "internal/worker/report_discovery_linux.go",
         "internal/management/http_linux.go",
-        "internal/management/ui_linux.go"
+        "internal/management/ui_linux.go",
+        "cmd/outpost/retention_step_linux.go",
+        "internal/management/retention_step_build_linux.go"
       ],
       "checks": [
         {
@@ -7433,6 +7478,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "startup checks bind one complete node list to each tab"
+        },
+        {
+          "path": "cmd/outpost/retention_step_linux_test.go",
+          "name": "TestRetentionStepBuildCLI"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner exports a Go selection and reconciles a real signed hold after response loss"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -12247,6 +12300,22 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "startup checks bind one complete node list to each tab"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepScopeAndSignatures"
+        },
+        {
+          "path": "internal/management/retention_step_build_linux_test.go",
+          "name": "TestBuildRetentionStepSignedAuthority"
+        },
+        {
+          "path": "cmd/outpost/retention_step_linux_test.go",
+          "name": "TestRetentionStepBuildCLI"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner exports a Go selection and reconciles a real signed hold after response loss"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

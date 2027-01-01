@@ -340,6 +340,41 @@
             <div id="retention-info"></div>
             <h4 data-retention="stageTitle">Staging receipts</h4>
             <div id="retention-staged"></div>
+            <fieldset id="retention-export-group">
+              <legend data-retention="selectionTitle">Prepare a step offline</legend>
+              <p id="retention-export-hint" data-retention="selectionHint"></p>
+              <p id="retention-export-scope"></p>
+              <label for="retention-export-choice">
+                <span data-retention="selectionLabel">Action and reference</span>
+                <select
+                  id="retention-export-choice"
+                  autocomplete="off"
+                  disabled
+                  aria-describedby="retention-export-hint retention-export-scope"
+                ></select>
+              </label>
+              <label for="retention-export-until">
+                <span data-retention="selectionLimit">Command expiry in UTC</span>
+                <input
+                  id="retention-export-until"
+                  type="datetime-local"
+                  autocomplete="off"
+                  disabled
+                  required
+                />
+              </label>
+              <div class="actions">
+                <button
+                  type="button"
+                  id="retention-export-save"
+                  data-retention="selectionSave"
+                  disabled
+                >
+                  Download selection
+                </button>
+              </div>
+              <p id="retention-export-state" role="status" aria-atomic="true"></p>
+            </fieldset>
             <fieldset id="retention-file-group">
               <legend data-retention="stepTitle">Review a signed step</legend>
               <p data-retention="help">

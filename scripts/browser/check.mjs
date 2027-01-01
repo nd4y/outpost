@@ -1584,6 +1584,118 @@ try {
     }
     assert.equal(actors.size, 2);
   });
+  await test("owner exports a Go selection and reconciles a real signed hold after response loss", async () => {
+    const m = meta.retention;
+    const isolated = await context("owner", {
+      clientCertificates: [{ origin: m.url, certPath: m.certPath, keyPath: m.keyPath }],
+    });
+    try {
+      const view = await isolated.newPage();
+      const stage =
+        m.url +
+        "/api/v1/tenants/" +
+        m.tenant +
+        "/domains/" +
+        m.domain +
+        "/retention/plans/" +
+        m.operationId +
+        "/steps";
+      const field = (name) => view.locator("#retention-" + name);
+      let writes = 0,
+        unexpected = 0,
+        receipt;
+      const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+      view.on("pageerror", () => pageErrors++);
+      view.on("request", (req) => {
+        if (!req.url().startsWith(m.url + "/") && !req.url().startsWith("blob:" + m.url + "/"))
+          remote++;
+        if (req.method() !== "GET") writes++;
+      });
+      // Commit the original POST to the real mTLS fixture and drop only the reply.
+      await view.route("**/*", async (route) => {
+        const req = route.request();
+        if (req.method() === "GET") return route.continue();
+        if (
+          req.method() !== "POST" ||
+          req.url() !== stage ||
+          receipt ||
+          digest(req.postDataBuffer()) !== m.digest
+        ) {
+          unexpected++;
+          return route.abort("blockedbyclient");
+        }
+        try {
+          const reply = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+          if (reply.status() === 200) receipt = await reply.json();
+          else unexpected++;
+        } finally {
+          await route.abort("failed");
+        }
+      });
+      await view.goto(m.url);
+      await selectScope(view, m);
+      const load = async () => {
+        await field("load").press("Enter");
+        await view.locator('#retention-message[data-state="listed"]').waitFor();
+        await field("plan").selectOption(m.operationId);
+        await view.locator('#retention-message[data-state="ready"]').waitFor();
+      };
+      await load();
+      assert((await field("info").innerText()).includes(m.generation));
+      assert((await field("export-scope").innerText()).includes(m.node));
+      await view.locator("#language").selectOption("ru");
+      assert.equal(await field("export-save").innerText(), "Скачать файл выбора");
+      await field("export-choice").selectOption("HOLD:" + m.holdOperationId);
+      const date = (unix) => new Date(unix * 1000).toISOString().slice(0, 16);
+      await field("export-until").fill(date(m.expiresUnix - 86400));
+      assert(await field("export-save").isDisabled());
+      await field("export-until").fill(date(m.expiresUnix));
+      assert(await field("export-save").isEnabled());
+      const [selection] = await Promise.all([
+        view.waitForEvent("download", { timeout: 7000 }),
+        field("export-save").press("Enter"),
+      ]);
+      assert.equal(selection.suggestedFilename(), "outpost-retention-input.json");
+      assert.equal(digest(await fs.readFile(await selection.path())), m.selectionDigest);
+      await selection.delete();
+      await view.locator('#retention-export-state[data-state="selectionDone"]').waitFor();
+      assert(await field("export-save").isDisabled());
+      assert.equal(writes, 0);
+      await view.locator("#language").selectOption("en");
+      assert.equal(await field("export-save").innerText(), "Download selection");
+      assert.equal(digest(await fs.readFile(m.stepFile)), m.digest);
+      const review = async () => {
+        await field("step-file").setInputFiles(m.stepFile);
+        await field("step-review").press("Enter");
+      };
+      await review();
+      await field("review").waitFor();
+      const reviewSummary = await field("summary").innerText();
+      assert(reviewSummary.includes(m.holdOperationId) && reviewSummary.includes(m.digest));
+      assert(await field("send").isDisabled());
+      await field("confirm").check();
+      const readback = view.waitForResponse(
+        (r) => !!receipt && r.url() === stage && r.request().method() === "GET",
+        { timeout: 7000 },
+      );
+      await field("send").press("Enter");
+      assert.equal((await readback).status(), 200);
+      await view.locator('#retention-result[data-state="stored"]').waitFor();
+      assert.equal(receipt.operationId, m.holdOperationId);
+      assert((await field("result").innerText()).includes(receipt.requestDigest));
+      assert.notEqual(m.digest, receipt.requestDigest);
+      assert(reviewSummary.includes(receipt.requestDigest));
+      await load();
+      assert.equal(await field("export-choice").locator("option").count(), 1);
+      await review();
+      await view.locator('#retention-result[data-state="existing"]').waitFor();
+      assert(await field("send").isDisabled());
+      assert.equal(writes, 1);
+      assert.equal(unexpected, 0);
+    } finally {
+      await isolated.close();
+    }
+  });
   await test("owner discovers retention plans and reconciles an interrupted step in the same scope", async () => {
     for (const locale of ["en", "ru"]) {
       const isolated = await context("owner");

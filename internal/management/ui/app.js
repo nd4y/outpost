@@ -4,6 +4,7 @@ import {
   readRetentionStep,
   matchesRetentionReceipt,
   matchesRetentionRelease,
+  encodeRetentionInput,
 } from "./retention.js";
 import { createRetentionPanel } from "./retention-panel.js";
 const $ = (id) => document.getElementById(id);
@@ -4819,6 +4820,7 @@ const retentionPanel = createRetentionPanel({
   readRetentionStep,
   matchesRetentionReceipt,
   matchesRetentionRelease,
+  encodeRetentionInput,
 });
 translate();
 loadSession();
