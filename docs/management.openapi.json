@@ -2270,6 +2270,15 @@
         "responses": {
           "200": {
             "description": "Durable result or an observed snapshot as identified by the response",
+            "headers": {
+              "Outpost-Command-Stage": {
+                "description": "Optional delivery observation from the same authorized snapshot as the receipt. Present only for a registered command. PUBLISHED confirms durable publication without an accepted acknowledgement. Execution and delivery to the worker are unknown until acknowledgement.",
+                "schema": {
+                  "type": "string",
+                  "enum": ["UNPUBLISHED", "PUBLISHED", "ACKNOWLEDGED", "ABANDONED"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

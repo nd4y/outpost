@@ -38,6 +38,9 @@ MAX_FORM = 64 << 10
 # Match the signed command request bound. A preview is the only traffic
 # that needs an unusually large body allowance.
 COMMAND = re.compile(r"/api/v1/tenants/[a-f0-9]{64}/nodes/[a-f0-9]{64}/commands")
+OPERATION = re.compile(r"/api/v1/tenants/[a-f0-9]{64}/operations/([a-f0-9]{64})")
+COMMAND_STAGE = "Outpost-Command-Stage"
+COMMAND_STAGES = {"UNPUBLISHED", "PUBLISHED", "ACKNOWLEDGED", "ABANDONED"}
 MAX_COMMAND = 2 << 20
 MAX_SMALL = 1 << 20
 MAX_ASSET = 1 << 20
@@ -76,6 +79,31 @@ def tls_context(private):
     return ctx
 
 
+def unique_json_fields(fields):
+    result = dict(fields)
+    require(len(result) == len(fields))
+    return result
+
+
+def invalid_json_constant(_):
+    raise ValueError("invalid JSON constant")
+
+
+def command_stage(headers, data, operation):
+    values = headers.get_all(COMMAND_STAGE)
+    if headers.defects or not values or len(values) != 1 or values[0] not in COMMAND_STAGES:
+        return None
+    try:
+        receipt = json.loads(data.decode("utf-8"), object_pairs_hook=unique_json_fields,
+                             parse_constant=invalid_json_constant)
+    except (ValueError, RecursionError):
+        return None
+    if (isinstance(receipt, dict) and receipt.get("format") == "outpost-management-receipt-1"
+            and receipt.get("operationId") == operation):
+        return values[0]
+    return None
+
+
 class Management:
     def __init__(self, origin, private):
         match = re.fullmatch(r"https://([a-z0-9][a-z0-9.-]{0,252}):([1-9][0-9]{0,4})", origin)
@@ -84,6 +112,15 @@ class Management:
         self.context = tls_context(private)
 
     def request(self, method, path, body=b""):
+        status, data, _ = self._request(method, path, body)
+        return status, data
+
+    def get_operation(self, path):
+        match = OPERATION.fullmatch(path)
+        require(match is not None)
+        return self._request("GET", path, b"", operation=match[1])
+
+    def _request(self, method, path, body, *, operation=None):
         require(len(path) <= 2048 and (API.fullmatch(path) or method == "GET" and path in ASSETS))
         headers = {"Host": self.origin[8:], "Origin": self.origin, "Connection": "close"}
         if method == "GET":
@@ -112,7 +149,8 @@ class Management:
                     code = json.loads(buf)["code"]
                     require(code in ("DENIED", "CONFLICT", "CAPACITY", "BUSY", "UNAVAILABLE", "INVALID"))
                     buf = json.dumps(dict(format="outpost-management-error-1", code=code)).encode()
-                return status, buf
+                stage = command_stage(reply.headers, buf, operation) if status == 200 and operation else None
+                return status, buf, stage
         finally:
             conn.close()
 
@@ -125,7 +163,7 @@ class Request(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status, data=b"", media="text/plain", csp=DENY_CSP):
+    def reply(self, status, data=b"", media="text/plain", csp=DENY_CSP, *, stage=None):
         self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", media)
@@ -138,6 +176,8 @@ class Request(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
+        if stage is not None:
+            self.send_header(COMMAND_STAGE, stage)
         self.end_headers()
         self.wfile.write(data)
 
@@ -233,6 +273,7 @@ class Request(BaseHTTPRequestHandler):
                 slot.release()
 
     def forward(self, setup, setup_only, body):
+        stage = None
         try:
             if setup_only is not None:
                 status, data = setup_only(self.command, body, SETUP[self.path])
@@ -243,13 +284,17 @@ class Request(BaseHTTPRequestHandler):
                                                        self.server.management.request)
                 data, media, policy = page.encode(), HTML, SETUP_CSP
             else:
-                status, data = self.server.management.request(self.command, self.path, body)
+                service = self.server.management
+                if self.command == "GET" and OPERATION.fullmatch(self.path) and isinstance(service, Management):
+                    status, data, stage = service.get_operation(self.path)
+                else:
+                    status, data = service.request(self.command, self.path, body)
                 media = ASSETS.get(self.path, JSON) if status < 300 else JSON
                 policy = UI_CSP if media != JSON else DENY_CSP
             require((200 <= status < 300 or 400 <= status < 600) and len(data) <= MAX_REPLY)
         except Exception:
             return self.reply(502)
-        self.reply(status, data, media, policy)
+        self.reply(status, data, media, policy, stage=stage)
 
     do_GET = do_POST = do_PUT = dispatch
 

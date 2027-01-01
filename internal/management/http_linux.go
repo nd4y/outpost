@@ -667,10 +667,13 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 6 && parts[4] == "operations" && storage.ID(parts[5]) && r.Method == http.MethodGet && r.URL.RawQuery == "" {
-		out, e := h.registry.Operation(ctx, p, tenant, parts[5])
+		out, stage, e := h.registry.operationWithCommandStage(ctx, p, tenant, parts[5])
 		if e != nil {
 			failHTTP(w, e)
 			return
+		}
+		if stage != "" {
+			w.Header().Set("Outpost-Command-Stage", stage)
 		}
 		writeHTTP(w, 200, out)
 		return

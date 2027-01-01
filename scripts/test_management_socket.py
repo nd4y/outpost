@@ -23,6 +23,11 @@ ORIGIN = "http://" + HOST
 CHANGE = ["Origin: " + ORIGIN, "Sec-Fetch-Site: same-origin", "X-Outpost-Request: 1",
           "Content-Type: application/json", "Content-Length: 2"]
 API = "/api/v1/tenants/abc/nodes/xyz/configuration/preview?include=declared-peer-volume"
+OPERATIONS = f"/api/v1/tenants/{'a' * 64}/operations/"
+OPERATION = OPERATIONS + "b" * 64
+COMMAND_STAGE = "Outpost-Command-Stage"
+RECEIPT = json.dumps(dict(format="outpost-management-receipt-1", operationId="b" * 64,
+                          requestDigest="c" * 64, state="COMPLETE", observedUnix=1)).encode()
 
 
 class Requests(unittest.TestCase):
@@ -41,6 +46,74 @@ class Requests(unittest.TestCase):
             with HTTPResponse(client) as response:
                 response.begin()
                 return response.status, response.headers, response.read()
+
+    def command_upstream(self):
+        with mock.patch.object(adapter, "tls_context"):
+            self.app.management = adapter.Management("https://control:9443", Path("/unused"))
+        patch = mock.patch.object(adapter, "HTTPSConnection")
+        connector = patch.start()
+        self.addCleanup(patch.stop)
+        conn = connector.return_value
+        return conn, conn.getresponse.return_value.__enter__.return_value
+
+    def test_command_stage_forwards_only_exact_operation_receipt(self):
+        conn, reply = self.command_upstream()
+        for stage in ("UNPUBLISHED", "PUBLISHED", "ACKNOWLEDGED", "ABANDONED"):
+            with self.subTest(stage=stage):
+                reply.status, reply.headers = 200, Message()
+                reply.headers["Content-Type"] = "application/json"
+                reply.headers[COMMAND_STAGE] = stage
+                reply.headers["Set-Cookie"] = "private=upstream"
+                reply.headers["X-Unrelated"] = "upstream only"
+                reply.read.return_value = RECEIPT
+                status, headers, body = self.send(OPERATION, headers=[f"{COMMAND_STAGE}: browser supplied"])
+                self.assertEqual((status, body), (200, RECEIPT))
+                self.assertEqual(headers.get_all(COMMAND_STAGE), [stage])
+                self.assertNotIn("Set-Cookie", headers)
+                self.assertNotIn("X-Unrelated", headers)
+                conn.request.assert_called_with("GET", OPERATION, None, {
+                    "Host": "control:9443", "Origin": "https://control:9443", "Connection": "close"})
+                self.assertEqual(self.app.management.request("GET", OPERATION), (200, RECEIPT))
+
+    def test_command_stage_drops_invalid_and_unrelated_metadata(self):
+        _, reply = self.command_upstream()
+        cases = [
+            ("valid", "GET", OPERATION, 200, ["PUBLISHED"], RECEIPT, "PUBLISHED"),
+            ("absent", "GET", OPERATION, 200, [], RECEIPT, None),
+            ("duplicate", "GET", OPERATION, 200, ["PUBLISHED", "PUBLISHED"], RECEIPT, None),
+            ("comma list", "GET", OPERATION, 200, ["PUBLISHED, ACKNOWLEDGED"], RECEIPT, None),
+            ("unknown", "GET", OPERATION, 200, ["published"], RECEIPT, None),
+            ("injection", "GET", OPERATION, 200, ["PUBLISHED\r\nSet-Cookie: injected"], RECEIPT, None),
+            ("different ID", "GET", OPERATIONS + "d" * 64, 200, ["PUBLISHED"], RECEIPT, None),
+            ("short ID", "GET", OPERATIONS + "b", 200, ["PUBLISHED"], RECEIPT, None),
+            ("query", "GET", OPERATION + "?limit=1", 200, ["PUBLISHED"], RECEIPT, None),
+            ("suffix", "GET", OPERATION + "/resolution", 200, ["PUBLISHED"], RECEIPT, None),
+            ("post", "POST", OPERATION, 200, ["PUBLISHED"], RECEIPT, None),
+            ("other success", "GET", OPERATION, 201, ["PUBLISHED"], RECEIPT, None),
+            ("denied", "GET", OPERATION, 403, ["PUBLISHED"], b'{"code":"DENIED"}', None),
+            ("truncated", "GET", OPERATION, 200, ["PUBLISHED"], RECEIPT[:-1], None),
+            ("non-object", "GET", OPERATION, 200, ["PUBLISHED"], b"[]", None),
+            ("non-receipt", "GET", OPERATION, 200, ["PUBLISHED"], b"{}", None),
+            ("ambiguous ID", "GET", OPERATION, 200, ["PUBLISHED"],
+             RECEIPT[:-1] + f', "operationId":"{"b" * 64}"}}'.encode(), None),
+            ("non-JSON constant", "GET", OPERATION, 200, ["PUBLISHED"],
+             RECEIPT[:-1] + b', "extra":NaN}', None),
+        ]
+        for name, method, path, expected_status, stages, data, expected_stage in cases:
+            with self.subTest(name=name):
+                reply.status, reply.headers = expected_status, Message()
+                reply.headers["Content-Type"] = "application/json"
+                for index, value in enumerate(stages):
+                    reply.headers[COMMAND_STAGE if index == 0 else COMMAND_STAGE.lower()] = value
+                reply.read.return_value = data
+                inbound = [f"{COMMAND_STAGE}: ACKNOWLEDGED"]
+                status, headers, body = self.send(path, method, CHANGE + inbound if method == "POST" else inbound,
+                                                  b"{}" if method == "POST" else b"")
+                self.assertEqual(status, expected_status)
+                self.assertEqual(headers.get_all(COMMAND_STAGE), [expected_stage] if expected_stage else None)
+                self.assertNotIn("Set-Cookie", headers)
+                if status < 300:
+                    self.assertEqual(body, data)
 
     def test_external_navigation_only_gets_a_static_link(self):
         self.app.inbox = Path("/inbox")

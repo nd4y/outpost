@@ -379,6 +379,7 @@ async function api(path, options = {}) {
       throw error;
     }
     if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("INVALID");
+    options.delivery?.(response.headers.get("Outpost-Command-Stage"));
     return result;
   } catch (e) {
     if (e.name === "AbortError" || e instanceof TypeError) throw new Error("OFFLINE");
@@ -513,6 +514,9 @@ function resetView() {
   state.audit = null;
   state.auditCursor = "";
   $("audit-more").hidden = true;
+  readSequence++;
+  observedCommands.clear();
+  showReceiptStage(null);
   $("receipt-result").textContent = "";
   for (const id of [
     "generation",
@@ -4736,19 +4740,89 @@ async function prepareConfigPreview(s, signal, current) {
   $("apply-config").focus();
   notice("configReady");
 }
+// Delivery detail is an observation from the last successful receipt GET.
+// It is local to this view, never part of a replay body or saved receipt.
+const commandStages = new Map([
+  ["UNPUBLISHED", ["commandWaitingPublication", ["ADMITTED"]]],
+  ["PUBLISHED", ["commandWaitingAck", ["ADMITTED"]]],
+  ["ACKNOWLEDGED", ["commandAckReceived", ["COMPLETE", "FAILED"]]],
+  ["ABANDONED", ["commandAbandoned", ["ABANDONED"]]],
+]);
+const observedCommands = new Map();
+let readSequence = 0;
+function receiptStage(stage, received, confirmed) {
+  const match = commandStages.get(stage);
+  return match &&
+    received.format === "outpost-management-receipt-1" &&
+    ID.test(received.requestDigest) &&
+    received.requestDigest === confirmed.requestDigest &&
+    received.state === confirmed.state &&
+    received.resultDigest === confirmed.resultDigest &&
+    match[1].includes(confirmed.state)
+    ? stage
+    : null;
+}
+function showReceiptStage(stage) {
+  const hint = $("receipt-stage");
+  hint.hidden = !stage;
+  if (stage) {
+    hint.dataset.i18n = commandStages.get(stage)[0];
+    hint.textContent = tr(hint.dataset.i18n);
+  } else {
+    delete hint.dataset.i18n;
+    hint.textContent = "";
+  }
+}
+function journalStatus(record) {
+  const receipt = record.receipt;
+  const text = receipt ? label(receipt.state) : tr("pending");
+  const observed = observedCommands.get(record.operation);
+  if (
+    !observed ||
+    record.type !== "command" ||
+    observed.tenant !== record.tenant ||
+    !receipt ||
+    !receiptStage(observed.stage, observed.receipt, receipt)
+  )
+    return text;
+  return () => {
+    const node = el("div", text);
+    const hint = localized("p", commandStages.get(observed.stage)[0]);
+    hint.dataset.commandStage = observed.stage;
+    node.append(hint);
+    return node;
+  };
+}
 async function readReceipt(record, epoch = state.epoch, source = journal) {
   if (!ID.test(record.tenant) || !ID.test(record.operation)) throw new Error("INVALID");
   if (!currentJournal(source)) return;
+  const sequence = ++readSequence;
   const retained = record.saved
     ? record
     : state.journal.find((r) => r.operation === record.operation);
-  const result = await api(`/api/v1/tenants/${record.tenant}/operations/${record.operation}`);
+  let delivery = null;
+  const result = await api(`/api/v1/tenants/${record.tenant}/operations/${record.operation}`, {
+    delivery: (value) => {
+      delivery = value;
+    },
+  });
   if (result.operationId !== record.operation) throw new Error("INVALID");
   const confirmed =
     source && retained
       ? await saveResponse(source.receipt(record.operation, result, retained))
       : result;
-  if (!currentJournal(source, epoch)) return;
+  if (!currentJournal(source, epoch) || sequence !== readSequence) return;
+  const stage = receiptStage(delivery, result, confirmed);
+  if (
+    stage &&
+    retained?.type === "command" &&
+    retained.tenant === record.tenant &&
+    recordAllowed(retained)
+  )
+    observedCommands.set(record.operation, { tenant: record.tenant, stage, receipt: confirmed });
+  else observedCommands.delete(record.operation);
+  showReceiptStage(stage);
+  renderOperations();
   $("receipt-result").textContent = JSON.stringify(confirmed, null, 2);
   notice("admitted");
 }
@@ -4918,6 +4992,8 @@ function renderOperations() {
   const focused = operationActions.get(document.activeElement);
   let replacement;
   const records = state.journal.filter((r) => r.tenant === $("tenant").value && recordAllowed(r));
+  const retained = new Set(records.map((r) => r.operation));
+  for (const id of observedCommands.keys()) if (!retained.has(id)) observedCommands.delete(id);
   const region = table(
     container,
     ["operationId", "node", "kind", "status", "details"],
@@ -4927,7 +5003,7 @@ function renderOperations() {
       r.type === "command"
         ? label(r.body.kind + (isRestoreControl(r) ? "Restore" : ""))
         : tr("configuration"),
-      r.receipt ? label(r.receipt.state) : tr("pending"),
+      journalStatus(r),
       () => {
         const box = el("div", undefined, "actions");
         const add = (key, action) => {

@@ -377,6 +377,19 @@ The service signs an envelope binding the original actor, node, sequence, config
 
 The registry first saves the request and its original actor/policy audit intent, then the signed envelope and publication pointer. An unpublished earlier intent blocks later delivery. All mutation types share the operation-ID collision fence and quota. Admission returns 202; only a valid node-signed result marks execution complete. Queue expiry alone never invents a failed execution because an acknowledgement may have been lost. Pages use scoped revision-bound cursors; restart from the first page after an acknowledgement or cursor conflict.
 
+### Optional command stage on a receipt read
+
+A successful `GET /api/v1/tenants/{tenant}/operations/{operation}` for an admitted command can include the `Outpost-Command-Stage` response header. The service reads it and the unchanged `outpost-management-receipt-1` body from one authorized registry snapshot. The value comes from persisted state.
+
+| Header         | Receipt state          | Evidence                                                                   |
+| -------------- | ---------------------- | -------------------------------------------------------------------------- |
+| `UNPUBLISHED`  | `ADMITTED`             | No published envelope is recorded.                                         |
+| `PUBLISHED`    | `ADMITTED`             | The envelope is recorded. The receiver's signed acknowledgement is absent. |
+| `ACKNOWLEDGED` | `COMPLETE` or `FAILED` | The original signed response has been accepted.                            |
+| `ABANDONED`    | `ABANDONED`            | The owner resolved an unpublished admission.                               |
+
+Other operations, mutations and errors carry no stage. The local web gateway passes one recognized value only with a matching operation receipt. Missing, unknown or contradictory metadata cannot establish delivery. A repeated signed acknowledgement resolves the same operation. It does not repeat the underlying action.
+
 ## Worker command runtime
 
 New workers use `outpost-worker-2`. Its signed control state stores domain/job holds, command sequence fences, original execution acknowledgements and polling deadlines. The worker cancels and joins the previous view before acknowledging an applied control revision. Holds also cover ingress, inventory, observations and autonomous discovery. A new policy or process restart preserves them; replaying an old pause after resume returns the original receipt without applying pause again. Current executable kinds are `pause`, `resume`, `retry`, `scrub`, `maintenance` and explicitly enrolled [trusted restore](trusted-recovery.md).

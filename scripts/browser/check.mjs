@@ -7178,6 +7178,132 @@ try {
     await page.locator("#resolution-review").waitFor({ state: "hidden" });
     assert.equal(await page.locator(":focus").getAttribute("id"), "activity-title");
   });
+  await test("operation journal shows command delivery stages in both languages", async () => {
+    const { actor } = await (await owner.request.get(meta.url + "/api/v1/session")).json();
+    const operation = meta.pendingCommand.operationId;
+    const url = tenantURL + "/operations/" + operation;
+    const original = await owner.request.get(url);
+    assert.equal(original.status(), 200);
+    assert.equal(original.headers()["outpost-command-stage"], "UNPUBLISHED");
+    const admitted = await original.json();
+    assert.equal(admitted.format, "outpost-management-receipt-1");
+    assert.equal(admitted.operationId, operation);
+    assert.equal(admitted.state, "ADMITTED");
+    const key = `outpost-operations-2-${actor}`;
+    const saved = {
+      tenant: meta.tenant,
+      node: meta.node,
+      domain: meta.domain,
+      type: "command",
+      operation,
+      fingerprint: operation,
+      body: meta.pendingCommand,
+      saved: true,
+    };
+    const value = JSON.stringify({
+      format: "outpost-browser-journal-2",
+      revision: 1,
+      records: [saved],
+    });
+    const completed = {
+      ...admitted,
+      state: "COMPLETE",
+      observedUnix: admitted.observedUnix + 2,
+      resultDigest: createHash("sha256").update("fixture acknowledgement").digest("hex"),
+    };
+    for (const locale of ["en", "ru"]) {
+      const ru = locale === "ru";
+      const isolated = await context("owner", {
+        storageState: {
+          cookies: [],
+          origins: [{ origin: meta.url, localStorage: [{ name: key, value }] }],
+        },
+      });
+      try {
+        const view = await isolated.newPage();
+        const writes = [];
+        await view.route(meta.url + "/api/v1/**", (route) => {
+          const method = route.request().method();
+          if (method === "GET") return route.continue();
+          writes.push(method);
+          return route.abort("failed");
+        });
+        await view.goto(meta.url);
+        await selectScope(view, meta);
+        await view.locator("#language").selectOption(locale);
+        const row = view.locator("#operations tbody tr").filter({ hasText: operation });
+        const refresh = row.getByRole("button", {
+          name: ru ? "Обновить квитанцию, строка 1" : "Refresh receipt, row 1",
+          exact: true,
+        });
+        const stage = view.locator("#receipt-stage");
+        const rowStage = (phase) => `#operations [data-command-stage="${phase}"]`;
+        const read = async (receipt, header, live = false) => {
+          if (!live) {
+            const headers = header === undefined ? {} : { "Outpost-Command-Stage": header };
+            await view.route(url, (route) => route.fulfill({ json: receipt, headers }), {
+              times: 1,
+            });
+          }
+          await refresh.focus();
+          const reply = await readReply(view, url, "GET", 200, () => view.keyboard.press("Enter"));
+          assert.deepEqual(reply, receipt);
+          await contains(view, "#receipt-result", `"observedUnix": ${receipt.observedUnix}`);
+          const shown = JSON.parse(await view.locator("#receipt-result").textContent());
+          assert.deepEqual(shown, receipt);
+          assert(await refresh.evaluate((button) => button.matches(":focus-visible")));
+        };
+        const unattributed = async () => {
+          assert(await stage.isHidden());
+          assert.equal(await view.locator("#operations [data-command-stage]").count(), 0);
+        };
+
+        assert.equal(await row.count(), 1);
+        await read({ ...admitted, observedUnix: admitted.observedUnix - 3 });
+        await unattributed();
+        const unknown = "UNRECOGNIZED_COMMAND_STAGE";
+        await read({ ...admitted, observedUnix: admitted.observedUnix - 2 }, unknown);
+        await unattributed();
+        assert(!(await row.textContent()).includes(unknown));
+        assert(!(await stage.textContent()).includes(unknown));
+        await read({ ...admitted, observedUnix: admitted.observedUnix - 1 }, "ACKNOWLEDGED");
+        await unattributed();
+
+        await read(admitted, undefined, true);
+        await stage.waitFor({ state: "visible" });
+        await view.locator(rowStage("UNPUBLISHED")).waitFor({ state: "visible" });
+        if (!ru) await contains(view, "#receipt-stage", "Publication pending");
+
+        await read({ ...admitted, observedUnix: admitted.observedUnix + 1 }, "PUBLISHED");
+        await stage.waitFor({ state: "visible" });
+        const published = ru ? "Опубликована" : "Published";
+        await contains(view, "#receipt-stage", published);
+        await contains(view, "#receipt-stage", ru ? "подтверждение" : "acknowledgement");
+        await contains(view, rowStage("PUBLISHED"), published);
+
+        await read(completed, "ACKNOWLEDGED");
+        const acknowledged = ru ? "Подтверждение получено" : "Acknowledgement received";
+        await contains(view, "#receipt-stage", acknowledged);
+        await view.locator(rowStage("ACKNOWLEDGED")).waitFor({ state: "visible" });
+        assert.equal(await view.locator("#operations tbody tr").count(), 1);
+        const records = await view.evaluate(
+          (journalKey) => JSON.parse(localStorage.getItem(journalKey)).records,
+          key,
+        );
+        assert.equal(records.length, 1);
+        assert.equal(records[0].operation, operation);
+        assert.deepEqual(records[0].body, saved.body);
+        assert.deepEqual(records[0].receipt, completed);
+        assert.deepEqual(writes, []);
+      } finally {
+        await isolated.close();
+      }
+    }
+    const unchanged = await owner.request.get(url);
+    assert.equal(unchanged.status(), 200);
+    assert.equal(unchanged.headers()["outpost-command-stage"], "UNPUBLISHED");
+    assert.deepEqual(await unchanged.json(), admitted);
+  });
   await test("owner abandonment at full journal survives lost reply with exact resolution replay", async () => {
     const session = await (await owner.request.get(`${meta.url}/api/v1/session`)).json();
     const original = await (

@@ -387,6 +387,12 @@ export const words = {
       "Keep the operation identifier. A lost reply does not mean failure. Read the receipt or retry the same request; do not create a replacement operation.",
     operationId: "Operation identifier",
     readReceipt: "Read receipt",
+    commandWaitingPublication:
+      "Publication pending. The service has accepted the command. Refresh the receipt to check its progress.",
+    commandWaitingAck:
+      "Published. The service is waiting for acknowledgement from the node. Execution is uncertain. Refresh the receipt before taking further action.",
+    commandAckReceived: "Acknowledgement received. Check the receipt for the outcome.",
+    commandAbandoned: "The owner abandoned this command before publication.",
     resolutionTitle: "Abandon an unpublished request",
     resolutionHelp:
       "Only requests with no published effect are eligible. A never-admitted request requires a durable server refusal; a missing receipt alone is insufficient. For configuration, select the original signed file again. The original request and audit remain retained. This does not cancel work already published to a node.",
@@ -982,6 +988,12 @@ export const words = {
       "Сохраните идентификатор операции. Потеря ответа не означает отказ. Прочитайте квитанцию или повторите тот же запрос; не создавайте замену с новым идентификатором.",
     operationId: "Идентификатор операции",
     readReceipt: "Прочитать квитанцию",
+    commandWaitingPublication:
+      "Ожидает публикации. Служба приняла команду. Обновите квитанцию, чтобы узнать её состояние.",
+    commandWaitingAck:
+      "Опубликована. Служба ждёт подтверждение от ноды. Результат выполнения пока неизвестен. Обновите квитанцию перед дальнейшими действиями.",
+    commandAckReceived: "Подтверждение получено. Проверьте результат в квитанции.",
+    commandAbandoned: "Владелец отменил команду до публикации.",
     resolutionTitle: "Отказ от неопубликованного запроса",
     resolutionHelp:
       "Допустимы только запросы без опубликованного эффекта. Для ещё не принятого запроса нужен сохранённый сервером отказ; отсутствия квитанции недостаточно. Для конфигурации выберите исходный подписанный файл повторно. Исходный запрос и аудит сохраняются. Работа, уже опубликованная ноде, этим действием не отменяется.",

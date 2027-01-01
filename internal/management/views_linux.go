@@ -224,9 +224,18 @@ func (r *Registry) AuditPage(ctx context.Context, p Principal, tenant string, li
 	return out, nil
 }
 func (r *Registry) Operation(ctx context.Context, p Principal, tenant, operation string) (Receipt, error) {
+	out, _, err := r.operationWithCommandStage(ctx, p, tenant, operation)
+	return out, err
+}
+
+// Read the optional command stage from the same authorized registry state as
+// the receipt. Publication records availability to the receiver, not receipt
+// or execution by the receiver.
+func (r *Registry) operationWithCommandStage(ctx context.Context, p Principal, tenant, operation string) (Receipt, string, error) {
 	var out Receipt
+	var stage string
 	if p.Validate() != nil || !p.Allows(tenant, "") || !oneOfRole(p, "owner", "operator", "recovery") || !storage.ID(operation) {
-		return out, ErrDenied
+		return out, "", ErrDenied
 	}
 	e := r.store.WithLock(ctx, func() error {
 		if e := r.check(ctx); e != nil {
@@ -293,9 +302,19 @@ func (r *Registry) Operation(ctx context.Context, p Principal, tenant, operation
 				return ErrUnavailable
 			}
 			out = resolutionReceipt(s, o.Receipt)
+			switch {
+			case out.State == "ABANDONED":
+				stage = "ABANDONED"
+			case len(o.Acknowledgement) != 0:
+				stage = "ACKNOWLEDGED"
+			case o.Envelope != "":
+				stage = "PUBLISHED"
+			default:
+				stage = "UNPUBLISHED"
+			}
 			return nil
 		}
 		return ErrUnavailable
 	})
-	return out, e
+	return out, stage, e
 }

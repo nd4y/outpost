@@ -97,10 +97,21 @@ func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 			mu.Lock()
 			ackBodies = append(ackBodies, append([]byte(nil), raw...))
-			first := len(ackBodies) == 1
+			attempt := len(ackBodies)
 			mu.Unlock()
-			if first {
-				http.Error(out, "unavailable", 503)
+			switch attempt {
+			case 1:
+				// The first ACK never reaches the registry.
+				http.Error(out, "unavailable", http.StatusServiceUnavailable)
+				return
+			case 2:
+				// The second ACK commits; only its HTTP reply is lost.
+				discard := httptest.NewRecorder()
+				handler.ServeHTTP(discard, r)
+				if discard.Code != http.StatusOK || discard.Header().Get("Outpost-Command-Stage") != "" {
+					t.Error("acknowledgement did not commit through the mutation route")
+				}
+				http.Error(out, "unavailable", http.StatusServiceUnavailable)
 				return
 			}
 		}
@@ -113,6 +124,28 @@ func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T
 	client, e := management.NewReportClient(server.URL, target, w.node, w.cert, w.roots, time.Second)
 	must(t, e)
 	defer client.Close()
+	ownerTransport := &http.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: w.roots,
+			Certificates: []tls.Certificate{operatorCertificate}},
+	}
+	defer ownerTransport.CloseIdleConnections()
+	owner := &http.Client{Transport: ownerTransport, Timeout: 3 * time.Second}
+	readStage := func(expectedStage, expectedReceipt string) management.Receipt {
+		t.Helper()
+		response, err := owner.Get(server.URL + "/api/v1/tenants/" + tenant + "/operations/" + req.Operation)
+		must(t, err)
+		defer response.Body.Close()
+		var receipt management.Receipt
+		must(t, json.NewDecoder(response.Body).Decode(&receipt))
+		if response.StatusCode != http.StatusOK || response.Header.Get("Outpost-Command-Stage") != expectedStage ||
+			receipt.Operation != req.Operation || receipt.State != expectedReceipt {
+			t.Fatalf("unexpected command stage after delivery: HTTP %d, stage %q, receipt state %q",
+				response.StatusCode, response.Header.Get("Outpost-Command-Stage"), receipt.State)
+		}
+		return receipt
+	}
+
+	published := readStage("PUBLISHED", "ADMITTED")
 	result, e := w.CommandOnce(ctx, client, enrolled)
 	if e == nil || result.State != "ACK_PENDING" {
 		t.Fatal("lost acknowledgement hidden", result, e)
@@ -126,13 +159,24 @@ func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T
 	if len(saved) == 0 || !first.Controls.Domains[domain] {
 		t.Fatal("worker result not durable")
 	}
+	if readStage("PUBLISHED", "ADMITTED") != published {
+		t.Fatal("a locally applied effect without an accepted ACK changed the registry receipt")
+	}
 	other, e := Open(Options{Directory: w.dir, Node: w.node, Owner: w.owner, Certificate: w.cert, Roots: w.roots})
 	must(t, e)
 	defer other.Close()
 	result, e = other.CommandOnce(ctx, client, enrolled)
+	if e == nil || result.State != "ACK_PENDING" {
+		t.Fatal("lost reply after committing acknowledgement hidden", result, e)
+	}
+	acknowledged := readStage("ACKNOWLEDGED", "COMPLETE")
+	if acknowledged.ResultDigest != storage.Hash(saved) {
+		t.Fatal("registry acknowledged different signed bytes")
+	}
+	result, e = other.CommandOnce(ctx, client, enrolled)
 	must(t, e)
-	if result.State != "COMPLETE" {
-		t.Fatal(result)
+	if result.State != "IDLE" {
+		t.Fatal("acknowledged command was delivered again", result)
 	}
 	mu.Lock()
 	same := len(ackBodies) == 2 && bytes.Equal(ackBodies[0], ackBodies[1])
@@ -142,8 +186,13 @@ func TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline(t *testing.T
 	}
 	receipt, e := registry.Operation(ctx, principal, tenant, req.Operation)
 	must(t, e)
-	if receipt.State != "COMPLETE" {
-		t.Fatal(receipt)
+	if receipt != acknowledged || readStage("ACKNOWLEDGED", "COMPLETE") != acknowledged {
+		t.Fatal("recovery changed the accepted receipt")
+	}
+	applied, e := other.Status(ctx)
+	must(t, e)
+	if applied.Controls.Revision != first.Controls.Revision || !applied.Controls.Domains[domain] {
+		t.Fatal("acknowledgement replay changed the original worker effect")
 	}
 	profile := CommandProfile{Format: CommandProfileFormat, Endpoint: server.URL, Identity: target, EnrollmentFile: filepath.Join(f.base, "enrollment.json"), PollSeconds: 30, RetrySeconds: 5, AttemptSeconds: 5}
 	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)

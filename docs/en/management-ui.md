@@ -156,6 +156,17 @@ For the whole generation, clear the list and any manual IDs, then check **Restor
 
 A change of policy, generation, preset or scope cancels the previous review. If the reply is lost, expand **Check the original restore request before retrying** in the operation history. Check the original node, generation, preset, configuration revision and scope, including the version IDs for a partial restore. Use the retry button there only for this exact request. It reuses the saved operation ID and requires no local list.
 
+## Find out what happened to a command
+
+Choose **Refresh receipt** on the saved operation, or enter its identifier and choose **Read receipt**. Both actions read the original operation without issuing it again. The row and receipt area show the last observed stage when available.
+
+- **Publication pending** means the service has admitted the command and has yet to publish the envelope. Check its current state before deciding whether to abandon it.
+- **Published** means the service made the command available. The receiver may still be offline or may already have applied the command. Keep the operation ID and refresh the receipt after reconnection. Do not send a replacement solely because the reply is missing.
+- **Acknowledgement received** means the service accepted the signed response. Check whether the receipt says `COMPLETE` or `FAILED`.
+- If the owner abandoned the unpublished command, the receipt says `ABANDONED`.
+
+Stage details are temporary. Read the receipt again after closing the page or changing scope. A legacy service or gateway may return only `ADMITTED`. This leaves publication and execution uncertain. To confirm a backup, check generation coverage and recovery separately.
+
 ## Pause while reports are slow
 
 Keep the selected node and domain in view. Choose Pause and confirm the scope. The private management socket can refresh your identity and send the command while three ordinary API requests are still waiting for replies. The browser checks the current session first. The service still checks your role, scope and the signed policy. `ADMITTED` records acceptance by the controller. Check the original operation for the worker's acknowledgment before assuming that transfer has stopped.

@@ -9613,7 +9613,8 @@
         "internal/management/domain_policy_linux.go",
         "internal/management/source_schedule_linux.go",
         "internal/sourceorder/order.go",
-        "internal/sourceagent/assignment_linux.go"
+        "internal/sourceagent/assignment_linux.go",
+        "internal/management/views_linux.go"
       ],
       "checks": [
         {
@@ -10883,10 +10884,26 @@
         {
           "path": "internal/sourceagent/assignment_now_linux_test.go",
           "name": "TestImmediateAssignmentKeepsFailureRetryAcrossHold"
+        },
+        {
+          "path": "internal/management/command_delivery_linux_test.go",
+          "name": "TestManagementCommandStageHTTPSUsesDurableReceiptAndScope"
+        },
+        {
+          "path": "internal/worker/command_poll_linux_test.go",
+          "name": "TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "operation journal shows command delivery stages in both languages"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_command_stage_forwards_only_exact_operation_receipt"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "An owner can request the first run on signed order application. The source must have explicitly permitted this at delegation or when releasing a hold. Applied receipts prove installation. Check the source observation, receiver coverage and restore independently. Before dispatch, an owner can see when the first fresh capture cannot fit within the current authorization. An applied schedule does not prove a successful capture. An owner can prepare a local restore on a current trusted holder from a generation coverage result. The operator must select the destination preset and scope on that node and confirm separately. The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "A command receipt read now distinguishes durable publication awaiting acknowledgement from an unpublished admission. Unknown execution still requires the original signed acknowledgement. Permanent worker loss and journal lifecycle remain separate. An owner can request the first run on signed order application. The source must have explicitly permitted this at delegation or when releasing a hold. Applied receipts prove installation. Check the source observation, receiver coverage and restore independently. Before dispatch, an owner can see when the first fresh capture cannot fit within the current authorization. An applied schedule does not prove a successful capture. An owner can prepare a local restore on a current trusted holder from a generation coverage result. The operator must select the destination preset and scope on that node and confirm separately. The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -11804,7 +11821,8 @@
         "cmd/outpost",
         "internal/peer/recovery_read_linux.go",
         "internal/peer/server_linux.go",
-        "internal/worker/peer_recovery_linux.go"
+        "internal/worker/peer_recovery_linux.go",
+        "scripts/management_socket.py"
       ],
       "checks": [
         {
@@ -12126,6 +12144,10 @@
         {
           "path": "internal/management/source_schedule_pairs_linux_test.go",
           "name": "TestSourceScheduleHTTPIndependentPairs"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_command_stage_drops_invalid_and_unrelated_metadata"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -13026,7 +13048,9 @@
         "internal/ingress/session_linux.go",
         "internal/ingress/capacity_linux.go",
         "internal/ingress/staging_relay_publication_linux.go",
-        "internal/ingress/coverage_linux.go"
+        "internal/ingress/coverage_linux.go",
+        "internal/management/views_linux.go",
+        "internal/management/http_linux.go"
       ],
       "checks": [
         {
@@ -13600,6 +13624,14 @@
         {
           "path": "internal/ingress/publication_peak_linux_test.go",
           "name": "TestIngressPublicationRechecksJournalPeakBeforeIndex"
+        },
+        {
+          "path": "internal/management/command_delivery_linux_test.go",
+          "name": "TestManagementCommandStageHTTPSUsesDurableReceiptAndScope"
+        },
+        {
+          "path": "internal/worker/command_poll_linux_test.go",
+          "name": "TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -18581,10 +18613,22 @@
         {
           "path": "scripts/test_source_schedule_console.py",
           "name": "test_only_delegation_and_hold_release_forward_explicit_immediate_permission"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "operation journal shows command delivery stages in both languages"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_command_stage_forwards_only_exact_operation_receipt"
+        },
+        {
+          "path": "scripts/test_management_socket.py",
+          "name": "test_command_stage_drops_invalid_and_unrelated_metadata"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "Running push and pull attempts can report confirmed missing bytes through the executing worker. An independent snapshot process has no live byte counters. Selected private restores can pause before the next block and continue within the same process, subject to the original deadline. Restarting a stopped read still requires a new selection. Private recovery panels can request a stop and show confirmed blocks in the selected version. After an audited cancellation the next confirmed read restarts at the beginning. Partial-output continuation and full manual accessibility acceptance are separate. Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "The command journal distinguishes an observed publication from a received acknowledgement after refresh. A legacy response retains its original receipt and does not imply a delivery stage. Running push and pull attempts can report confirmed missing bytes through the executing worker. An independent snapshot process has no live byte counters. Selected private restores can pause before the next block and continue within the same process, subject to the original deadline. Restarting a stopped read still requires a new selection. Private recovery panels can request a stop and show confirmed blocks in the selected version. After an audited cancellation the next confirmed read restarts at the beginning. Partial-output continuation and full manual accessibility acceptance are separate. Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

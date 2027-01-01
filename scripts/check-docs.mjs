@@ -198,6 +198,31 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-43"],
+    "internal/management/command_delivery_linux_test.go",
+    "TestManagementCommandStageHTTPSUsesDurableReceiptAndScope",
+  ],
+  [
+    ["REQ-37", "REQ-43"],
+    "internal/worker/command_poll_linux_test.go",
+    "TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "operation journal shows command delivery stages in both languages",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_management_socket.py",
+    "test_command_stage_forwards_only_exact_operation_receipt",
+  ],
+  [
+    ["REQ-40", "REQ-49"],
+    "scripts/test_management_socket.py",
+    "test_command_stage_drops_invalid_and_unrelated_metadata",
+  ],
+  [
     ["REQ-17", "REQ-37", "REQ-45"],
     "internal/management/source_schedule_now_http_linux_test.go",
     "TestSourceScheduleHTTPStartNowSurvivesRestart",

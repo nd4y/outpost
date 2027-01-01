@@ -36,6 +36,8 @@ The optional [assigned backup exercise](docs/en/source-scheduling.md) runs throu
 
 [Transfer progress](docs/en/peer-transfer.md) shows how many of the missing bytes the receiver has confirmed in the current PUSH or PULL attempt. After a retry, the remaining work can be smaller. Check publication separately before counting a replica.
 
+If a command has no result yet, use **Refresh receipt** in the [operation journal](docs/en/management-ui.md). An acknowledgement can be lost even after the receiver has applied the command.
+
 When regular report requests are busy, the [private management console](docs/en/management-ui.md) reserves capacity to refresh the operator session and submit a command. An admission receipt is the first step. Check that the worker has applied the pause.
 
 A worker [checks its upload authority](docs/en/upload-queue.md) just before a write, including a retry or the final publication marker. After a pause or a policy change it leaves the durable queue available for a newly authorized attempt.
