@@ -6600,7 +6600,8 @@
         "internal/upload",
         "internal/worker",
         "internal/upload/plan_linux.go",
-        "internal/upload/delegation_linux.go"
+        "internal/upload/delegation_linux.go",
+        "internal/upload/readback_linux.go"
       ],
       "checks": [
         {
@@ -6878,6 +6879,10 @@
         {
           "path": "internal/upload/handoff_issue_linux_test.go",
           "name": "TestHandoffHistoricalSignaturesRemainReadable"
+        },
+        {
+          "path": "internal/upload/cached_map_replay_linux_test.go",
+          "name": "TestCachedMapReplayUsesOneLessGetWithoutExtendingAge"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -6887,7 +6892,12 @@
       "id": "REQ-28",
       "workstream": "external",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/storage", "internal/upload", "internal/worker"],
+      "implementation": [
+        "internal/storage",
+        "internal/upload",
+        "internal/worker",
+        "internal/upload/readback_linux.go"
+      ],
       "checks": [
         {
           "path": "internal/upload/body_timeout_linux_test.go",
@@ -7020,6 +7030,18 @@
         {
           "path": "internal/storage/http_test.go",
           "name": "TestUncertainCreateRefusesUnverifiedReadback"
+        },
+        {
+          "path": "internal/upload/cached_map_linux_test.go",
+          "name": "TestCachedPublicationRechecksDescriptorBeforeMarker"
+        },
+        {
+          "path": "internal/upload/cached_map_expiry_linux_test.go",
+          "name": "TestDescriptorPreparationRequiresLiveProofAndCurrentEpoch"
+        },
+        {
+          "path": "internal/upload/cached_map_replay_linux_test.go",
+          "name": "TestCachedMapReplayUsesOneLessGetWithoutExtendingAge"
         }
       ],
       "acceptance": ["AT-16"],
@@ -7042,7 +7064,8 @@
         "internal/upload/journal_linux.go",
         "internal/upload/missing_repair_linux.go",
         "internal/upload/queue_linux.go",
-        "internal/storage/http.go"
+        "internal/storage/http.go",
+        "internal/upload/readback_linux.go"
       ],
       "checks": [
         {
@@ -7252,6 +7275,18 @@
         {
           "path": "internal/worker/external_multi_repair_linux_test.go",
           "name": "TestWorkerHistoricalRepairsShareSingleSlot"
+        },
+        {
+          "path": "internal/upload/cached_map_linux_test.go",
+          "name": "TestCachedPublicationRechecksDescriptorBeforeMarker"
+        },
+        {
+          "path": "internal/upload/cached_map_expiry_linux_test.go",
+          "name": "TestDescriptorPreparationRequiresLiveProofAndCurrentEpoch"
+        },
+        {
+          "path": "internal/upload/cached_map_replay_linux_test.go",
+          "name": "TestCachedMapReplayUsesOneLessGetWithoutExtendingAge"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -18154,7 +18189,8 @@
         "internal/policy",
         "internal/upload",
         "internal/peer",
-        "internal/filekit"
+        "internal/filekit",
+        "internal/upload/readback_linux.go"
       ],
       "checks": [
         {
@@ -18536,10 +18572,14 @@
         {
           "path": "internal/sourceagent/operational_space_linux_test.go",
           "name": "TestOperationalSpaceHeldDescriptor"
+        },
+        {
+          "path": "internal/upload/cached_map_replay_linux_test.go",
+          "name": "TestCachedMapReplayUsesOneLessGetWithoutExtendingAge"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],
-      "remaining": "Integrated security/compatibility checks, release evidence and final admitted-scale cost/RPO/RTO measurements. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. The isolated 100 GiB S3-compatible and WebDAV profile records all six publication phases, two fresh adapter downloads and seven independent full-byte and attribute restores in docs/full-external-100gib-evidence.json. Physical host/controller power loss, real unlock ordering, comparative throughput, real endpoint capability, full asymmetric ingress and operational acceptance remain open."
+      "remaining": "The retained-map replay profile counts one object's descriptor and payload requests on both protocols without transport retries. Measure multi-worker and large-profile request totals separately. Integrated security/compatibility checks, release evidence and final admitted-scale cost/RPO/RTO measurements. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. The isolated 100 GiB S3-compatible and WebDAV profile records all six publication phases, two fresh adapter downloads and seven independent full-byte and attribute restores in docs/full-external-100gib-evidence.json. Physical host/controller power loss, real unlock ordering, comparative throughput, real endpoint capability, full asymmetric ingress and operational acceptance remain open."
     }
   ],
   "acceptance": [

@@ -302,9 +302,20 @@ func (a *cloudAudit) evidence(ctx context.Context) (string, int64, error) {
 	}
 	return level, oldest, nil
 }
+
+// prepareDescriptor can skip a preliminary GET only for a map checked by
+// this audit while its payload observation is still valid. Keep the epoch
+// fence even on this path. This is not a verification for publication.
+func (a *cloudAudit) prepareDescriptor(ctx context.Context, id string) error {
+	if a.skipChecked[id] && a.usable(id) {
+		return a.checkEpochs(ctx, id)
+	}
+	return a.verify(ctx, id, true)
+}
+
 func (a *cloudAudit) publish(ctx context.Context, raw []byte, trust generation.Trust) error {
 	for id := range a.blobs {
-		if e := a.verify(ctx, id, true); e != nil {
+		if e := a.prepareDescriptor(ctx, id); e != nil {
 			return e
 		}
 	}

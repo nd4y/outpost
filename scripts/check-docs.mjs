@@ -171,6 +171,21 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-28", "REQ-29"],
+    "internal/upload/cached_map_linux_test.go",
+    "TestCachedPublicationRechecksDescriptorBeforeMarker",
+  ],
+  [
+    ["REQ-28", "REQ-29"],
+    "internal/upload/cached_map_expiry_linux_test.go",
+    "TestDescriptorPreparationRequiresLiveProofAndCurrentEpoch",
+  ],
+  [
+    ["REQ-27", "REQ-28", "REQ-29", "REQ-53"],
+    "internal/upload/cached_map_replay_linux_test.go",
+    "TestCachedMapReplayUsesOneLessGetWithoutExtendingAge",
+  ],
+  [
     ["REQ-15", "REQ-19", "REQ-23", "REQ-49"],
     "internal/sourceagent/standby_console_process_linux_test.go",
     "TestSourceConsoleStandbyRestoresThreeGenerations",
