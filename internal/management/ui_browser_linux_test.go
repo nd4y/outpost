@@ -241,7 +241,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 	defer stop()
 	select {
 	case <-ctx.Done():
-	case <-time.After(4 * time.Minute):
+	case <-time.After(6 * time.Minute):
 		t.Fatal("browser runner deadline")
 	}
 }

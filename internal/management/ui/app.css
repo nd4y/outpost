@@ -383,6 +383,9 @@ dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
+#peer-capacity {
+  overflow-wrap: anywhere;
+}
 .pager {
   display: flex;
   gap: 0.8rem;

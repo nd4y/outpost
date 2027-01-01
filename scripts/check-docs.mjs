@@ -57,6 +57,46 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-45"],
+    "internal/management/peer_capacity_report_linux_test.go",
+    "TestPeerCapacityReportExactSignedBounds",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-49"],
+    "internal/management/peer_capacity_report_linux_test.go",
+    "TestPeerCapacityHTTPSPagesAndRevisionChange",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "internal/management/peer_capacity_report_linux_test.go",
+    "TestPeerCapacityReportPermitsOnlyObservedRestore",
+  ],
+  [
+    ["REQ-37", "REQ-44"],
+    "internal/worker/peer_capacity_report_linux_test.go",
+    "TestWorkerPeerCapacityReportExactLimits",
+  ],
+  [
+    ["REQ-37", "REQ-44", "REQ-49"],
+    "internal/worker/peer_capacity_report_linux_test.go",
+    "TestWorkerPeerCapacityReportReceiverQuotaAndRetry",
+  ],
+  [
+    ["REQ-37", "REQ-44", "REQ-49"],
+    "internal/worker/peer_capacity_report_linux_test.go",
+    "TestWorkerPeerCapacityReportRequiresCurrentAttemptAndPolicy",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-51"],
+    "internal/worker/peer_capacity_upgrade_linux_test.go",
+    "TestWorkerPeerCapacityReportUpgradeActualCLI",
+  ],
+  [
+    ["REQ-37", "REQ-44", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "peer capacity shortfalls stay exact and scoped to the visible queue page",
+  ],
+  [
     ["REQ-37", "REQ-49"],
     "internal/worker/queue_reporting_linux_test.go",
     "TestWorkerPullReportsQueuedAndWithdrawnBeforeFirstAttempt",

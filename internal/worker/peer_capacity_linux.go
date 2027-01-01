@@ -5,8 +5,12 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"time"
 
+	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/diskbudget"
+	"github.com/nd4y/outpost/internal/management"
 	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
 )
@@ -104,4 +108,80 @@ func (w *Worker) peerCapacity(ctx context.Context, s Status) map[string]diskbudg
 		}
 	}
 	return amounts
+}
+
+// The three limits overlap. Report each deficit independently and keep the
+// actual allowances and requirements in the executor's private diagnostic.
+func peerCapacityShortfall(j JobState, peak diskbudget.PeakError) *management.PeerCapacity {
+	if !peak.Shortfall() || j.Attempts == 0 || j.Attempts > management.MaxSafeInteger {
+		return nil
+	}
+	var direction string
+	switch j.Job.Kind {
+	case "push":
+		direction = "PUSH"
+	case "pull":
+		direction = "PULL"
+	default:
+		return nil
+	}
+	short := func(need, available int64) string {
+		return strconv.FormatInt(max(0, need-available), 10)
+	}
+	return &management.PeerCapacity{
+		Direction: direction, Attempt: j.Attempts,
+		DataBytes:   short(peak.Required.Data, peak.Available.Data),
+		SpoolBytes:  short(peak.Required.Spool, peak.Available.Spool),
+		SharedBytes: short(peak.Required.Data+peak.Required.Spool, peak.Shared),
+	}
+}
+
+func (w *Worker) observePeerCapacity(ctx context.Context, cfg control.Config, domain string, status Status, snapshot management.Snapshot) {
+	now := time.Now()
+	if !w.enablePeerCapacityReport || !cfg.DomainActive(domain, now) || ctx.Err() != nil {
+		return
+	}
+	// Scope the optional reads to current, authorized jobs in this report.
+	// peerMetricRoutes checks explicit bindings and autonomous routes against
+	// the verified configuration without enabling or collecting peer metrics.
+	candidates := management.Snapshot{ConfigurationRevision: snapshot.ConfigurationRevision, ObservedUnix: now.Unix()}
+	for _, j := range snapshot.Jobs {
+		if j.Kind == "PEER" && j.Domain == domain && j.Phase == "BLOCKED" && j.ErrorCode == "CAPACITY_BLOCKED" &&
+			j.CompletedBytes == nil && j.TotalBytes == nil && j.UpdatedUnix >= cfg.NotBefore {
+			candidates.Jobs = append(candidates.Jobs, j)
+		}
+	}
+	if len(candidates.Jobs) == 0 {
+		return
+	}
+	scoped := status
+	scoped.Jobs = make(map[string]JobState)
+	for _, route := range peerMetricRoutes(cfg, domain, status, candidates) {
+		for op, job := range route.jobs {
+			scoped.Jobs[op] = job
+		}
+	}
+	amounts := w.peerCapacity(ctx, scoped)
+	if len(amounts) == 0 {
+		return
+	}
+	// A retry can start while we read the signed files outside the state lock.
+	// Never attach an old observation to a new attempt, even in the same second.
+	latest, err := w.Status(ctx)
+	if err != nil || latest.Revision != status.Revision || !cfg.DomainActive(domain, time.Now()) {
+		return
+	}
+	for i := range snapshot.Jobs {
+		item := &snapshot.Jobs[i]
+		peak, ok := amounts[item.Operation]
+		if !ok {
+			continue
+		}
+		job := latest.Jobs[item.Operation]
+		prior := scoped.Jobs[item.Operation]
+		if blockedPeer(latest, item.Operation, job) && job.Binding == prior.Binding &&
+			job.Attempts == prior.Attempts && job.UpdatedUnix == prior.UpdatedUnix {
+			item.PeerCapacity = peerCapacityShortfall(job, peak)
+		}
+	}
 }

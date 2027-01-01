@@ -264,11 +264,11 @@ Reporter files are charged to the worker telemetry allowance. A full queue/quota
 
 During a [catalog conflict](integrity-repair.md#check-a-catalog-conflict), `ManagementSnapshot` reads the conflict and accepted generations under the same replica lock. It sets `inventoryState` to `UNKNOWN` in the existing signed report format. An intact earlier generation retains its `COMPLETE` status and remains available for recovery. This report cannot confirm current copy coverage or count as a surviving copy for retirement. The inventory excludes the rejected catalog. The conflict record stays local. Check the cause locally on the assigned holder. `UNKNOWN` alone does not establish a conflict.
 
-### Peer transfer shortfalls (v9 contract preview)
+### Peer transfer shortfalls (v9)
 
 Use `outpost-management-report-9` and `outpost-management-report-view-9` exactly when at least one job carries `peerCapacity`. Require a positive `configurationRevision`. All pages from that report use `outpost-management-jobs-2`, `outpost-management-generations-2` and `outpost-management-command-status-3` respectively, even on pages without the new field. Reports 1-8 and their pages stay unchanged. Peer discovery (v7) and restore controls (v8) remain optional under their existing rules. The 8 MiB signed limit and the bounds on external copies and audits still apply.
 
-Only a `PEER` job blocked with `phase: BLOCKED` and `errorCode: CAPACITY_BLOCKED` may include the field. Require positive `updatedUnix` and null `completedBytes` and `totalBytes`. The executor must verify its signed local observation against the current signed configuration, exact job, attempt and update time. `PUSH` uses the authenticated receiving peer's observation. `PULL` uses the local receiver's. Omit the field for stale or unverified evidence or a bare HTTP 507. Missing values are unknown.
+Only a `PEER` job blocked with `phase: BLOCKED` and `errorCode: CAPACITY_BLOCKED` may include the field. Require positive `updatedUnix` and null `completedBytes` and `totalBytes`. The executor must verify its signed local observation against the current signed configuration, exact job, attempt and update time. `PUSH` uses the authenticated receiving peer's observation. `PULL` uses the local receiver's. Omit the field for stale or unverified evidence or a bare HTTP 507. Missing values are unknown. The service marks a v9 report as `STALE` if its configuration revision differs from the one on record or is no longer available. A replay preserves the original digest and observation time.
 
 In this job excerpt, two limits each show a 1 MiB shortfall on the third attempt.
 

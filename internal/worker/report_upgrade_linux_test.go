@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,7 +75,7 @@ func reportUpgradeBinary(t *testing.T, path string, reader int) reportUpgradeCLI
 	// actual boundary below by producing v6 and refusing the pending v7.
 	want := []string{management.ReportFormat, management.CommandReportFormat, management.RecoveryReportFormat,
 		management.CatalogReportFormat, management.ExternalReportFormat, management.ExternalAuditReportFormat,
-		management.PeerDiscoveryReportFormat, management.RestoreControlReportFormat}
+		management.PeerDiscoveryReportFormat, management.RestoreControlReportFormat, management.PeerCapacityReportFormat}
 	if (reader != 6 || version.ManagementReportRead != nil) && !slices.Equal(version.ManagementReportRead, want[:reader]) {
 		t.Fatal("unexpected management report reader formats", version.ManagementReportRead)
 	}
@@ -225,7 +226,11 @@ func (c reportUpgradeCLI) queueRestore(t *testing.T, f *fixture, bootstrapPath s
 	f.cfg.Revision, f.cfg.Replication = 3, []control.Replication{push}
 	cfg, makeCommand := workerCommandFixture(t, f, 0, nil)
 	domainJobView(t, f.nodes[0], cfg).cancel()
-	raw := makeCommand("restore", f.generation, 1)
+	return c.applyUpgradeRestore(t, f, bootstrapPath, makeCommand("restore", f.generation, 1))
+}
+
+func (c reportUpgradeCLI) applyUpgradeRestore(t *testing.T, f *fixture, bootstrapPath string, raw []byte) string {
+	t.Helper()
 	path := filepath.Join(f.base, "restore.json")
 	must(t, os.WriteFile(path, raw, 0600))
 	var admission struct {
@@ -246,21 +251,71 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 		previous = 7
 	}
 	old := reportUpgradeBinary(t, oldPath, previous)
-	current := reportUpgradeBinary(t, newPath, 8)
-	if old.revision == current.revision || old.digest == current.digest {
-		t.Fatal("expected distinct previous and current CLI builds")
-	}
-	ctx := t.Context()
+	current := reportUpgradeBinary(t, newPath, 9)
 	f := newFixture(t)
 	bootstrap := reportUpgradeAudit(t, f)
 	w := f.nodes[0]
-	domain := f.domain.Trust.Domain
 	grant := workerEnrollment(t, f, 0)
 	push, _ := f.rules()
 	if restore {
 		grant = commandEnrollment(t, f)
 		domainJobView(t, w, f.replicationConfig(t, 0, 2, push)).cancel()
 	}
+	var restoreDigest string
+	runReportUpgradePair(t, f, w, old, current, grant, bootstrap, restore, func(report management.Report, view management.ReportView, setBootstrap func(Bootstrap) string) {
+		revision := report.Sequence
+		if restore {
+			revision++
+		}
+		if report.ConfigurationRevision != revision || len(report.ExternalCopies) != 1 ||
+			report.ExternalCopies[0].Audit == nil || report.ExternalCopies[0].Audit.State != "VERIFIED_CIPHERTEXT" {
+			t.Fatal("missing audited external copy or wrong policy revision", report.Sequence)
+		}
+		if restore || report.Sequence == 2 {
+			if report.PeerDiscoveryState != "OBSERVED" || len(report.PeerDiscovery) != 1 ||
+				report.PeerDiscovery[0].RuleID != push.ID(f.domain.Trust) || report.PeerDiscovery[0].Phase != "PENDING" {
+				t.Fatal("missing bound discovery observation", report.Sequence)
+			}
+		}
+		if report.Sequence == 1 {
+			// A new snapshot at retry time would no longer match the pending bytes.
+			if restore {
+				if report.Format != management.PeerDiscoveryReportFormat || len(report.Commands) != 0 {
+					t.Fatal("previous CLI did not produce the expected v7 report")
+				}
+				bootstrap.EnableRestoreControl = true
+				restoreDigest = current.queueRestore(t, f, setBootstrap(bootstrap), push)
+			} else {
+				if report.Format != management.ExternalAuditReportFormat || report.PeerDiscoveryState != "" {
+					t.Fatal("previous CLI did not retain the audited v6 report")
+				}
+				cfg := f.replicationConfig(t, 0, 2, push)
+				domainJobView(t, w, cfg).cancel()
+			}
+		} else if restore {
+			if report.Format != management.RestoreControlReportFormat || len(report.Commands) != 1 ||
+				view.Format != "outpost-management-report-view-8" || len(view.Commands) != 1 ||
+				report.Commands[0].Kind != "restore" || report.Commands[0].Phase != "QUEUED" ||
+				report.Commands[0].Generation != f.generation || report.Commands[0].EnvelopeDigest != restoreDigest ||
+				report.Commands[0].RestoreControl != "AVAILABLE" || view.Commands[0].RestoreControl != "AVAILABLE" ||
+				view.Commands[0].EnvelopeDigest != restoreDigest {
+				t.Fatal("current CLI lost the signed pending restore or emitted the wrong format")
+			}
+		} else if report.Format != management.PeerDiscoveryReportFormat {
+			t.Fatal("current CLI did not produce the bound v7 observation")
+		}
+	})
+}
+
+// Each pair publishes two real observations. The callback inspects the
+// durable commit and can change the stopped worker before the pending retry.
+func runReportUpgradePair(t *testing.T, f *fixture, w *Worker, old, current reportUpgradeCLI, grant []byte, bootstrap Bootstrap, separateReader bool, check func(management.Report, management.ReportView, func(Bootstrap) string)) {
+	t.Helper()
+	if old.revision == current.revision || old.digest == current.digest {
+		t.Fatal("expected distinct previous and current CLI builds")
+	}
+	ctx := t.Context()
+	domain := f.domain.Trust.Domain
 	enrollment, err := management.VerifyEnrollment(grant, w.owner)
 	must(t, err)
 	cert, identity := f.ca.node(t)
@@ -279,18 +334,26 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 	// Discard only the first successful HTTP response of each pair. The
 	// production handler authenticates the node and commits the exact request.
 	var calls atomic.Int32
-	receipts := make(chan management.Receipt, 4)
+	type publication struct {
+		receipt  management.Receipt
+		document []byte
+	}
+	receipts := make(chan publication, 4)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
 		rec := httptest.NewRecorder()
+		var wire bytes.Buffer
+		r.Body = io.NopCloser(io.TeeReader(r.Body, &wire))
 		handler.ServeHTTP(rec, r)
 		var receipt management.Receipt
-		if n > 4 || rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil {
+		var input struct{ Document []byte }
+		if n > 4 || rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil ||
+			json.Unmarshal(wire.Bytes(), &input) != nil {
 			t.Errorf("unexpected registry response %d on request %d", rec.Code, n)
 			http.Error(out, "unexpected report", http.StatusBadRequest)
 			return
 		}
-		receipts <- receipt
+		receipts <- publication{receipt, input.Document}
 		if n%2 == 1 {
 			panic(http.ErrAbortHandler)
 		}
@@ -315,7 +378,8 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 	profile := ReportProfile{Format: ReportProfileFormat, Identity: identity, Endpoint: server.URL, Domain: domain,
 		EnrollmentFile: grantPath, Schedule: management.DispatchConfig{Format: management.DispatchFormat,
 			Revision: 1, Enabled: true, IntervalSeconds: 3600, RetrySeconds: 3600, AttemptSeconds: 30}}
-	args := []string{"--bootstrap", put("bootstrap.json", bootstrap), "--input", put("profile.json", profile)}
+	setBootstrap := func(b Bootstrap) string { return put("bootstrap.json", b) }
+	args := []string{"--bootstrap", setBootstrap(bootstrap), "--input", put("profile.json", profile)}
 	relative := filepath.Join("telemetry", "management", storage.Hash([]byte(identity+"/"+domain)))
 	dir := filepath.Join(w.dir, relative)
 	readFrom := func(directory, name string) []byte {
@@ -335,7 +399,7 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 		}
 		return q
 	}
-	attempt := func(cli reportUpgradeCLI, init bool, phase string) management.Receipt {
+	attempt := func(cli reportUpgradeCLI, init bool, phase string) publication {
 		t.Helper()
 		action := "worker-report-init"
 		if !init {
@@ -350,11 +414,11 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 			return receipt
 		default:
 			t.Fatal("no durable registry acknowledgment to lose or replay")
-			return management.Receipt{}
+			return publication{}
 		}
 	}
 	probeArgs, probeDir := args, dir
-	if restore {
+	if separateReader {
 		probe := reportUpgradeReader(t, w, bootstrap)
 		probeArgs = slices.Clone(args)
 		probeArgs[1] = put("reader-bootstrap.json", probe)
@@ -362,14 +426,10 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 		old.run(t, nil, append([]string{"worker-report-init"}, probeArgs...)...)
 	}
 	var prior *management.Receipt
-	var restoreDigest string
 	for i, cli := range []reportUpgradeCLI{old, current} {
 		sequence := uint64(i + 1)
-		revision := sequence
-		if restore {
-			revision++
-		}
-		lost := attempt(cli, i == 0, "RETRY_WAIT")
+		first := attempt(cli, i == 0, "RETRY_WAIT")
+		lost := first.receipt
 		original := read("reporter.json")
 		dispatch := read("dispatch.json")
 		var disk struct{ Pending []byte }
@@ -377,10 +437,9 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 		report, err := management.VerifyReport(disk.Pending, enrollment, time.Now())
 		must(t, err)
 		digest := storage.Hash(disk.Pending)
-		if report.Sequence != sequence || report.Domain != domain || report.ConfigurationRevision != revision ||
+		if report.Sequence != sequence || report.Domain != domain || !bytes.Equal(first.document, disk.Pending) ||
 			lost.State != "COMPLETE" || lost.RequestDigest != digest || lost.ResultDigest != digest ||
-			lost.ObservedUnix != report.ObservedUnix || len(report.ExternalCopies) != 1 ||
-			report.ExternalCopies[0].Audit == nil || report.ExternalCopies[0].Audit.State != "VERIFIED_CIPHERTEXT" {
+			lost.ObservedUnix != report.ObservedUnix {
 			t.Fatal("pending bytes differ from committed observation", sequence)
 		}
 		view, err := registry.Report(ctx, owner, enrollment.Tenant, w.node, domain, time.Minute)
@@ -388,51 +447,20 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 		if view.Sequence != sequence || view.DocumentDigest != digest {
 			t.Fatal("lost response preceded the durable report", sequence)
 		}
-		if restore {
+		if separateReader {
 			// Copy only exact durable artifacts after the reporting process
 			// exits. Never replace or reset the original queue on downgrade.
 			must(t, os.WriteFile(filepath.Join(probeDir, "dispatch.json"), dispatch, 0600))
 			must(t, os.WriteFile(filepath.Join(probeDir, "reporter.json"), original, 0600))
-		}
-		if restore || i == 1 {
-			if report.PeerDiscoveryState != "OBSERVED" || len(report.PeerDiscovery) != 1 ||
-				report.PeerDiscovery[0].RuleID != push.ID(f.domain.Trust) || report.PeerDiscovery[0].Phase != "PENDING" {
-				t.Fatal("missing bound discovery observation", sequence)
+			if status(cli, probeArgs).PendingDigest != digest {
+				t.Fatal("reader probe did not retain the signed report")
 			}
 		}
-		if i == 0 {
-			if status(old, args).PendingDigest != digest {
-				t.Fatal("previous CLI did not retain the original report")
-			}
-			// Change the actual source observation before replay. A new
-			// snapshot at retry time would no longer match the pending bytes.
-			if restore {
-				if report.Format != management.PeerDiscoveryReportFormat || len(report.Commands) != 0 ||
-					status(old, probeArgs).PendingDigest != digest {
-					t.Fatal("previous CLI did not produce and reopen the same v7 report")
-				}
-				bootstrap.EnableRestoreControl = true
-				restoreDigest = current.queueRestore(t, f, put("bootstrap.json", bootstrap), push)
-			} else {
-				if report.Format != management.ExternalAuditReportFormat || report.PeerDiscoveryState != "" {
-					t.Fatal("previous CLI did not retain the audited v6 report")
-				}
-				cfg := f.replicationConfig(t, 0, 2, push)
-				domainJobView(t, w, cfg).cancel()
-			}
-		} else {
-			if restore {
-				if report.Format != management.RestoreControlReportFormat || len(report.Commands) != 1 ||
-					view.Format != "outpost-management-report-view-8" || len(view.Commands) != 1 ||
-					report.Commands[0].Kind != "restore" || report.Commands[0].Phase != "QUEUED" ||
-					report.Commands[0].Generation != f.generation || report.Commands[0].EnvelopeDigest != restoreDigest ||
-					report.Commands[0].RestoreControl != "AVAILABLE" || view.Commands[0].RestoreControl != "AVAILABLE" ||
-					view.Commands[0].EnvelopeDigest != restoreDigest || status(current, probeArgs).PendingDigest != digest {
-					t.Fatal("current CLI lost the signed pending restore or emitted the wrong format")
-				}
-			} else if report.Format != management.PeerDiscoveryReportFormat {
-				t.Fatal("current CLI did not produce the bound v7 observation")
-			}
+		if i == 0 && status(old, args).PendingDigest != digest {
+			t.Fatal("previous CLI did not retain the original report")
+		}
+		check(report, view, setBootstrap)
+		if i == 1 {
 			for _, action := range []string{"worker-report-status", "worker-report-loop"} {
 				refusal, cancel := context.WithTimeout(ctx, 30*time.Second)
 				cmd := exec.CommandContext(refusal, old.path, append([]string{action}, probeArgs...)...)
@@ -460,9 +488,10 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 			!bytes.Equal(read("reporter.json"), original) || !bytes.Equal(read("dispatch.json"), dispatch) {
 			t.Fatal("cold open changed the pending queue, schedule or previous receipt", sequence)
 		}
-		replayed := attempt(current, false, "READY")
+		retry := attempt(current, false, "READY")
+		replayed := retry.receipt
 		q = status(current, args)
-		if replayed != lost || q.Acknowledged == nil || *q.Acknowledged != lost || q.Sequence != sequence ||
+		if !bytes.Equal(retry.document, disk.Pending) || replayed != lost || q.Acknowledged == nil || *q.Acknowledged != lost || q.Sequence != sequence ||
 			q.PendingDigest != "" || q.ObservedUnix != report.ObservedUnix || calls.Load() != int32(2*sequence) {
 			t.Fatal("replay changed signed content, observation time, sequence or receipt", sequence)
 		}

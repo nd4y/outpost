@@ -50,6 +50,7 @@ type Bootstrap struct {
 	ObservePeerObjectBodies       bool  `json:"observePeerObjectBodies,omitempty"`
 	ObservePeerAttempts           bool  `json:"observePeerAttempts,omitempty"`
 	EnableRestoreControl          bool  `json:"enableRestoreControl,omitempty"`
+	EnablePeerCapacityReport      bool  `json:"enablePeerCapacityReport,omitempty"`
 	ObserveLocalPublication       bool  `json:"observeLocalPublication,omitempty"`
 }
 
@@ -319,7 +320,7 @@ func (b Bootstrap) open(initialize bool, x *recovery.Executor) (*Worker, func(),
 		return nil, nil, e
 	}
 	// The guard owns this descriptor until cleanup; Worker keeps its own clone.
-	w, e := Open(Options{EnableRestoreControl: b.EnableRestoreControl, Recovery: x, Root: root, Guard: guard, Directory: b.Directory, Node: b.Node, Owner: b.Owner, Certificate: cert, Roots: roots, Initialize: initialize, Fetcher: fetcher, Resolve: resolve, PeerBodies: peerBodies, ObserveIngressObjectBodies: b.ObserveIngressObjectBodies, ObservePeerObjectBodies: b.ObservePeerObjectBodies, ObservePeerAttempts: b.ObservePeerAttempts, ObserveLocalPublication: b.ObserveLocalPublication})
+	w, e := Open(Options{EnablePeerCapacityReport: b.EnablePeerCapacityReport, EnableRestoreControl: b.EnableRestoreControl, Recovery: x, Root: root, Guard: guard, Directory: b.Directory, Node: b.Node, Owner: b.Owner, Certificate: cert, Roots: roots, Initialize: initialize, Fetcher: fetcher, Resolve: resolve, PeerBodies: peerBodies, ObserveIngressObjectBodies: b.ObserveIngressObjectBodies, ObservePeerObjectBodies: b.ObservePeerObjectBodies, ObservePeerAttempts: b.ObservePeerAttempts, ObserveLocalPublication: b.ObserveLocalPublication})
 	if e != nil {
 		closeVolume()
 		if fetcher != nil {

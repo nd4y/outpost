@@ -7162,7 +7162,10 @@
         "internal/worker/recovery_linux.go",
         "internal/worker/state_linux.go",
         "internal/worker/reporting_linux.go",
-        "internal/worker/discovery_linux.go"
+        "internal/worker/discovery_linux.go",
+        "internal/management/peer_capacity.go",
+        "internal/worker/peer_capacity_linux.go",
+        "internal/management/reports_linux.go"
       ],
       "checks": [
         {
@@ -8016,6 +8019,38 @@
         {
           "path": "internal/worker/queue_pause_reporting_linux_test.go",
           "name": "TestObservedJobProjectsOnlyAppliedWaitingHolds"
+        },
+        {
+          "path": "internal/management/peer_capacity_report_linux_test.go",
+          "name": "TestPeerCapacityReportExactSignedBounds"
+        },
+        {
+          "path": "internal/management/peer_capacity_report_linux_test.go",
+          "name": "TestPeerCapacityHTTPSPagesAndRevisionChange"
+        },
+        {
+          "path": "internal/management/peer_capacity_report_linux_test.go",
+          "name": "TestPeerCapacityReportPermitsOnlyObservedRestore"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportExactLimits"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportReceiverQuotaAndRetry"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportRequiresCurrentAttemptAndPolicy"
+        },
+        {
+          "path": "internal/worker/peer_capacity_upgrade_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportUpgradeActualCLI"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "peer capacity shortfalls stay exact and scoped to the visible queue page"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -10443,7 +10478,10 @@
         "internal/peer",
         "internal/filekit",
         "internal/sourceagent",
-        "internal/recovery"
+        "internal/recovery",
+        "internal/management/peer_capacity.go",
+        "internal/worker/peer_capacity_linux.go",
+        "internal/management/ui/app.js"
       ],
       "checks": [
         {
@@ -11001,6 +11039,22 @@
         {
           "path": "internal/sourceagent/operational_space_linux_test.go",
           "name": "TestOperationalSpaceHeldDescriptor"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportExactLimits"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportReceiverQuotaAndRetry"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportRequiresCurrentAttemptAndPolicy"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "peer capacity shortfalls stay exact and scoped to the visible queue page"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -11030,7 +11084,8 @@
         "internal/management/peer_discovery.go",
         "internal/command/model.go",
         "internal/management/restore_control_linux.go",
-        "internal/management/command_observation.go"
+        "internal/management/command_observation.go",
+        "internal/management/peer_capacity.go"
       ],
       "checks": [
         {
@@ -11620,6 +11675,18 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "individual restore controls bind the observed command and never fall back to a domain"
+        },
+        {
+          "path": "internal/management/peer_capacity_report_linux_test.go",
+          "name": "TestPeerCapacityReportExactSignedBounds"
+        },
+        {
+          "path": "internal/management/peer_capacity_report_linux_test.go",
+          "name": "TestPeerCapacityHTTPSPagesAndRevisionChange"
+        },
+        {
+          "path": "internal/worker/peer_capacity_upgrade_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportUpgradeActualCLI"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -13124,7 +13191,9 @@
         "internal/worker/restore_control_linux.go",
         "internal/management/ui/journal.js",
         "internal/worker/state_linux.go",
-        "internal/worker/reporting_linux.go"
+        "internal/worker/reporting_linux.go",
+        "internal/worker/peer_capacity_linux.go",
+        "internal/management/reports_linux.go"
       ],
       "checks": [
         {
@@ -13794,6 +13863,26 @@
         {
           "path": "internal/worker/queue_pause_reporting_linux_test.go",
           "name": "TestObservedJobProjectsOnlyAppliedWaitingHolds"
+        },
+        {
+          "path": "internal/management/peer_capacity_report_linux_test.go",
+          "name": "TestPeerCapacityHTTPSPagesAndRevisionChange"
+        },
+        {
+          "path": "internal/management/peer_capacity_report_linux_test.go",
+          "name": "TestPeerCapacityReportPermitsOnlyObservedRestore"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportReceiverQuotaAndRetry"
+        },
+        {
+          "path": "internal/worker/peer_capacity_report_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportRequiresCurrentAttemptAndPolicy"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "peer capacity shortfalls stay exact and scoped to the visible queue page"
         }
       ],
       "acceptance": ["AT-31"],
@@ -14217,6 +14306,10 @@
         {
           "path": "internal/worker/report_upgrade_linux_test.go",
           "name": "TestWorkerRestoreReportUpgradeActualCLI"
+        },
+        {
+          "path": "internal/worker/peer_capacity_upgrade_linux_test.go",
+          "name": "TestWorkerPeerCapacityReportUpgradeActualCLI"
         }
       ],
       "acceptance": ["AT-34"],

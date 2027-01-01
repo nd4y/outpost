@@ -44,6 +44,7 @@ type Options struct {
 	Fetcher              *control.Fetcher
 	PeerBodies           peer.BodyBudgets
 
+	EnablePeerCapacityReport   bool
 	ObserveIngressObjectBodies bool
 	ObservePeerObjectBodies    bool
 	ObservePeerAttempts        bool
@@ -99,6 +100,7 @@ type Worker struct {
 	peerBodies   peer.BodyBudgets
 
 	enableRestoreControl       bool
+	enablePeerCapacityReport   bool
 	observeIngressObjectBodies bool
 	observePeerObjectBodies    bool
 	observePeerAttempts        bool
@@ -129,7 +131,7 @@ func Open(o Options) (*Worker, error) {
 	if !ok || !publicOK || len(private) != ed25519.PrivateKeySize || !bytes.Equal(public, private.Public().(ed25519.PublicKey)) {
 		return nil, ErrDenied
 	}
-	w := &Worker{enableRestoreControl: o.EnableRestoreControl, recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts, observeLocalPublication: o.ObserveLocalPublication}
+	w := &Worker{enablePeerCapacityReport: o.EnablePeerCapacityReport, enableRestoreControl: o.EnableRestoreControl, recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts, observeLocalPublication: o.ObserveLocalPublication}
 	if e = w.check(context.Background()); e != nil {
 		return nil, e
 	}

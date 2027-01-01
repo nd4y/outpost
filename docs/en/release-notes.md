@@ -37,7 +37,7 @@ Run `outpost version` from the verified installation. Check `revision` separatel
 
 Each `Read` array lists formats the corresponding reader accepts subject to its normal validation. A single identifier names a base format or profile. For example, `worker` identifies version 2 while `workerRead` includes versions 1 through 4. An older reader may reject data written by this candidate.
 
-`managementReportRead` lists signed node report formats 1 through 8 in order. Upgrade the management service and offline snapshot readers first. Verify their lists with `outpost version` before upgrading workers. Peer discovery can emit v7. A pending restore with [individual controls](trusted-recovery.md#pause-one-restore) requires v8. The writer still selects the older compatible format when these fields are absent. New controls also require a compatible command client and executor.
+`managementReportRead` lists signed node report formats 1 through 9 in order. Upgrade the management service and offline snapshot readers first. Verify their lists with `outpost version` before upgrading workers. Peer discovery can emit v7. A pending restore with [individual controls](trusted-recovery.md#pause-one-restore) requires at least v8. A measured space shortfall on a blocked peer job requires v9. Set `enablePeerCapacityReport` only after all readers are ready. The writer still selects the older compatible format when these fields are absent. New controls also require a compatible command client and executor.
 
 Before rollback, check that the earlier readers support the reports in worker queues, the management registry and retained snapshots. Acknowledging a pending report can leave a copy in the registry. If compatibility is unknown or a newer format is present that the earlier build cannot read, keep a compatible reader. Preserve the queue, sequence and original signed bytes for retry.
 
@@ -45,7 +45,7 @@ Before rollback, check that the earlier readers support the reports in worker qu
 
 Run the download and installation verifier with Python assertions enabled. Both verification and installation refuse optimized Python before creating a work directory or unpacking the archive.
 
-For paired checks on Linux, set `OUTPOST_PREVIOUS_CLI`, `OUTPOST_PREVIOUS_V7_CLI` and `OUTPOST_CURRENT_CLI` to absolute paths of verified executables with distinct full build revisions. Use readers through v6, v7 and v8 respectively. Run `go test ./internal/worker -run '^TestWorker(Restore)?ReportUpgradeActualCLI$' -count=1 -v -timeout=10m` on an isolated test volume. The checks exercise both v6 to v7 and v7 to v8. Each loses a reply after admission, reopens the prior queue, verifies the same receipt and checks that the incompatible reader refuses the new report without changing it. The v7 reader gets a separate compatible copy of the test state so the queue itself must cause the refusal. A skipped case provides no upgrade evidence.
+For paired checks on Linux, set `OUTPOST_PREVIOUS_CLI`, `OUTPOST_PREVIOUS_V7_CLI`, `OUTPOST_PREVIOUS_V8_CLI` and `OUTPOST_CURRENT_CLI` to absolute paths of verified executables with distinct full build revisions. Use readers through v6, v7, v8 and v9 respectively. Run `go test ./internal/worker -run '^TestWorker(Restore|PeerCapacity)?ReportUpgradeActualCLI$' -count=1 -v -timeout=15m` on an isolated test volume. The current reader must replay the earlier pending reports byte for byte after a lost reply. The earlier reader must refuse a newer pending report without changing it. The v7 reader gets a separate compatible copy of the test state to isolate the queue check. The v8 upgrade exercises both PUSH and PULL with a real refusal for insufficient space. A skipped case provides no upgrade evidence.
 
 <!-- outpost-reader-contract-1 -->
 
@@ -67,7 +67,8 @@ For paired checks on Linux, set `OUTPOST_PREVIOUS_CLI`, `OUTPOST_PREVIOUS_V7_CLI
     "outpost-management-report-5",
     "outpost-management-report-6",
     "outpost-management-report-7",
-    "outpost-management-report-8"
+    "outpost-management-report-8",
+    "outpost-management-report-9"
   ],
   "managementService": "outpost-management-service-1",
   "managementSnapshot": "outpost-management-snapshot-1",

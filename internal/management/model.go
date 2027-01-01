@@ -23,6 +23,7 @@ const ExternalReportFormat = "outpost-management-report-5"
 const ExternalAuditReportFormat = "outpost-management-report-6"
 const PeerDiscoveryReportFormat = "outpost-management-report-7"
 const RestoreControlReportFormat = "outpost-management-report-8"
+const PeerCapacityReportFormat = "outpost-management-report-9"
 const CommandFormat = "outpost-management-command-1"
 const MaxEnrollment = 65536
 const MaxReport = 8 << 20
@@ -223,15 +224,16 @@ type Generation struct {
 	Pinned              bool   `json:"pinned"`
 }
 type Job struct {
-	Operation      string `json:"operationId"`
-	Domain         string `json:"domain"`
-	Generation     string `json:"generation"`
-	Kind           string `json:"kind"`
-	Phase          string `json:"phase"`
-	UpdatedUnix    int64  `json:"updatedUnix"`
-	CompletedBytes *int64 `json:"completedBytes"`
-	TotalBytes     *int64 `json:"totalBytes"`
-	ErrorCode      string `json:"errorCode,omitempty"`
+	Operation      string        `json:"operationId"`
+	Domain         string        `json:"domain"`
+	Generation     string        `json:"generation"`
+	Kind           string        `json:"kind"`
+	Phase          string        `json:"phase"`
+	UpdatedUnix    int64         `json:"updatedUnix"`
+	CompletedBytes *int64        `json:"completedBytes"`
+	TotalBytes     *int64        `json:"totalBytes"`
+	ErrorCode      string        `json:"errorCode,omitempty"`
+	PeerCapacity   *PeerCapacity `json:"peerCapacity,omitempty"`
 }
 
 // ExternalCopy is an original-age observation of a target readback. It is
@@ -297,7 +299,7 @@ func stableCode(code string) bool {
 	return true
 }
 func (r Report) supportsExternalAudit() bool {
-	return oneOf(r.Format, ExternalAuditReportFormat, PeerDiscoveryReportFormat, RestoreControlReportFormat)
+	return oneOf(r.Format, ExternalAuditReportFormat, PeerDiscoveryReportFormat, RestoreControlReportFormat, PeerCapacityReportFormat)
 }
 
 func (r Report) hasRestoreControl() bool {
@@ -326,7 +328,11 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 	if len(r.Commands) > 2048 || r.Format == ReportFormat && len(r.Commands) > 0 {
 		return ErrInvalid
 	}
-	if (r.Format == RestoreControlReportFormat) != r.hasRestoreControl() || r.Format == RestoreControlReportFormat && r.ConfigurationRevision == 0 {
+	// Emit only the highest format actually required by this snapshot.
+	hasCapacity := r.hasPeerCapacity()
+	if (r.Format == PeerCapacityReportFormat) != hasCapacity ||
+		(r.Format == RestoreControlReportFormat) != (!hasCapacity && r.hasRestoreControl()) ||
+		oneOf(r.Format, RestoreControlReportFormat, PeerCapacityReportFormat) && r.ConfigurationRevision == 0 {
 		return ErrInvalid
 	}
 	for _, c := range r.Commands {
@@ -361,7 +367,7 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 	}
 	seen = map[string]bool{}
 	for _, j := range r.Jobs {
-		if !storage.ID(j.Operation) || j.Domain != r.Domain || !storage.ID(j.Generation) || !oneOf(j.Kind, "SOURCE", "PEER", "UPLOAD", "SCRUB", "RESTORE", "MAINTENANCE") || !oneOf(j.Phase, "QUEUED", "RUNNING", "RETRY_WAIT", "PAUSED", "BLOCKED", "COMPLETE", "WITHDRAWN", "FAILED") || !validTime(j.UpdatedUnix) || j.UpdatedUnix > r.ObservedUnix || !stableCode(j.ErrorCode) || seen[j.Operation] {
+		if !storage.ID(j.Operation) || j.Domain != r.Domain || !storage.ID(j.Generation) || !oneOf(j.Kind, "SOURCE", "PEER", "UPLOAD", "SCRUB", "RESTORE", "MAINTENANCE") || !oneOf(j.Phase, "QUEUED", "RUNNING", "RETRY_WAIT", "PAUSED", "BLOCKED", "COMPLETE", "WITHDRAWN", "FAILED") || !validTime(j.UpdatedUnix) || j.UpdatedUnix > r.ObservedUnix || !stableCode(j.ErrorCode) || seen[j.Operation] || !j.validPeerCapacity() {
 			return ErrInvalid
 		}
 		if j.TotalBytes != nil && (*j.TotalBytes < 0 || *j.TotalBytes > MaxSafeInteger) || j.CompletedBytes != nil && (*j.CompletedBytes < 0 || *j.CompletedBytes > MaxSafeInteger) || j.TotalBytes != nil && j.CompletedBytes != nil && *j.CompletedBytes > *j.TotalBytes {

@@ -200,6 +200,14 @@ func (r *Registry) report(ctx context.Context, p Principal, tenant, node, domain
 			state = "STALE"
 		}
 		out = ReportView{Format: "outpost-management-report-view-1", Node: node, Tenant: tenant, Domain: domain, Sequence: report.Sequence, ConfigurationRevision: report.ConfigurationRevision, ObservedUnix: report.ObservedUnix, InventoryState: report.InventoryState, ExternalState: report.ExternalState, ExternalCopies: report.ExternalCopies, State: state, DocumentDigest: pointer.Digest, Generations: report.Generations, Jobs: report.Jobs, Commands: report.Commands, Space: report.Space}
+		if report.Format == PeerCapacityReportFormat {
+			out.Format = "outpost-management-report-view-9"
+			// A pending observation may outlive its policy. Keep it as
+			// history without treating a different revision as current.
+			if s.Configurations[node].Revision != report.ConfigurationRevision {
+				out.State = "STALE"
+			}
+		}
 		if report.Format == RestoreControlReportFormat {
 			out.Format = "outpost-management-report-view-8"
 		}

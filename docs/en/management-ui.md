@@ -67,6 +67,12 @@ Select a worker and a domain. Under **Peer discovery**, look for the peer and di
 
 An empty queue can mean the scan has yet to finish. Check the jobs for transfers and check complete copies for the generation you need. A discovery count certifies neither. The console hides routes when the report and policy no longer match. Missing or older reports and unavailable journals leave discovery unknown. Refresh a stale report before using the historical rows to decide what to do.
 
+## How much space did a transfer lack?
+
+On the current queue page, find a peer transfer blocked for space. The details below the table show its direction, attempt, time and the shortfalls for data, temporary files and the shared limit. For example, a shortfall of 1 MiB for data and 1 MiB for the shared limit may describe the same 1 MiB. Never add them. A zero applies only to that particular limit.
+
+An unknown amount can mean that the worker has no matching measurement or that reporting is disabled. A stale report describes an earlier attempt. Check the receiver again before retrying. Do not remove backups on the strength of a historical value.
+
 ## Why an upload stopped
 
 Check the observation time, then the job’s error column. For `TARGET_CREDENTIALS_MISSING`, configure credentials locally on the worker assigned to that target. For `TARGET_AUTH`, check permissions. For `TARGET_CAPACITY`, check the target quota and object size limit before changing local storage. For conflicts or failed integrity checks, keep the existing copies and verify which objects the plan requires. The code remains visible alongside the explanation when you change languages. A queued retry clears the old error. Only a later observation can confirm completion.

@@ -287,7 +287,9 @@ func (r *Reporter) enqueue(ctx context.Context, in Snapshot, check func(reporter
 			report.PeerDiscoveryState = in.PeerDiscoveryState
 			report.PeerDiscovery = in.PeerDiscovery
 		}
-		if report.hasRestoreControl() {
+		if report.hasPeerCapacity() {
+			report.Format = PeerCapacityReportFormat
+		} else if report.hasRestoreControl() {
 			report.Format = RestoreControlReportFormat
 		}
 		raw, e := SignReport(report, grant, r.signer, time.Now())

@@ -43,7 +43,7 @@ func (r *Registry) restoreControlDeadline(s registryState, enrollment Enrollment
 		return 0, err
 	}
 	now := time.Now()
-	if report.Format != RestoreControlReportFormat || report.Tenant != input.Tenant ||
+	if !oneOf(report.Format, RestoreControlReportFormat, PeerCapacityReportFormat) || report.Tenant != input.Tenant ||
 		report.EnrollmentRevision != enrollment.Revision || report.ConfigurationRevision != input.ExpectedRevision ||
 		!enrollment.Active(now) || now.Unix()-report.ObservedUnix > int64(maxAge/time.Second) {
 		return 0, ErrConflict

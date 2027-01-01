@@ -160,6 +160,16 @@ const words = {
     discoveryIncomplete: "Check the peer's complete generation inventory.",
     discoveryUpgrade: "Check reader compatibility before retrying.",
     jobs: "Queue",
+    peerCapacity: "Space shortfalls for jobs on this page",
+    peerCapacityHint:
+      "The limits overlap. Do not add the shortfalls. Check space and quotas on the receiving node before retrying.",
+    peerCapacityHistory: "Historical values from a stale report. Refresh to check the queue.",
+    peerRefusal: "Time of refusal",
+    peerAttempt: "Attempt number",
+    peerShortfall: "Shortfall in bytes",
+    peerData: "Data shortfall in bytes",
+    peerSpool: "Staging and metadata shortfall in bytes",
+    peerShared: "Shared limit shortfall in bytes",
     commandResults: "Worker results",
     commandHelp:
       "Only current grants are offered. The worker checks its local policy again. Admission is not completion.",
@@ -616,6 +626,16 @@ const words = {
     discoveryIncomplete: "Проверьте список полных поколений на соседнем узле.",
     discoveryUpgrade: "Проверьте совместимость версий перед повтором.",
     jobs: "Очередь",
+    peerCapacity: "Нехватка места для заданий на этой странице",
+    peerCapacityHint:
+      "Лимиты пересекаются. Не складывайте значения. Перед повтором проверьте место и квоты на принимающем узле.",
+    peerCapacityHistory: "Это данные из устаревшего отчёта. Обновите очередь.",
+    peerRefusal: "Время отказа",
+    peerAttempt: "Номер попытки",
+    peerShortfall: "Нехватка места в байтах",
+    peerData: "Не хватает для данных, байт",
+    peerSpool: "Не хватает для временных файлов и метаданных, байт",
+    peerShared: "Не хватает по общему лимиту, байт",
     commandResults: "Результаты воркера",
     commandHelp:
       "Доступны только действующие полномочия. Воркер повторно проверяет локальную политику. Приём команды не означает её завершения.",
@@ -1397,6 +1417,7 @@ function table(container, headers, rows, start = 0) {
     container.append(pager);
   }
   labelTable(wrap);
+  if (container.id === "jobs") renderPeerCapacity(container, grid, start);
   return wrap;
 }
 function button(key, action) {
@@ -2071,6 +2092,90 @@ async function sendSourceSchedule() {
   view.busy = null;
   if (!signal.aborted) renderSchedule();
 }
+
+const capacityView = "outpost-management-report-view-9";
+const peerRefused = (job) =>
+  job.kind === "PEER" && job.phase === "BLOCKED" && job.errorCode === "CAPACITY_BLOCKED";
+
+function validPeerCapacity(report) {
+  if (report.format !== capacityView)
+    return report.jobs.every((job) => job && !Object.hasOwn(job, "peerCapacity"));
+  const amount = (value, limit) =>
+    typeof value === "string" && /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= limit;
+  const seen = new Set();
+  let measured = false;
+  for (const job of report.jobs) {
+    if (
+      !coverageID(job?.operationId) ||
+      seen.has(job.operationId) ||
+      job.domain !== report.domain ||
+      !coverageID(job.generation)
+    )
+      return false;
+    seen.add(job.operationId);
+    if (!Object.hasOwn(job, "peerCapacity")) continue;
+    const c = job.peerCapacity;
+    if (
+      !peerRefused(job) ||
+      job.completedBytes !== null ||
+      job.totalBytes !== null ||
+      !coverageTime(job.updatedUnix) ||
+      job.updatedUnix > report.observedUnix ||
+      !c ||
+      typeof c !== "object" ||
+      Array.isArray(c) ||
+      Object.keys(c).length !== 5 ||
+      !["PUSH", "PULL"].includes(c.direction) ||
+      !positiveInteger(c.attempt) ||
+      !amount(c.dataBytes, 1n << 60n) ||
+      !amount(c.spoolBytes, 1n << 60n) ||
+      !amount(c.sharedBytes, 1n << 61n) ||
+      (c.dataBytes === "0" && c.spoolBytes === "0" && c.sharedBytes === "0")
+    )
+      return false;
+    measured = true;
+  }
+  return measured;
+}
+
+// Keep the seven keyboard-navigable columns intact. A page turn replaces
+// the notes with the same slice of the same validated report as the rows.
+function renderPeerCapacity(container, grid, start) {
+  const report = state.report;
+  if (!report || state.loading || state.reportIssue) return;
+  const jobs = report.jobs.slice(start, start + 50).filter(peerRefused);
+  if (!jobs.length) return;
+  const panel = el("div");
+  panel.id = "peer-capacity";
+  const hint = el("p", tr("peerCapacityHint"));
+  hint.id = "peer-capacity-hint";
+  if (report.state === "STALE") hint.prepend(tr("peerCapacityHistory") + " ");
+  panel.append(localized("h4", "peerCapacity"), hint);
+  grid.setAttribute("aria-describedby", hint.id);
+  const formatter = new Intl.NumberFormat(lang);
+  const bytes = (value) => formatter.format(BigInt(value));
+  for (const job of jobs) {
+    const c = job.peerCapacity;
+    const fields = [
+      ["operationId", job.operationId],
+      ["generation", job.generation],
+      ["peerRefusal", date(job.updatedUnix)],
+    ];
+    if (c) {
+      const direction = tr(c.direction === "PUSH" ? "discoverySend" : "discoveryReceive");
+      fields.push(
+        ["mode", `${direction} (${c.direction})`],
+        ["peerAttempt", c.attempt],
+        ["peerData", bytes(c.dataBytes)],
+        ["peerSpool", bytes(c.spoolBytes)],
+        ["peerShared", bytes(c.sharedBytes)],
+      );
+    } else fields.push(["peerShortfall", null]);
+    pairs(panel, fields);
+  }
+  container.append(panel);
+}
+
 function checkReport(r, s) {
   if (
     r.node !== s.node ||
@@ -2081,11 +2186,12 @@ function checkReport(r, s) {
     !Array.isArray(r.jobs) ||
     r.jobs.length > 4096 ||
     (r.commands !== undefined && (!Array.isArray(r.commands) || r.commands.length > 2048)) ||
-    !/^outpost-management-report-view-[1-8]$/.test(r.format) ||
+    !/^outpost-management-report-view-[1-9]$/.test(r.format) ||
+    !validPeerCapacity(r) ||
     !validRestoreControls(r) ||
     !validDiscovery(r) ||
     (r.externalState !== undefined &&
-      (!/^outpost-management-report-view-[5678]$/.test(r.format) ||
+      (!/^outpost-management-report-view-[56789]$/.test(r.format) ||
         r.externalState !== "OBSERVED")) ||
     (r.externalCopies !== undefined &&
       (!Array.isArray(r.externalCopies) ||
@@ -2111,6 +2217,8 @@ async function loadDomain(pull = null) {
   invalidateConfigPreview();
   state.loading = true;
   clearRestoreControl();
+  $("peer-capacity")?.remove();
+  $("jobs").querySelector("table")?.removeAttribute("aria-describedby");
   retentionPanel.sync();
   renderDiscovery();
   state.pull = pull;
@@ -2588,7 +2696,7 @@ const discoveryPhases = new Map([
 function validDiscovery(report) {
   if (
     report.format !== "outpost-management-report-view-7" &&
-    !(report.format === restoreView && report.peerDiscoveryState !== undefined)
+    !(supportsRestoreControl(report) && report.peerDiscoveryState !== undefined)
   ) {
     return report.peerDiscoveryState === undefined && report.peerDiscovery === undefined;
   }
@@ -2726,7 +2834,7 @@ function renderDiscovery() {
 function validExternalAudit(copy, report) {
   const a = copy.audit;
   return (
-    /^outpost-management-report-view-[678]$/.test(report.format) &&
+    /^outpost-management-report-view-[6789]$/.test(report.format) &&
     copy.state === "OBSERVED_COMPLETE" &&
     a &&
     externalAuditLabels.has(a.state) &&
@@ -3197,6 +3305,7 @@ function commandCapability(policy, kind) {
 // Keep the two individual actions separate from the optional job field.
 // An empty job means the entire domain, which is never a restore fallback.
 const restoreView = "outpost-management-report-view-8";
+const supportsRestoreControl = (r) => r?.format === restoreView || r?.format === capacityView;
 const restoreLabels = new Map([
   ["AVAILABLE", "restoreAvailable"],
   ["PAUSING", "restorePausing"],
@@ -3205,9 +3314,10 @@ const restoreLabels = new Map([
 ]);
 function validRestoreControls(r) {
   const rows = r.commands || [];
-  if (r.format !== restoreView) return rows.every((c) => c && !Object.hasOwn(c, "restoreControl"));
+  if (!supportsRestoreControl(r))
+    return rows.every((c) => c && !Object.hasOwn(c, "restoreControl"));
   if (
-    !Array.isArray(r.commands) ||
+    (r.format === restoreView && !Array.isArray(r.commands)) ||
     !positiveInteger(r.configurationRevision) ||
     !positiveInteger(r.sequence) ||
     !coverageID(r.documentDigest) ||
@@ -3249,7 +3359,7 @@ function validRestoreControls(r) {
       return false;
     hasControl = true;
   }
-  return hasControl;
+  return hasControl || r.format === capacityView;
 }
 function restoreAction() {
   const value = $("kind").value;
@@ -3259,12 +3369,12 @@ function restoreChoices(action) {
   const report = state.report;
   if (
     !["pause", "resume"].includes(action) ||
-    report?.format !== restoreView ||
+    !supportsRestoreControl(report) ||
     queueJobDeadline(action) <= Date.now() ||
     !state.nodes.some((n) => n.node === report.node && n.class === "trusted" && !n.revoked)
   )
     return [];
-  return report.commands.filter(
+  return (report.commands || []).filter(
     (c) => c.restoreControl === (action === "pause" ? "AVAILABLE" : "PAUSED"),
   );
 }
@@ -3276,7 +3386,7 @@ function followsReport(next, current) {
         next.observedUnix === current.observedUnix;
 }
 function rememberControlReport(r) {
-  if (!state.controlHead && r.format !== restoreView) return;
+  if (!state.controlHead && !supportsRestoreControl(r)) return;
   const previous = state.controlHead || state.report;
   if (previous && !followsReport(r, previous)) throw new Error("RESTORE_CHANGED");
   const { sequence, documentDigest, observedUnix } = r;
@@ -3329,10 +3439,10 @@ async function recheckControl(record, interrupted) {
   rememberControlReport(r);
   const b = record.body;
   if (
-    r.format !== restoreView ||
+    !supportsRestoreControl(r) ||
     r.state !== "CURRENT" ||
     r.configurationRevision !== b.expectedConfigurationRevision ||
-    !r.commands.some(
+    !r.commands?.some(
       (c) =>
         c.operationId === b.restoreOperationId &&
         c.envelopeDigest === b.restoreEnvelopeDigest &&

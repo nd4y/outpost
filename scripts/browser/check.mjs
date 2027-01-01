@@ -25,7 +25,7 @@ const fixture = path.join(root, "fixture");
 const log = await fs.open(path.join(root, "fixture.log"), "wx", 0o600);
 const child = spawn(
   binary,
-  ["-test.run=^TestManagementBrowserFixture$", "-test.v", "-test.timeout=240s"],
+  ["-test.run=^TestManagementBrowserFixture$", "-test.v", "-test.timeout=370s"],
   { env: { ...process.env, OUTPOST_BROWSER_FIXTURE: fixture }, stdio: ["ignore", log.fd, log.fd] },
 );
 let spawnError;
@@ -509,6 +509,195 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
+async function checkPeerCapacity(view, meta, domainURL) {
+  await view.goto(meta.url);
+  const url = domainURL + "/report";
+  const base = await readReply(view, url, "GET", 200, () => selectScope(view, meta));
+  const jobs = view.locator("#jobs");
+  const panel = jobs.locator("#peer-capacity");
+  const notes = panel.locator("dl");
+  assert.equal(base.jobs.length, 61);
+  assert.equal(await panel.count(), 0);
+
+  const push = {
+    direction: "PUSH",
+    attempt: 3,
+    dataBytes: "1152921504606846976",
+    spoolBytes: "1152921504606846976",
+    sharedBytes: "2305843009213693952",
+  };
+  const pull = {
+    direction: "PULL",
+    attempt: 5,
+    dataBytes: "9007199254740993",
+    spoolBytes: "0",
+    sharedBytes: "17",
+  };
+  const report = {
+    ...base,
+    format: "outpost-management-report-view-9",
+    state: "CURRENT",
+    sequence: base.sequence + 1,
+    documentDigest: "b".repeat(64),
+    observedUnix: Math.floor(Date.now() / 1000),
+    peerDiscoveryState: "UNAVAILABLE",
+    commands: [
+      {
+        operationId: "c".repeat(64),
+        envelopeDigest: "d".repeat(64),
+        generation: meta.generation,
+        kind: "restore",
+        restoreControl: "AVAILABLE",
+        phase: "QUEUED",
+        startedUnix: meta.observedUnix,
+        finishedUnix: 0,
+        verifiedUnix: 0,
+        attempts: 0,
+        nextAttemptMillis: 0,
+        verifiedObjects: 0,
+        totalObjects: 0,
+      },
+    ],
+    jobs: structuredClone(base.jobs),
+  };
+  for (const index of [2, 3, 50])
+    Object.assign(report.jobs[index], { phase: "BLOCKED", errorCode: "CAPACITY_BLOCKED" });
+  report.jobs[2].peerCapacity = push;
+  report.jobs[50].peerCapacity = pull;
+  let requests = 0;
+  let reply;
+  await view.route(url, (route) => {
+    requests++;
+    assert.equal(route.request().method(), "GET");
+    return reply ? route.fulfill({ json: reply }) : route.abort("failed");
+  });
+  const refresh = async (json, error) => {
+    reply = json;
+    await Promise.all([view.waitForRequest(url), view.locator("#refresh").press("Enter")]);
+    await contains(view, error ? '#notice[data-level="error"]' : "#notice", error || "View loaded");
+    if (error) assert.equal(await panel.count(), 0);
+  };
+  await refresh(report);
+  assert.equal(await view.locator('#kind option[value="pauseRestore"]').count(), 1);
+  assert.equal(
+    await view.locator("#discovery-state").getAttribute("data-state"),
+    "discoveryUnknown",
+  );
+  const checkPage = async (index, capacity, ru) => {
+    const row = report.jobs[index];
+    const expected = await view.evaluate(
+      ({ updatedUnix, locale, amounts }) => [
+        new Date(updatedUnix * 1000).toLocaleString(locale, { timeZoneName: "short" }),
+        ...amounts.map((v) => BigInt(v).toLocaleString(locale)),
+      ],
+      {
+        updatedUnix: row.updatedUnix,
+        locale: ru ? "ru" : "en",
+        amounts: [capacity.dataBytes, capacity.spoolBytes, capacity.sharedBytes],
+      },
+    );
+    const values = await notes.first().locator("dd").allTextContents();
+    assert.deepEqual(values.slice(0, 3), [row.operationId, row.generation, expected[0]]);
+    assert(values[3].endsWith("(" + capacity.direction + ")"));
+    assert.deepEqual(values.slice(4), [String(capacity.attempt), ...expected.slice(1)]);
+    assert.equal(await jobs.locator("thead th").count(), 7);
+    assert.equal(
+      await jobs.locator("table").getAttribute("aria-describedby"),
+      "peer-capacity-hint",
+    );
+    assert(
+      await panel.evaluate(
+        (n) =>
+          innerWidth === 320 &&
+          document.documentElement.scrollWidth <= innerWidth &&
+          [...n.querySelectorAll("dt,dd")].every((field) => field.scrollWidth <= field.clientWidth),
+      ),
+    );
+  };
+  for (const locale of ["en", "ru"]) {
+    const ru = locale === "ru";
+    await view.locator("#language").selectOption(locale);
+    assert.equal(await notes.count(), 2);
+    await checkPage(2, push, ru);
+    assert.match(await panel.innerText(), ru ? /Не складывайте/ : /Do not add/);
+    assert.equal(
+      await notes.last().locator("dd").last().innerText(),
+      ru ? "Неизвестно" : "Unknown",
+    );
+    assert.equal(await notes.last().locator("dd").first().innerText(), report.jobs[3].operationId);
+    const next = jobs.getByRole("button", { name: ru ? "Следующая страница" : "Next page" });
+    await next.press("Enter");
+    await jobs.locator('.table-wrap[data-page="2 / 2"]:focus-visible').waitFor();
+    assert.equal(await notes.count(), 1);
+    await checkPage(50, pull, ru);
+    await view.keyboard.press("Tab");
+    const back = jobs.getByRole("button", { name: ru ? "Предыдущая страница" : "Previous page" });
+    assert(await back.evaluate((b) => b.matches(":focus-visible")));
+    await view.keyboard.press("Enter");
+    await jobs.locator('.table-wrap[data-page="1 / 2"]:focus-visible').waitFor();
+    assert.equal(await notes.count(), 2);
+  }
+  assert.equal(requests, 1);
+  await view.locator("#language").selectOption("en");
+  await refresh({ ...report, state: "STALE" });
+  await contains(view, "#peer-capacity", "stale report");
+  await checkPage(2, push, false);
+  assert.equal(await view.locator('#kind option[value="pauseRestore"]').count(), 0);
+  await refresh(null, "Connection unavailable");
+
+  // A malformed amount even on a later page invalidates the response.
+  // Never reuse the previous amounts when the replacement failed.
+  const plain = { ...report, sequence: report.sequence + 1, documentDigest: "e".repeat(64) };
+  delete plain.commands;
+  delete plain.peerDiscoveryState;
+  const badJob = (patch) => ({
+    ...plain,
+    jobs: plain.jobs.map((job, i) => (i === 50 ? { ...job, ...patch } : job)),
+  });
+  for (const invalid of [
+    { ...plain, format: "outpost-management-report-view-7", peerDiscoveryState: "UNAVAILABLE" },
+    { ...plain, configurationRevision: 0 },
+    { ...plain, jobs: base.jobs },
+    badJob({ domain: meta.otherDomain }),
+    badJob({ operationId: report.jobs[2].operationId }),
+    badJob({ kind: "UPLOAD" }),
+    badJob({ updatedUnix: report.observedUnix + 1 }),
+    badJob({ completedBytes: 0 }),
+    badJob({ peerCapacity: null }),
+    ...[
+      { attempt: 0 },
+      { direction: "pull" },
+      { extra: 1 },
+      { spoolBytes: undefined },
+      { dataBytes: 4 },
+      { dataBytes: "01" },
+      { dataBytes: "1152921504606846977" },
+      { sharedBytes: "2305843009213693953" },
+      { dataBytes: "0", sharedBytes: "0" },
+    ].map((patch) => badJob({ peerCapacity: { ...pull, ...patch } })),
+  ])
+    await refresh(invalid, "Invalid input or response");
+  await refresh(plain);
+  await checkPage(2, push, false);
+  assert.equal(await view.locator('#kind option[value="pauseRestore"]').count(), 0);
+  const secondOnly = {
+    ...plain,
+    sequence: plain.sequence + 1,
+    documentDigest: "f".repeat(64),
+    jobs: [...base.jobs.slice(0, 50), ...plain.jobs.slice(50)],
+  };
+  await refresh(secondOnly);
+  assert.equal(await panel.count(), 0);
+  assert.equal(await jobs.locator("table").getAttribute("aria-describedby"), null);
+  await jobs.getByRole("button", { name: "Next page" }).press("Enter");
+  await checkPage(50, pull, false);
+  await view.locator("#domain").selectOption(meta.otherDomain);
+  assert.equal(await panel.count(), 0);
+  await contains(view, "#notice", "View loaded");
+  await contains(view, "#report-state", "No signed report");
+  assert.equal(await jobs.locator("tbody tr").count(), 0);
+}
+
 async function checkReportPull(page, meta, domainURL) {
   const url = domainURL + "/report-pull";
   const panel = page.locator("#report-pull");
@@ -1987,6 +2176,16 @@ try {
     observePage(view);
     try {
       await checkPeerDiscovery(view, meta, domainURL, selectScope);
+    } finally {
+      await isolated.close();
+    }
+  });
+  await test("peer capacity shortfalls stay exact and scoped to the visible queue page", async () => {
+    const isolated = await context("owner", { viewport: { width: 320, height: 800 } });
+    const view = await isolated.newPage();
+    observePage(view);
+    try {
+      await checkPeerCapacity(view, meta, domainURL);
     } finally {
       await isolated.close();
     }
@@ -5615,10 +5814,12 @@ try {
   await persistentBrowser?.close();
   await browser?.close();
   child.kill("SIGTERM");
-  const result = await Promise.race([exited, delay(5000).then(() => null)]);
-  if (!result) {
-    child.kill("SIGKILL");
+  let stopTimer;
+  try {
+    stopTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
     await exited;
+  } finally {
+    clearTimeout(stopTimer);
   }
   await log.close();
 }
