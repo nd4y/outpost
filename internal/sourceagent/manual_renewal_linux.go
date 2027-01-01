@@ -82,10 +82,14 @@ type manualRenewalPlan struct {
 }
 
 func (a *Agent) manualPlan(ctx context.Context, path, anchor, materials string) (manualRenewalPlan, error) {
-	var zero manualRenewalPlan
 	if _, err := a.store.Read("schedule.json"); !errors.Is(err, os.ErrNotExist) {
-		return zero, ErrUnsupported
+		return manualRenewalPlan{}, ErrUnsupported
 	}
+	return a.directRenewalPlan(ctx, path, anchor, materials)
+}
+
+func (a *Agent) directRenewalPlan(ctx context.Context, path, anchor, materials string) (manualRenewalPlan, error) {
+	var zero manualRenewalPlan
 	head, err := a.directHead(true)
 	if err != nil {
 		return zero, err
@@ -128,6 +132,19 @@ func (a *Agent) manualPlan(ctx context.Context, path, anchor, materials string) 
 		r.Approval = storage.Hash(body)
 	}
 	return manualRenewalPlan{r, raw, head.Signature}, nil
+}
+
+func (a *Agent) admitDirectRenewal(ctx context.Context) error {
+	var err error
+	a.budget, err = diskbudget.OpenAt(a.root, ctx, ".", a.b.Limits, false)
+	if err != nil {
+		return err
+	}
+	if err = a.budget.Reconcile(ctx, a.b.Limits); err != nil {
+		return err
+	}
+	a.store.Admit = a.admission("state")
+	return nil
 }
 
 func reviewManualRenewal(ctx context.Context, b Bootstrap, path, approval string) (ManualRenewal, error) {
@@ -174,14 +191,9 @@ func reviewManualRenewal(ctx context.Context, b Bootstrap, path, approval string
 				return ErrUnsupported
 			}
 		}
-		a.budget, err = diskbudget.OpenAt(a.root, ctx, ".", b.Limits, false)
-		if err != nil {
+		if err = a.admitDirectRenewal(ctx); err != nil {
 			return err
 		}
-		if err = a.budget.Reconcile(ctx, b.Limits); err != nil {
-			return err
-		}
-		a.store.Admit = a.admission("state")
 		// Recheck after possible waits for admission, under both locks.
 		checked, err := a.manualPlan(ctx, path, anchor, materials)
 		if err != nil {

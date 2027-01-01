@@ -44,6 +44,20 @@ class SourceRenewalAgentTests(unittest.TestCase):
 
     def cli(self, argv, **kwargs):
         command = argv[1]
+        if command in ("source-schedule-renewal-preview", "source-schedule-renewal-apply"):
+            self.assertEqual(argv[4], "--input")
+            path = Path(argv[5])
+            self.assertEqual((path.parent, path.stat().st_mode & 0o777), (self.checkpoints, 0o600))
+            self.assertEqual(json.loads(path.read_bytes()),
+                             dict(format="outpost-source-schedule-renewal-input-1", authorityFile=str(self.path),
+                                  previousPolicyFile=str(self.previous), policyFile=str(self.policy)))
+            self.assertIn(b"\\u0026", path.read_bytes())
+            self.commands.append(command)
+            self.changes.append(argv)
+            if command.endswith("apply"):
+                self.assertEqual(list(argv[6:]), ["--sha256", self.approval])
+                self.install()
+            return SimpleNamespace(stdout=json.dumps(dict(self.envelope, result=self.preview)).encode())
         if command not in ("source-renewal-preview", "source-renewal-apply"):
             return fixture.SourceScheduleAgentTests.cli(self, argv, **kwargs)
         self.commands.append(command)
@@ -67,6 +81,69 @@ class SourceRenewalAgentTests(unittest.TestCase):
         fresh = adapter.Agent(self.agent.op, self.agent.profile, self.checkpoints)
         fresh.revision = self.agent.revision
         return fresh
+
+    def schedule_pair(self):
+        self.previous = fixture.write(self.checkpoints.parent / "old-policy.json", dict(revision=1))
+        self.policy = fixture.write(self.checkpoints.parent / "next-политика & 2.json", dict(revision=2))
+        self.review.update(format="outpost-source-schedule-renewal-review-1",
+                           schedule=dict(self.config, revision=3, enabled=False),
+                           previousPolicy=digest(self.previous), policy=digest(self.policy),
+                           policyRevision=4, policyExpiresUnix=self.candidate["expiresUnix"])
+        self.agent.schedule_owned = True
+        self.agent.bind_renewal(self.previous, self.policy)
+
+    def test_schedule_review_pins_both_policies_and_uses_private_request(self):
+        self.schedule_pair()
+        _, pending = self.agent.renewal_review(self.path)
+        self.assertEqual(pending, self.review)
+        with self.assertRaises(RuntimeError):
+            self.agent.schedule_head(0, "")
+        result = self.agent.renewal_apply(self.approval)
+        self.assertTrue(result["applied"])
+        self.assertEqual(self.commands, ["source-schedule-renewal-preview"] * 2
+                         + ["source-schedule-renewal-apply", "source-schedule-renewal-preview"])
+        self.assertEqual(self.agent.schedule_head(0, "")["phase"], "IDLE")
+        self.assertTrue(all(not Path(args[5]).exists() for args in self.changes))
+        with self.assertRaises(RuntimeError):
+            self.agent.renewal_apply(self.approval)
+        with self.assertRaises(RuntimeError):
+            self.agent.capture(0)
+
+    def test_schedule_review_rejects_replaced_policies_and_invalid_schedule_fields(self):
+        self.schedule_pair()
+        original = self.review.copy()
+        for change in (dict(policyRevision=True), dict(policyExpiresUnix=self.now + 3700),
+                       dict(previousPolicy="c"*64), dict(policy="0"*64),
+                       dict(format="outpost-source-renewal-review-1"), dict(extra=True),
+                       dict(schedule=dict(original["schedule"], enabled=True)),
+                       dict(schedule=dict(original["schedule"], assignmentDigest="f"*64))):
+            self.preview = dict(original, **change)
+            with self.assertRaises(RuntimeError):
+                self.agent.renewal_review(self.path)
+        self.preview = original
+        self.agent.renewal_review(self.path)
+        for path in (self.previous, self.policy):
+            raw = path.read_bytes()
+            path.write_bytes(raw + b" ")
+            with self.assertRaises(RuntimeError):
+                self.agent.renewal_apply(self.approval)
+            path.write_bytes(raw)
+        self.assertNotIn("source-schedule-renewal-apply", self.commands)
+
+    def test_schedule_reopened_pin_refuses_policy_drift_and_mixed_modes(self):
+        self.schedule_pair()
+        self.install()
+        self.agent.renewal_review(self.path)
+        self.assertEqual(self.agent.validate(), 1 << 20)
+        self.agent.schedule_owned = False
+        with self.assertRaises(RuntimeError):
+            self.agent.validate()
+        self.agent.schedule_owned = True
+        self.policy.write_bytes(b"{}")
+        with self.assertRaises(RuntimeError):
+            self.agent.validate()
+        with self.assertRaises(ValueError):
+            self.agent.bind_renewal(self.previous, self.policy)
 
     def test_exact_consent_rechecks_preview_and_readback_without_capture(self):
         files = [self.anchor, self.agent.profile, self.path, self.journal]

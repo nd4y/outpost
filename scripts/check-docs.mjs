@@ -99,6 +99,18 @@ assert(
     "grep -q '^--- PASS: TestSourceConsoleManualRenewalRestoresBothGenerations '",
   ),
 );
+assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_OUTAGE_FLOW=1"));
+assert(consoleWorkflow.includes("-run '^TestSourceConsoleExpiredProposalAfterOutage$'"));
+assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_RENEWAL_FLOW=1"));
+assert(
+  consoleWorkflow.includes("-run '^TestSourceConsoleScheduleRenewalRestoresBothGenerations$'"),
+);
+assert(
+  consoleWorkflow.includes(
+    "grep -q '^--- PASS: TestSourceConsoleScheduleRenewalRestoresBothGenerations '",
+  ),
+);
+
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -134,6 +146,156 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-17", "REQ-45"],
+    "cmd/outpost/manual_renewal_linux_test.go",
+    "TestCLISourceScheduleRenewalRequiresExactAgreement",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_renewal_linux_test.go",
+    "TestSourceScheduleRenewalPreservesCheckpointAndReopens",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_renewal_linux_test.go",
+    "TestSourceScheduleRenewalReadbackAfterInterruptedPass",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_renewal_linux_test.go",
+    "TestSourceScheduleRenewalExpiredAnchor",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_renewal_linux_test.go",
+    "TestSourceScheduleRenewalRejectsPolicyChanges",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/schedule_renewal_linux_test.go",
+    "TestSourceScheduleRenewalRequiresQuietLocalSchedule",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-44", "REQ-49"],
+    "internal/sourceagent/schedule_renewal_process_linux_test.go",
+    "TestSourceConsoleScheduleRenewalRestoresBothGenerations",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_check_renewal_is_exact_online_and_read_only",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_renewal_binds_review_fields_and_private_paths_before_io",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_renewal_rejects_wider_scope_or_different_embedded_grant",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_renewal_rechecks_all_files_and_deadline_after_get",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_renewal_restore_preserves_interlock_and_offline_deadline",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_renewal_active_pair_detects_drift_and_forbids_delegation",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-48"],
+    "scripts/test_source_control.py",
+    "test_renewal_failed_interlock_does_not_replace_pin",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_scheduled_review_shows_both_policies_and_preserves_receiver_consent",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_scheduled_review_rejects_mixed_modes_and_unbound_policy",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_scheduled_review_requires_a_disabled_local_configuration",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_scheduled_installation_notice_leaves_resume_explicit",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_agent.py",
+    "test_schedule_review_pins_both_policies_and_uses_private_request",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_agent.py",
+    "test_schedule_review_rejects_replaced_policies_and_invalid_schedule_fields",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_agent.py",
+    "test_schedule_reopened_pin_refuses_policy_drift_and_mixed_modes",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_schedule_consent_checks_online_before_any_local_change",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_schedule_lost_reply_needs_the_exact_persisted_successor",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_schedule_rejects_unsolicited_install_and_missing_or_changed_anchor",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_schedule_pending_before_cli_requires_another_confirmation",
+  ],
+  [
+    ["REQ-17", "REQ-44", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_schedule_renewal_cannot_take_a_delegation_or_pass",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_enrollment_limits.py",
+    "test_scan_description_tracks_enrollment_limits_in_both_languages",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_expired_unapplied_consent_needs_fresh_signed_predecessor_and_consent",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_expired_applied_consent_can_renew_only_from_exact_approved_successor",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-41", "REQ-49"],
+    "internal/sourceagent/schedule_outage_process_linux_test.go",
+    "TestSourceConsoleExpiredProposalAfterOutage",
+  ],
   [
     ["REQ-37", "REQ-45", "REQ-49"],
     "scripts/browser/check.mjs",

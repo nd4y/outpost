@@ -12,19 +12,26 @@ import (
 )
 
 func TestCLISourceManualRenewalRequiresExactAgreement(t *testing.T) {
-	const preview = "source-renewal-preview"
-	const apply = "source-renewal-apply"
+	checkSourceRenewalCLI(t, "source-renewal-preview", "source-renewal-apply", "SIGNED_AUTHORITY")
+}
+
+func TestCLISourceScheduleRenewalRequiresExactAgreement(t *testing.T) {
+	checkSourceRenewalCLI(t, "source-schedule-renewal-preview", "source-schedule-renewal-apply", "RENEWAL")
+}
+
+func checkSourceRenewalCLI(t *testing.T, preview, apply, input string) {
+	t.Helper()
 	ctx := t.Context()
 	help, err := run(ctx, []string{"help"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, usage := range []string{
-		preview + " --bootstrap FILE --input SIGNED_AUTHORITY",
-		apply + " --bootstrap FILE --input SIGNED_AUTHORITY --sha256 APPROVAL",
+		preview + " --bootstrap FILE --input " + input,
+		apply + " --bootstrap FILE --input " + input + " --sha256 APPROVAL",
 	} {
 		if !slices.Contains(help.(map[string]any)["commands"].([]string), usage) {
-			t.Fatal("missing manual renewal help")
+			t.Fatal("missing renewal help")
 		}
 	}
 	dir := t.TempDir()

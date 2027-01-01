@@ -12,7 +12,7 @@ import stat
 import time
 from urllib.parse import urlsplit
 
-from source_console_agent import (absolute, assignment_metadata, binary, decode, identifier,
+from source_console_agent import (_renewal_candidate, absolute, assignment_metadata, binary, decode, identifier,
                                   integer, observation_data, private, read, receiver_window, refusal_data, require)
 
 
@@ -68,7 +68,8 @@ class PinnedControl:
         self.policy_path = absolute(POLICY)
         self.pin = self._original = read(self.policy_path, LIMIT)
         policy = decode(self.pin)
-        self.authority = read(absolute(PRIVATE / "authority.json"), 16 << 10)
+        self._renewal_path = None
+        self.authority = self._anchor = read(absolute(PRIVATE / "authority.json"), 16 << 10)
         grant = decode(self.authority)
         self.receiver = identifier(grant["ingress"])
         require(policy["node"] == self.receiver and policy["ingress"] == [grant])
@@ -105,12 +106,16 @@ class PinnedControl:
 
     def _local_pin(self):
         require(read(absolute(POLICY), LIMIT) == self._original
-                and read(absolute(PRIVATE / "authority.json"), 16 << 10) == self.authority)
-        active = self._original if self.policy_path == POLICY else self._slot(self.policy_path)
-        require(active == self.pin)
+                and read(absolute(PRIVATE / "authority.json"), 16 << 10) == self._anchor)
+        if self._renewal_path is not None:
+            require(read(absolute(self._renewal_path), 16 << 10) == self.authority
+                    and read(absolute(self.policy_path), LIMIT) == self.pin)
+        else:
+            active = self._original if self.policy_path == POLICY else self._slot(self.policy_path)
+            require(active == self.pin)
 
-    def _successor(self, raw):
-        policy, grant = decode(raw), decode(self.authority)
+    def _successor(self, raw, authority):
+        policy, grant = decode(raw), decode(authority)
         require(policy["format"] in ("outpost-control-1", "outpost-control-2")
                 and policy["node"] == self.receiver and policy["ingress"] == [grant]
                 and len(policy["domains"]) == 1)
@@ -118,10 +123,67 @@ class PinnedControl:
         # A Go RawMessage preserves the grant bytes. JSON equality alone also
         # accepts different encodings and even true in place of the integer 1.
         parts = re.split(rb'"ingress"\s*:\s*\[\s*', raw, maxsplit=2)
-        require(len(parts) == 2 and parts[1].startswith(self.authority))
+        require(len(parts) == 2 and parts[1].startswith(authority))
         revision = integer(policy["revision"], self.revision + 1, (1 << 53) - 1)
         start, end = receiver_window(policy, grant)
-        return revision, start, end
+        return revision, start, end, policy["expiresUnix"]
+
+    def _renewal_pair(self, authority_path, policy_path, review, applied):
+        # The Go review verifies both signatures and the previous policy. Keep
+        # the installation files fixed even when their original window ended.
+        require(self._renewal_path is None and self.policy_path == POLICY
+                and isinstance(authority_path, Path) and isinstance(policy_path, Path)
+                and isinstance(review, dict) and review["format"] == "outpost-source-schedule-renewal-review-1"
+                and review["applied"] is applied)
+        self._local_pin()
+        reserved = {POLICY, PRIVATE / "authority.json", self.marker,
+                    self.marker.parent / "policy-0.json", self.marker.parent / "policy-1.json"}
+        require(authority_path != policy_path and not reserved.intersection((authority_path, policy_path)))
+        authority = read(absolute(authority_path), 16 << 10)
+        raw = read(absolute(policy_path), LIMIT)
+        require(review["anchorDigest"] == hashlib.sha256(self._anchor).hexdigest()
+                and review["candidateDigest"] == hashlib.sha256(authority).hexdigest()
+                and review["policy"] == hashlib.sha256(raw).hexdigest())
+        anchor = decode(self._anchor)
+        grant = _renewal_candidate(authority, anchor)
+        require(grant["format"] == "outpost-ingress-authority-1"
+                and grant["profile"] == identifier(review["profile"])
+                and grant["revision"] == integer(review["candidateRevision"])
+                and grant["notBefore"] == integer(review["candidateNotBefore"])
+                and grant["expiresUnix"] == integer(review["candidateExpiresUnix"], anchor["expiresUnix"] + 1))
+        revision, start, end, expiry = self._successor(raw, authority)
+        require(revision == integer(review["policyRevision"]) and expiry == integer(review["policyExpiresUnix"])
+                and start <= time.time() < end)
+        return authority, raw, revision, start, end
+
+    def check_renewal(self, authority_path, policy_path, review) -> None:
+        """Check the exact proposed pair online without changing either pin or the interlock."""
+        try:
+            proposal = self._renewal_pair(authority_path, policy_path, review, False)
+            client = http.client.HTTPSConnection(self.host, self.port, context=self.tls, timeout=3)
+            try:
+                client.request("GET", "/v1/config/" + self.receiver, headers={"Accept": "application/json"})
+                with client.getresponse() as reply:
+                    received = bounded_body(reply, LIMIT)
+            finally:
+                client.close()
+            require(self._renewal_pair(authority_path, policy_path, review, False) == proposal
+                    and received == proposal[1])
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, http.client.HTTPException):
+            raise ValueError("invalid source schedule renewal") from None
+
+    def select_renewal(self, authority_path, policy_path, review, *, restore=False) -> None:
+        """Reopen only a locally applied pair. A fresh switch needs a matching refresh before offline use."""
+        try:
+            require(type(restore) is bool)
+            pair = self._renewal_pair(authority_path, policy_path, review, True)
+            if not restore:
+                self.interlock()
+                require(self._renewal_pair(authority_path, policy_path, review, True) == pair)
+            self.authority, self.pin, self.revision, self.start, self.end = pair
+            self._renewal_path, self.policy_path = authority_path, policy_path
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            raise ValueError("invalid applied schedule renewal") from None
 
     def interlock(self):
         self.blocked = True
@@ -130,11 +192,12 @@ class PinnedControl:
     def select_reviewed(self, path, digest, restore=False) -> None:
         """Select only a slot already approved by the local schedule transaction."""
         try:
-            require(type(restore) is bool and (not restore or self.policy_path == POLICY or self.blocked))
+            require(self._renewal_path is None and type(restore) is bool
+                    and (not restore or self.policy_path == POLICY or self.blocked))
             self._local_pin()
             raw = self._slot(path)
             require(hashlib.sha256(raw).hexdigest() == identifier(digest))
-            revision, start, end = self._successor(raw)
+            revision, start, end, _ = self._successor(raw, self.authority)
             if not restore:
                 require(start <= time.time() < end)
                 self.interlock()
@@ -144,6 +207,8 @@ class PinnedControl:
             raise ValueError("invalid reviewed receiver policy") from None
 
     def _schedule_path(self, grant):
+        # A local renewal does not authorize dispatch or any signed response to it.
+        require(self._renewal_path is None)
         tenant = identifier(grant["tenant"])
         domain = identifier(grant["trust"]["domain"])
         return f"/api/v1/tenants/{tenant}/nodes/{self.receiver}/domains/{domain}/source-schedule"
@@ -160,7 +225,7 @@ class PinnedControl:
                 client.request("GET", "/v1/config/" + self.receiver, headers={"Accept": "application/json"})
                 with client.getresponse() as reply:
                     raw = bounded_body(reply, LIMIT)
-                _, start, end = self._successor(raw)
+                _, start, end, _ = self._successor(raw, self.authority)
                 self._local_pin()
                 require(start <= time.time() < end)
                 client.request("GET", path + "/assignment", headers={"Accept": "application/json"})

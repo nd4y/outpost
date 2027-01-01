@@ -39,6 +39,20 @@ On later restarts supply the same signed successor. If the reply was lost, reope
 
 For diagnostics, `source-renewal-preview --bootstrap FILE --input SIGNED_AUTHORITY` returns the local review or an exact installed match. `source-renewal-apply --bootstrap FILE --input SIGNED_AUTHORITY --sha256 APPROVAL` accepts only the digest of the reviewed transition. A changed journal or proposal invalidates the approval. Both commands require private files and do not contact the receiver.
 
+## Renew a paused local schedule in the source panel
+
+Use this path only for an installed, locally owned schedule on one direct source and one trusted receiver. It also works after the original grant expires if the schedule is already paused and settled. A delegated assignment, relay, unfinished operation, change of identity or changed permissions requires its own procedure. The configured offline deadline still applies.
+
+1. Pause the schedule and wait for the current pass and any pending change to settle. Close the console. Preserve the installation, original grant, receiver policy, state directory and checkpoints.
+2. Complete receiver maintenance and publish the exact replacement policy to the authenticated configuration endpoint. Check that the signed policy contains the approved successor grant and keeps the same scope. Place both new documents outside the captured tree and runtime in separate private files. The panel never updates the receiver.
+3. Reopen the console with the existing `--schedule-console` and `--control-endpoint` arguments. Add `--renewal-input /private/grant-next.json --renewal-policy /private/policy-next.json`. The previous policy defaults to `/policy.json`. On the second and later renewals, also pass `--renewal-previous-policy` pointing at the last accepted policy. Keep each file at its own path.
+4. In the source panel compare the receiver, previous and proposed policy fingerprints, policy revision, grant, UTC expiry, paused interval and last accepted generation. Confirm the receiver is ready, then apply. The panel requires a matching mTLS response before recording consent. The agent checks the signed schedule and head again under both locks.
+5. The schedule stays paused. If the reply was interrupted, reopen with the **same files and arguments**. A committed match is read back without a second apply. An uncommitted request needs a new confirmation. A mismatch stops the transition. Verify that online refresh matches before explicitly enabling the schedule. Keep the same arguments on later restarts.
+
+If the interrupted proposal itself expired, obtain a newer signed grant and a higher policy revision. Supply the previous policy that the agent still has. This is the original policy if the write failed, or the expired replacement if the write succeeded. The panel checks both recorded positions and identifies which one matched. Review the new pair, confirm it separately and explicitly enable the schedule to restart the timer.
+
+The console passes a private canonical `outpost-source-schedule-renewal-input-1` document with `authorityFile`, `previousPolicyFile` and `policyFile` to `source-schedule-renewal-preview` and `source-schedule-renewal-apply`. Only the panel coordinates the online check, persisted approval, replacement and recovery. No signing key is needed in the panel. This workflow does not settle expired pending work or renew the offline deadline.
+
 ## Persistence and refusal
 
 The command shares the worker execution lease and rejects a running worker. It holds the current configuration lock across the bounded local metadata transition, rechecks validity after lock waits and writes, and uses the enrolled volume and existing capacity ledger. It opens only existing replica and ingress directories. Changed disk limits, pending reservations, insufficient capacity, missing history or failed volume identity stop admission. The local operation has a 30-second context bound; a kernel filesystem call that does not return is outside that guarantee.

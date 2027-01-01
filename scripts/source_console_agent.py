@@ -576,6 +576,7 @@ class Agent:
         self.schedule_owned = False
         self.policy_file: Path | None = None
         self._renewal_pin = None
+        self._renewal_policies = None
         self._proposal = None
         self._apply_attempted = False
         self._renewed_head = None
@@ -637,8 +638,11 @@ class Agent:
         files = (self.profile, grant_path, absolute(config["dataKeyFile"]), absolute(config["writerKeyFile"]),
                  absolute(local["privateKeyFile"]), absolute(local["certificateFile"]), absolute(local["caFile"]))
         if candidate_path is not None:
-            require(candidate_path not in files and not candidate_path.is_relative_to(source)
-                    and not candidate_path.is_relative_to(runtime))
+            candidates = (candidate_path, *(self._renewal_policies or ()))
+            require(len(set(candidates)) == len(candidates))
+            for path in candidates:
+                require(path not in files and not path.is_relative_to(source)
+                        and not path.is_relative_to(runtime) and not path.is_relative_to(self.checkpoints))
         for path in files:
             require(not path.is_relative_to(source))
             private(path, 1 << 20)
@@ -699,8 +703,13 @@ class Agent:
             require(sequence < (1 << 64) - 1)
         return limit, result
 
+    def bind_renewal(self, previous, policy):
+        require(self.schedule_owned is True and self.policy_file is None and self._renewal_policies is None
+                and self._renewal_pin is None and isinstance(previous, Path) and isinstance(policy, Path))
+        self._renewal_policies = (absolute(previous), absolute(policy))
+
     def _renewal_material(self, path):
-        require(self.schedule_owned is False and self.policy_file is None
+        require(self.schedule_owned is (self._renewal_policies is not None) and self.policy_file is None
                 and re.fullmatch("[0-9a-f]{40}", self.revision) and isinstance(path, Path))
         path = absolute(path)
         anchor, limit, anchor_digest = self._profile_scope(path)
@@ -709,18 +718,51 @@ class Agent:
         digest = hashlib.sha256(raw).hexdigest()
         candidate = _renewal_candidate(raw, anchor)
         pin = (path, digest, self.revision, self.op, self.profile, self.checkpoints)
+        if self._renewal_policies is not None:
+            from source_control import LIMIT
+            pin += tuple((p, hashlib.sha256(read(absolute(p), LIMIT)).hexdigest()) for p in self._renewal_policies)
         require(self._renewal_pin is None or pin == self._renewal_pin)
         self._renewal_pin = pin
         return limit, anchor, anchor_digest, candidate, digest
 
+    def _schedule_renewal(self, path, approval):
+        previous, policy = self._renewal_policies
+        doc = dict(format="outpost-source-schedule-renewal-input-1", authorityFile=str(path),
+                   previousPolicyFile=str(previous), policyFile=str(policy))
+        # Match the canonical path encoding required by the Go decoder.
+        text = json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        for char in "<>&\u2028\u2029":
+            text = text.replace(char, "\\u%04x" % ord(char))
+        with tempfile.NamedTemporaryFile(dir=self.checkpoints, mode="wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(text.encode())
+            stream.flush()
+            if approval is None:
+                return self._call("source-schedule-renewal-preview", "--input", Path(stream.name))
+            return self._call("source-schedule-renewal-apply", "--input", Path(stream.name), "--sha256", approval)
+
     def _renewal_request(self, path, approval=None):
         before = self._renewal_material(path)
-        if approval is None:
+        if self._renewal_policies is not None:
+            reply = self._schedule_renewal(path, approval)
+        elif approval is None:
             reply = self._call("source-renewal-preview", "--input", str(path))
         else:
             reply = self._call("source-renewal-apply", "--input", str(path), "--sha256", approval)
         require(before == self._renewal_material(path))
-        _check_renewal(reply, *before[1:])
+        common = reply.copy()
+        if self._renewal_policies is not None:
+            previous, policy = self._renewal_pin[-2:]
+            require(common["format"] == "outpost-source-schedule-renewal-review-1"
+                    and common.pop("previousPolicy") == previous[1] and common.pop("policy") == policy[1]
+                    and previous[1] != policy[1])
+            integer(common.pop("policyRevision"), before[3]["revision"], (1 << 53) - 1)
+            integer(common.pop("policyExpiresUnix"), int(time.time()) + 1, before[3]["expiresUnix"])
+            config = validate_schedule_config(common.pop("schedule"))
+            require("assignmentDigest" not in config and (common["applied"] or not config["enabled"]))
+            attempt_seconds(config["attemptSeconds"], before[0])
+            common["format"] = "outpost-source-renewal-review-1"
+        _check_renewal(common, *before[1:])
         return before[0], reply
 
     @guarded
@@ -788,7 +830,8 @@ class Agent:
                                  env={}, check=True, timeout=timeout).stdout
         require(len(raw) <= 1 << 20)
         envelope = decode(raw)
-        if command in ("source-expired-status", "source-renewal-preview", "source-renewal-apply"):
+        if command in ("source-expired-status", "source-renewal-preview", "source-renewal-apply",
+                       "source-schedule-renewal-preview", "source-schedule-renewal-apply"):
             require(set(envelope) == {"format", "revision", "result"})
         require(envelope["format"] == "outpost-cli-1" and isinstance(envelope["result"], dict)
                 and (self.revision is None or envelope["revision"] == self.revision))

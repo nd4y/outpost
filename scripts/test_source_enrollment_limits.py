@@ -140,6 +140,19 @@ class SourceEnrollmentLimitTests(unittest.TestCase):
         request(self.server, valid)
         self.assertEqual((app.review["limit"], app.review["entryLimit"]), (1, 1))
 
+    def test_scan_description_tracks_enrollment_limits_in_both_languages(self):
+        self.start()
+        for review in (False, True):
+            if review:
+                request(self.server, self.fields(entryLimit="512"))
+            for lang, phrase, old in (("ru", "выбранный лимит", "128 записей"),
+                                      ("en", "selected entry limit", "128 entries")):
+                page = request(self.server, lang=lang)
+                self.assertIn(phrase, page)
+                self.assertNotIn(old, page)
+                if review:
+                    self.assertIn("<dd>512</dd>", page)
+
     def test_review_apply_and_reopen_use_only_confirmed_limits(self):
         app = self.start()
         for lang in ("ru", "en"):

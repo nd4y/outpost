@@ -131,7 +131,12 @@ def _exclusions(paths, tr):
     return f'<ul class="paths">{items}</ul>'
 
 
-def _exclusion_effect(tr):
+def _exclusion_effect(tr, view):
+    if "maxEntries" in view:
+        return tr("Исключённый каталог пропускается со всем содержимым. Исключение одной жёсткой ссылки "
+                  "исключает файл под всеми его именами. При обходе действует выбранный лимит записей.",
+                  "Excluding a directory omits its contents. Excluding one hard link omits the file under "
+                  "all its names. The selected entry limit applies to the scan.")
     return tr("Каталог исключается из копии вместе со всем содержимым. Если исключить одну жёсткую ссылку, "
               "файл не попадёт в копию ни под одним именем. При сканировании действует лимит в 128 записей, "
               "включая исключённые.",
@@ -707,6 +712,39 @@ def _renewal_time(seconds, tr):
     return rendered
 
 
+def _valid_renewal_mode(review, profile, now):
+    extra = {"previousPolicy", "policy", "policyRevision", "policyExpiresUnix", "schedule"}
+    if review.get("format") == "outpost-source-renewal-review-1":
+        return extra.isdisjoint(review)
+    if review.get("format") != "outpost-source-schedule-renewal-review-1":
+        return False
+
+    # A review contains the exact signed local configuration, not the live
+    # status projection. A disabled delegated or relay schedule is ineligible.
+    fields = {"format", "profile", "anchorDigest", "currentDigest", "currentRevision", "currentExpiresUnix",
+              "candidateDigest", "candidateRevision", "candidateNotBefore", "candidateExpiresUnix", "phase",
+              "sequence", "applied", "approval"} | extra
+    if review["sequence"]:
+        fields.add("generation")
+    if set(review) != fields:
+        return False
+    from source_console_agent import validate_schedule_config
+    try:
+        config = validate_schedule_config(review["schedule"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    limit = profile.get("limitBytes")
+    return (config["enabled"] is False and "assignmentService" not in config
+            and (config["attemptSeconds"] == 600 or type(limit) is int and limit > 64 << 20)
+            and all(type(review[k]) is str and re.fullmatch("[0-9a-f]{64}", review[k])
+                    for k in ("previousPolicy", "policy"))
+            and review["previousPolicy"] != review["policy"]
+            and type(review["policyRevision"]) is int
+            and review["candidateRevision"] <= review["policyRevision"] < (1 << 53)
+            and type(review["policyExpiresUnix"]) is int
+            and now < review["policyExpiresUnix"] <= review["candidateExpiresUnix"])
+
+
 def _renewal_page(view, token, lang, tr):
     """Keep the review separate from every capture, schedule and setup control."""
     review = view["renewal"]
@@ -721,7 +759,7 @@ def _renewal_page(view, token, lang, tr):
         return type(value) is str and re.fullmatch("[0-9a-f]{64}", value)
 
     if not ("expiredStatus" not in view and view["selected"] and len(matches) == 1 and digest(token)
-            and review.get("format") == "outpost-source-renewal-review-1" and review.get("applied") is False
+            and review.get("applied") is False
             and all(digest(review.get(k)) for k in ("profile", "anchorDigest", "currentDigest",
                                                     "candidateDigest", "approval"))
             and review["candidateDigest"] not in (review["anchorDigest"], review["currentDigest"])
@@ -733,7 +771,8 @@ def _renewal_page(view, token, lang, tr):
             and all(type(review.get(k)) is int for k in ("currentExpiresUnix", "candidateNotBefore",
                                                         "candidateExpiresUnix"))
             and 0 < review["currentExpiresUnix"] < review["candidateExpiresUnix"] <= (1 << 40)
-            and 0 < review["candidateNotBefore"] <= now < review["candidateExpiresUnix"]):
+            and 0 < review["candidateNotBefore"] <= now < review["candidateExpiresUnix"]
+            and _valid_renewal_mode(review, matches[0], now)):
         title = tr("Продление недоступно", "Renewal unavailable")
         notice = tr("Не удалось проверить предложение. Сверьте профиль и разрешение с владельцем.",
                     "The proposal could not be verified. Check the profile and authorization with the owner.")
@@ -756,19 +795,58 @@ def _renewal_page(view, token, lang, tr):
     if sequence:
         rows.append((tr("Последнее завершённое поколение", "Last completed generation"),
                      f'<code>{_text(review["generation"])}</code>'))
+    if "schedule" in review:
+        config = review["schedule"]
+        rows.extend([
+            (tr("Локальное расписание", "Local schedule"),
+             f'<span id="renewal-schedule" data-phase="PAUSED">{tr("Приостановлено", "Paused")}</span>'),
+            (tr("Интервал в минутах", "Interval in minutes"), str(config["intervalSeconds"] // 60)),
+            (tr("SHA-256 прежней политики", "Previous policy SHA-256"),
+             f'<code id="renewal-previous-policy">{_text(review["previousPolicy"])}</code>'),
+            (tr("SHA-256 новой политики", "New policy SHA-256"),
+             f'<code id="renewal-policy">{_text(review["policy"])}</code>'),
+            (tr("Редакция новой политики", "New policy revision"),
+             f'<span id="renewal-policy-revision">{review["policyRevision"]}</span>'),
+            (tr("Срок новой политики истекает", "New policy expires"),
+             f'<span id="renewal-policy-expires">{_renewal_time(review["policyExpiresUnix"], tr)}</span>'),
+        ])
+        scope = tr("Расписание останется на паузе. Права, лимиты и интервал не изменятся. "
+                   "Копирование автоматически не начнётся. После проверки новой политики включите расписание отдельно.",
+                   "The schedule will remain paused. Permissions, limits and the interval stay the same. "
+                   "No backup will start automatically. After verification, enable the schedule separately.")
+        check = tr("Сначала владелец должен обновить разрешение на приёмнике и опубликовать новую политику. "
+                   "Сверьте с ним отпечатки разрешения и обеих политик.",
+                   "The owner must first update the receiver authorization and publish the new policy. "
+                   "Check the authorization and both policy fingerprints with the owner.")
+        confirm = tr("Владелец уже обновил приёмник. "
+                     "Подтверждаю замену разрешения и политики на источнике.",
+                     "I confirm that the owner has already updated the receiver. "
+                     "I agree to replace the authorization and policy on the source.")
+    else:
+        scope = tr("Новое разрешение позволит продолжить ручное копирование для этого профиля и приёмника. "
+                   "Сохранение меняет только разрешение на источнике. Права и лимиты останутся прежними. "
+                   "Копирование автоматически не начнётся.",
+                   "The new authorization allows manual backups for this profile and receiver. "
+                   "Saving changes only the authorization on the source. Permissions and limits stay the same. "
+                   "No backup will start automatically.")
+        check = tr("Сначала владелец должен установить это разрешение на приёмнике. "
+                   "Сверьте с ним отпечаток подписанного предложения. Панель не подключается к приёмнику.",
+                   "The owner must install this authorization on the receiver first. "
+                   "Check the signed proposal fingerprint with the owner. This page does not contact the receiver.")
+        confirm = tr("Подтверждаю, что владелец уже установил это разрешение на указанном приёмнике.",
+                     "I confirm that the owner has already installed this authorization on the listed receiver.")
+    if "previousTransition" in view:
+        if "schedule" not in review or view["previousTransition"] not in ("installed", "unchanged"):
+            raise ValueError("invalid prior renewal")
+        if view["previousTransition"] == "installed":
+            message = tr("Агент успел записать предыдущее продление. Срок этой политики уже истёк.",
+                         "The agent installed the previous renewal. That policy has expired.")
+        else:
+            message = tr("Агент не применил предыдущее продление до истечения его срока.",
+                         "The previous renewal expired before the agent applied it.")
+        check = message + tr(" Для новой пары требуется отдельное подтверждение. ",
+                             " The new pair needs separate confirmation. ") + check
     details = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in rows)
-    scope = tr("Новое разрешение позволит продолжить ручное копирование для этого профиля и приёмника. "
-               "Сохранение меняет только разрешение на источнике. Права и лимиты останутся прежними. "
-               "Копирование автоматически не начнётся.",
-               "The new authorization allows manual backups for this profile and receiver. "
-               "Saving changes only the authorization on the source. Permissions and limits stay the same. "
-               "No backup will start automatically.")
-    check = tr("Сначала владелец должен установить это разрешение на приёмнике. "
-               "Сверьте с ним отпечаток подписанного предложения. Панель не подключается к приёмнику.",
-               "The owner must install this authorization on the receiver first. "
-               "Check the signed proposal fingerprint with the owner. This page does not contact the receiver.")
-    confirm = tr("Подтверждаю, что владелец уже установил это разрешение на указанном приёмнике.",
-                 "I confirm that the owner has already installed this authorization on the listed receiver.")
     body = f"""
   <div class="heading"><h1 id="renewal-title">{title}</h1></div>
   <section id="renewal-review" aria-labelledby="renewal-title" data-phase="{phase}">
@@ -987,7 +1065,7 @@ def render_setup(view, token, lang) -> str:
         <div><dt>{tr("Лимит", "Limit")}</dt><dd>{_text(review["limit"])} {tr("МиБ", "MiB")}</dd></div>{entry_review}
         <div><dt>{tr("Исключения", "Exclusions")}</dt><dd>{_exclusions(review["exclusions"], tr)}</dd></div>
       </dl>
-      <p>{_exclusion_effect(tr)}</p>
+      <p>{_exclusion_effect(tr, view)}</p>
       <p>{tr("Проверьте написание и регистр. Мастер не ищет пути на диске. Правила действуют и для будущих файлов.",
              "Check the spelling and case. The wizard does not search the disk. Rules apply to future files too.")}</p>
     </section>
@@ -1058,7 +1136,7 @@ def render_setup(view, token, lang) -> str:
                  "Paths are case-sensitive. Wildcards are not supported. Leave this blank to include the entire source tree.")}</p>
           <p>{tr("До 32 правил. Каждый путь занимает до 1024 байт UTF-8. Общий лимит с переводами строк - 4096 байт.",
                  "Use up to 32 rules. Each path can use up to 1024 UTF-8 bytes. The total limit is 4096 bytes including line breaks.")}</p>
-          <p>{_exclusion_effect(tr)}</p>
+          <p>{_exclusion_effect(tr, view)}</p>
         </div>
         <label for="receiver">{tr("Доверенный приёмник", "Trusted receiver")}</label>
         <select id="receiver" name="receiver" required aria-describedby="receiver-id">

@@ -159,8 +159,17 @@ class Console:
 
     schedule_authority = None
 
-    def __init__(self, path, *, enrollment=None, scheduling=False, schedule_authority=None, renewal_input=None):
-        require(renewal_input is None or not scheduling and schedule_authority is None)
+    def __init__(self, path, *, enrollment=None, scheduling=False, schedule_authority=None, renewal_input=None,
+                 renewal_policy=None, renewal_previous_policy=None):
+        require(renewal_previous_policy is None or renewal_policy is not None)
+        if renewal_policy is not None:
+            from source_control import POLICY
+            require(renewal_input is not None and scheduling and schedule_authority is None)
+            self.renewal_previous_policy = private(POLICY if renewal_previous_policy is None else renewal_previous_policy)
+            self.renewal_policy = private(renewal_policy)
+        else:
+            require(renewal_input is None or not scheduling and schedule_authority is None)
+            self.renewal_policy = None
         self.renewal_input = renewal_input
         require(schedule_authority is None or scheduling and re.fullmatch("[0-9a-f]{64}", schedule_authority))
         self.schedule_authority = schedule_authority
@@ -192,12 +201,19 @@ class Console:
         self.path = self.dir / "state.json"
         saved = read(self.path) if self.path.is_symlink() or self.path.exists() else None
         if self.renewal_input is not None:
-            require(saved is not None and "schedulePlan" not in saved and len(conf["profiles"]) == 1)
-            self._manual_only()
+            require(saved is not None and len(conf["profiles"]) == 1)
+            if self.renewal_policy is None:
+                require("schedulePlan" not in saved)
+                self._manual_only()
+            else:
+                require("schedulePlan" in saved and "manualOperation" not in saved
+                        and "dispatch" not in saved["schedulePlan"])
         owned = None
         if saved is not None and "schedulePlan" in saved:
             from source_console_schedule import owner
             owned = owner(saved, self.scheduling, self.schedule_authority)
+            if {"renewal", "renewalPending"} & set(saved["schedulePlan"]):
+                require(self.renewal_policy is not None)
         self.key = secrets.token_bytes(32)
         self.profiles = []
         self.agents = {}
@@ -226,8 +242,11 @@ class Console:
                     limit = agent.validate()
                 else:
                     require(saved.get("selected") == name)
+                    if self.renewal_policy is not None:
+                        require(owned == name)
+                        agent.bind_renewal(self.renewal_previous_policy, self.renewal_policy)
                     limit, review = agent.renewal_review(self.renewal_input)
-                    if review["applied"] is True:
+                    if self.renewal_policy is None and review["applied"] is True:
                         self.renewed = self._installed(review)
                     else:
                         self.renewal = review.copy()
@@ -253,7 +272,10 @@ class Console:
             require(saved["plan"] == self.plan)
             self.state = saved
             if self.renewal is not None:
-                self._review_head(self.renewal)
+                if not self.renewal["applied"]:
+                    self._review_head(self.renewal)
+                # A restored schedule must select its pinned policy before
+                # constructing a scheduler, even if a pass was interrupted.
                 return
             if "manualOperation" not in saved:
                 self._review_head(review)
@@ -312,7 +334,14 @@ class Console:
         return dict(revision=review["currentRevision"], expiresUnix=review["currentExpiresUnix"])
 
     def _review_head(self, review):
-        self._manual_only()
+        if self.renewal_policy is None:
+            self._manual_only()
+        else:
+            record = self.state["schedulePlan"]
+            require(record["current"] == review["schedule"] and not review["schedule"]["enabled"]
+                    and record["inFlight"] is None and record["desired"] is None)
+            self._renewal_anchor()
+            self._previous_transition(review)
         seq = self.state["sequence"]
         require(type(seq) is int and seq >= 0 and "manualOperation" not in self.state
                 and self.state["phase"] == ("COMPLETE" if seq else "READY")
@@ -330,12 +359,117 @@ class Console:
                 and limit == self.profiles[0]["limitBytes"])
         return agent
 
+    def _renewal_anchor(self):
+        from source_control import POLICY, LIMIT
+        original = hashlib.sha256(read_private_bytes(private(POLICY), LIMIT)).hexdigest()
+        record = self.state["schedulePlan"]
+        require(original == (record["renewal"]["anchor"] if "renewal" in record else record["policy"]))
+        return original
+
+    @staticmethod
+    def _renewal_result(review):
+        from source_console_agent import _applied_review
+        value = review if review["applied"] else _applied_review(review)
+        return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+    @staticmethod
+    def _renewal_position(review, *, successor=False):
+        # The next signed preview can prove which side of an interrupted
+        # transition is installed even after the proposed window expires.
+        names = ("anchorDigest", "profile", "phase", "sequence", "generation", "schedule")
+        fields = [review.get(name) for name in names]
+        prefix = "candidate" if successor else "current"
+        fields += [review[prefix + suffix] for suffix in ("Digest", "Revision", "ExpiresUnix")]
+        fields.append(review["policy" if successor else "previousPolicy"])
+        return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+    def _previous_transition(self, review):
+        record = self.state["schedulePlan"]
+        pending = record.get("renewalPending")
+        if not pending or pending["result"] == self._renewal_result(review):
+            require(record["policy"] == review["previousPolicy"])
+            if pending:
+                require(pending["after"] == self._renewal_position(review, successor=True))
+                if not review["applied"]:
+                    require(pending["approval"] == review["approval"]
+                            and pending["before"] == self._renewal_position(review))
+            return None
+        # Expired consent can never authorize the new pair. Accept a fresh
+        # review only if its authenticated predecessor is one of the two
+        # recorded positions, including the exact policy and frozen schedule.
+        require(not review["applied"] and time.time() >= pending["expiresUnix"]
+                and review["candidateRevision"] > pending["revision"]
+                and review["policyRevision"] > pending["policyRevision"])
+        previous = self._renewal_position(review)
+        if previous == pending["before"]:
+            require(record["policy"] == review["previousPolicy"])
+            return "unchanged"
+        require(previous == pending["after"] and record["policy"] != review["previousPolicy"])
+        return "installed"
+
+    def _stage_renewal(self, review):
+        record = self.state["schedulePlan"].copy()
+        if self._previous_transition(review) == "installed":
+            record["renewal"] = dict(anchor=self._renewal_anchor(), previous=record["policy"],
+                                     grant=review["currentDigest"])
+            record["policy"] = review["previousPolicy"]
+        record["renewalPending"] = dict(approval=review["approval"], result=self._renewal_result(review),
+                                        before=self._renewal_position(review),
+                                        after=self._renewal_position(review, successor=True),
+                                        expiresUnix=review["policyExpiresUnix"],
+                                        revision=review["candidateRevision"], policyRevision=review["policyRevision"])
+        self._persist_renewal(record)
+
+    def _persist_renewal(self, record):
+        from source_console_schedule import owner
+        state = dict(self.state, schedulePlan=record, nonce=secrets.token_hex(16))
+        require(owner(state, True) == self.state["selected"] and read(self.path) == self.state)
+        persist(self.path, state)
+        self.state = state
+
+    def _select_schedule_renewal(self, review):
+        from source_console_schedule import ConsoleSchedule
+        installed = self._installed(review)
+        record = self.state["schedulePlan"]
+        binding = dict(anchor=self._renewal_anchor(), previous=review["previousPolicy"], grant=review["candidateDigest"])
+        require(self.control is not None and hashlib.sha256(self.control.pin).hexdigest() == binding["anchor"]
+                and self.scheduler is None and read(self.path) == self.state)
+        restored = "renewalPending" not in record
+        if restored:
+            # Ordinary restart may find a running pass or a pending local
+            # pause. The scheduler, not renewal, reconciles those outcomes.
+            require(record["policy"] == review["policy"] and record.get("renewal") == binding)
+        else:
+            self._review_head(review)
+            agent = self.agents[self.state["selected"]]
+            head = agent.schedule_head(self.state["sequence"], self.state["generation"])
+            require(head["phase"] == review["phase"] and not head["operation"])
+            status = agent.schedule_status()
+            require(status is not None and status["config"] == review["schedule"] and status["phase"] == "PAUSED")
+        self.control.select_renewal(self.renewal_input, self.renewal_policy, review, restore=restored)
+        if not restored:
+            # select_renewal installed the interlock. Never activate a new
+            # policy offline until a matching online refresh has cleared it.
+            committed = dict(record, policy=review["policy"], renewal=binding)
+            del committed["renewalPending"]
+            self._persist_renewal(committed)
+        self.key = secrets.token_bytes(32)
+        self.renewed, self.renewal = installed, None
+        self.scheduler = ConsoleSchedule(self)
+
     def _apply_renewal(self, fields):
         require(set(fields) == {"action", "token", "approval", "lang", "receiverReady"}
                 and fields["action"] == "renewal-apply" and fields["receiverReady"] == "yes"
                 and fields["lang"] in ("ru", "en") and hmac.compare_digest(self.token(), fields["token"])
                 and hmac.compare_digest(self.renewal["approval"], fields["approval"]))
         agent = self._pending_review()
+        if self.renewal_policy is not None:
+            self.control.check_renewal(self.renewal_input, self.renewal_policy, self.renewal)
+            self._review_head(self.renewal)
+            # Persist consent before the Go agent can replace the signed head.
+            self._stage_renewal(self.renewal)
+            result = agent.renewal_apply(fields["approval"])
+            return self._select_schedule_renewal(result)
         result = agent.renewal_apply(fields["approval"])
         self._review_head(result)
         require(all(result[name] == self.renewal[name] for name in
@@ -363,8 +497,13 @@ class Console:
     def view(self):
         if self.renewal is not None:
             self._pending_review()
-            return dict(selected=self.state["selected"], profiles=self.profiles, revision=self.revision,
+            view = dict(selected=self.state["selected"], profiles=self.profiles, revision=self.revision,
                         renewal=self.renewal.copy())
+            if self.renewal_policy is not None:
+                previous = self._previous_transition(self.renewal)
+                if previous:
+                    view["previousTransition"] = previous
+            return view
         if self.expired is not None:
             selected = self.state["selected"]
             _, snapshot = self.agents[selected].expired_status()
@@ -457,7 +596,7 @@ class Console:
         require(self.expired is None)
         if self.renewal is not None:
             return self._apply_renewal(fields)
-        if self.renewed is not None and fields.get("action") != "pause-capture":
+        if self.renewed is not None and self.renewal_policy is None and fields.get("action") != "pause-capture":
             self._manual_only()
         action = fields.get("action")
         expected = {"action", "confirm", "lang", "token"}
@@ -728,6 +867,8 @@ def application(args):
             if isinstance(app, Console):
                 for path in app.paths.values():
                     app.control.bind(read(path))
+                if app.renewal_policy is not None and app.renewal["applied"]:
+                    app._select_schedule_renewal(app.renewal)
                 if app.scheduler and app.scheduler.delegated:
                     app.scheduler.dispatch.restore_policy()
         except Exception:
@@ -740,12 +881,21 @@ def local_application(args):
     # Validate the option even on restart. Only a new profile reads the file.
     enrollment_limits_path(args)
     renewal = getattr(args, "renewal_input", None)
+    policy = getattr(args, "renewal_policy", None)
+    previous = getattr(args, "renewal_previous_policy", None)
     if renewal is not None:
-        require(not getattr(args, "schedule_console", False) and getattr(args, "control_endpoint", None) is None)
         private(renewal)
+    if policy is not None:
+        require(renewal is not None and getattr(args, "schedule_console", False)
+                and getattr(args, "control_endpoint", None) and getattr(args, "schedule_authority", None) is None)
+    else:
+        require(previous is None)
+        if renewal is not None:
+            require(not getattr(args, "schedule_console", False) and getattr(args, "control_endpoint", None) is None)
+    options = dict(renewal_input=renewal, renewal_policy=policy, renewal_previous_policy=previous, **schedule_options(args))
     if args.config:
         require(args.upgrade_from is None and not any((args.directory, args.op, args.revision, args.port)))
-        return Console(args.config, renewal_input=renewal, **schedule_options(args))
+        return Console(args.config, **options)
     require(args.directory and args.op and args.revision and args.port and 1024 <= args.port <= 65535)
     require(re.fullmatch("[0-9a-f]{40}", args.revision) and args.op.resolve() == args.op)
     private(args.directory, True)
@@ -753,7 +903,7 @@ def local_application(args):
     path = args.directory / "enrollment"
     if path.exists() or path.is_symlink():
         saved = private(path, True) / "console.json"
-        return Console(saved, enrollment=args, renewal_input=renewal, **schedule_options(args))
+        return Console(saved, enrollment=args, **options)
     require(args.upgrade_from is None and renewal is None)
     return Enrollment(args)
 
@@ -855,7 +1005,11 @@ def main():
                         help="use --revision for this run with an existing enrollment pinned to COMMIT")
     parser.add_argument("--port", type=int)
     parser.add_argument("--renewal-input", type=Path, metavar="SIGNED_AUTHORITY",
-                        help="review a pre-signed successor for an installed manual source, or reopen it")
+                        help="review a pre-signed successor for one installed source, or reopen it")
+    parser.add_argument("--renewal-policy", type=Path, metavar="POLICY",
+                        help="include the signed receiver policy for a paused local schedule")
+    parser.add_argument("--renewal-previous-policy", type=Path, metavar="POLICY",
+                        help="previously approved receiver policy, defaults to the original policy")
     parser.add_argument("--schedule-console", action="store_true",
                         help="offer the private schedule editor for a control-bound source")
     parser.add_argument("--schedule-authority", metavar="SERVICE_SPKI_SHA256",

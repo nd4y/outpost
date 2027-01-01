@@ -576,6 +576,8 @@ The diagnostic does not contact the receiver, renew permissions or prove that a 
 
 For a previously selected manual source, see [renewal through the private console](receiver-renewal.md) after separate receiver maintenance. Reopen with the same signed successor to read the installed revision.
 
+For a paused local schedule, [renew the grant and receiver policy together](receiver-renewal.md). Keep the original private installation unchanged. The source console reopens the replacement pair on each restart. Resume separately after online verification.
+
 ### Restore without a running source
 
 Stop the test worker as above. Make a separate read-only copy of `catalogs` and `objects` from `$OUTPOST_DATA/worker/domains/<domain>/<repository>/<epoch>/replica` into `REPLICA`. On an isolated recovery host set `op` to the absolute path of the verified native `outpost` binary, `RECOVERY` pointing to the read-only recovery key, `TRUST` to the saved `trust.json`, `GENERATION` from the checkpoint and a new absolute `RESTORED` directory path. Set `ORIGINAL` to the reference copy.

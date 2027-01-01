@@ -26,7 +26,8 @@ def owner(state, allowed, authority=None):
     record = state["schedulePlan"]
     keys = {"format", "selected", "plan", "policy", "current", "desired", "inFlight"}
     require(allowed and state["phase"] in ("READY", "COMPLETE")
-            and set(record) in (keys, keys | {"dispatch"}, keys | {"dispatch", "policyChange"})
+            and set(record) in (keys, keys | {"dispatch"}, keys | {"dispatch", "policyChange"},
+                                keys | {"renewal"}, keys | {"renewalPending"}, keys | {"renewal", "renewalPending"})
             and record["format"] == FORMAT and record["selected"] == state["selected"]
             and record["plan"] == state["plan"])
     if record["inFlight"] is not None:
@@ -48,6 +49,23 @@ def owner(state, allowed, authority=None):
             require(desired["revision"] == 1 and not desired["enabled"] and not record["inFlight"])
         else:
             require(desired["revision"] == current["revision"] + 1 and desired["enabled"] != current["enabled"])
+    if "renewal" in record:
+        renewal = record["renewal"]
+        require(authority is None and type(renewal) is dict and set(renewal) == {"anchor", "previous", "grant"})
+        for value in renewal.values():
+            identifier(value)
+        require(record["policy"] not in (renewal["anchor"], renewal["previous"]))
+    if "renewalPending" in record:
+        pending = record["renewalPending"]
+        require(authority is None and current is not None and not current["enabled"]
+                and record["inFlight"] is None and desired is None
+                and type(pending) is dict and set(pending) == {
+                    "approval", "result", "before", "after", "expiresUnix", "revision", "policyRevision"})
+        for key in ("approval", "result", "before", "after"):
+            identifier(pending[key])
+        require(pending["before"] != pending["after"])
+        integer(pending["expiresUnix"], 1, 1 << 40)
+        integer(pending["policyRevision"], integer(pending["revision"], 2), (1 << 53) - 1)
     if "dispatch" in record:
         from source_dispatch import validate
         validate(record, authority)

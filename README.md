@@ -302,6 +302,8 @@ The local source console shows [progress for the current scheduled attempt](docs
 
 When a previously installed direct source grant expires, reopen the [private console](docs/en/worker-install.md#expired-source-grant) to inspect the last local checkpoint and find the next recovery step.
 
+A paused local schedule with one direct receiver can [renew its signed grant and matching policy](docs/en/receiver-renewal.md) in the source panel. Review both policy fingerprints. The schedule remains paused until you enable it.
+
 For a manual direct source, [review an owner-signed renewal](docs/en/receiver-renewal.md) in the private console after servicing the receiver. Keep the original installation files and the new signed grant.
 
 For an installed direct schedule, you can [review a newer policy on the paused source](docs/en/source-scheduling.md#renew-a-policy-under-local-hold). The operator confirms the exact policy and paused order. Starting new backups requires a separate release and a later order.

@@ -38,6 +38,14 @@ def snapshot(**changes):
                 revision="d" * 40, renewal=review)
 
 
+def scheduled(**changes):
+    config = dict(format="outpost-source-schedule-1", revision=8, enabled=False, intervalSeconds=5400,
+                  retrySeconds=60, attemptSeconds=600, startUnix=NOW - 1800)
+    extra = dict(format="outpost-source-schedule-renewal-review-1", previousPolicy="5" * 64, policy="6" * 64,
+                 policyRevision=23, policyExpiresUnix=NOW + 3600, schedule=config)
+    return snapshot(**{**extra, **changes})
+
+
 class SourceRenewalUITests(unittest.TestCase):
     def setUp(self):
         clock = patch.object(ui, "datetime", Clock)
@@ -125,6 +133,86 @@ class SourceRenewalUITests(unittest.TestCase):
                 self.assertIn('id="renewal-unavailable" role="alert"', html)
                 for marker in ("<form", "<button", "<script", TOKEN, APPROVAL, CANDIDATE, PRIVATE):
                     self.assertNotIn(marker, html)
+
+    def test_scheduled_review_shows_both_policies_and_preserves_receiver_consent(self):
+        for lang, paused, resume, confirm, manual in (
+            ("ru", "Расписание останется на паузе", "включите расписание отдельно",
+             "Подтверждаю замену разрешения и политики на источнике", "ручное копирование"),
+            ("en", "The schedule will remain paused", "enable the schedule separately",
+             "I agree to replace the authorization and policy on the source", "manual backups"),
+        ):
+            baseline = Forms(ui.render(snapshot(), TOKEN, lang))
+            for head in ({}, dict(phase="COMPLETE", sequence=17, generation=GENERATION)):
+                view = scheduled(**head)
+                html = ui.render(view, TOKEN, lang)
+                self.assertIn('id="renewal-schedule" data-phase="PAUSED"', html)
+                self.assertIn('<span id="renewal-policy-revision">23</span>', html)
+                self.assertIn('<span id="renewal-policy-expires"><time datetime="2024-01-02T01:00:00Z">', html)
+                for marker, key in (("previous-policy", "previousPolicy"), ("policy", "policy"),
+                                    ("digest", "candidateDigest")):
+                    fingerprint = view["renewal"][key]
+                    self.assertIn(f'<code id="renewal-{marker}">{fingerprint}</code>', html)
+                for text in (paused, resume, confirm, "2024-01-02 01:00:00 UTC", "<dd>90</dd>",
+                             "Архив &lt;one&gt;", "A &amp; B"):
+                    self.assertIn(text, html)
+                self.assertEqual(GENERATION in html, bool(head))
+                for text in (manual, PRIVATE, "Hidden receiver", "http-equiv", "<script", 'id="schedule"'):
+                    self.assertNotIn(text, html)
+                self.assertEqual(Forms(html).forms, baseline.forms)
+                self.assertEqual(html.count(APPROVAL), 1)
+                self.assertEqual(html.count(TOKEN), 1)
+
+    def test_scheduled_review_rejects_mixed_modes_and_unbound_policy(self):
+        review = scheduled()["renewal"]
+        invalid = [scheduled(**change) for change in (
+            dict(format="outpost-source-renewal-review-1"), dict(policyRevision=True), dict(policyRevision=18),
+            dict(policyRevision=1 << 53), dict(policyExpiresUnix=NOW), dict(policyExpiresUnix=NOW + 86401),
+            dict(policyExpiresUnix=float(NOW + 3600)), dict(policy=review["previousPolicy"]),
+            dict(previousPolicy=PRIVATE), dict(policy="C" * 64), dict(policy='"><script>'), dict(path=PRIVATE),
+            dict(applied=True), dict(phase="ACTIVE"), dict(phase="COMPLETE", sequence=17))]
+        for key in ("previousPolicy", "policy", "policyRevision", "policyExpiresUnix", "schedule"):
+            missing = scheduled()
+            del missing["renewal"][key]
+            invalid.extend((missing, snapshot(**{key: review[key]})))
+        self.assert_no_schedule_consent(invalid)
+
+    def test_scheduled_review_requires_a_disabled_local_configuration(self):
+        config = scheduled()["renewal"]["schedule"]
+        assignment = dict(assignmentService="7" * 64, assignmentDigest="8" * 64, assignmentPolicy="9" * 64,
+                          assignmentRevision=7, assignmentAppliedUnix=NOW - 7200, assignmentUntilUnix=NOW + 1200)
+        invalid = [scheduled(schedule=None), scheduled(schedule={})]
+        for patch in (dict(enabled=True), dict(enabled=0), dict(format="other"), dict(revision=True),
+                      dict(revision=0), dict(intervalSeconds=899), dict(intervalSeconds=901), dict(retrySeconds=5),
+                      dict(attemptSeconds=599), dict(attemptSeconds=660), dict(startUnix=0), dict(operation=PRIVATE),
+                      dict(relayAuthorityFile=PRIVATE, relayAuthoritySHA256="7" * 64), assignment):
+            invalid.append(scheduled(schedule={**config, **patch}))
+        self.assert_no_schedule_consent(invalid)
+        large = scheduled(schedule=dict(config, attemptSeconds=86400))
+        large["profiles"][1]["limitBytes"] = (64 << 20) + 1
+        self.assertEqual(Forms(ui.render(large, TOKEN, "en")).actions(), ["renewal-apply"])
+
+    def assert_no_schedule_consent(self, views):
+        for lang in ("ru", "en"):
+            for index, view in enumerate(views):
+                with self.subTest(lang=lang, index=index):
+                    html = ui.render(view, TOKEN, lang)
+                    self.assertIn('id="renewal-unavailable" role="alert"', html)
+                    for text in ("<form", "<script", PRIVATE, TOKEN, APPROVAL, CANDIDATE, "5" * 64, "6" * 64):
+                        self.assertNotIn(text, html)
+
+    def test_scheduled_installation_notice_leaves_resume_explicit(self):
+        view = scheduled()
+        del view["renewal"]
+        view.update(phase="READY", message="", sequence=0, generation="", history=[],
+                    schedule=dict(phase="PAUSED", enabled=False, revision=8, intervalMinutes=90, nextUnix=0,
+                                  retryUnix=0, lastCompletedUnix=0, attempts=0, errorCode="", pending=False))
+        for lang in ("ru", "en"):
+            baseline = Forms(ui.render(view, TOKEN, lang))
+            html = ui.render(dict(view, renewed=dict(revision=19, expiresUnix=NOW + 86400)), TOKEN, lang)
+            self.assertIn('id="renewed-source" role="status"', html)
+            self.assertNotIn('id="renewal-review"', html)
+            self.assertEqual(Forms(html).forms, baseline.forms)
+            self.assertEqual(Forms(html).actions(), ["schedule-enable"])
 
     def test_installed_notice_keeps_ordinary_manual_controls(self):
         view = snapshot()

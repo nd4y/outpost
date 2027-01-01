@@ -20,6 +20,8 @@ Short native/race checks cover actual capture and independent recovery of succes
 
 An independent OS process opens the restricted schedule-control interface without taking the capture lease or reconciling active capacity reservations. Its status/pause check completes within a 500 ms test deadline while another process is waiting on HTTPS. Normal execution still performs reconciliation. A real SIGKILL after the source head is durable is recovered without a duplicate generation. These are isolated fixtures, not deployed service or long-outage evidence.
 
+For one locally owned direct schedule, use the [paired renewal procedure](receiver-renewal.md) in the source panel. A fresh online comparison of the exact signed replacement is mandatory. A successful renewal leaves the schedule paused. An assignment from the owner service cannot use this local route.
+
 [Explicit source-authority renewal](source-agent.md#renewing-source-authority) preserves schedule state and its accepted head. Pause and stop the loop, complete pending work, renew, then reopen the process and resume the schedule. Expired pending work cannot be bypassed with a renewal.
 
 ## Scheduling in the source console
