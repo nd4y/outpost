@@ -1997,7 +1997,12 @@
         "internal/management/config_retained_volume_linux.go",
         "internal/worker/worker_linux.go",
         "internal/worker/deadline_linux.go",
-        "internal/worker/ingress_linux.go"
+        "internal/worker/ingress_linux.go",
+        "internal/peer/client_linux.go",
+        "internal/worker/peer_cleanup_linux.go",
+        "internal/worker/peer_recovery_linux.go",
+        "internal/worker/discovery_linux.go",
+        "internal/worker/observations_linux.go"
       ],
       "checks": [
         {
@@ -2279,10 +2284,26 @@
         {
           "path": "internal/worker/observations_linux_test.go",
           "name": "TestObservationRevocationOnBusyVolume"
+        },
+        {
+          "path": "internal/peer/request_admission_linux_test.go",
+          "name": "TestPeerBeforeRequestRechecksRetryBeforeCountingOrSending"
+        },
+        {
+          "path": "internal/worker/outgoing_policy_linux_test.go",
+          "name": "TestOutgoingPeerRequestsRecheckDurablePolicyBeforeRetry"
+        },
+        {
+          "path": "internal/worker/recovery_request_policy_linux_test.go",
+          "name": "TestPeerRecoveryRequestRechecksPolicyAfterLeaseStarts"
+        },
+        {
+          "path": "internal/worker/observation_request_policy_linux_test.go",
+          "name": "TestOutboundObservationRechecksPolicyBeforeReusingProof"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
-      "remaining": "The running holder checks its persisted policy again before admitting new inbound data requests. An accepted future revision also fences admission through the old view. This does not prove that an offline peer received the withdrawal. Verify the selected operational policy and recipient changes on the admitted topology. The signed route preview identifies changed permissions. A trusted sender report and all matching catalogs can establish retained encrypted volume on one authorized peer route. Larger and incomplete inventories, other routes, future generations and actual transfer bytes require separate evidence."
+      "remaining": "Outgoing peer attempts, inventory and reports recheck the locally accepted policy. The recovery reader separately checks the exact authorized policy and its pinned reader role before each request. Earlier in-flight requests and disconnected recipients require separate reconciliation. The running holder checks its persisted policy again before admitting new inbound data requests. An accepted future revision also fences admission through the old view. This does not prove that an offline peer received the withdrawal. Verify the selected operational policy and recipient changes on the admitted topology. The signed route preview identifies changed permissions. A trusted sender report and all matching catalogs can establish retained encrypted volume on one authorized peer route. Larger and incomplete inventories, other routes, future generations and actual transfer bytes require separate evidence."
     },
     {
       "id": "REQ-17",
@@ -3024,7 +3045,11 @@
         "internal/control/cache_admission_linux.go",
         "internal/worker/upload_admission_linux.go",
         "internal/worker/worker_linux.go",
-        "internal/worker/ingress_linux.go"
+        "internal/worker/ingress_linux.go",
+        "internal/peer/client_linux.go",
+        "internal/worker/peer_cleanup_linux.go",
+        "internal/worker/discovery_linux.go",
+        "internal/worker/observations_linux.go"
       ],
       "checks": [
         {
@@ -3594,6 +3619,18 @@
         {
           "path": "internal/worker/observations_linux_test.go",
           "name": "TestObservationRevocationOnBusyVolume"
+        },
+        {
+          "path": "internal/peer/request_admission_linux_test.go",
+          "name": "TestPeerBeforeRequestRechecksRetryBeforeCountingOrSending"
+        },
+        {
+          "path": "internal/worker/outgoing_policy_linux_test.go",
+          "name": "TestOutgoingPeerRequestsRecheckDurablePolicyBeforeRetry"
+        },
+        {
+          "path": "internal/worker/recovery_request_policy_linux_test.go",
+          "name": "TestPeerRecoveryRequestRechecksPolicyAfterLeaseStarts"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -5501,6 +5538,10 @@
         {
           "path": "internal/ingress/publication_audit_linux_test.go",
           "name": "TestIngressPublicationBindsLocalResume"
+        },
+        {
+          "path": "internal/peer/request_admission_linux_test.go",
+          "name": "TestPeerBeforeRequestRechecksRetryBeforeCountingOrSending"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -8826,6 +8867,10 @@
         {
           "path": "internal/recovery/preset_append_overlap_linux_test.go",
           "name": "TestPresetAppendDistinguishesStatefileTemporaryFromUnknownEntries"
+        },
+        {
+          "path": "internal/worker/recovery_request_policy_linux_test.go",
+          "name": "TestPeerRecoveryRequestRechecksPolicyAfterLeaseStarts"
         }
       ],
       "acceptance": ["AT-13"],
@@ -13730,6 +13775,10 @@
         {
           "path": "internal/worker/command_poll_linux_test.go",
           "name": "TestWorkerCommandRealManagementLostAckAndPersistedPollDeadline"
+        },
+        {
+          "path": "internal/worker/observation_request_policy_linux_test.go",
+          "name": "TestOutboundObservationRechecksPolicyBeforeReusingProof"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],

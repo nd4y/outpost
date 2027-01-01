@@ -392,6 +392,9 @@ func (w *Worker) observeOne(ctx context.Context, v *view, raw []byte, g observat
 		return e
 	}
 	defer client.Close()
+	if err := v.admitRequest(ctx, g.Trust.Domain); err != nil {
+		return err
+	}
 	return client.Publish(ctx, proof)
 }
 

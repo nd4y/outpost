@@ -186,6 +186,11 @@ func (w *Worker) withRecoveryRoute(ctx context.Context, req PeerRecoveryRequest,
 			return err
 		}
 		defer client.Close()
+		// A recovery reader has no running scheduler view. Verify the
+		// exact policy and read-only role even for retries and release.
+		client.BeforeRequest = func(ctx context.Context) error {
+			return w.authorizeRecoveryRoute(ctx, r, false)
+		}
 		if err = w.authorizeRecoveryRoute(session, r, false); err != nil {
 			return err
 		}

@@ -80,6 +80,8 @@ Use the web console to [pause or resume one restore](docs/en/trusted-recovery.md
 
 Once a holder accepts a new policy, the [running worker](docs/en/worker-install.md) checks it before admitting another inbound transfer, even on an existing connection.
 
+Outgoing [peer requests](docs/en/peer-transfer.md) check the holder's accepted policy on each attempt. A stale sender cannot use its next retry to continue through a withdrawn route.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

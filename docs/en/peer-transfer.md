@@ -11,6 +11,10 @@ A verified newer catalog uses HTTP 422 with exactly one `Outpost-Catalog-Status:
 
 A running holder rechecks its last accepted policy for every incoming request. An open TLS session or an existing transfer lease does not authorize another catalog or inventory read after withdrawal. See [policy changes on a running holder](worker-install.md).
 
+The sending worker also checks its local policy before each outgoing peer request, including an explicit retry and remote lease release. The same check applies before requesting an inventory or repair list and before sending a signed observation. A previous acknowledgment or an unexpired lease does not authorize another request. A refusal at this point sends no request body and adds no submitted bytes.
+
+For a dedicated recovery reader, the policy digest, reader role, controls and enrollment must still authorize each attempt. If the route changes while a lease request is outstanding, even the release may be refused. Retain the pending cleanup entry. Reconcile it with current authority before claiming release. Do not clear the journal or infer that the remote pin has gone. This check does not revoke a request already admitted or remove a copy.
+
 ## Local worker bandwidth
 
 Set `peerReceiveBodyBytesPerSecond` and `peerSendBodyBytesPerSecond` in the worker's private `outpost-bootstrap-2` configuration. Each accepts an integer from 1048576 to 1073741824 bytes per second. Zero or omission leaves that direction unlimited by this feature. A configured peer or ingress rate below 1 MiB/s is unsupported. Reopen the worker with the updated bootstrap to change a rate.

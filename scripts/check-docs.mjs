@@ -198,6 +198,26 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-16", "REQ-18", "REQ-19"],
+    "internal/peer/request_admission_linux_test.go",
+    "TestPeerBeforeRequestRechecksRetryBeforeCountingOrSending",
+  ],
+  [
+    ["REQ-16", "REQ-18"],
+    "internal/worker/outgoing_policy_linux_test.go",
+    "TestOutgoingPeerRequestsRecheckDurablePolicyBeforeRetry",
+  ],
+  [
+    ["REQ-16", "REQ-18", "REQ-34"],
+    "internal/worker/recovery_request_policy_linux_test.go",
+    "TestPeerRecoveryRequestRechecksPolicyAfterLeaseStarts",
+  ],
+  [
+    ["REQ-16", "REQ-43"],
+    "internal/worker/observation_request_policy_linux_test.go",
+    "TestOutboundObservationRechecksPolicyBeforeReusingProof",
+  ],
+  [
     ["REQ-16", "REQ-18"],
     "internal/worker/observations_linux_test.go",
     "TestObservationRelayOnBusyVolume",

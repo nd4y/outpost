@@ -230,6 +230,9 @@ func (w *Worker) discoveryRequest(ctx context.Context, v *view, rule control.Rep
 	req.Header.Set("Outpost-Replication", rule.ID(d.Trust))
 	req.Header.Set("Outpost-Required-Revision", strconv.FormatUint(rule.PeerRevision, 10))
 	req.Header.Set("Accept-Encoding", "identity")
+	if err := v.admitRequest(ctx, rule.Domain); err != nil {
+		return nil, err
+	}
 	res, e := h.Do(req)
 	if e != nil {
 		return nil, e

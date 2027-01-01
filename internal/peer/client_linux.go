@@ -20,6 +20,10 @@ import (
 )
 
 type Client struct {
+	// BeforeRequest is installed before use by workers with a live local
+	// policy. It must be safe for parallel calls and return before I/O.
+	// An error denies this request without another transport attempt.
+	BeforeRequest func(context.Context) error
 	// ObservePushedObject is set before use and should return without waiting
 	// for telemetry storage. It never receives object contents or identifiers.
 	ObservePushedObject func(PushedObjectBodyObservation)
@@ -149,6 +153,20 @@ func (c *Client) request(ctx context.Context, op, id, mode, method, resource str
 		}
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.Header.Set("Accept-Encoding", "identity")
+		if c.BeforeRequest != nil {
+			if err := c.BeforeRequest(bounded); err != nil {
+				cancel()
+				return result, err
+			}
+			if err := bounded.Err(); err != nil {
+				cancel()
+				return result, err
+			}
+			if err := c.authorized(mode == "push"); err != nil {
+				cancel()
+				return result, err
+			}
+		}
 		if paceUpload {
 			c.limits.Bodies.Send.PaceRequest(req)
 		}

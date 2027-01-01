@@ -24,7 +24,14 @@ func (w *Worker) transferClient(v *view, d control.Domain, j control.Job, local 
 	if !ok {
 		return nil, ErrDenied
 	}
-	return peer.NewClient(n.Endpoint, j.Peer, w.cert, w.roots, peerPolicy(v.cfg, d, w.node, false, j), local.journal, d.Trust, w.transferLimits(v.cfg.Limits))
+	client, err := peer.NewClient(n.Endpoint, j.Peer, w.cert, w.roots, peerPolicy(v.cfg, d, w.node, false, j), local.journal, d.Trust, w.transferLimits(v.cfg.Limits))
+	if err != nil {
+		return nil, err
+	}
+	client.BeforeRequest = func(ctx context.Context) error {
+		return v.admitRequest(ctx, j.Domain)
+	}
+	return client, nil
 }
 
 // A zero entry means the immutable completion was inspected in this view.
