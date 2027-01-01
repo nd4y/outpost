@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import source_console as console
+from source_console_schedule import PassProgress
 
 
 def check(ok, stage):
@@ -157,12 +158,27 @@ def run(binary, revision, profile, step, exclusions=False, extended=False):
         if step == 3:
             check(app.scheduler.view()["phase"] == "PAUSED", "durable pause")
             return
+        # Observe the actual child through the production adapter. The
+        # fixture records only counters and never delays progress delivery.
+        deliveries = []
+        original = PassProgress.observe
+
+        def observe(progress, sample):
+            original(progress, sample)
+            deliveries.append(progress.view())
+
+        PassProgress.observe = observe
         submit(server, "schedule-enable", intervalMinutes="15", startNow="yes")
         console.Server.service_actions(server)
         job = app.scheduler.job
         check(job is not None, "immediate pass not admitted")
         job.join(115)
         check(not job.is_alive(), "pass did not finish")
+        check(deliveries and any(row.get("totalFiles", 0) > 0 for row in deliveries), "no live measurements")
+        check(all(set(row) <= {"elapsedSeconds", "phase", "completedFiles", "totalFiles", "observedUnix",
+                               "currentFileBytes", "currentFileSize"} for row in deliveries), "private fields")
+        final = app.scheduler.view()["progress"]
+        check(final["phase"] == "VERIFYING" and "completedFiles" not in final, "pending signed readback")
         # Simulate the missing console acknowledgement by exiting before
         # service_actions can append history. The next process must reconcile.
         check(app.state["sequence"] == step - 1 and app.scheduler.record["inFlight"], "lost reply boundary")

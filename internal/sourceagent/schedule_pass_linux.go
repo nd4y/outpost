@@ -28,6 +28,13 @@ type SchedulePass struct {
 // RunSchedulePass checks both leases before admitting a single step. A stale
 // request must never enter the retry path or reconcile a different head.
 func (a *Agent) RunSchedulePass(ctx context.Context, expected SchedulePass) (ScheduleStatus, error) {
+	return a.RunSchedulePassWithCaptureProgress(ctx, expected, nil)
+}
+
+// RunSchedulePassWithCaptureProgress observes only this pass's capture.
+// Reconciliation and deferred work emit nothing. The observer must not block
+// or reenter the agent. A COMPLETE sample does not confirm schedule completion.
+func (a *Agent) RunSchedulePassWithCaptureProgress(ctx context.Context, expected SchedulePass, sample func(capture.Progress)) (ScheduleStatus, error) {
 	var out ScheduleStatus
 	paused := !expected.Config.Enabled
 	if expected.Format != SchedulePassFormat || !storage.ID(expected.Profile) || !storage.ID(expected.PassID) || expected.Sequence == nil ||
@@ -127,7 +134,7 @@ func (a *Agent) RunSchedulePass(ctx context.Context, expected SchedulePass) (Sch
 					return ErrScheduleChanged
 				}
 				err = a.runScheduleAttempt(ctx, wait, status, func(attempt context.Context, config Schedule) error {
-					return a.attemptScheduleLocked(attempt, config, &expected)
+					return a.attemptScheduleLocked(attempt, config, &expected, sample)
 				})
 			}
 			if err != nil {

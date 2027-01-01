@@ -72,7 +72,8 @@ class Agent:
             raise RuntimeError("reply lost")
         return self.schedule_status()
 
-    def schedule_pass(self, config, head, *, pass_id, reconcile_only=False):
+    def schedule_pass(self, config, head, *, pass_id, reconcile_only=False, progress=None):
+        self.observer = progress
         self.passes.append((head.copy(), reconcile_only))
         if self.no_progress:
             raise RuntimeError("child unavailable")
@@ -197,7 +198,8 @@ class ScheduleConsoleTests(unittest.TestCase):
         start = self.agent.schedule_pass
         received = []
 
-        def capture(config, head, *, pass_id, reconcile_only, deadline_unix):
+        def capture(config, head, *, pass_id, reconcile_only, deadline_unix, progress):
+            self.assertTrue(callable(progress))
             received.append((config["attemptSeconds"], deadline_unix))
             start(config, head, pass_id=pass_id, reconcile_only=reconcile_only)
 
@@ -402,6 +404,82 @@ class ScheduleConsoleTests(unittest.TestCase):
             self.assertEqual(self.app.state["sequence"], 0)
             self.assertFalse(self.agent.passes)
             self.assertEqual(self.clock.record["inFlight"], "3" * 64)
+
+    def test_progress_has_no_effect_on_pause_or_durable_history(self):
+        self.enable()
+        self.agent.wait.clear()
+        self.due()
+        self.assertTrue(self.agent.started.wait(3))
+        progress = self.agent.observer
+        self.assertEqual(self.clock.view()["progress"]["phase"], "STARTING")
+        before = self.app.path.read_bytes()
+        token = self.app.token()
+        now = int(time.time())
+        sample = dict(phase="CAPTURING", completedFiles=0, totalFiles=2, observedUnix=now,
+                      currentFileBytes=80, currentFileSize=200)
+        progress(sample)
+        for changes in (dict(currentFileBytes=70), dict(currentFileSize=150),
+                        dict(observedUnix=now - 1), dict(totalFiles=3), dict(phase="PLANNED")):
+            progress(dict(sample, **changes))
+        observed = self.app.view()["schedule"]["progress"]
+        self.assertGreaterEqual(observed.pop("elapsedSeconds"), 0)
+        self.assertEqual(observed, sample)
+        self.assertEqual(self.app.path.read_bytes(), before)
+        self.assertEqual(self.app.token(), token)
+        self.assertEqual(self.app.state["sequence"], 0)
+        self.act("schedule-pause")
+        self.agent.wait.set()
+        self.join()
+        self.assertEqual(self.clock.view()["progress"]["phase"], "VERIFYING")
+        self.clock.tick()
+        self.assertNotIn("progress", self.clock.view())
+        self.assertEqual(self.app.state["sequence"], 0)
+        # Reusing a pending pass ID does not reuse the previous child's channel.
+        self.agent.wait.clear()
+        self.agent.started.clear()
+        self.act("schedule-enable", intervalMinutes="15")
+        self.clock.tick()
+        self.assertTrue(self.agent.started.wait(3))
+        self.assertNotEqual(progress, self.agent.observer)
+        progress(dict(phase="COMPLETE", completedFiles=2, totalFiles=2, observedUnix=now))
+        self.assertEqual(self.clock.view()["progress"]["phase"], "STARTING")
+        self.agent.wait.set()
+        self.join()
+        self.clock.tick()
+        self.assertEqual(self.app.state["sequence"], 1)
+        self.assertNotIn("progress", self.clock.view())
+
+    def test_progress_never_survives_restart_or_binds_to_readback(self):
+        self.enable()
+        self.agent.wait.clear()
+        self.agent.lose_schedule = True
+        self.due()
+        self.assertTrue(self.agent.started.wait(3))
+        old = self.agent.observer
+        sample = dict(phase="COMPLETE", completedFiles=1, totalFiles=1, observedUnix=int(time.time()))
+        old(sample)
+        self.assertEqual(self.clock.view()["phase"], "RUNNING")
+        self.assertEqual(self.app.state["history"], [])
+        self.agent.wait.set()
+        self.join()
+        self.open()
+        self.assertNotIn("progress", self.app.view()["schedule"])
+        self.agent.wait.clear()
+        self.agent.started.clear()
+        self.clock.tick()
+        self.assertTrue(self.agent.started.wait(3))
+        self.assertIsNone(self.agent.observer)
+        old(sample)
+        status = self.clock.view()["progress"]
+        self.assertEqual(status["phase"], "VERIFYING")
+        self.assertNotIn("completedFiles", status)
+        self.agent.wait.set()
+        self.join()
+        self.clock.tick()
+        self.assertEqual([p[1] for p in self.agent.passes], [False, True])
+        self.assertNotIn("progress", self.clock.view())
+        self.assertEqual(self.app.state["sequence"], 1)
+        self.assertEqual(len(self.app.state["history"]), 1)
 
     def test_child_failure_without_durable_attempt_cannot_busy_loop(self):
         self.enable()

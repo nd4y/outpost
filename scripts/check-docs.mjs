@@ -104,6 +104,66 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-19", "REQ-45"],
+    "cmd/outpost/schedule_progress_linux_test.go",
+    "TestSourceScheduleProgressSocketScope",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-45"],
+    "internal/sourceagent/schedule_progress_linux_test.go",
+    "TestSourceScheduleProgressFollowsOnlyTheAdmittedCapture",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_legacy_cli_falls_back_before_capture_but_unknown_schemas_refuse",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_schedule_pass_progress_is_filtered_and_private_to_each_child",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_schedule_pass_progress_preserves_timeout_without_manual_stop",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_schedule_pass_complete_sample_cannot_replace_durable_status",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_console.py",
+    "test_progress_has_no_effect_on_pause_or_durable_history",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-49"],
+    "scripts/test_source_schedule_console.py",
+    "test_progress_never_survives_restart_or_binds_to_readback",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_schedule_progress_localizes_live_counters_without_private_data",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_schedule_progress_never_confirms_the_current_backup",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_schedule_progress_resets_between_attempts_and_during_readback",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_schedule_progress_rejects_inconsistent_measurements",
+  ],
+  [
     ["REQ-44", "REQ-49"],
     "scripts/test_source_console.py",
     "test_manual_window_is_per_confirmation_and_never_derived_from_request_size",

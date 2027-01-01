@@ -282,6 +282,8 @@ A source on local hold can [record an accepted generation after an interrupted s
 
 For sources prepared with a limit above 64 MiB the local console offers a [time limit per attempt](docs/en/source-scheduling.md) of 10 to 1440 minutes. Signed deadlines still apply.
 
+The local source console shows [progress for the current scheduled attempt](docs/en/source-scheduling.md). Wait for the signed result before treating the generation as complete.
+
 For an installed direct schedule, you can [review a newer policy on the paused source](docs/en/source-scheduling.md#renew-a-policy-under-local-hold). The operator confirms the exact policy and paused order. Starting new backups requires a separate release and a later order.
 
 The owner can [assign a schedule](docs/en/source-scheduling.md#scheduling-from-the-management-service) to each independent source and receiver pair. Use a separate locally approved profile, source process and private state for each pair. The source pulls a signed order and returns an installation receipt. A local hold survives new orders and restarts. An incomplete schedule response leaves a read error visible and the assignment form disabled. A delayed reply cannot change the schedule shown for another domain. The [management API](docs/en/management-api.md#source-schedule-assignment) and console distinguish schedule installation from backup and recovery.

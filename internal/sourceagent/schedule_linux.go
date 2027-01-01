@@ -322,12 +322,12 @@ func (a *Agent) completeSchedule(ctx context.Context, head state, pass *Schedule
 }
 func (a *Agent) attemptSchedule(ctx context.Context, expected Schedule) error {
 	return a.lease.WithLock(ctx, func() error {
-		return a.attemptScheduleLocked(ctx, expected, nil)
+		return a.attemptScheduleLocked(ctx, expected, nil, nil)
 	})
 }
 
 // attemptScheduleLocked runs with the source capture lease held.
-func (a *Agent) attemptScheduleLocked(ctx context.Context, expected Schedule, pass *SchedulePass) error {
+func (a *Agent) attemptScheduleLocked(ctx context.Context, expected Schedule, pass *SchedulePass, sample func(capture.Progress)) error {
 	if e := a.guard(ctx); e != nil {
 		return e
 	}
@@ -417,7 +417,9 @@ func (a *Agent) attemptScheduleLocked(ctx context.Context, expected Schedule, pa
 	if e != nil {
 		return e
 	}
-	if e = a.runCapture(ctx, nil, nil, relay); e != nil {
+	// next opens the same job for preparation. Observe only its execution,
+	// after the operation is durably bound to this attempt.
+	if e = a.runCapture(withCaptureProgress(ctx, sample), nil, nil, relay); e != nil {
 		return e
 	}
 	head, e = a.load()

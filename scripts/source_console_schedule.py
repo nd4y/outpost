@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 
-from source_console_agent import identifier, integer, require, validate_schedule_config
+from source_console_agent import PROGRESS_PHASES, identifier, integer, require, validate_schedule_config
 
 
 FORMAT = "outpost-console-schedule-1"
@@ -56,14 +56,55 @@ def owner(state, allowed, authority=None):
     return record["selected"]
 
 
-def run_pass(agent, config, head, reconcile, pass_id, deadline_unix=0):
+class PassProgress:
+    """One local child. Progress is advisory and never part of durable state."""
+
+    def __init__(self, reconciling):
+        self.lock = threading.Lock()
+        self.start = time.monotonic()
+        self.sample = {"phase": "VERIFYING" if reconciling else "STARTING"}
+
+    def observe(self, sample):
+        # The adapter validates and filters the CLI datagram. Reject stale
+        # delivery within a pass, including backward jumps in one file.
+        with self.lock:
+            last = self.sample
+            if last["phase"] == "VERIFYING":
+                return
+            if last["phase"] != "STARTING":
+                if (PROGRESS_PHASES.index(sample["phase"]) < PROGRESS_PHASES.index(last["phase"])
+                        or last["totalFiles"] != sample["totalFiles"]
+                        or last["completedFiles"] > sample["completedFiles"]
+                        or last["observedUnix"] > sample["observedUnix"]):
+                    return
+                if ("currentFileBytes" in last and "currentFileBytes" in sample
+                        and last["completedFiles"] == sample["completedFiles"]
+                        and (last["currentFileSize"] != sample["currentFileSize"]
+                             or last["currentFileBytes"] > sample["currentFileBytes"])):
+                    return
+            self.sample = sample.copy()
+
+    def finish(self):
+        with self.lock:
+            self.sample = {"phase": "VERIFYING"}
+
+    def view(self):
+        with self.lock:
+            return dict(self.sample, elapsedSeconds=max(0, int(time.monotonic() - self.start)))
+
+
+def run_pass(agent, config, head, reconcile, pass_id, progress, deadline_unix=0):
     try:
-        options = dict(deadline_unix=deadline_unix) if deadline_unix else {}
+        options = {} if reconcile else {"progress": progress.observe}
+        if deadline_unix:
+            options["deadline_unix"] = deadline_unix
         agent.schedule_pass(config, head, pass_id=pass_id, reconcile_only=reconcile, **options)
     except Exception:
         # A missing reply does not determine success. Read the durable head
         # and signed scheduler state before allowing any further operation.
         pass
+    finally:
+        progress.finish()
 
 
 class ConsoleSchedule:
@@ -73,7 +114,7 @@ class ConsoleSchedule:
         if getattr(app, "schedule_authority", None):
             from source_dispatch import Dispatch
             self.dispatch = Dispatch(self)
-        self.job = None
+        self.job = self.progress = None
         self.status = self.head = None
         self.check_at = 0.0
         self.error = ""
@@ -252,6 +293,8 @@ class ConsoleSchedule:
         elif self.error == "CHECK_SOURCE":
             phase = "BLOCKED"
         extra = {}
+        if self.job is not None and self.progress is not None:
+            extra["progress"] = self.progress.view()
         if self.dispatch:
             extra["authority"] = self.app.schedule_authority
             if self.delegated:
@@ -287,7 +330,7 @@ class ConsoleSchedule:
                         self.error = "CHECK_SOURCE"
                 return
             self.job.join()
-            self.job = None
+            self.job = self.progress = None
         elif time.monotonic() < self.check_at:
             return
         self.check_at = time.monotonic() + 30
@@ -334,10 +377,11 @@ class ConsoleSchedule:
             deadline = 0
             if config["enabled"] and config["attemptSeconds"] > 600:
                 deadline = integer(self.app.control.end, int(time.time()) + 1, 1 << 40)
+            progress = PassProgress(reconcile)
             task = threading.Thread(target=run_pass,
-                                    args=(self.agent, config, self.head, reconcile, self.record["inFlight"], deadline),
+                                    args=(self.agent, config, self.head, reconcile, self.record["inFlight"], progress, deadline),
                                     name="outpost-source-pass")
             task.start()
-            self.job = task
+            self.job, self.progress = task, progress
         except Exception:
             self.error = "CHECK_SOURCE"

@@ -42,6 +42,14 @@ The earliest authority deadline still applies. Increasing the limit does not ren
 
 The native check uses a 100 GiB profile and a small source. It reads the 120-minute setting back after three launches and independently restores two generations. It does not measure large-file throughput.
 
+## Progress during a scheduled backup
+
+Open the schedule in the local source console. While the current attempt runs, the panel can show its phase, file counts and bytes read. Bytes read measure source work. They do not measure traffic to the receiver or the amount safely stored. A second attempt can start with smaller counters. Samples can be missing or delayed.
+
+After capture, wait for the console to verify the signed state. A full bar or a final sample cannot advance the generation. Local reconciliation can go directly to verification without reading files. A restart clears the live counters. It keeps the durable schedule and the last confirmed generation.
+
+The console checks whether the selected CLI advertises `scheduleProgress`. Older versions without it still run without counters. An unknown format stops the launch before capture. The collector does not send samples to the management service.
+
 ## Scheduling from the management service
 
 This optional mode covers one direct grant from a trusted source to a trusted receiver. Both nodes must be enrolled in the same scope. The service must explicitly authorize the source to read the receiver policy through `relays`. Use the same signed policy and ingress grant on the source. Keep its credentials and writable state private. A scheduler and a manual job cannot share this profile.

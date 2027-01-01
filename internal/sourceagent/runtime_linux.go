@@ -962,14 +962,18 @@ func (a *Agent) Run(ctx context.Context) error {
 
 type captureProgressKey struct{}
 
+func withCaptureProgress(ctx context.Context, sample func(capture.Progress)) context.Context {
+	if sample == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, captureProgressKey{}, sample)
+}
+
 // RunWithCaptureProgress runs a direct capture with a process-local observer
 // for this call only. The observer must not block or reenter the agent.
 // A COMPLETE capture can precede the agent's durable head update.
 func (a *Agent) RunWithCaptureProgress(ctx context.Context, sample func(capture.Progress)) error {
-	if sample != nil {
-		ctx = context.WithValue(ctx, captureProgressKey{}, sample)
-	}
-	return a.Run(ctx)
+	return a.Run(withCaptureProgress(ctx, sample))
 }
 
 func (a *Agent) RunWithRelay(ctx context.Context, authority []byte) error {

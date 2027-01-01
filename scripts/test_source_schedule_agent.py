@@ -5,7 +5,9 @@ from copy import deepcopy
 import errno
 import hashlib
 import json
+import os
 from pathlib import Path
+import socket
 import stat
 import sys
 import tempfile
@@ -88,6 +90,11 @@ class SourceScheduleAgentTests(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def cli(self, argv, **kwargs):
+        if argv == [self.agent.op, "help"]:
+            result = getattr(self, "help_result", dict(format="outpost-cli-1",
+                                                       scheduleProgress="outpost-source-progress-1"))
+            return SimpleNamespace(stdout=json.dumps(dict(format="outpost-cli-1", revision=self.agent.revision,
+                                                          result=result)).encode())
         op, command, bootstrap, path, *args = argv
         self.assertEqual((op, bootstrap, path), (self.agent.op, "--bootstrap", self.agent.profile))
         self.commands.append(command)
@@ -504,6 +511,128 @@ class SourceScheduleAgentTests(unittest.TestCase):
                 self.agent.schedule_pass(self.config, head, **options)
         self.assertEqual(self.commands, [])
 
+    def test_legacy_cli_falls_back_before_capture_but_unknown_schemas_refuse(self):
+        self.agent.schedule_owned = True
+        write(self.schedule, self.status)
+        head = self.agent.schedule_head(0, "")
+        self.help_result = dict(format="outpost-cli-1", sourceProgress="outpost-source-progress-1")
+        observer = mock.Mock()
+        with mock.patch.object(adapter, "observed_pass") as spawn:
+            self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, progress=observer)
+            self.assertEqual(self.commands.count("source-schedule-pass"), 1)
+            self.help_result["scheduleProgress"] = "unknown"
+            with self.assertRaises(RuntimeError):
+                self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, progress=observer)
+            self.assertEqual(self.commands.count("source-schedule-pass"), 1)
+        spawn.assert_not_called()
+        observer.assert_not_called()
+
+    def test_schedule_pass_progress_is_filtered_and_private_to_each_child(self):
+        self.agent.schedule_owned = True
+        write(self.schedule, self.status)
+        head = self.agent.schedule_head(0, "")
+        channels = []
+        pair = socket.socketpair
+
+        def channel(*args):
+            sockets = pair(*args)
+            channels.append(sockets)
+            return sockets
+
+        for count in (1, 2):
+            expected = dict(phase="CAPTURING", completedFiles=0, totalFiles=1, observedUnix=self.now,
+                            currentFileBytes=count, currentFileSize=8)
+            sample = dict(expected, format="outpost-source-progress-1")
+            seen = []
+            read, write_fd = os.pipe()
+            with os.fdopen(read, "rb") as stdout, os.fdopen(write_fd, "wb") as sink:
+                child = mock.MagicMock(stdout=stdout, returncode=None)
+                child.__enter__.return_value = child
+                child.poll.side_effect = lambda: child.returncode
+
+                def launch(argv, **kwargs):
+                    fd, = kwargs["pass_fds"]
+                    self.assertEqual(argv[-2:], ["--capture-progress-fd", str(fd)])
+                    self.assertEqual(argv[1], "source-schedule-pass")
+                    self.assertEqual((kwargs["env"], kwargs["stderr"]), ({}, adapter.subprocess.DEVNULL))
+                    child.reply = self.cli(argv[:-2], timeout=660).stdout
+                    with socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+                        sender.setblocking(False)
+                        sender.send(json.dumps(dict(sample, path="private")).encode())
+                        sender.send(json.dumps(dict(sample, operation=self.operation)).encode())
+                        sender.send(json.dumps(sample).encode().ljust(257))
+                        sender.send(json.dumps(sample).encode())
+                    return child
+
+                def observe(value):
+                    seen.append(value)
+                    sink.write(child.reply)
+                    sink.close()
+                    child.returncode = 0
+                    if count == 1:
+                        raise RuntimeError("private display diagnostic")
+
+                with mock.patch.object(adapter.socket, "socketpair", side_effect=channel), \
+                        mock.patch.object(adapter.subprocess, "Popen", side_effect=launch) as popen, \
+                        mock.patch.object(adapter.time, "monotonic", side_effect=[0] * 16 + [661]):
+                    result = self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, progress=observe)
+                self.assertEqual(result, self.status)
+                self.assertEqual(seen, [expected])
+                self.assertEqual(len(channels), count)
+                self.assertTrue(all(sock.fileno() == -1 for sock in channels[-1]))
+                popen.assert_called_once()
+                child.terminate.assert_not_called()
+                child.kill.assert_not_called()
+                child.wait.assert_called_once_with()
+        self.assertEqual(len(self.changes), 2)
+        self.assertEqual(list(self.checkpoints.iterdir()), [])
+
+    def test_schedule_pass_progress_preserves_timeout_without_manual_stop(self):
+        self.agent.schedule_owned = True
+        write(self.schedule, self.status)
+        head = self.agent.schedule_head(0, "")
+        with self.assertRaises(RuntimeError):
+            self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, progress=True)
+        child = mock.MagicMock()
+        child.__enter__.return_value = child
+        child.poll.return_value = None
+        observe = mock.Mock()
+        with mock.patch.object(adapter.subprocess, "Popen", return_value=child) as popen, \
+                mock.patch.object(adapter.selectors, "DefaultSelector") as selector, \
+                mock.patch.object(adapter.time, "monotonic", side_effect=[0, 600, 659, 660]):
+            events = selector.return_value.__enter__.return_value
+            events.select.return_value = []
+            with self.assertRaisesRegex(RuntimeError, "^source operation failed$"):
+                self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, progress=observe)
+            self.assertEqual(events.select.call_args_list, [mock.call(0.1)] * 2)
+        popen.assert_called_once()
+        observe.assert_not_called()
+        child.terminate.assert_not_called()
+        child.kill.assert_called_once_with()
+        child.wait.assert_called_once_with()
+        self.assertEqual(list(self.checkpoints.iterdir()), [])
+
+    def test_schedule_pass_complete_sample_cannot_replace_durable_status(self):
+        self.agent.schedule_owned = True
+        write(self.schedule, self.status)
+        head = self.agent.schedule_head(0, "")
+        complete = dict(phase="COMPLETE", completedFiles=1, totalFiles=1, observedUnix=self.now)
+        observe = mock.Mock()
+
+        def inconsistent(argv, callback, timeout):
+            self.assertEqual(timeout, 660)
+            callback(complete)
+            reply = self.cli(argv, timeout=timeout)
+            self.status.update(attempts=1, passID=self.pass_id)
+            return reply.stdout
+
+        with mock.patch.object(adapter, "observed_pass", side_effect=inconsistent), self.assertRaises(RuntimeError):
+            self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, progress=observe)
+        observe.assert_called_once_with(complete)
+        self.assertEqual(self.commands[-1], "source-schedule-status")
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(list(self.checkpoints.iterdir()), [])
+
     def test_no_progress_preserves_previous_pass_but_new_progress_must_match(self):
         self.agent.schedule_owned = True
         original = dict(self.status, passID="0" * 64, attempts=1)
@@ -722,7 +851,11 @@ class SourceScheduleAgentTests(unittest.TestCase):
             self.status.update(lastSequence=1, lastGeneration=self.generation, lastCompletedUnix=self.now)
 
         self.after_pass = finish
-        self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, reconcile_only=True)
+        observe = mock.Mock()
+        with mock.patch.object(adapter.socket, "socketpair") as channel:
+            self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, reconcile_only=True, progress=observe)
+        channel.assert_not_called()
+        observe.assert_not_called()
         self.assertEqual(self.changes[0][1], dict(format="outpost-source-schedule-pass-1", profile=self.profile,
                                                  sequence=1, generation=self.generation,
                                                  config=self.config, passID=self.pass_id, reconcileOnly=True))

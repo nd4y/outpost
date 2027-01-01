@@ -535,7 +535,7 @@ Use **Refresh status** while the backup runs. The page shows the current phase, 
 2. Refresh the page. A late pause can race with completion. The console checks the operation, sequence and generation, obtains a fresh signed checkpoint and verifies the receiver's receipt before adding one history entry. If the check failed temporarily, choose **Recheck result** when offered. This repeats the check without starting a backup. Reopening the console also rechecks a saved operation.
 3. Choose **Resume job** only when offered. Policy checks still apply. The agent can reread unfinished files and resend data after a lost acknowledgement. A different operation, an unexpected generation or conflicting checkpoint blocks further work. Keep the private state for investigation.
 
-The console passes `--capture-progress-fd FD` only to a direct `source-run`. The descriptor belongs to a local unnamed Unix datagram pair. Samples are optional, at most 256 bytes each and contain only a format, phase, counts, time and optional read counters. They contain no paths and never replace the signed result. A slow or disconnected reader can miss samples.
+The console uses `--capture-progress-fd FD` for a direct `source-run` and for `source-schedule-pass` with `scheduleProgress` set to `outpost-source-progress-1` in CLI help. A scheduled pass produces samples only during an admitted capture. The descriptor belongs to a local unnamed Unix datagram pair. Samples are optional, at most 256 bytes each and contain only a format, phase, counts, time and optional read counters. They contain no paths and never replace the signed result. A slow or disconnected reader can miss samples.
 
 ### Confirm receipt
 

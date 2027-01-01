@@ -66,7 +66,7 @@ dl > div + div, li + li { border-top: 1px solid var(--line) }
 code { font: .9rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere }
 .generation { display: block; color: var(--ink); margin-top: .3rem }
 #manual { margin-bottom: 0; font-size: 1.05rem }
-#manual-progress, #manual-read { display: block; width: 100%; accent-color: var(--accent) }
+#manual-progress, #manual-read, #schedule-progress, #schedule-read { display: block; width: 100%; accent-color: var(--accent) }
 .history, .schedule { margin-top: 1rem }
 .schedule .grid { align-items: start; gap: 1.5rem }
 .schedule form { min-width: 0 }
@@ -507,6 +507,9 @@ def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False):
             remote = _schedule_form(schedule, token, lang, tr, delegate=True, attempt_choice=attempt_choice)
             controls = f'<div class="grid choices"><div><h3>{local}</h3>{controls}</div>{remote}</div>'
     content = f'<div class="grid"><dl>{rows}</dl>{controls}</div>' if rows else controls
+    if phase == "RUNNING" and "progress" in schedule:
+        progress = schedule["progress"]
+        content += _capture_measurements(progress if type(progress) is dict else {}, tr, scheduled=True)
     if (held and schedule.get("policyReviewAvailable") is True and not schedule.get("policyPending")
             and schedule["phase"] in ("PAUSED", "BLOCKED") and not schedule["enabled"] and not schedule["pending"]):
         content += _policy_change_form(schedule, token, lang, tr)
@@ -521,7 +524,7 @@ def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False):
   </section>"""
 
 
-def _manual_progress(manual, token, lang, tr):
+def _capture_measurements(sample, tr, *, scheduled=False):
     stages = {
         "STARTING": tr("Подготовка к запуску", "Starting"),
         "PLANNED": tr("План составлен", "Plan ready"),
@@ -536,26 +539,38 @@ def _manual_progress(manual, token, lang, tr):
         "VERIFYING": tr("Проверка результата", "Verifying the result"),
     }
     unknown = tr("Неизвестно", "Unknown")
-    stage = stages.get(manual.get("phase"), unknown)
-    elapsed = manual.get("elapsedSeconds")
+    prefix = "schedule" if scheduled else "manual"
+    title = tr("Ход текущей попытки", "Current attempt progress") if scheduled else tr("Ручное копирование", "Manual backup")
+    phase = sample.get("phase")
+    stage = stages.get(phase, unknown) if type(phase) is str else unknown
+    elapsed = sample.get("elapsedSeconds")
     duration = f"{elapsed} {tr('с', 's')}" if type(elapsed) is int and elapsed >= 0 else unknown
-    observed = manual.get("observedUnix")
+    observed = sample.get("observedUnix")
+    done, total = sample.get("completedFiles"), sample.get("totalFiles")
+    read, size = sample.get("currentFileBytes"), sample.get("currentFileSize")
+    if scheduled:
+        # A new attempt or a readback must never display a previous sample.
+        if not (type(phase) is str and phase in stages and phase not in ("STARTING", "VERIFYING")
+                and type(observed) is int and 0 < observed <= datetime.now(timezone.utc).timestamp()
+                and type(done) is int and type(total) is int and 1 <= total <= 4096 and 0 <= done <= total
+                and (phase == "CAPTURING" or done == (0 if phase == "PLANNED" else total))):
+            done = total = observed = None
+        if done is None or done == total:
+            read = size = None
     stamp = _schedule_time(observed, tr) if type(observed) is int and observed > 0 else unknown
-    done, total = manual.get("completedFiles"), manual.get("totalFiles")
     entries = unknown
     if type(done) is int and type(total) is int and 0 <= done <= total:
         entries = tr(f"{done} из {total}", f"{done} of {total}")
         if total:
-            entries += (f'<progress id="manual-progress" aria-labelledby="manual-files" '
+            entries += (f'<progress id="{prefix}-progress" aria-labelledby="{prefix}-files" '
                         f'value="{done}" max="{total}"></progress>')
     elif type(done) is int and done >= 0 and total is None:
         entries = str(done)
     elif type(total) is int and total > 0 and done is None:
         entries = tr(f"Неизвестно (по плану {total})", f"Unknown ({total} planned)")
 
-    read, size = manual.get("currentFileBytes"), manual.get("currentFileSize")
     current = ""
-    if (manual.get("phase") == "CAPTURING" and type(read) is int and type(size) is int
+    if (phase == "CAPTURING" and type(read) is int and type(size) is int
             and 0 < read <= size <= 128 << 30):
         label = tr("Прочитано байтов из текущего файла", "Bytes read from the current file")
         count = tr(f"{read} из {size}", f"{read} of {size}")
@@ -563,10 +578,26 @@ def _manual_progress(manual, token, lang, tr):
         if read == size:
             note = tr("Файл прочитан. Приём ещё не подтверждён.",
                       "The entire file has been read. Delivery is still unconfirmed.")
-        current = (f'<div><dt id="manual-bytes">{label}</dt><dd>{count}'
-                   f'<progress id="manual-read" aria-labelledby="manual-bytes" '
+        current = (f'<div><dt id="{prefix}-bytes">{label}</dt><dd>{count}'
+                   f'<progress id="{prefix}-read" aria-labelledby="{prefix}-bytes" '
                    f'value="{read}" max="{size}"></progress>{note}</dd></div>')
 
+    heading = "schedule-attempt" if scheduled else "manual"
+    return f"""
+      <h3 id="{heading}">{title}</h3>
+      <dl>
+        <div><dt>{tr("Этап", "Stage")}</dt><dd>{stage}</dd></div>
+        <div><dt>{tr("Прошло времени", "Elapsed time")}</dt><dd>{duration}</dd></div>
+        {_attempt_row(sample, tr) if not scheduled else ""}
+        <div><dt id="{prefix}-files">{tr("Обработано записей", "Entries processed")}</dt><dd>{entries}</dd></div>
+        {current}
+        <div><dt>{tr("Последний замер", "Last measurement")}</dt><dd>{stamp}</dd></div>
+      </dl>
+      <p>{tr("Счётчик включает каталоги. Жёсткие ссылки на один файл считаются одной записью.",
+             "The count includes directories. Hard links to the same file count as one entry.")}</p>"""
+
+
+def _manual_progress(manual, token, lang, tr):
     outcome = tr("Пока идёт сверка, задание может завершиться.",
                  "The job may finish while the result is being checked.")
     if manual.get("pauseRequested") is True:
@@ -589,19 +620,7 @@ def _manual_progress(manual, token, lang, tr):
       </form>"""
     else:
         controls = f'<p>{tr("На этом этапе пауза недоступна.", "Pausing is unavailable at this stage.")}</p>'
-    return f"""
-      <h3 id="manual">{tr("Ручное копирование", "Manual backup")}</h3>
-      <dl>
-        <div><dt>{tr("Этап", "Stage")}</dt><dd>{stage}</dd></div>
-        <div><dt>{tr("Прошло времени", "Elapsed time")}</dt><dd>{duration}</dd></div>
-        {_attempt_row(manual, tr)}
-        <div><dt id="manual-files">{tr("Обработано записей", "Entries processed")}</dt><dd>{entries}</dd></div>
-        {current}
-        <div><dt>{tr("Последний замер", "Last measurement")}</dt><dd>{stamp}</dd></div>
-      </dl>
-      <p>{tr("Счётчик включает каталоги. Жёсткие ссылки на один файл считаются одной записью.",
-             "The count includes directories. Hard links to the same file count as one entry.")}</p>
-      {controls}"""
+    return _capture_measurements(manual, tr) + controls
 
 
 def render(view, token, lang) -> str:
@@ -632,6 +651,10 @@ def render(view, token, lang) -> str:
     message = view["message"]
     manual = view.get("manual") if phase == "RUNNING" else None
     schedule = view.get("schedule") if manual is None else None
+    running_schedule = schedule is not None and schedule["phase"] == "RUNNING"
+    if running_schedule and phase in ("READY", "COMPLETE"):
+        # The source head can still describe the last confirmed generation.
+        phase = "RUNNING"
     scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"] or _delegated(schedule))
     if scheduled:
         messages["RESUME"] = tr("Проверьте незавершённое задание в расписании.",
@@ -644,7 +667,7 @@ def render(view, token, lang) -> str:
         code = f' <code>{_text(message)}</code>' if message else ""
         notice = f'<p class="notice" role="alert">{detail}{code}</p>'
 
-    if manual is not None:
+    if manual is not None or running_schedule:
         status = tr("Даже после обработки всех записей нужно проверить подтверждение приёмника. "
                     "Обновите состояние и дождитесь итогового результата.",
                     "After all entries are processed, the console still needs to verify the receiver's receipt. "

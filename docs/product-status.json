@@ -4134,6 +4134,38 @@
         {
           "path": "internal/sourceagent/console_process_linux_test.go",
           "name": "TestSourceConsoleExtendedWindowProcessRestoresBothGenerations"
+        },
+        {
+          "path": "cmd/outpost/schedule_progress_linux_test.go",
+          "name": "TestSourceScheduleProgressSocketScope"
+        },
+        {
+          "path": "internal/sourceagent/schedule_progress_linux_test.go",
+          "name": "TestSourceScheduleProgressFollowsOnlyTheAdmittedCapture"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_legacy_cli_falls_back_before_capture_but_unknown_schemas_refuse"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_progress_is_filtered_and_private_to_each_child"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_progress_preserves_timeout_without_manual_stop"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_complete_sample_cannot_replace_durable_status"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_progress_has_no_effect_on_pause_or_durable_history"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_progress_never_survives_restart_or_binds_to_readback"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -8634,10 +8666,54 @@
         {
           "path": "scripts/test_source_control.py",
           "name": "test_candidate_transport_is_bounded_and_fails_closed"
+        },
+        {
+          "path": "internal/sourceagent/schedule_progress_linux_test.go",
+          "name": "TestSourceScheduleProgressFollowsOnlyTheAdmittedCapture"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_legacy_cli_falls_back_before_capture_but_unknown_schemas_refuse"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_progress_is_filtered_and_private_to_each_child"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_progress_preserves_timeout_without_manual_stop"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_complete_sample_cannot_replace_durable_status"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_progress_has_no_effect_on_pause_or_durable_history"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_progress_never_survives_restart_or_binds_to_readback"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_localizes_live_counters_without_private_data"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_never_confirms_the_current_backup"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_resets_between_attempts_and_during_readback"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_rejects_inconsistent_measurements"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -11822,7 +11898,9 @@
         "internal/sourceorder/observation.go",
         "internal/management/external_history_linux.go",
         "internal/worker/reporting_linux.go",
-        "internal/sourceagent/policy_review_linux.go"
+        "internal/sourceagent/policy_review_linux.go",
+        "cmd/outpost/source_progress_linux.go",
+        "scripts/source_console_agent.py"
       ],
       "checks": [
         {
@@ -12540,6 +12618,46 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_hold_cannot_reconcile_foreign_ticket_missing_binding_or_active_job"
+        },
+        {
+          "path": "cmd/outpost/schedule_progress_linux_test.go",
+          "name": "TestSourceScheduleProgressSocketScope"
+        },
+        {
+          "path": "internal/sourceagent/schedule_progress_linux_test.go",
+          "name": "TestSourceScheduleProgressFollowsOnlyTheAdmittedCapture"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_legacy_cli_falls_back_before_capture_but_unknown_schemas_refuse"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_progress_is_filtered_and_private_to_each_child"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_progress_preserves_timeout_without_manual_stop"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_schedule_pass_complete_sample_cannot_replace_durable_status"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_localizes_live_counters_without_private_data"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_never_confirms_the_current_backup"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_resets_between_attempts_and_during_readback"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_rejects_inconsistent_measurements"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -14849,6 +14967,30 @@
         {
           "path": "internal/sourceagent/console_process_linux_test.go",
           "name": "TestSourceConsoleExtendedWindowProcessRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_progress_has_no_effect_on_pause_or_durable_history"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_progress_never_survives_restart_or_binds_to_readback"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_localizes_live_counters_without_private_data"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_never_confirms_the_current_backup"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_resets_between_attempts_and_during_readback"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_schedule_progress_rejects_inconsistent_measurements"
         }
       ],
       "acceptance": ["AT-31"],

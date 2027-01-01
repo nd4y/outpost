@@ -218,6 +218,84 @@ class ScheduleUITests(unittest.TestCase):
                 self.assertEqual("2024-01-01 00:02:00 UTC" in html, retry)
                 self.assertEqual("<code>IO_UNAVAILABLE</code>" in html, retry)
 
+    def test_schedule_progress_localizes_live_counters_without_private_data(self):
+        sample = dict(phase="CAPTURING", elapsedSeconds=73, observedUnix=1704067200,
+                      completedFiles=2, totalFiles=5, currentFileBytes=17, currentFileSize=25,
+                      path="/private/hidden", operation="c" * 64, canPause=True, pauseRequested=False)
+        for lang, title, stage, count, read, duration in (
+            ("ru", "Ход текущей попытки", "Обработка файлов", "2 из 5", "17 из 25", "73 с"),
+            ("en", "Current attempt progress", "Processing files", "2 of 5", "17 of 25", "73 s"),
+        ):
+            for extra, action in (({}, "schedule-pause"), (delegation(), "schedule-hold")):
+                html = page(lang, "RUNNING", progress=sample, **extra)
+                self.assertEqual(Forms(html).actions(), [action])
+                self.check_form(html, lang, action)
+                for text in (title, stage, count, read, duration, "2024-01-01 00:00:00 UTC"):
+                    self.assertIn(text, html)
+                self.assertIn('<dt id="schedule-files">', html)
+                self.assertIn('<dt id="schedule-bytes">', html)
+                self.assertIn('<progress id="schedule-progress" aria-labelledby="schedule-files" '
+                              'value="2" max="5">', html)
+                self.assertIn('<progress id="schedule-read" aria-labelledby="schedule-bytes" '
+                              'value="17" max="25">', html)
+                for text in (sample["path"], sample["operation"], 'id="manual"', "pause-capture"):
+                    self.assertNotIn(text, html)
+
+    def test_schedule_progress_never_confirms_the_current_backup(self):
+        sample = dict(phase="CAPTURING", elapsedSeconds=12, observedUnix=1704067200,
+                      completedFiles=0, totalFiles=1, currentFileBytes=128 << 30, currentFileSize=128 << 30)
+        for lang, pending, success, check, finished in (
+            ("ru", "Приём ещё не подтверждён", "Приём резервной копии подтверждён",
+             "проверить подтверждение приёмника", "Агент закончил обработку"),
+            ("en", "Delivery is still unconfirmed", "The receiver confirmed receipt",
+             "verify the receiver's receipt", "Agent finished processing"),
+        ):
+            html = page(lang, "RUNNING", source="COMPLETE", progress=sample, lastCompletedUnix=1704067100)
+            self.assertIn(pending, html)
+            self.assertIn('value="0" max="1"', html)
+            self.assertNotIn(success, html)
+            self.assertIn("2023-12-31 23:58:20 UTC", html)
+            for phase in ("SEALED", "WAITING_COPIES", "ACKNOWLEDGING", "COMPLETE"):
+                current = dict(sample, phase=phase, completedFiles=1)
+                html = page(lang, "RUNNING", source="COMPLETE", progress=current)
+                self.assertIn('value="1" max="1"', html)
+                self.assertEqual(finished in html, phase == "COMPLETE")
+                self.assertIn(check, html)
+                self.assertNotIn(success, html)
+                self.assertNotIn('id="schedule-read"', html)
+
+    def test_schedule_progress_resets_between_attempts_and_during_readback(self):
+        sample = dict(phase="CAPTURING", elapsedSeconds=17, observedUnix=1704067200,
+                      completedFiles=4, totalFiles=5, currentFileBytes=13, currentFileSize=14)
+        for lang, unknown in (("ru", "Неизвестно"), ("en", "Unknown")):
+            for phase in ("ABSENT", "PAUSED", "READY", "RETRY_WAIT", "BLOCKED"):
+                self.assertEqual(page(lang, phase, progress=sample), page(lang, phase))
+            self.assertNotIn('id="schedule-attempt"', page(lang, "RUNNING"))
+            for progress in ({}, None, dict(sample, phase="STARTING"), dict(sample, phase="VERIFYING")):
+                html = page(lang, "RUNNING", progress=progress)
+                self.assertIn('<dt id="schedule-files">', html)
+                self.assertIn(f"<dd>{unknown}</dd>", html)
+                self.assertNotIn("<progress", html)
+                self.assertNotIn("2024-01-01", html)
+            stopping = page(lang, "RUNNING", progress=sample, enabled=False)
+            self.assertIn('value="4" max="5"', stopping)
+            self.assertEqual(Forms(stopping).actions(), [])
+
+    def test_schedule_progress_rejects_inconsistent_measurements(self):
+        sample = dict(phase="CAPTURING", elapsedSeconds=2, observedUnix=1704067200,
+                      completedFiles=3, totalFiles=4, currentFileBytes=12, currentFileSize=14)
+        for changes in (dict(phase="<script>"), dict(phase=[]), dict(phase="PLANNED"), dict(phase="COMPLETE"),
+                        dict(totalFiles=4097), dict(totalFiles=2), dict(completedFiles=True),
+                        dict(observedUnix=None), dict(observedUnix=1 << 40)):
+            html = page("en", "RUNNING", progress=dict(sample, **changes))
+            self.assertNotIn("<progress", html)
+            self.assertNotIn("<script>", html)
+        for changes in (dict(currentFileBytes=15), dict(currentFileSize=None), dict(currentFileBytes=True),
+                        dict(currentFileSize=(128 << 30) + 1), dict(completedFiles=4)):
+            html = page("en", "RUNNING", progress=dict(sample, **changes))
+            self.assertNotIn('id="schedule-read"', html)
+            self.assertIn('id="schedule-progress"', html)
+
     def test_stopping_and_blocked_have_no_actions(self):
         for lang, stopping, blocked in (("ru", "Завершается остановка", "Сверьте расписание"),
                                         ("en", "Stopping", "Check the schedule")):

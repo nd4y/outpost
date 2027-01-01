@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A console starts exactly one source-run with one end of an unnamed local
+// Each source-run or source-schedule-pass process gets one end of a new unnamed
 // socket pair. Keeping samples off stdout/stderr preserves the CLI contract.
 // A stalled or closed observer must never delay a durable state transition.
 type captureProgressSocket int

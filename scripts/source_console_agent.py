@@ -111,6 +111,21 @@ def observed_run(argv, progress):
         seconds = min(seconds, end - time.time())
         require(seconds > 0)
     deadline = start + seconds
+    return _observed_child(argv, progress.observe, deadline, stop=progress.stop, end=end)
+
+
+def observed_pass(argv, progress, timeout):
+    def observe(sample):
+        try:
+            progress(sample)
+        except Exception:
+            # A failed display update must not interrupt the scheduled operation.
+            pass
+
+    return _observed_child(argv, observe, time.monotonic() + timeout)
+
+
+def _observed_child(argv, observe, deadline, *, stop=None, end=0):
     raw = bytearray()
     reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
     with reader, writer, selectors.DefaultSelector() as events:
@@ -127,7 +142,7 @@ def observed_run(argv, progress):
                 eof = False
                 while child.poll() is None or not eof:
                     now = time.monotonic()
-                    if not stopping and progress.stop.is_set() and child.poll() is None:
+                    if stop is not None and not stopping and stop.is_set() and child.poll() is None:
                         child.terminate()
                         stopping = True
                         deadline = min(deadline, now + 30)
@@ -147,7 +162,7 @@ def observed_run(argv, progress):
                             except (BlockingIOError, ValueError, KeyError, TypeError):
                                 # A missing or malformed sample cannot affect a running job.
                                 continue
-                            progress.observe(sample)
+                            observe(sample)
                 require(child.returncode == 0)
             finally:
                 if child.poll() is None:
@@ -534,12 +549,23 @@ class Agent:
     def _call(self, command, *args, progress=None, pass_timeout=660):
         options = () if command in ("version", "help") else ("--bootstrap", self.profile, *args)
         argv = [self.op, command, *options]
-        if progress is not None:
+        timeout = {"source-run": 600, "source-schedule-pass": pass_timeout, "source-schedule-observe": 10}.get(command, 60)
+        if progress is not None and command == "source-schedule-pass":
+            require(self.schedule_owned is True and callable(progress) and len(args) == 2 and args[0] == "--input")
+            # A pinned older CLI may support manual samples only. Decide before
+            # launching the pass. Never retry a child to negotiate telemetry.
+            capabilities = self._call("help")
+            require(capabilities["format"] == "outpost-cli-1")
+            if "scheduleProgress" not in capabilities:
+                progress = None
+            else:
+                require(capabilities["scheduleProgress"] == "outpost-source-progress-1")
+        if progress is not None and command == "source-schedule-pass":
+            raw = observed_pass(argv, progress, timeout)
+        elif progress is not None:
             require(command == "source-run" and not args and self.schedule_owned is False)
             raw = observed_run(argv, progress)
         else:
-            timeout = {"source-run": 600, "source-schedule-pass": pass_timeout,
-                       "source-schedule-observe": 10}.get(command, 60)
             raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  env={}, check=True, timeout=timeout).stdout
         require(len(raw) <= 1 << 20)
@@ -727,7 +753,7 @@ class Agent:
     def schedule_status(self) -> dict | None:
         return self._schedule_status(*self._schedule_scope())
 
-    def _schedule_command(self, command, document, *, deadline_unix=0):
+    def _schedule_command(self, command, document, *, deadline_unix=0, progress=None):
         with tempfile.NamedTemporaryFile(dir=self.checkpoints, mode="wb") as stream:
             os.fchmod(stream.fileno(), 0o600)
             stream.write(json.dumps(document, separators=(",", ":"), allow_nan=False).encode())
@@ -735,12 +761,12 @@ class Agent:
             if command == "source-schedule-pass":
                 grant, _ = self._schedule_scope(document["config"])
                 timeout = schedule_timeout(document["config"], grant, deadline_unix)
-                return self._call(command, "--input", Path(stream.name), pass_timeout=timeout)
+                return self._call(command, "--input", Path(stream.name), pass_timeout=timeout, progress=progress)
             self._schedule_scope(document if command == "source-schedule-set" else document["expected"])
             return self._call(command, "--input", Path(stream.name))
 
-    def _schedule_input(self, command, document, grant, config, *, deadline_unix=0):
-        response = self._schedule_command(command, document, deadline_unix=deadline_unix)
+    def _schedule_input(self, command, document, grant, config, *, deadline_unix=0, progress=None):
+        response = self._schedule_command(command, document, deadline_unix=deadline_unix, progress=progress)
         result = schedule_result(response, grant["profile"])
         require(result["config"] == config)
         current = self._schedule_status(*self._schedule_scope())
@@ -976,8 +1002,9 @@ class Agent:
         return dict(sequence=seq, generation=current, phase=phase, operation=operation, completedUnix=verified)
 
     @guarded
-    def schedule_pass(self, config: dict, head: dict, *, pass_id, reconcile_only=False, deadline_unix=0) -> dict:
+    def schedule_pass(self, config: dict, head: dict, *, pass_id, reconcile_only=False, deadline_unix=0, progress=None) -> dict:
         identifier(pass_id)
+        require(progress is None or callable(progress))
         config = validate_schedule_config(config).copy()
         require(type(head) is dict and type(reconcile_only) is bool)
         paused = not config["enabled"]
@@ -1011,7 +1038,9 @@ class Agent:
             request["operation"] = head["operation"]
         if reconcile_only:
             request["reconcileOnly"] = True
-        result = self._schedule_input("source-schedule-pass", request, grant, config, deadline_unix=deadline_unix)
+            progress = None
+        result = self._schedule_input("source-schedule-pass", request, grant, config,
+                                      deadline_unix=deadline_unix, progress=progress)
         require(status["lastSequence"] <= result["lastSequence"] <= status["lastSequence"] + 1)
         require(result["attempts"] >= status["attempts"])
         latest = self._schedule_state(grant)
