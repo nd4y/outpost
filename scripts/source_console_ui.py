@@ -99,6 +99,26 @@ def _limit(profile, tr):
     return f"{_text(profile['limitBytes'])} {tr('Б', 'B')}"
 
 
+def _export_kind(profile, tr):
+    method = profile.get("exportMethod")
+    if type(method) is not str or not re.fullmatch(r"[a-z0-9._-]{1,64}", method):
+        return ""
+    # Match capture.PreparedTrust. Only the native Btrfs method attests a filesystem view.
+    if method == "btrfs-readonly-snapshot-v1":
+        if profile.get("consistency") == "filesystem":
+            return tr("Готовый экспорт файловой системы", "Prepared filesystem export")
+    elif profile.get("consistency") == "application":
+        return tr("Готовый экспорт приложения", "Prepared application export")
+    return ""
+
+
+def _export_hint(tr):
+    return tr("Для профилей готового экспорта агент копирует данные по подписанному производителем описанию. "
+              "Панель не создаёт снимок.",
+              "For prepared exports, the agent copies the data listed in the producer-signed manifest. "
+              "The console does not create a snapshot.")
+
+
 def _attempt_label(tr):
     return tr("Лимит времени на одну попытку в минутах", "Time limit per attempt in minutes")
 
@@ -144,7 +164,7 @@ def _exclusion_effect(tr, view):
               "all its names. The scan limit is 128 entries, including excluded entries.")
 
 
-def _controls(view, token, lang, tr, *, attempt_choice=False):
+def _controls(view, token, lang, tr, *, attempt_choice=False, prepared=False):
     phase = view["phase"]
     fields = ""
     if phase == "UNCONFIGURED":
@@ -152,18 +172,25 @@ def _controls(view, token, lang, tr, *, attempt_choice=False):
             return f'<p class="notice" role="alert">{tr("Нет доступных профилей.", "No profiles available.")}</p>'
         action = "configure"
         options = []
+        hint = ""
         for profile in view["profiles"]:
             selected = " selected" if profile["id"] == view["selected"] else ""
+            kind = _export_kind(profile, tr)
+            extra = ""
+            if kind:
+                extra = f' · {kind} · {_text(profile["exportMethod"])}'
+                hint = f'<p id="export-hint">{_export_hint(tr)}</p>'
             options.append(
                 f'<option value="{_text(profile["id"])}"{selected}>'
-                f'{_text(profile["label"])} · {_text(profile["target"])} · {_limit(profile, tr)}</option>'
+                f'{_text(profile["label"])} · {_text(profile["target"])} · {_limit(profile, tr)}{extra}</option>'
             )
+        described = ' aria-describedby="export-hint"' if hint else ""
         fields = f"""
 <label for="profile">{tr("Профиль, приёмник и лимит", "Profile, receiver and limit")}</label>
-<select id="profile" name="profile" required>
+<select id="profile" name="profile" required{described}>
   <option value="">{tr("Выберите профиль", "Choose a profile")}</option>
   {''.join(options)}
-</select>"""
+</select>{hint}"""
         confirm = tr("Подтверждаю выбор профиля и приёмника.", "I confirm the profile and receiver.")
         submit = tr("Настроить источник", "Configure source")
     elif phase in ("READY", "COMPLETE"):
@@ -177,8 +204,12 @@ def _controls(view, token, lang, tr, *, attempt_choice=False):
         submit = tr("Продолжить задание", "Resume job")
     elif phase == "BLOCKED" and view.get("canRecheck") is True:
         action = "check-capture"
-        confirm = tr("Проверить сохранённую операцию без запуска копирования.",
-                     "Check the saved operation without starting a backup.")
+        if prepared:
+            confirm = tr("Перечитать состояние источника без запуска копирования. Операция могла ещё не начаться.",
+                         "Read the source status again without starting a backup. The operation may not have started.")
+        else:
+            confirm = tr("Проверить сохранённую операцию без запуска копирования.",
+                         "Check the saved operation without starting a backup.")
         submit = tr("Повторить сверку", "Recheck result")
     else:
         return ""
@@ -204,6 +235,32 @@ def _schedule_time(seconds, tr):
     except (ValueError, TypeError, OverflowError, OSError):
         return tr("Неизвестно", "Unknown")
     return f'<time datetime="{stamp:%Y-%m-%dT%H:%M:%SZ}">{stamp:%Y-%m-%d %H:%M:%S} UTC</time>'
+
+
+def _prepared_export(view, profile, tr):
+    data = view.get("prepared")
+    if (type(data) is not dict or set(data) != {"method", "producerSequence", "snapshotUnix",
+                                                "completedUnix", "attestation"}
+            or data["attestation"] != "producer-signed" or type(data["method"]) is not str
+            or data["method"] != profile["exportMethod"]
+            or type(view["sequence"]) is not int or not 0 < view["sequence"] < (1 << 64)
+            or type(view["generation"]) is not str or not re.fullmatch("[0-9a-f]{64}", view["generation"])):
+        return ""
+    number, snapshot, completed = data["producerSequence"], data["snapshotUnix"], data["completedUnix"]
+    if (not all(type(n) is int for n in (number, snapshot, completed))
+            or not 0 < number < (1 << 64) or not 0 < snapshot <= completed <= datetime.now(timezone.utc).timestamp()):
+        return ""
+    return f"""
+  <section id="prepared-export" class="history" aria-labelledby="prepared-title"
+           data-export-sequence="{number}" data-snapshot-unix="{snapshot}">
+    <h2 id="prepared-title">{tr("Экспорт с подписью производителя", "Producer-signed export")}</h2>
+    <dl>
+      <div><dt>{tr("Метод", "Method")}</dt><dd><code>{_text(data["method"])}</code></dd></div>
+      <div><dt>{tr("Номер экспорта", "Export number")}</dt><dd>{number}</dd></div>
+      <div><dt>{tr("Время снимка", "Snapshot time")}</dt><dd>{_schedule_time(snapshot, tr)}</dd></div>
+      <div><dt>{tr("Экспорт завершён", "Export completed")}</dt><dd>{_schedule_time(completed, tr)}</dd></div>
+    </dl>
+  </section>"""
 
 
 def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=False):
@@ -916,6 +973,20 @@ def render(view, token, lang) -> str:
     if running_schedule and phase in ("READY", "COMPLETE"):
         # The source head can still describe the last confirmed generation.
         phase = "RUNNING"
+    matches = [p for p in view["profiles"] if p["id"] == view["selected"]]
+    profile = matches[0] if matches else None
+    kind = _export_kind(profile, tr) if view["selected"] and len(matches) == 1 else ""
+    prepared = _prepared_export(view, profile, tr) if kind and phase == "COMPLETE" else ""
+    if kind and phase in ("READY", "COMPLETE"):
+        messages["EXPORT_HEAD_CONFIRMED"] = tr(
+            "Панель перечитала прежнее состояние. Новая передача не запускалась. "
+            "Проверьте подготовленный экспорт и отдельно подтвердите запуск.",
+            "The console read the previous state again. No new transfer was started. "
+            "Check the prepared export and confirm a new backup separately.")
+    if kind and phase == "COMPLETE":
+        messages["EXPORT_NOT_ADVANCED"] = tr(
+            "Более нового экспорта нет. Новое поколение не создано. Даты снимка и завершения экспорта не изменились.",
+            "No newer export is available. No new generation was created. The snapshot and export completion times are unchanged.")
     scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"] or _delegated(schedule))
     if scheduled:
         messages["RESUME"] = tr("Проверьте незавершённое задание в расписании.",
@@ -933,6 +1004,11 @@ def render(view, token, lang) -> str:
                     "Обновите состояние и дождитесь итогового результата.",
                     "After all entries are processed, the console still needs to verify the receiver's receipt. "
                     "Refresh the status for the final result.")
+    elif kind and phase == "COMPLETE" and message == "EXPORT_NOT_ADVANCED":
+        status = tr("Показано последнее подтверждённое поколение. Дождитесь следующего экспорта.",
+                    "The last confirmed generation is shown. Wait for the next export.")
+    elif kind and phase == "COMPLETE" and message == "EXPORT_HEAD_CONFIRMED":
+        status = tr("Показано последнее подтверждённое поколение.", "The last confirmed generation is shown.")
     elif phase == "COMPLETE":
         status = tr("Приём резервной копии подтверждён.", "The receiver confirmed receipt of the backup.")
     else:
@@ -953,7 +1029,6 @@ def render(view, token, lang) -> str:
             generation += f'<code class="generation">{_text(view["generation"])}</code>'
         generation += "</p>"
 
-    profile = next((p for p in view["profiles"] if p["id"] == view["selected"]), None)
     limit = profile.get("limitBytes") if profile and view["selected"] else None
     attempt_choice = type(limit) is int and limit > (64 << 20)
     settings = []
@@ -962,8 +1037,11 @@ def render(view, token, lang) -> str:
             (tr("Профиль", "Profile"), _text(profile["label"])),
             (tr("Приёмник", "Receiver"), _text(profile["target"])),
             (tr("Лимит", "Limit"), _limit(profile, tr)),
-            (tr("Исключения", "Exclusions"), _exclusions(profile.get("exclusions"), tr)),
         ])
+        if kind:
+            settings.append((kind, f'<code>{_text(profile["exportMethod"])}</code>'))
+        elif "exportMethod" not in profile and profile.get("consistency", "best-effort") == "best-effort":
+            settings.append((tr("Исключения", "Exclusions"), _exclusions(profile.get("exclusions"), tr)))
     settings.extend([
         (tr("Запуск", "Trigger"), tr("По расписанию", "Scheduled") if scheduled else tr("Вручную", "Manual")),
         (tr("Путь источника", "Source path"), tr("Только чтение", "Read only")),
@@ -979,6 +1057,9 @@ def render(view, token, lang) -> str:
         f'<p>{tr("История пока пуста.", "No history yet.")}</p>'
     )
     title = tr("Резервное копирование", "Source backup")
+    controls = "" if scheduled or manual is not None else _controls(
+        view, token, lang, tr, attempt_choice=attempt_choice, prepared=bool(kind))
+    hint = f'<p>{_export_hint(tr)}</p>' if kind else ""
     body = f"""
   <div class="heading">
     <h1>{title}</h1>
@@ -995,13 +1076,13 @@ def render(view, token, lang) -> str:
       <p>{status}</p>
       {generation}
       {_manual_progress(manual, token, lang, tr) if manual is not None else ""}
-      {"" if scheduled or manual is not None else _controls(view, token, lang, tr, attempt_choice=attempt_choice)}
+      {controls}
     </section>
     <section aria-labelledby="settings">
       <h2 id="settings">{tr("Параметры", "Settings")}</h2>
-      <dl>{rows}</dl>
+      <dl>{rows}</dl>{hint}
     </section>
-  </div>
+  </div>{prepared}
   {_schedule_card(schedule, token, lang, tr, attempt_choice=attempt_choice) if schedule is not None else ""}
   <section class="history" aria-labelledby="history">
     <h2 id="history">{tr("История поколений", "Generation history")}</h2>

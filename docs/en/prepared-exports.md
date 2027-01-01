@@ -6,6 +6,16 @@ The source agent can capture a closed export created by a separately configured 
 
 This provider consumes completed native views. The configured application producer creates its consistent export. The local Btrfs producer can create a read-only snapshot on an admitted staging tree. Shared configuration supplies signed policy, while the private source profile selects the local producer. The executable supports ordinary best-effort sources separately and refuses unsupported consistency providers.
 
+## Local source console
+
+Use [an existing profile](worker-install.md) in `source_console.py --config /absolute/console.json` with the verified CLI from the same commit. For this panel choose a single installed `outpost-source-agent-prepared-1` profile, direct HTTPS and one trusted receiver. Use one include rule for the entire export, no exclusions or native release tickets. Keep scheduling, central assignment and authority renewal out of this session. The initial wizard cannot grant producer trust or change the method.
+
+The operator installs the producer's public key and limits in the private bootstrap. Keep the signer separate. The inventory limit is at most 4,096 entries and the producer's byte ceiling must fit the source profile. Keep the private manifest pointer outside the data, runtime and console directories. The producer may replace it atomically between exports. An absent pointer can still allow inspection of a frozen operation. Finish the export before starting a new capture.
+
+Select the profile and confirm the capture. After completion, compare the export sequence and original UTC times on the panel with the producer's record. Sequence numbers can skip. They are independent of backup generation numbers. The panel displays an attestation only after the agent has checked the durable checkpoint. It does not create an export, prove database consistency or release a snapshot.
+
+If the producer has not advanced, `EXPORT_NOT_ADVANCED` keeps the last confirmed times and generation. An invalid signature, an ambiguous CLI result or inconsistent evidence cannot confirm a new copy. If the panel offers a status check, use it before another capture. `EXPORT_HEAD_CONFIRMED` confirms the previously recorded head only. Check the producer and explicitly authorize the next capture. Keep the producer's selected view until the source reports its release condition.
+
 ## Private enrollment
 
 Keep the source-agent bootstrap, volume binding, HTTPS identity, recovery owner and writer authority described in [source-agent.md](source-agent.md). Use a new runtime directory for this provider; changing an existing best-effort bootstrap is not a migration. Enroll the existing private parent containing immutable export directories with `source-probe`. It must be disjoint from runtime storage.

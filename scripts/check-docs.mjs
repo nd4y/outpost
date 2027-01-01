@@ -111,6 +111,18 @@ assert(
   ),
 );
 
+assert(consoleWorkflow.includes("export OUTPOST_PREPARED_CONSOLE_FLOW=1"));
+assert(consoleWorkflow.includes("-run '^TestSourcePreparedConsoleRestoresBothGenerations$'"));
+assert(
+  consoleWorkflow.includes(
+    "grep -q '^--- PASS: TestSourcePreparedConsoleRestoresBothGenerations '",
+  ),
+);
+assert(
+  consoleWorkflow.includes(
+    "grep -q 'SOURCE_PREPARED_CONSOLE_PASS unchanged=true restart=true captures=2 restores=2'",
+  ),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -146,6 +158,101 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-02", "REQ-44", "REQ-49"],
+    "internal/sourceagent/prepared_console_process_linux_test.go",
+    "TestSourcePreparedConsoleRestoresBothGenerations",
+  ],
+  [
+    ["REQ-02", "REQ-44"],
+    "scripts/test_source_prepared_agent.py",
+    "test_application_and_filesystem_profiles_keep_their_consistency",
+  ],
+  [
+    ["REQ-02", "REQ-44"],
+    "scripts/test_source_prepared_agent.py",
+    "test_trust_rejects_wrong_scope_method_producer_and_unbounded_limits",
+  ],
+  [
+    ["REQ-02", "REQ-44"],
+    "scripts/test_source_prepared_agent.py",
+    "test_prepared_profile_excludes_native_release_selection_schedule_and_renewal",
+  ],
+  [
+    ["REQ-02", "REQ-44"],
+    "scripts/test_source_prepared_agent.py",
+    "test_manifest_location_and_permissions_are_private_and_disjoint",
+  ],
+  [
+    ["REQ-02", "REQ-44"],
+    "scripts/test_source_prepared_agent.py",
+    "test_manifest_may_rotate_or_disappear_but_prepared_configuration_is_pinned",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_prepared_status_uses_frozen_attestation_through_completion",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_missing_or_unexpected_attestation_fails_for_each_phase",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_active_status_rejects_unbound_or_ambiguous_producer_evidence",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_no_advance_reopens_the_same_frozen_head_without_a_second_operation",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_ambiguous_cli_failure_is_never_an_unchanged_export",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_no_advance_does_not_confirm_a_replaced_or_unverified_head",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_no_advance_rejects_replaced_checkpoint_attestation",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_agent.py",
+    "test_no_advance_rejects_completion_after_verification",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_ui.py",
+    "test_profile_choice_and_capture_explain_existing_export",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_ui.py",
+    "test_signed_export_dates_and_producer_number_are_separate_from_generation",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_ui.py",
+    "test_incomplete_or_unbound_export_does_not_claim_confirmation",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_ui.py",
+    "test_export_not_advanced_preserves_last_confirmed_dates",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_ui.py",
+    "test_export_head_confirmation_requires_separate_capture",
+  ],
   [
     ["REQ-27"],
     "internal/upload/handoff_bound_linux_test.go",
@@ -4998,6 +5105,8 @@ for (const item of product.requirements) {
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",
         "scripts/test_external_recovery_view.py",
+        "scripts/test_source_prepared_agent.py",
+        "scripts/test_source_prepared_ui.py",
         "scripts/test_recovery_child.py",
         "scripts/test_report_setup.py",
         "scripts/test_management_socket.py",
@@ -5006,6 +5115,10 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_source_prepared_agent.py":
+          /^class SourcePreparedAgentTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_prepared_ui.py":
+          /^class SourcePreparedUITests\(unittest\.TestCase\):/u,
         "scripts/test_recovery_child.py": /^class RecoveryChildTests\(unittest\.TestCase\):/u,
         "scripts/test_source_enrollment_limits.py":
           /^class SourceEnrollmentLimitTests\(unittest\.TestCase\):/u,
@@ -5070,6 +5183,8 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_prepared_agent.py",
+        "scripts/test_source_prepared_ui.py",
         "scripts/test_recovery_child.py",
         "scripts/test_source_enrollment_limits.py",
         "scripts/test_external_recovery_state.py",

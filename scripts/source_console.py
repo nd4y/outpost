@@ -78,7 +78,8 @@ class ManualCapture:
         self.deadline_unix = getattr(app.control, "end", 0)
         self.sequence, self.generation = app.state["sequence"], app.state["generation"]
         self.expected = app.state.get("manualOperation", "")
-        require((checking and self.expected and not resume) or (not checking and (resume or not self.expected)))
+        require((checking and not resume and (self.expected or getattr(agent, "export_method", None)))
+                or (not checking and (resume or not self.expected)))
         self.operation = ""
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -191,12 +192,12 @@ class Console:
         self.dir = private(Path(conf["directory"]), True)
         self.lock = (self.dir / "console.lock").open("a")
         try:
-            self._load(conf)
+            self._load(conf, enrolled=enrollment is not None)
         except Exception:
             self.lock.close()
             raise
 
-    def _load(self, conf):
+    def _load(self, conf, *, enrolled=False):
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.path = self.dir / "state.json"
         saved = read(self.path) if self.path.is_symlink() or self.path.exists() else None
@@ -259,6 +260,13 @@ class Console:
                 limit, self.expired = agent.expired_status()
             self.profiles.append(dict(id=name, label=item["label"], target=item["target"],
                                       limitBytes=limit, exclusions=agent.exclusions))
+            if getattr(agent, "export_method", None) is not None:
+                # The producer and trust anchor must be installed out of band.
+                # This channel owns manual capture only, not a scheduler.
+                require(not enrolled and self.renewal_input is None and not self.scheduling
+                        and len(conf["profiles"]) == 1 and owned is None)
+                self._manual_only()
+                self.profiles[-1].update(exportMethod=agent.export_method, consistency=agent.consistency)
             digest.update(hashlib.sha256(profile.read_bytes()).digest())
         digest.update(json.dumps(conf["profiles"], sort_keys=True).encode())
         self.plan = digest.hexdigest()
@@ -515,13 +523,22 @@ class Console:
         view.pop("manualOperation", None)
         if self.renewed is not None:
             view["renewed"] = self.renewed.copy()
-        if self.state["phase"] == "BLOCKED" and "manualOperation" in self.state:
+        prepared = self._prepared_agent()
+        if self.state["phase"] == "BLOCKED" and ("manualOperation" in self.state or prepared):
             view["canRecheck"] = True
+        if prepared and self.state["phase"] == "COMPLETE":
+            verified = prepared.confirmed_export(self.state["sequence"], self.state["generation"])
+            if verified is not None:
+                view["prepared"] = verified
         if self.manual is not None:
             view["manual"] = self.manual.view()
         elif self.scheduler and (self.scheduler.owned or self.state["phase"] in ("READY", "COMPLETE")):
             view["schedule"] = self.scheduler.view()
         return view
+
+    def _prepared_agent(self):
+        agent = self.agents.get(self.state.get("selected"))
+        return agent if getattr(agent, "export_method", None) is not None else None
 
     def manual_status(self):
         agent = self.agents[self.state["selected"]]
@@ -531,8 +548,26 @@ class Console:
                                         self.state["generation"])
         return agent.status()
 
-    def _record_manual(self, result):
+    def _record_manual(self, result, *, checking=False):
         previous = self.state["sequence"]
+        unchanged = result.get("unchanged") is True
+        if unchanged or (checking and "manualOperation" not in self.state):
+            # A failed producer read can precede source-next admission. This
+            # branch cannot adopt an advance or launch anything on its own.
+            prepared = self._prepared_agent()
+            require(prepared and "manualOperation" not in self.state and self.state["phase"] == "RUNNING"
+                    and type(result["sequence"]) is int and result["sequence"] == previous
+                    and result["generation"] == self.state["generation"])
+            if unchanged:
+                require(not checking and previous > 0 and set(result) == {"sequence", "generation", "unchanged"})
+            else:
+                require(checking and result.get("resumable") is False
+                        and result.get("phase") == ("COMPLETE" if previous else "IDLE"))
+            if previous:
+                require(prepared.confirmed_export(previous, result["generation"]) is not None)
+            self.save(phase="COMPLETE" if previous else "READY",
+                      message="EXPORT_NOT_ADVANCED" if unchanged else "EXPORT_HEAD_CONFIRMED")
+            return
         if result.get("resumable") is True:
             require(result["sequence"] == previous and result["generation"] == self.state["generation"])
             self.save(phase="FAILED", message="RESUME")
@@ -552,7 +587,7 @@ class Console:
         job.worker.join()
         try:
             require(job.result is not None)
-            self._record_manual(job.result)
+            self._record_manual(job.result, checking=job.checking)
         except (ValueError, KeyError, TypeError, RuntimeError):
             self.save(phase="BLOCKED", message="CHECK_SOURCE")
         self.manual = None
@@ -631,9 +666,12 @@ class Console:
             selected = self.state["selected"]
             require((action == "capture" and phase in ("READY", "COMPLETE")) or
                     (action == "resume" and phase == "FAILED" and self.state["message"] == "RESUME") or
-                    (action == "check-capture" and phase == "BLOCKED" and "manualOperation" in self.state))
+                    (action == "check-capture" and phase == "BLOCKED"
+                     and ("manualOperation" in self.state or self._prepared_agent())))
         agent = self.agents[selected]
         require(hashlib.sha256(private(self.paths[selected]).read_bytes()).digest() == self.profile_pins[selected])
+        if getattr(agent, "export_method", None) is not None:
+            self._manual_only()
         if action != "check-capture" and self.control and not self.control.refresh():
             # Consume this confirmation. A later policy recovery needs a fresh review.
             self.save()
@@ -863,6 +901,8 @@ def application(args):
         try:
             if not args.config:
                 require(args.enroll == Path("/private"))
+            if isinstance(app, Console):
+                require(not any(getattr(agent, "export_method", None) for agent in app.agents.values()))
             app.control = PinnedControl(args.control_endpoint, app.dir, persist)
             if isinstance(app, Console):
                 for path in app.paths.values():

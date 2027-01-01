@@ -100,7 +100,10 @@
         "internal/recoverybundle",
         "internal/ingress",
         "internal/observation",
-        "internal/policy"
+        "internal/policy",
+        "scripts/source_console.py",
+        "scripts/source_console_agent.py",
+        "scripts/source_console_ui.py"
       ],
       "checks": [
         {
@@ -194,10 +197,86 @@
         {
           "path": "internal/capture/prepared_linux_test.go",
           "name": "TestPreparedExportBindsBtrfsMethodToSnapshotOrigin"
+        },
+        {
+          "path": "internal/sourceagent/prepared_console_process_linux_test.go",
+          "name": "TestSourcePreparedConsoleRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_application_and_filesystem_profiles_keep_their_consistency"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_trust_rejects_wrong_scope_method_producer_and_unbounded_limits"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_prepared_profile_excludes_native_release_selection_schedule_and_renewal"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_manifest_location_and_permissions_are_private_and_disjoint"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_manifest_may_rotate_or_disappear_but_prepared_configuration_is_pinned"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_prepared_status_uses_frozen_attestation_through_completion"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_missing_or_unexpected_attestation_fails_for_each_phase"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_active_status_rejects_unbound_or_ambiguous_producer_evidence"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_reopens_the_same_frozen_head_without_a_second_operation"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_ambiguous_cli_failure_is_never_an_unchanged_export"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_does_not_confirm_a_replaced_or_unverified_head"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_rejects_replaced_checkpoint_attestation"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_rejects_completion_after_verification"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_profile_choice_and_capture_explain_existing_export"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_signed_export_dates_and_producer_number_are_separate_from_generation"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_incomplete_or_unbound_export_does_not_claim_confirmation"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_export_not_advanced_preserves_last_confirmed_dates"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_export_head_confirmation_requires_separate_capture"
         }
       ],
       "acceptance": ["AT-02", "AT-23", "AT-30"],
-      "remaining": "Native Btrfs acquisition/reuse, privileged signed disposal and two independent offline versions are verified by the scoped native kernel receipt on1cb174e. Real source profile/privilege admission, retained-snapshot scale/performance and remaining filesystem/application profiles remain open."
+      "remaining": "The source console can capture an installed producer-attested export and retain the original age on replay. The panel cannot create an application export or grant trust in a producer. Native Btrfs acquisition/reuse, privileged signed disposal and two independent offline versions are verified by the scoped native kernel receipt on1cb174e. Real source profile/privilege admission, retained-snapshot scale/performance and remaining filesystem/application profiles remain open."
     },
     {
       "id": "REQ-03",
@@ -13368,6 +13447,30 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner verifies one retained route against a signed inventory before changing policy"
+        },
+        {
+          "path": "internal/sourceagent/prepared_console_process_linux_test.go",
+          "name": "TestSourcePreparedConsoleRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_application_and_filesystem_profiles_keep_their_consistency"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_trust_rejects_wrong_scope_method_producer_and_unbounded_limits"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_prepared_profile_excludes_native_release_selection_schedule_and_renewal"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_manifest_location_and_permissions_are_private_and_disjoint"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_manifest_may_rotate_or_disappear_but_prepared_configuration_is_pinned"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -17158,6 +17261,62 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owners and operators check remaining pinned copies without authorizing retirement"
+        },
+        {
+          "path": "internal/sourceagent/prepared_console_process_linux_test.go",
+          "name": "TestSourcePreparedConsoleRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_prepared_status_uses_frozen_attestation_through_completion"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_missing_or_unexpected_attestation_fails_for_each_phase"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_active_status_rejects_unbound_or_ambiguous_producer_evidence"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_reopens_the_same_frozen_head_without_a_second_operation"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_ambiguous_cli_failure_is_never_an_unchanged_export"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_does_not_confirm_a_replaced_or_unverified_head"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_rejects_replaced_checkpoint_attestation"
+        },
+        {
+          "path": "scripts/test_source_prepared_agent.py",
+          "name": "test_no_advance_rejects_completion_after_verification"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_profile_choice_and_capture_explain_existing_export"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_signed_export_dates_and_producer_number_are_separate_from_generation"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_incomplete_or_unbound_export_does_not_claim_confirmation"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_export_not_advanced_preserves_last_confirmed_dates"
+        },
+        {
+          "path": "scripts/test_source_prepared_ui.py",
+          "name": "test_export_head_confirmation_requires_separate_capture"
         }
       ],
       "acceptance": ["AT-31"],

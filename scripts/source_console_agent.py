@@ -567,12 +567,65 @@ def _applied_review(proposal):
     return result
 
 
+class _ExportUnchanged(Exception):
+    """Only raised for the exact prepared source-next refusal."""
+
+
+def _prepared_method(config, source, runtime, checkpoints, private_files, limit):
+    profile, prepared = config["profile"], config["prepared"]
+    require(set(prepared) == {"trust", "manifestFile"} and len(profile["selection"]["rules"]) == 1)
+    trust = prepared["trust"]
+    method = trust["method"]
+    require(re.fullmatch(r"[a-z0-9._-]{1,64}", method) and trust["profile"] == profile["id"]
+            and trust["origin"] == profile["origin"])
+    keys = {"method", "profile", "origin", "producer", "maxFiles", "maxBytes"}
+    binary(trust["producer"], 32)
+    integer(trust["maxFiles"], 1, 4096)
+    integer(trust["maxBytes"], 1, limit)
+    if method == "btrfs-readonly-snapshot-v1":
+        require(set(trust) == keys | {"snapshotOrigin"} and profile["consistency"] == "filesystem"
+                and re.fullmatch("[a-f0-9]{32}", trust["snapshotOrigin"]) and trust["snapshotOrigin"] != "0" * 32)
+    else:
+        require(set(trust) == keys and profile["consistency"] == "application")
+    # The producer rotates this pointer. Bind its path, never its current
+    # bytes. Go verifies the signature and freezes the selected manifest.
+    pointer = absolute(prepared["manifestFile"])
+    require(len(os.fsencode(pointer)) <= 4095 and pointer not in private_files
+            and not any(pointer.is_relative_to(path) for path in (source, runtime, checkpoints.parent)))
+    try:
+        private(pointer, 1 << 20)
+    except FileNotFoundError:
+        # Resume and receipt checks use the frozen copy, even between exports.
+        pass
+    return method
+
+
+def _prepared_status(result, method):
+    phase = result["phase"]
+    if method is None or phase == "IDLE":
+        require("prepared" not in result)
+        return
+    proof = result["prepared"]
+    require(set(proof) == {"method", "producerSequence", "snapshotUnix", "completedUnix", "attestation"}
+            and proof["method"] == method and proof["attestation"] == "producer-signed")
+    integer(proof["producerSequence"])
+    instant = integer(proof["snapshotUnix"])
+    integer(proof["completedUnix"], instant, int(time.time()))
+    if phase in ("ACTIVE", "COMPLETE"):
+        require(integer(result["milestones"]["snapshotUnix"]) == instant)
+    else:
+        require("milestones" not in result)
+
+
 class Agent:
     def __init__(self, op: Path, profile: Path, checkpoints: Path):
         self.op, self.profile, self.checkpoints = op, profile, checkpoints
         self.revision = None
         self._binding = None
         self.exclusions = ()
+        self.export_method = None
+        self.consistency = None
+        self._confirmed_export = None
         self.schedule_owned = False
         self.policy_file: Path | None = None
         self._renewal_pin = None
@@ -602,9 +655,15 @@ class Agent:
                 and stat.S_IMODE(directory.st_mode) == 0o700)
         raw = read(absolute(self.profile), 65536)
         config = decode(raw)
-        require(config["format"] == "outpost-source-agent-1" and set(config) <= {
-            "format", "profile", "tree", "local", "dataKeyFile", "writerKeyFile", "authorityFile",
-            "endpoint", "limits", "ingressBodyBytesPerSecond"})
+        prepared = config["format"] == "outpost-source-agent-prepared-1"
+        allowed = {"format", "profile", "tree", "local", "dataKeyFile", "writerKeyFile", "authorityFile",
+                   "endpoint", "limits", "ingressBodyBytesPerSecond"}
+        if prepared:
+            require(candidate_path is None and not self.schedule_owned and self._renewal_pin is None)
+            allowed.add("prepared")
+        else:
+            require(config["format"] == "outpost-source-agent-1")
+        require(set(config) <= allowed)
         origin = config["endpoint"]
         require(origin.isascii() and all(32 < ord(c) < 127 for c in origin))
         url = urlsplit(origin)
@@ -619,7 +678,7 @@ class Agent:
                                    "certificateFile", "privateKeyFile", "caFile", "credentialFiles"})
         require(set(profile) <= {"id", "origin", "view", "consistency", "selection", "maxSourceBytes",
                                  "releasePolicy", "minimumCopies", "copyTargets"}
-                and profile["consistency"] == "best-effort" and profile.get("view", "") == ""
+                and (prepared or profile["consistency"] == "best-effort") and profile.get("view", "") == ""
                 and profile.get("releasePolicy", "") == "")
         require(tree["format"] == "outpost-best-effort-tree-1" and tree["origin"] == identifier(profile["origin"]))
         source, runtime = absolute(tree["path"]), absolute(local["directory"])
@@ -650,11 +709,14 @@ class Agent:
         grant = decode(signed)
         _check_grant_fields(grant, local, profile)
         limit = integer(profile["maxSourceBytes"], 1, 1 << 60)
+        method = _prepared_method(config, source, runtime, self.checkpoints, (*files, self.op), limit) if prepared else None
         digest = hashlib.sha256(signed).digest()
         binding = (hashlib.sha256(raw).digest(), digest, directory.st_dev,
                    directory.st_ino, executable.st_dev, executable.st_ino, executable.st_ctime_ns)
         require(self._binding is None or self._binding == binding)
         self._binding = binding
+        self.export_method = method
+        self.consistency = profile["consistency"]
         self.exclusions = tuple(rule["prefix"] for rule in profile["selection"]["rules"][1:])
         self._runtime = runtime
         self._anchor_not_before = grant["notBefore"]
@@ -675,6 +737,7 @@ class Agent:
     def _expired_scope(self):
         require(self._renewal_pin is None)
         grant, limit, digest = self._profile_scope()
+        require(self.export_method is None)
         require(int(time.time()) >= grant["expiresUnix"] and re.fullmatch("[0-9a-f]{40}", self.revision))
         entry = self._installed_entry()
         return (limit, grant["profile"], digest, grant["expiresUnix"], self.revision,
@@ -826,8 +889,19 @@ class Agent:
             if command == "source-run" and self._renewed_head is not None:
                 timeout = min(timeout, self._scope()[0]["expiresUnix"] - time.time())
                 require(timeout > 0)
-            raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                 env={}, check=True, timeout=timeout).stdout
+            if command == "source-next" and self.export_method is not None:
+                child = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       env={}, check=False, timeout=timeout)
+                if child.returncode == 5 and not child.stdout and len(child.stderr) <= 512:
+                    error = decode(child.stderr)
+                    if (error == {"format": "outpost-cli-1", "error": {"code": "EXPORT_NOT_ADVANCED", "exitCode": 5}}
+                            and type(error["error"]["exitCode"]) is int):
+                        raise _ExportUnchanged
+                require(child.returncode == 0 and not child.stderr)
+                raw = child.stdout
+            else:
+                raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     env={}, check=True, timeout=timeout).stdout
         require(len(raw) <= 1 << 20)
         envelope = decode(raw)
         if command in ("source-expired-status", "source-renewal-preview", "source-renewal-apply",
@@ -884,6 +958,9 @@ class Agent:
             require("pending" not in result)
         if phase == "COMPLETE":
             require(seq > 0)
+        _prepared_status(result, self.export_method)
+        if self.export_method is not None:
+            require(not ({"receivers", "pendingReclaims", "supersededReceivers"} & set(result)))
         return result
 
     @staticmethod
@@ -910,8 +987,14 @@ class Agent:
         return dict(phase=state["phase"], sequence=state["sequence"], generation=state.get("generation", ""),
                     resumable=self._resumable(state))
 
+    def confirmed_export(self, sequence, generation):
+        item = self._confirmed_export
+        if self.export_method is not None and item and item[:2] == (sequence, generation):
+            return item[2].copy()
+        return None
+
     def _existing_checkpoint(self, grant, state):
-        if self._renewed_head is not None:
+        if self._renewed_head is not None or self.export_method is not None:
             return self._verified_checkpoint(grant, state, False)
         return self._checkpoint(grant, state)
 
@@ -965,7 +1048,16 @@ class Agent:
             pending = head
         else:
             require(head["phase"] == ("COMPLETE" if previous else "IDLE"))
-            pending = self._status(grant, "source-next")
+            try:
+                pending = self._status(grant, "source-next")
+            except _ExportUnchanged:
+                # The refusal alone is not a receipt. Reopen this exact
+                # completed operation and compare its authenticated export.
+                require(self.export_method is not None and previous > 0)
+                current = self._status(grant)
+                require(all(current[k] == head[k] for k in ("phase", "sequence", "generation", "operation", "prepared")))
+                self._verified_checkpoint(grant, current, False)
+                return dict(sequence=previous, generation=head["generation"], unchanged=True)
         require(self._resumable(pending) and pending["sequence"] == previous
                 and pending.get("generation") == head.get("generation"))
         if progress is not None:
@@ -1282,6 +1374,10 @@ class Agent:
             require(all(latest[k] == state[k] for k in ("sequence", "generation", "operation", "phase")))
             raw = read(export, 65536)
             verified = self._checkpoint(grant, state, raw, retained=not advanced)
+            if self.export_method is not None:
+                require(state["prepared"] == latest["prepared"])
+                if state["phase"] == "COMPLETE":
+                    require(state["prepared"]["completedUnix"] <= verified)
             if self.schedule_owned:
                 self._schedule_scope()
             else:
@@ -1289,6 +1385,8 @@ class Agent:
             if advanced:
                 install_private(self.checkpoints, export, destination, exists_ok=True)
             require(read(destination, 65536) == raw)
+        if self.export_method is not None and state["phase"] == "COMPLETE":
+            self._confirmed_export = state["sequence"], state["generation"], state["prepared"].copy()
         return verified
 
     @guarded
