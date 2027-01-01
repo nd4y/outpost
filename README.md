@@ -80,6 +80,8 @@ Use the web console to [pause or resume one restore](docs/en/trusted-recovery.md
 - Restore one retained file version independently, including when other nodes and the control plane are unavailable.
 - Reconcile and repair replicas after weeks or months offline, using authorized intermediate nodes when direct links are impossible.
 
+The [asymmetric capture check](docs/en/asymmetric-source.md) distinguishes a measured transfer from evidence that both fast receivers accepted different objects concurrently. Each paired baseline needs a positive overlap of successful initial PUTs.
+
 ## Storage and privacy
 
 Policies distinguish **trusted nodes**, **untrusted nodes** and **external storage** using S3-compatible APIs or WebDAV. Each dataset selects permitted categories, concrete recipients and transit routes. Untrusted workers receive ciphertext without decryption keys. Trusted worker status alone grants no decryption rights. External storage is a backend, not an implicit worker.

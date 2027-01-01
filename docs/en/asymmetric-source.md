@@ -56,6 +56,14 @@ The serial verifier reports these values as `publishedNS.a`, `.b`, `.c` and thei
 
 After C catches up, the test restores the current generation from A, B and C in that order before checking older generations. A restore offset includes the size, mode, mtime and full SHA-256 check. The minimum is an upper bound on the time to a verified recovery in this sequence. It depends on the order of the readers. Deferred recovery emits no such timing record. Its separate readers must supply their own evidence.
 
+### Initial PUT concurrency
+
+`TestAsymmetricCaptureInitialPUTOverlap` exercises a 24 MiB source with both delivery policies. In this functional test only, the first receiver waits after reading a nonempty portion of an initial object body larger than 1 MiB. A different receiver must also start reading before either request ends. The test checks two distinct objects from the same capture, durable success on both paths, one source PUT per object and the forwarding rules before the source catalog is sealed. This synchronization changes the timing. Exclude these durations from throughput and release comparisons.
+
+In an unmodified series, `validateAsymmetricSerialEvidence` reports `initialPutConcurrency.overlapNS` for each paired baseline. Each interval starts at the initial request and ends after acceptance, including waiting for storage. Requests to only one node, forwarded reads and back-to-back intervals contribute zero. A valid measurement can report no overlap. A single case returns `null` for `bothBaselinesObserved` because the other baseline is missing.
+
+Use `verifyAsymmetricInitialConcurrency` with the same original manifest, commit and byte reader to require positive overlap on both `complete-paired` and `split-paired` baselines. It recomputes the verdict and rejects a missing overlap even if the total bytes and all recoveries match. The single-recipient control and an increment with just one new object need no overlap. This check alone does not establish wire rate, physical topology, snapshot release or full acceptance.
+
 ## Commands and acceptance boundary
 
 Run inside an admitted Linux HDD environment with an existing Go toolchain and bounded CPU/RAM/disk. Keep compiler scratch separate from the admitted runtime temporary directory. With `OUTPOST_TEST_ROOT` and `TMPDIR` set to that directory:

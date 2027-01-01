@@ -192,6 +192,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-05"],
+    "internal/sourceagent/asymmetric_overlap_linux_test.go",
+    "TestAsymmetricCaptureInitialPUTOverlap",
+  ],
+  [
     ["REQ-02", "REQ-03"],
     "internal/capture/prepared_attributes_linux_test.go",
     "TestPreparedMetadataExportBindsAttributes",

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   validateAsymmetricSerialCaseEvidence,
   validateAsymmetricSerialEvidence,
+  verifyAsymmetricInitialConcurrency,
 } from "./asymmetric-serial-evidence.mjs";
 
 const MiB = 2 ** 20;
@@ -315,6 +316,11 @@ function fixture(change = () => {}, fingerprint = epoch, inputs = contentSHA256)
 
 const { data, options, blobs, save } = fixture();
 const checked = validateAsymmetricSerialEvidence(data, options);
+assert.deepEqual(checked.initialPutConcurrency, {
+  overlapNS: { "complete-paired": 7_200_000_000, "split-paired": 7_200_000_000 },
+  bothBaselinesObserved: true,
+});
+assert.deepEqual(verifyAsymmetricInitialConcurrency(data, options), checked);
 assert.equal(checked.captures.length, 8);
 assert.equal(checked.checkedRestores, 24);
 assert.equal(checked.fullProductAcceptance, false);
@@ -378,6 +384,11 @@ for (const row of data.cases) {
     expectedCase: row.name,
   });
   assert.equal(subset.checkedCase, row.name);
+  assert.deepEqual(subset.initialPutConcurrency, {
+    overlapNS: row.name.endsWith("-paired") ? { [row.name]: 7_200_000_000 } : {},
+    bothBaselinesObserved: null,
+  });
+  assert.throws(() => verifyAsymmetricInitialConcurrency(local, options));
   assert.equal(Object.hasOwn(subset, "comparisons"), false);
   assert.equal(subset.checkedRestores, 6);
   assert.equal(subset.fullProductAcceptance, false);
@@ -648,6 +659,22 @@ for (const index of [1, 3]) {
       const base = report.captures.find((r) => r.name === expectedCase && r.phase === "base");
       assert.equal(base.overlap, overlap);
       assert.equal(base.largePutOverlapNS, overlap ? 1 : 0);
+      assert.equal(report.initialPutConcurrency.overlapNS[expectedCase], overlap ? 1 : 0);
+      assert.equal(
+        report.initialPutConcurrency.bothBaselinesObserved,
+        report.checkedCase ? null : overlap,
+      );
+    }
+    if (overlap) {
+      assert.equal(
+        verifyAsymmetricInitialConcurrency(manifest, options).fullProductAcceptance,
+        false,
+      );
+    } else {
+      assert.throws(
+        () => verifyAsymmetricInitialConcurrency(manifest, options),
+        /Missing initial PUT overlap/,
+      );
     }
   }
   // Two overlapping requests to A share the same interval on B. Their

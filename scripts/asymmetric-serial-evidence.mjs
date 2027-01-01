@@ -523,6 +523,18 @@ export function validateAsymmetricSerialEvidence(data, { commit, readBytes }) {
   return { ...checked, comparisons: comparisons(checked.captures) };
 }
 
+// A serial trace remains a valid measurement. Only the two paired baselines
+// must independently witness overlapping primary PUTs for this AT-01 check.
+// Revalidate the original evidence rather than trusting a supplied verdict.
+export function verifyAsymmetricInitialConcurrency(data, options) {
+  const checked = validateAsymmetricSerialEvidence(data, options);
+  assert(
+    checked.initialPutConcurrency.bothBaselinesObserved,
+    "Missing initial PUT overlap on a paired baseline",
+  );
+  return checked;
+}
+
 // The controller selects the case independently of the submitted manifest.
 // This check does not stand in for the four-case comparison or authorize cleanup.
 export function validateAsymmetricSerialCaseEvidence(data, { commit, readBytes, expectedCase }) {
@@ -636,8 +648,19 @@ function validateCases(data, commit, readBytes, expectedNames) {
     readers(data, row, result.Results, readBytes);
   }
   assert.equal(remaining.size, 0);
+  const overlapNS = {};
+  for (const row of captures) {
+    if (row.phase === "base" && row.name.endsWith("-paired")) {
+      overlapNS[row.name] = row.largePutOverlapNS;
+    }
+  }
+  const bothBaselinesObserved =
+    Object.keys(overlapNS).length === 2
+      ? overlapNS["complete-paired"] > 0 && overlapNS["split-paired"] > 0
+      : null;
   return {
     sourceCommit: commit,
+    initialPutConcurrency: { overlapNS, bothBaselinesObserved },
     sourceBytes: data.sourceBytes,
     captures,
     checkedRestores: 6 * expectedNames.length,
