@@ -171,6 +171,51 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-18", "REQ-19"],
+    "internal/control/cache_admission_linux_test.go",
+    "TestCacheDomainAdmissionReusesOnlyUnchangedState",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "internal/control/cache_admission_linux_test.go",
+    "TestCacheDomainAdmissionChecksClockAndFence",
+  ],
+  [
+    ["REQ-15", "REQ-18", "REQ-19", "REQ-27"],
+    "internal/worker/upload_admission_linux_test.go",
+    "TestWorkerUploadAdmissionRequiresCurrentPolicy",
+  ],
+  [
+    ["REQ-15", "REQ-18", "REQ-19", "REQ-27"],
+    "internal/worker/upload_admission_linux_test.go",
+    "TestWorkerUploadWriteRejectsStaleAttemptAndPause",
+  ],
+  [
+    ["REQ-15", "REQ-18", "REQ-19", "REQ-27", "REQ-29"],
+    "internal/worker/upload_admission_process_linux_test.go",
+    "TestWorkerUploadStopsBeforeStaleMarkerAndResumes",
+  ],
+  [
+    ["REQ-19", "REQ-27", "REQ-28", "REQ-29"],
+    "internal/upload/ordinary_write_guard_linux_test.go",
+    "TestOrdinaryUploadWriteGuardCoversPhysicalRetries",
+  ],
+  [
+    ["REQ-19", "REQ-27", "REQ-28", "REQ-29"],
+    "internal/upload/ordinary_write_guard_linux_test.go",
+    "TestOrdinaryUploadWriteGuardStopsMoveAfterStaging",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "internal/control/cache_accept_now_linux_test.go",
+    "TestCacheAcceptNowReplacesPolicyAcrossHandles",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "internal/control/cache_accept_now_linux_test.go",
+    "TestCacheAcceptSamplesClockAfterWaiting",
+  ],
+  [
     ["REQ-28", "REQ-29"],
     "internal/upload/cached_map_linux_test.go",
     "TestCachedPublicationRechecksDescriptorBeforeMarker",

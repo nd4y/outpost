@@ -35,6 +35,10 @@ func (w *Worker) beginJob(v *view, j control.Job) (uint64, error) {
 		withdraw = !ready
 	}
 	var attempt uint64
+	var uploadBinding string
+	if j.Kind == "upload" && j.MissingRepair == nil {
+		uploadBinding = binding(j)
+	}
 	begin := func(ctx context.Context) error {
 		return w.update(ctx, func(s *Status) error {
 			if controlRevision(s.Controls) != controlRevision(v.controls) {
@@ -46,6 +50,10 @@ func (w *Worker) beginJob(v *view, j control.Job) (uint64, error) {
 				return control.ErrInactive
 			}
 			state := s.Jobs[j.Operation]
+			if uploadBinding != "" && (!permitsUploadAttempt(*s, v, j, uploadBinding) ||
+				(state.Phase != "QUEUED" && state.Phase != "RETRY_WAIT")) {
+				return control.ErrInactive
+			}
 			if withdraw {
 				if state.Binding != binding(j) || (state.Phase != "QUEUED" && state.Phase != "RETRY_WAIT") {
 					return ErrDenied
@@ -68,6 +76,8 @@ func (w *Worker) beginJob(v *view, j control.Job) (uint64, error) {
 	var err error
 	if j.MissingRepair != nil {
 		err = w.withCurrentRepair(v.ctx, v, j, begin)
+	} else if uploadBinding != "" {
+		err = w.withCurrentUpload(v.ctx, v, j, uploadBinding, begin)
 	} else {
 		err = begin(v.ctx)
 	}

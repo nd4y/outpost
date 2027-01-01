@@ -99,7 +99,7 @@ func (w *Worker) authorizeRecoveryRoute(ctx context.Context, r recoveryRoute, al
 	if err := w.check(ctx); err != nil {
 		return err
 	}
-	return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, raw []byte) error {
+	return w.cache.WithCurrentNow(ctx, func(cfg control.Config, raw []byte) error {
 		if storage.Hash(raw) != r.request.PolicySHA256 {
 			return ErrDenied
 		}

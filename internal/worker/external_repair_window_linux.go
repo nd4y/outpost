@@ -100,15 +100,7 @@ func (w *Worker) withCurrentRepair(ctx context.Context, v *view, j control.Job, 
 // authorized repair. Real integrity or authorization failures stay explicit.
 func (w *Worker) repairWriteGuard(v *view, j control.Job, stop context.CancelFunc) func(context.Context) error {
 	return func(ctx context.Context) error {
-		err := w.checkRepairWrite(ctx, v, j)
-		if err == control.ErrInactive {
-			stop()
-			return context.Canceled
-		}
-		if err != nil && ctx.Err() == nil {
-			stop()
-		}
-		return err
+		return guardUploadResult(ctx, stop, w.checkRepairWrite(ctx, v, j))
 	}
 }
 

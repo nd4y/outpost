@@ -496,7 +496,7 @@ jobs:
           # Give each scheduler scenario its own deadline. A skipped case or
           # a misspelled selector must not turn the native job green.
           set -o pipefail
-          for audit in TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart TestWorkerScheduledExternalAuditChecksOptedInHistory TestWorkerHistoricalMissingRepairAfterNewGeneration TestWorkerHistoricalRepairWithdrawnBeforeReplay TestWorkerHistoricalRepairsShareSingleSlot; do
+          for audit in TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart TestWorkerScheduledExternalAuditChecksOptedInHistory TestWorkerHistoricalMissingRepairAfterNewGeneration TestWorkerHistoricalRepairWithdrawnBeforeReplay TestWorkerHistoricalRepairsShareSingleSlot TestWorkerUploadAdmissionRequiresCurrentPolicy TestWorkerUploadWriteRejectsStaleAttemptAndPause TestWorkerUploadStopsBeforeStaleMarkerAndResumes; do
             go test -count=1 -timeout=110s -run "^$audit$" -v ./internal/worker \
               | tee "$TMPDIR/audit.log"
             grep -q "^--- PASS: $audit " "$TMPDIR/audit.log"

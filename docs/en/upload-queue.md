@@ -45,6 +45,14 @@ Create one queue in an explicitly admitted persistent directory. Its identity bi
 
 Completion is persisted with `CleanupPending` before releasing queue/worker pins. A crash after receipt storage therefore allows local pin release to finish on reopening. Releasing a pin does not itself remove any data; G2 maintenance still requires separate authority. Expiry, cancellation and blocked work retain pins. Error classes are stable bounded codes, not raw endpoint errors that could expose credentials. Operator `Retry` only requeues a blocked, still-valid plan after its cause is corrected; it cannot change the plan or revive expiry. Terminal duplicate admission performs no upload.
 
+## Worker authorization at the point of writing
+
+For ordinary uploads the worker binds the operation either to a signed job with its plan or to the authorized delegation and generation before deriving a local plan. It checks the accepted policy at start and again before each physical PUT or MOVE. That includes publication, a retry after a transient error and the write following a conditional read or a wait for a request slot. The worker must still own the running attempt. It reads the local pause and control state under the policy lock, then releases both locks before network I/O.
+
+For a single attempt the worker can reuse a validated policy decision only while the whole local cache file still matches the verified digest. When the worker advances its persisted clock, the next digest covers the new file it just wrote. Other changes require revalidation. A new check still enforces the clock, domain deadline, job binding, controls and attempt number every time. The queue retains its separate credential, plan and target checks. Revoking a grant cannot recall an already admitted request. Reconcile its outcome before counting a completed copy. The independent repair window still governs replacement of missing parts.
+
+Policy replacement and worker commands sample the clock after they acquire the policy lock. A write that advanced the recorded second while another operation waited cannot trigger a false clock rollback. A genuine rollback or an expired policy still blocks the operation.
+
 ## Credential rotation during a job
 
 Each running queue reuses one client per target profile while its credentials are valid. At expiry the next attempt calls the original local resolver. Concurrent attempts share one successful refresh. A changed profile, shared request gate, account budget or link budget is refused. Rotation keeps the target's request limit and pending cooldown. Credentials stay outside the journal.

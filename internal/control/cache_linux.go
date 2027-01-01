@@ -68,72 +68,107 @@ func (c *Cache) load() (cacheState, error) {
 	if e != nil {
 		return cacheState{}, e
 	}
-	return checkCacheBytes(b, c.node, c.owner)
+	s, _, e := checkCacheBytes(b, c.node, c.owner)
+	return s, e
 }
-func checkCacheBytes(b []byte, node string, owner ed25519.PublicKey) (cacheState, error) {
+func checkCacheBytes(b []byte, node string, owner ed25519.PublicKey) (cacheState, Config, error) {
 	var s cacheState
+	var cfg Config
 	c := &Cache{node: node, owner: owner}
 	if storage.Decode(b, &s, MaxConfig+2<<20) != nil || s.Format != Format || s.Node != c.node || !bytes.Equal(s.Owner, c.owner) || s.Authorities == nil || len(s.Authorities) > 128 || s.ObservedUnix < 0 {
-		return s, ErrDenied
+		return s, Config{}, ErrDenied
 	}
 	if len(s.Current) > 0 {
-		cfg, err := Verify(s.Current, c.owner, c.node)
+		var err error
+		cfg, err = Verify(s.Current, c.owner, c.node)
 		if err != nil {
-			return s, err
+			return s, Config{}, err
 		}
 		for _, d := range cfg.Domains {
 			old, ok := s.Authorities[d.Trust.Domain]
 			if !ok || !sameAuthority(d, old) {
-				return s, ErrRollback
+				return s, Config{}, ErrRollback
 			}
 		}
 	}
 	for id, d := range s.Authorities {
 		if !storage.ID(id) || id != d.Trust.Domain || d.Trust.Epoch == 0 || !storage.ID(d.Trust.Repository) || len(d.Trust.Writer) != 32 || len(d.Trust.Maintenance) != 32 || len(d.Planner) != 32 {
-			return s, ErrDenied
+			return s, Config{}, ErrDenied
 		}
 	}
-	return s, nil
+	return s, cfg, nil
 }
 
 // InspectCacheSnapshot validates the retained authority fences without opening
 // a store or requiring an active (unexpired) configuration.
 func InspectCacheSnapshot(raw []byte, node string, owner ed25519.PublicKey) (Config, string, error) {
-	s, e := checkCacheBytes(raw, node, owner)
+	s, cfg, e := checkCacheBytes(raw, node, owner)
 	if e != nil {
 		return Config{}, "", e
 	}
 	if len(s.Current) == 0 {
 		return Config{}, "", nil
 	}
-	c, e := Verify(s.Current, owner, node)
-	return c, storage.Hash(s.Current), e
+	return cfg, storage.Hash(s.Current), nil
 }
 func sameAuthority(a, b Domain) bool {
 	return a.Trust.Domain == b.Trust.Domain && a.Trust.Repository == b.Trust.Repository && a.Trust.Epoch == b.Trust.Epoch && bytes.Equal(a.Trust.Writer, b.Trust.Writer) && bytes.Equal(a.Trust.Maintenance, b.Trust.Maintenance) && bytes.Equal(a.Planner, b.Planner)
 }
 func (c *Cache) save(s cacheState) error {
-	b, e := json.Marshal(s)
-	if e != nil {
-		return e
+	_, err := c.writeState(s)
+	return err
+}
+
+func (c *Cache) writeState(s cacheState) ([]byte, error) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
 	}
-	return c.store.Write("cache.json", b)
+	return b, c.store.Write("cache.json", b)
+}
+
+// observe runs under the cache lock. Return the new bytes only when the
+// durable clock changed, so a failed write cannot advance a caller's proof.
+func (c *Cache) observe(s *cacheState, now time.Time) ([]byte, error) {
+	if now.Unix() < s.ObservedUnix {
+		return nil, ErrRollback
+	}
+	if len(s.Current) == 0 {
+		return nil, ErrInactive
+	}
+	if now.Unix() == s.ObservedUnix {
+		return nil, nil
+	}
+	s.ObservedUnix = now.Unix()
+	return c.writeState(*s)
 }
 
 // Accept is atomic with the monotonic revision and authority ledger. A future
 // policy immediately supersedes the old one, but cannot run before NotBefore.
 func (c *Cache) Accept(ctx context.Context, raw []byte, now time.Time) error {
+	return c.accept(ctx, raw, func() time.Time { return now })
+}
+
+// AcceptNow samples time after taking the same lock as readers and writers.
+// A concurrent admission may have already advanced the durable clock while
+// this caller was validating the incoming signature or waiting to enter.
+func (c *Cache) AcceptNow(ctx context.Context, raw []byte) error {
+	return c.accept(ctx, raw, time.Now)
+}
+
+func (c *Cache) accept(ctx context.Context, raw []byte, clock func() time.Time) error {
 	next, e := Verify(raw, c.owner, c.node)
 	if e != nil {
 		return e
-	}
-	if now.Unix() >= next.ExpiresUnix || now.Unix() < 1 {
-		return ErrInactive
 	}
 	return c.store.WithLock(ctx, func() error {
 		s, e := c.load()
 		if e != nil {
 			return e
+		}
+		now := clock()
+		if now.Unix() >= next.ExpiresUnix || now.Unix() < 1 {
+			return ErrInactive
 		}
 		if now.Unix() < s.ObservedUnix {
 			return ErrRollback
@@ -192,30 +227,20 @@ func (c *Cache) CurrentNow(ctx context.Context) (Config, error) {
 
 func (c *Cache) withCurrent(ctx context.Context, clock func() time.Time, fn func(Config, []byte) error) error {
 	return c.store.WithLock(ctx, func() error {
-		s, e := c.load()
+		raw, e := c.store.Read("cache.json")
+		if e != nil {
+			return e
+		}
+		s, cfg, e := checkCacheBytes(raw, c.node, c.owner)
 		if e != nil {
 			return e
 		}
 		now := clock()
-		if now.Unix() < s.ObservedUnix {
-			return ErrRollback
-		}
-		if len(s.Current) == 0 {
-			return ErrInactive
-		}
-		cfg, e := Verify(s.Current, c.owner, c.node)
-		if e != nil {
+		if _, e = c.observe(&s, now); e != nil {
 			return e
 		}
-		inactive := cfg.Active(now)
-		if now.Unix() > s.ObservedUnix {
-			s.ObservedUnix = now.Unix()
-			if e = c.save(s); e != nil {
-				return e
-			}
-		}
-		if inactive != nil {
-			return inactive
+		if e = cfg.Active(now); e != nil {
+			return e
 		}
 		return fn(cfg, append([]byte(nil), s.Current...))
 	})

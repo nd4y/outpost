@@ -224,7 +224,7 @@ func (w *Worker) Accept(ctx context.Context, raw []byte) error {
 	if _, e = w.budgetFor(ctx, c, initialize); e != nil {
 		return e
 	}
-	return w.cache.Accept(ctx, raw, time.Now())
+	return w.cache.AcceptNow(ctx, raw)
 }
 func (w *Worker) budgetFor(ctx context.Context, c control.Config, initialize bool) (*diskbudget.Budget, error) {
 	w.budgetMu.Lock()
@@ -1029,7 +1029,7 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job, attempt ui
 		return nil, ErrDenied
 	}
 	automatic := j.Delegation != ""
-	repairJob := j // retain the delegated identity without the derived plan bytes
+	assignment := j // retain the accepted identity without adding derived plan bytes
 	if automatic {
 		raw, e := w.planUpload(ctx, v, j, local.replica)
 		if e != nil {
@@ -1075,15 +1075,15 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job, attempt ui
 		}
 		_ = w.writeExternalHTTPAttempt(ctx, attempt)
 	}
+	// Queue.Run can perform another round without returning to beginJob.
+	// Leave the queue's claim and transfer timeouts intact.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	if j.MissingRepair == nil {
 		queue.Readback = upload.ReadbackOptions{MaxAgeSeconds: d.CloudReadbackMaxAgeSeconds, Store: w.state}
+		ctx = storage.WithWriteCheck(ctx, w.uploadWriteGuard(v, assignment, attempt, stop))
 	} else {
-		// Queue.Run can perform another round without returning to beginJob.
-		// Leave the queue's claim and transfer timeouts intact.
-		var stop context.CancelFunc
-		ctx, stop = context.WithCancel(ctx)
-		defer stop()
-		queue.BeforeRepairWrite = w.repairWriteGuard(v, repairJob, stop)
+		queue.BeforeRepairWrite = w.repairWriteGuard(v, assignment, stop)
 	}
 	if e = queue.Enqueue(ctx, local.replica, j.Plan); e != nil {
 		return nil, e

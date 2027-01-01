@@ -44,7 +44,7 @@ func (w *Worker) RenewIngress(ctx context.Context, domain string, previous, fres
 		}
 		// Admission initialization must precede the cache lock. This bounded
 		// local callback serializes the commit with config replacement.
-		return w.cache.WithCurrent(bounded, time.Now(), func(c control.Config, _ []byte) error {
+		return w.cache.WithCurrentNow(bounded, func(c control.Config, _ []byte) error {
 			d, ok := c.DomainByID(domain)
 			if !ok || !d.Placement.PermitsNode(w.node) {
 				return ErrDenied

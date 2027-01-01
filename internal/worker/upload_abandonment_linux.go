@@ -21,7 +21,7 @@ func (w *Worker) withLocalUploadQueue(ctx context.Context, domain, operation str
 	if e := w.check(ctx); e != nil {
 		return e
 	}
-	return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, _ []byte) error {
+	return w.cache.WithCurrentNow(ctx, func(cfg control.Config, _ []byte) error {
 		d, ok := cfg.DomainByID(domain)
 		if !ok || !slices.Contains(d.Placement.Holders, w.node) || (write && !cfg.DomainActive(domain, time.Now())) {
 			return ErrDenied

@@ -32,6 +32,8 @@ Each [scheduled source pass](docs/en/source-scheduling.md) observes the local po
 
 The optional [assigned backup exercise](docs/en/source-scheduling.md) runs through two actual 15-minute intervals. It takes the control service offline, restarts the source and restores both versions from the receiver.
 
+A worker [checks its upload authority](docs/en/upload-queue.md) just before a write, including a retry or the final publication marker. After a pause or a policy change it leaves the durable queue available for a newly authorized attempt.
+
 The owner can authorize [repair of missing external parts](docs/en/external-upload.md) for a bounded set of retained generations. The latest complete generation remains the default when repair is enabled. Older copies require explicit coverage in both the audit and repair windows.
 
 The [source schedule](docs/en/source-scheduling.md) warns the owner when a new backup cannot start before the current authorization expires. Check the actual capture result separately.

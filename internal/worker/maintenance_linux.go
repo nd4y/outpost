@@ -33,7 +33,7 @@ func (w *Worker) executeMaintenance(ctx context.Context, v *view, env command.En
 		// The envelope pins the exact signed configuration. Recheck that
 		// configuration and command authority without rehashing every
 		// survivor's signature for each removed object.
-		return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, raw []byte) error {
+		return w.cache.WithCurrentNow(ctx, func(cfg control.Config, raw []byte) error {
 			if cfg.Revision != v.cfg.Revision {
 				return ErrDenied
 			}

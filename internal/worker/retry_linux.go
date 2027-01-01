@@ -59,7 +59,7 @@ func (w *Worker) retryUpload(ctx context.Context, cfg control.Config, j JobState
 
 func (w *Worker) finishRetryCommand(ctx context.Context, state *Worker, raw []byte, env command.Envelope, op CommandRecord) ([]byte, error) {
 	var out []byte
-	e := state.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, policy []byte) error {
+	e := state.cache.WithCurrentNow(ctx, func(cfg control.Config, policy []byte) error {
 		if e := w.commandPolicy(ctx, cfg, policy, env); e != nil {
 			return e
 		}
@@ -137,7 +137,7 @@ func (w *Worker) Retry(ctx context.Context, operation string) error {
 	}
 	defer close()
 	return journal.WithLock(ctx, func() error {
-		return state.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, _ []byte) error {
+		return state.cache.WithCurrentNow(ctx, func(cfg control.Config, _ []byte) error {
 			return state.update(ctx, func(s *Status) error {
 				if s.Controls != nil {
 					for _, command := range s.Controls.Operations {

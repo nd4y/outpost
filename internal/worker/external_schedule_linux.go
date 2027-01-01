@@ -313,7 +313,7 @@ func (w *Worker) writeScheduledAudit(ctx context.Context, store *statefile.Store
 func (w *Worker) commitScheduledAudit(ctx context.Context, store *statefile.Store, revision uint64, domain string, record ExternalAuditStatus) error {
 	// Fence the result write against policy replacement, including missing and
 	// integrity results. No network request is made while holding this lock.
-	return w.cache.WithCurrent(ctx, time.Now(), func(current control.Config, _ []byte) error {
+	return w.cache.WithCurrentNow(ctx, func(current control.Config, _ []byte) error {
 		if current.Revision != revision || !current.DomainActive(domain, time.Now()) {
 			return control.ErrInactive
 		}

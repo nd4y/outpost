@@ -26,7 +26,7 @@ func (w *Worker) ApplyRetentionProtection(ctx context.Context, domain string, ra
 		defer r.Close()
 		r.Admit = admission
 		admit := func(commit func() error) error {
-			return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, _ []byte) error {
+			return w.cache.WithCurrentNow(ctx, func(cfg control.Config, _ []byte) error {
 				d, exists := cfg.DomainByID(domain)
 				node, known := cfg.NodeByID(w.node)
 				if !exists || !known || !cfg.DomainActive(domain, time.Now()) || node.Class != "trusted" || !slices.Contains(d.Placement.Holders, w.node) ||
@@ -60,7 +60,7 @@ func (w *Worker) executeRetentionProtection(ctx context.Context, v *view, env co
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(env.Request.ExpiresUnix, 0))
 	defer cancel()
 	receipt, e := local.replica.ApplyRetentionProtection(ctx, env.Request.RetentionGrant, func(commit func() error) error {
-		return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, raw []byte) error {
+		return w.cache.WithCurrentNow(ctx, func(cfg control.Config, raw []byte) error {
 			if e := w.commandAdmission(cfg, raw, env, time.Now()); e != nil {
 				return e
 			}

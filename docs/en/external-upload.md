@@ -226,6 +226,10 @@ outpost worker-external-audit-status --bootstrap /private/worker.json --operatio
 
 The status command reads local evidence only. A successful audit whose oldest supporting read has aged beyond the interval is reported as `STALE`. A missing or invalid dependency changes the scheduled observation without modifying the original upload receipt.
 
+### Pause a worker upload
+
+Check the worker's applied state. A pause requested at the controller may still be in transit. Once the worker records a new control revision or accepts a new policy, an older attempt that next asks to write must stop. Requests already admitted can still finish. After resuming, let the worker reconcile the existing plan and target. A temporary object, a sent part or a pending marker alone cannot prove a complete copy. See [upload admission](upload-queue.md) for the exact boundary.
+
 ### Enable repair of missing parts
 
 The signed domain field `externalRepairGenerations` limits repair to the newest locally retained complete generations. With repair enabled, zero or omission selects only the latest. An explicit count from 1 to 16 requires `externalRepairMissing` and cannot exceed the audit window. For example, audit four generations and repair the newest two by setting `externalAuditGenerations` to 4 and `externalRepairGenerations` to 2. Upgrade policy readers and workers before signing the new field. To return to the default, omit the field in a newer signed revision.

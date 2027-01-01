@@ -52,7 +52,7 @@ func (w *Worker) RecoverIngressReceipt(ctx context.Context, domain string, item 
 		if _, e = w.budgetFor(bounded, known, false); e != nil {
 			return e
 		}
-		return w.cache.WithCurrent(bounded, time.Now(), func(c control.Config, _ []byte) error {
+		return w.cache.WithCurrentNow(bounded, func(c control.Config, _ []byte) error {
 			d, ok := c.DomainByID(domain)
 			if !ok || a.Revision > c.Revision || !d.Placement.PermitsNode(w.node) || !d.Placement.HasEdge(claim.Source, w.node, "push") {
 				return ErrDenied
