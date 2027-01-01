@@ -7738,6 +7738,10 @@
         {
           "path": "internal/worker/planning_linux_test.go",
           "name": "TestAutonomousExternalPlanningWithSeparateOperationWindow"
+        },
+        {
+          "path": "internal/upload/recovery_readback_linux_test.go",
+          "name": "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations"
         }
       ],
       "acceptance": ["AT-16"],
@@ -8653,7 +8657,9 @@
         "scripts/external_recovery_console.py",
         "internal/recovery/preset_append_linux.go",
         "cmd/outpost/recovery_append_linux.go",
-        "internal/statefile/store_linux.go"
+        "internal/statefile/store_linux.go",
+        "internal/generation/store_linux.go",
+        "internal/storage/blob.go"
       ],
       "checks": [
         {
@@ -8883,6 +8889,14 @@
         {
           "path": "internal/worker/recovery_request_policy_linux_test.go",
           "name": "TestPeerRecoveryRequestRechecksPolicyAfterLeaseStarts"
+        },
+        {
+          "path": "internal/generation/recovery_read_cost_linux_test.go",
+          "name": "TestRecoveryReadsExistingPayloadOnceBeforePublication"
+        },
+        {
+          "path": "internal/upload/recovery_readback_linux_test.go",
+          "name": "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations"
         }
       ],
       "acceptance": ["AT-13"],
@@ -9162,7 +9176,9 @@
         "cmd/outpost/restore_progress_linux.go",
         "scripts/recovery_child.py",
         "internal/recovery/preset_append_linux.go",
-        "cmd/outpost/recovery_append_linux.go"
+        "cmd/outpost/recovery_append_linux.go",
+        "internal/generation/store_linux.go",
+        "internal/storage/blob.go"
       ],
       "checks": [
         {
@@ -9696,6 +9712,14 @@
         {
           "path": "cmd/outpost/recovery_append_linux_test.go",
           "name": "TestCLIRecoveryAppendPresetsRejectsAmbiguousInput"
+        },
+        {
+          "path": "internal/generation/recovery_read_cost_linux_test.go",
+          "name": "TestRecoveryReadsExistingPayloadOnceBeforePublication"
+        },
+        {
+          "path": "internal/upload/recovery_readback_linux_test.go",
+          "name": "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations"
         }
       ],
       "acceptance": ["AT-24"],
@@ -19541,7 +19565,9 @@
         "internal/upload",
         "internal/peer",
         "internal/filekit",
-        "internal/upload/readback_linux.go"
+        "internal/upload/readback_linux.go",
+        "internal/generation/store_linux.go",
+        "internal/storage/blob.go"
       ],
       "checks": [
         {
@@ -19927,6 +19953,14 @@
         {
           "path": "internal/upload/cached_map_replay_linux_test.go",
           "name": "TestCachedMapReplayUsesOneLessGetWithoutExtendingAge"
+        },
+        {
+          "path": "internal/generation/recovery_read_cost_linux_test.go",
+          "name": "TestRecoveryReadsExistingPayloadOnceBeforePublication"
+        },
+        {
+          "path": "internal/upload/recovery_readback_linux_test.go",
+          "name": "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],

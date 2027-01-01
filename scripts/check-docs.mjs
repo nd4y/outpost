@@ -198,6 +198,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-34", "REQ-36", "REQ-53"],
+    "internal/generation/recovery_read_cost_linux_test.go",
+    "TestRecoveryReadsExistingPayloadOnceBeforePublication",
+  ],
+  [
+    ["REQ-34", "REQ-36", "REQ-53", "REQ-28"],
+    "internal/upload/recovery_readback_linux_test.go",
+    "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations",
+  ],
+  [
     ["REQ-05", "REQ-19", "REQ-44"],
     "internal/worker/registry_readiness_linux_test.go",
     "TestReceiverReadinessUsesRegistryStateReservation",

@@ -156,6 +156,24 @@ Plans are limited to 16 MiB, 32768 distinct physical parts and 32 workers; journ
 
 The diagnostic probe is reused across retries and process restarts. Existing probes verify conflict rejection and readback, but do not prove permission to create a new object, account ACLs or physical durability. Each payload still requires its own verified upload/readback. Older random probe objects are preserved; this change performs no remote cleanup.
 
+### Local read cost when rebuilding a replica
+
+When `Backend.Recover` rebuilds consecutive generations into one local
+replica, each recovery checks local object type and length to plan downloads.
+It fetches only missing objects. Before publishing, the receiver reads and
+verifies the entire required set under its lock, including objects already
+present after a restart. A same-length local corruption can be found after
+other objects have been downloaded. It blocks publication and requires a
+separate repair. Recovery never replaces it silently.
+
+For an unchanged generation, the receiver still verifies the remote
+checkpoint and reads each local payload once. The receiver needs no second
+local read of the existing payload to plan that operation. Ordinary peer
+reception keeps its own admission checks. `TestRecoveryReadsExistingPayloadOnceBeforePublication`
+counts local file reads, and `TestExternalRecoverReusesVerifiedPayloadAcrossGenerations`
+checks transfer of the corresponding parts for both protocols. These small
+fixtures do not estimate elapsed time on a production volume.
+
 ## List retained generations for a target
 
 Use the current worker bootstrap and opaque identifiers from the signed policy.

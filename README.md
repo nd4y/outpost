@@ -84,6 +84,8 @@ Outgoing [peer requests](docs/en/peer-transfer.md) check the holder's accepted p
 
 When a receiver is updating its slot registry, a new capture can retry the same intent after the indicated delay. A successful readiness check alone does not reserve a slot.
 
+When rebuilding a replica from [external generations](docs/en/external-upload.md#complete-generations-and-recovery), Outpost downloads missing objects and verifies all content locally before publishing each generation. It can reuse local bytes across versions.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

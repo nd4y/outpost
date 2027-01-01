@@ -570,6 +570,19 @@ func (r *Replica) Complete(ctx context.Context, id string) error {
 // Receive may be retried after interruption. Begin durably protects the entire
 // unfinished closure before any object is accepted. The fetcher has no key.
 func (r *Replica) Receive(ctx context.Context, raw []byte, fetch func(Object) ([]byte, error)) (string, error) {
+	return r.receive(ctx, raw, fetch, false)
+}
+
+// ReceiveRecovery materializes a signed catalog from a read-only recovery
+// source. Existing objects are checked for type and size during planning.
+// A same-size damaged object can therefore fail after remote reads, but no
+// local object is replaced here. Complete always verifies the full closure
+// under the replica lock before it can publish, even on a resumed attempt.
+func (r *Replica) ReceiveRecovery(ctx context.Context, raw []byte, fetch func(Object) ([]byte, error)) (string, error) {
+	return r.receive(ctx, raw, fetch, true)
+}
+
+func (r *Replica) receive(ctx context.Context, raw []byte, fetch func(Object) ([]byte, error), planByMetadata bool) (string, error) {
 	if fetch == nil {
 		return "", ErrInvalid
 	}
@@ -590,7 +603,11 @@ func (r *Replica) Receive(ctx context.Context, raw []byte, fetch func(Object) ([
 			if e = ctx.Err(); e != nil {
 				return e
 			}
-			_, e = r.object(refs[key])
+			if planByMetadata {
+				_, e = r.objectStamp(refs[key])
+			} else {
+				_, e = r.object(refs[key])
+			}
 			if errors.Is(e, os.ErrNotExist) {
 				missing = append(missing, refs[key])
 			} else if e != nil {

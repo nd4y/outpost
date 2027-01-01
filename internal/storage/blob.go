@@ -301,7 +301,7 @@ func (b *Backend) Recover(ctx context.Context, id string, target *generation.Rep
 	if e != nil {
 		return e
 	}
-	_, e = target.Receive(ctx, raw, func(ref generation.Object) ([]byte, error) { return b.ReadBlob(ctx, ref) })
+	_, e = target.ReceiveRecovery(ctx, raw, func(ref generation.Object) ([]byte, error) { return b.ReadBlob(ctx, ref) })
 	return e
 }
 func Missing(err error) bool { return errors.Is(err, ErrNotFound) }
