@@ -65,6 +65,8 @@ dd { font-weight: 600 }
 dl > div + div, li + li { border-top: 1px solid var(--line) }
 code { font: .9rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere }
 .generation { display: block; color: var(--ink); margin-top: .3rem }
+#manual { margin-bottom: 0; font-size: 1.05rem }
+#manual-progress, #manual-read { display: block; width: 100%; accent-color: var(--accent) }
 .history, .schedule { margin-top: 1rem }
 .schedule .grid { align-items: start; gap: 1.5rem }
 .schedule form { min-width: 0 }
@@ -141,8 +143,14 @@ def _controls(view, token, lang, tr):
         action = "resume"
         confirm = tr("Подтверждаю продолжение прерванного задания.", "I confirm resuming the interrupted job.")
         submit = tr("Продолжить задание", "Resume job")
+    elif phase == "BLOCKED" and view.get("canRecheck") is True:
+        action = "check-capture"
+        confirm = tr("Проверить сохранённую операцию без запуска копирования.",
+                     "Check the saved operation without starting a backup.")
+        submit = tr("Повторить сверку", "Recheck result")
     else:
         return ""
+    local = ' data-manual-check' if action == "check-capture" else ""
     return f"""
 <form method="post" action="/action">
   <input type="hidden" name="token" value="{_text(token)}">
@@ -150,7 +158,7 @@ def _controls(view, token, lang, tr):
   <input type="hidden" name="action" value="{action}">
   {fields}
   <label class="confirm"><input type="checkbox" name="confirm" value="yes" required>{confirm}</label>
-  <button type="submit">{submit}</button>
+  <button type="submit"{local}>{submit}</button>
 </form>"""
 
 
@@ -379,6 +387,88 @@ def _schedule_card(schedule, token, lang, tr):
   </section>"""
 
 
+def _manual_progress(manual, token, lang, tr):
+    stages = {
+        "STARTING": tr("Подготовка к запуску", "Starting"),
+        "PLANNED": tr("План составлен", "Plan ready"),
+        "CAPTURING": tr("Обработка файлов", "Processing files"),
+        "SEALED": tr("Каталог поколения сформирован", "Generation catalog sealed"),
+        "WAITING_COPIES": tr("Ожидание копий", "Waiting for copies"),
+        "CHECKPOINTED": tr("Контрольная точка сохранена", "Checkpoint saved"),
+        "RELEASING": tr("Завершение работы с источником", "Releasing the source"),
+        "RELEASED": tr("Источник освобождён", "Source released"),
+        "ACKNOWLEDGING": tr("Сверка с приёмником", "Confirming receipt with the receiver"),
+        "COMPLETE": tr("Агент закончил обработку", "Agent finished processing"),
+        "VERIFYING": tr("Проверка результата", "Verifying the result"),
+    }
+    unknown = tr("Неизвестно", "Unknown")
+    stage = stages.get(manual.get("phase"), unknown)
+    elapsed = manual.get("elapsedSeconds")
+    duration = f"{elapsed} {tr('с', 's')}" if type(elapsed) is int and elapsed >= 0 else unknown
+    observed = manual.get("observedUnix")
+    stamp = _schedule_time(observed, tr) if type(observed) is int and observed > 0 else unknown
+    done, total = manual.get("completedFiles"), manual.get("totalFiles")
+    entries = unknown
+    if type(done) is int and type(total) is int and 0 <= done <= total:
+        entries = tr(f"{done} из {total}", f"{done} of {total}")
+        if total:
+            entries += (f'<progress id="manual-progress" aria-labelledby="manual-files" '
+                        f'value="{done}" max="{total}"></progress>')
+    elif type(done) is int and done >= 0 and total is None:
+        entries = str(done)
+    elif type(total) is int and total > 0 and done is None:
+        entries = tr(f"Неизвестно (по плану {total})", f"Unknown ({total} planned)")
+
+    read, size = manual.get("currentFileBytes"), manual.get("currentFileSize")
+    current = ""
+    if (manual.get("phase") == "CAPTURING" and type(read) is int and type(size) is int
+            and 0 < read <= size <= 128 << 30):
+        label = tr("Прочитано байтов из текущего файла", "Bytes read from the current file")
+        count = tr(f"{read} из {size}", f"{read} of {size}")
+        note = ""
+        if read == size:
+            note = tr("Файл прочитан. Приём ещё не подтверждён.",
+                      "The entire file has been read. Delivery is still unconfirmed.")
+        current = (f'<div><dt id="manual-bytes">{label}</dt><dd>{count}'
+                   f'<progress id="manual-read" aria-labelledby="manual-bytes" '
+                   f'value="{read}" max="{size}"></progress>{note}</dd></div>')
+
+    outcome = tr("Пока идёт сверка, задание может завершиться.",
+                 "The job may finish while the result is being checked.")
+    if manual.get("pauseRequested") is True:
+        controls = f'<p class="notice" role="status">{tr("Пауза запрошена.", "Pause requested.")} {outcome}</p>'
+    elif manual.get("canPause") is True and manual.get("pauseRequested") is False:
+        # Like schedule pause, this local stop must remain available when a
+        # policy mismatch prevents the console from starting a new backup.
+        controls = f"""
+      <form method="post" action="/action" aria-labelledby="manual" autocomplete="off">
+        <input type="hidden" name="token" value="{_text(token)}">
+        <input type="hidden" name="lang" value="{lang}">
+        <input type="hidden" name="action" value="pause-capture">
+        <p id="manual-effect">{tr("Пауза касается только этого ручного копирования.",
+                                  "Pausing affects only this manual backup.")} {outcome}</p>
+        <label class="confirm">
+          <input type="checkbox" name="confirm" value="yes" aria-describedby="manual-effect" required>
+          {tr("Подтверждаю приостановку этого задания.", "I confirm pausing this job.")}
+        </label>
+        <button type="submit" data-manual-pause>{tr("Приостановить копирование", "Pause backup")}</button>
+      </form>"""
+    else:
+        controls = f'<p>{tr("На этом этапе пауза недоступна.", "Pausing is unavailable at this stage.")}</p>'
+    return f"""
+      <h3 id="manual">{tr("Ручное копирование", "Manual backup")}</h3>
+      <dl>
+        <div><dt>{tr("Этап", "Stage")}</dt><dd>{stage}</dd></div>
+        <div><dt>{tr("Прошло времени", "Elapsed time")}</dt><dd>{duration}</dd></div>
+        <div><dt id="manual-files">{tr("Обработано записей", "Entries processed")}</dt><dd>{entries}</dd></div>
+        {current}
+        <div><dt>{tr("Последний замер", "Last measurement")}</dt><dd>{stamp}</dd></div>
+      </dl>
+      <p>{tr("Счётчик включает каталоги. Жёсткие ссылки на один файл считаются одной записью.",
+             "The count includes directories. Hard links to the same file count as one entry.")}</p>
+      {controls}"""
+
+
 def render(view, token, lang) -> str:
     """Render a snapshot. Only an explicit, confirmed POST requests a change."""
     lang = "ru" if lang == "ru" else "en"
@@ -405,7 +495,8 @@ def render(view, token, lang) -> str:
     }
     phase = view["phase"]
     message = view["message"]
-    schedule = view.get("schedule")
+    manual = view.get("manual") if phase == "RUNNING" else None
+    schedule = view.get("schedule") if manual is None else None
     scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"] or _delegated(schedule))
     if scheduled:
         messages["RESUME"] = tr("Проверьте незавершённое задание в расписании.",
@@ -418,7 +509,12 @@ def render(view, token, lang) -> str:
         code = f' <code>{_text(message)}</code>' if message else ""
         notice = f'<p class="notice" role="alert">{detail}{code}</p>'
 
-    if phase == "COMPLETE":
+    if manual is not None:
+        status = tr("Даже после обработки всех записей нужно проверить подтверждение приёмника. "
+                    "Обновите состояние и дождитесь итогового результата.",
+                    "After all entries are processed, the console still needs to verify the receiver's receipt. "
+                    "Refresh the status for the final result.")
+    elif phase == "COMPLETE":
         status = tr("Приём резервной копии подтверждён.", "The receiver confirmed receipt of the backup.")
     else:
         status = tr("Приём подтверждается только после завершения задания.",
@@ -476,7 +572,8 @@ def render(view, token, lang) -> str:
       {notice}
       <p>{status}</p>
       {generation}
-      {"" if scheduled else _controls(view, token, lang, tr)}
+      {_manual_progress(manual, token, lang, tr) if manual is not None else ""}
+      {"" if scheduled or manual is not None else _controls(view, token, lang, tr)}
     </section>
     <section aria-labelledby="settings">
       <h2 id="settings">{tr("Параметры", "Settings")}</h2>

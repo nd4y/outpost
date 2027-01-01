@@ -53,6 +53,156 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-48", "REQ-49"],
+    "cmd/outpost/source_progress_linux_test.go",
+    "TestSourceProgressSocketScope",
+  ],
+  [
+    ["REQ-49"],
+    "cmd/outpost/source_progress_linux_test.go",
+    "TestSourceProgressSocketDoesNotBlockTheWriter",
+  ],
+  [
+    ["REQ-49"],
+    "internal/capture/progress_linux_test.go",
+    "TestCaptureProgressRequiresCommittedState",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "internal/capture/progress_linux_test.go",
+    "TestCaptureProgressRejectsCorruptResumePlan",
+  ],
+  [
+    ["REQ-49"],
+    "internal/capture/progress_linux_test.go",
+    "TestCaptureReadProgressBoundsAndFinalSample",
+  ],
+  [
+    ["REQ-49"],
+    "internal/capture/progress_linux_test.go",
+    "TestCaptureReadProgressClearsAfterReceipt",
+  ],
+  [
+    ["REQ-49"],
+    "internal/filekit/source_read_linux_test.go",
+    "TestSourceReadObserverCountsOnlyThisBackup",
+  ],
+  [
+    ["REQ-49"],
+    "internal/sourceagent/capture_progress_linux_test.go",
+    "TestRunWithCaptureProgressResumesOnlySavedCounts",
+  ],
+  [
+    ["REQ-49"],
+    "internal/sourceagent/manual_console_process_linux_test.go",
+    "TestSourceConsoleManualProcessPausesAndRestoresOneGeneration",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_console.py",
+    "test_manual_recheck_after_transient_read_failure_never_starts_a_capture",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_console.py",
+    "test_manual_restart_rechecks_only_a_blocked_bound_operation",
+  ],
+  [
+    ["REQ-49", "REQ-50"],
+    "scripts/test_source_console.py",
+    "test_manual_older_cli_refused_before_any_intent",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_console.py",
+    "test_manual_restart_after_verified_head_records_only_one_generation",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_source_console.py",
+    "test_manual_resume_must_match_the_bound_operation",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_console.py",
+    "test_manual_progress_is_private_and_pause_is_one_local_action",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_agent.py",
+    "test_progress_sample_accepts_only_bounded_capture_measurements",
+  ],
+  [
+    ["REQ-49", "REQ-50"],
+    "scripts/test_source_manual_agent.py",
+    "test_manual_cli_requires_the_correct_progress_protocol",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_source_manual_agent.py",
+    "test_progress_sample_rejects_extra_duplicate_oversized_and_inconsistent_fields",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_agent.py",
+    "test_manual_active_verifies_the_previous_generation_without_advancing",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_agent.py",
+    "test_manual_lost_result_recovers_exact_completion_once_and_preserves_export",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_source_manual_agent.py",
+    "test_manual_recovery_refuses_replaced_operation_gap_and_stale_or_missing_head",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_agent.py",
+    "test_manual_recovery_rechecks_operation_during_checkpoint_export",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_agent.py",
+    "test_observed_run_separates_datagrams_from_stdout_and_stops_only_its_child",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_progress_localizes_each_stage_without_claiming_success",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_missing_measurements_are_distinct_from_zero",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_current_file_read_is_separate_from_entries_and_delivery",
+  ],
+  [
+    ["REQ-48", "REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_current_file_requires_a_bounded_pair_during_capture",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_pause_requires_only_confirmed_current_action",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_pause_pending_and_unavailable_prevent_repeat",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_source_manual_ui.py",
+    "test_manual_pause_remains_available_when_policy_blocks_new_work",
+  ],
+  [
     ["REQ-44", "REQ-53"],
     "internal/sourceagent/operational_space_linux_test.go",
     "TestOperationalSpaceDifference",
@@ -2504,6 +2654,8 @@ for (const item of product.requirements) {
         "scripts/test_source_control.py",
         "scripts/test_source_dispatch.py",
         "scripts/test_source_exclusions.py",
+        "scripts/test_source_manual_agent.py",
+        "scripts/test_source_manual_ui.py",
         "scripts/test_source_schedule_agent.py",
         "scripts/test_source_schedule_console.py",
         "scripts/test_source_schedule_ui.py",
@@ -2523,6 +2675,8 @@ for (const item of product.requirements) {
         "scripts/test_source_console.py": /^class SourceConsoleTests\(unittest\.TestCase\):/u,
         "scripts/test_source_control.py": /^class SourceControlTests\(unittest\.TestCase\):/u,
         "scripts/test_source_dispatch.py": /^class SourceDispatchTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_manual_agent.py": /^class ManualAgentTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_manual_ui.py": /^class SourceManualUITests\(unittest\.TestCase\):/u,
         "scripts/test_source_exclusions.py": /^class SourceExclusionTests\(unittest\.TestCase\):/u,
         "scripts/test_source_schedule_agent.py":
           /^class SourceScheduleAgentTests\(unittest\.TestCase\):/u,
@@ -2556,6 +2710,8 @@ for (const item of product.requirements) {
         "scripts/test_source_dispatch.py",
         "scripts/test_source_control.py",
         "scripts/test_source_exclusions.py",
+        "scripts/test_source_manual_agent.py",
+        "scripts/test_source_manual_ui.py",
         "scripts/test_downloaded_install.py",
         "scripts/test_vm_evidence.py",
         "scripts/test_source_schedule_agent.py",

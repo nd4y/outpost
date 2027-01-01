@@ -525,6 +525,18 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:/console/console.sock "$SO
 
 Open `http://127.0.0.1:18765/?lang=en`. Select the approved source and receiver, confirm setup once and confirm each manual run separately. Continue an interrupted operation only when the action is `RESUME`. An uncertain outcome blocks another run. Check `source-status` with the same profile and ask the owner to reconcile the operation. [Verify the receipt](#confirm-receipt) and [restore a file](#restore-without-a-running-source) separately.
 
+#### Manual backup progress
+
+Run the source console and CLI from the same revision. Before starting or resuming, the console checks that `outpost help` advertises `sourceProgress` as `outpost-source-progress-1`. Update a mismatched pair before trying again. A new manual intent is never created by this check.
+
+Use **Refresh status** while the backup runs. The page shows the current phase, elapsed time and the time of the last sample. The processed count includes directories and hard links and advances only after the agent saves an entry. For a regular file, the separate read counter can start over on retry. Reading the last byte does not prove that the receiver has the file. A missing measurement appears as unknown.
+
+1. To interrupt this manual run, check the confirmation and select **Pause backup** while the button is available. You can do this during a control service outage. The console signals only its own active `source-run` child. It allows up to 30 seconds for an orderly stop within the existing ten-minute attempt limit. Closing the page alone does not stop the job.
+2. Refresh the page. A late pause can race with completion. The console checks the operation, sequence and generation, obtains a fresh signed checkpoint and verifies the receiver's receipt before adding one history entry. If the check failed temporarily, choose **Recheck result** when offered. This repeats the check without starting a backup. Reopening the console also rechecks a saved operation.
+3. Choose **Resume job** only when offered. Policy checks still apply. The agent can reread unfinished files and resend data after a lost acknowledgement. A different operation, an unexpected generation or conflicting checkpoint blocks further work. Keep the private state for investigation.
+
+The console passes `--capture-progress-fd FD` only to a direct `source-run`. The descriptor belongs to a local unnamed Unix datagram pair. Samples are optional, at most 256 bytes each and contain only a format, phase, counts, time and optional read counters. They contain no paths and never replace the signed result. A slow or disconnected reader can miss samples.
+
 ### Confirm receipt
 
 Require `result.phase=COMPLETE`, `result.sequence=1` and a nonempty `result.generation` on this fresh source. Save the operation and generation. The console already saves the first checkpoint at `<directory>/<profile-id>/1.json`. The wizard uses `source-` followed by the first 32 hex digits of `authority.json`'s `profile`. Run the following command only for the CLI workflow.

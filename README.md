@@ -256,6 +256,8 @@ The [bounded maintenance-plan receipt](docs/maintenance-plan-evidence.json) cove
 
 [Whole-operation windows](docs/en/operation-windows.md) let the owner explicitly admit long generation work while keeping short request, claim and authority deadlines. Omitted settings preserve the prior effective budget and default queue identity.
 
+The [source console](docs/en/worker-install.md#manual-backup-progress) shows how many entries the agent has saved and how many bytes it has read from the current file. You can request a pause, check the result after a lost response and resume the same operation. The console records completion only after it verifies the receiver's receipt.
+
 The owner can [assign a schedule](docs/en/source-scheduling.md#scheduling-from-the-management-service) to one locally approved direct profile. The source pulls a signed order and returns an installation receipt. A local hold survives new orders and restarts. An incomplete schedule response leaves a read error visible and the assignment form disabled. A delayed reply cannot change the schedule shown for another domain. The [management API](docs/en/management-api.md#source-schedule-assignment) and console distinguish schedule installation from backup and recovery.
 
 In the source wizard, [exclude files and folders](docs/en/worker-install.md#exclude-local-files-and-folders) from a new profile and review the exact paths before activation.

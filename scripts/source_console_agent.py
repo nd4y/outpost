@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
+import socket
 import stat
 import subprocess
 import tempfile
@@ -57,6 +59,80 @@ def decode(raw):
     obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     require(isinstance(obj, dict))
     return obj
+
+
+PROGRESS_PHASES = ("PLANNED", "CAPTURING", "SEALED", "WAITING_COPIES", "CHECKPOINTED",
+                   "RELEASING", "RELEASED", "ACKNOWLEDGING", "COMPLETE")
+
+
+def progress_sample(data):
+    require(0 < len(data) <= 256)
+    value = decode(data)
+    require(value.pop("format") == "outpost-source-progress-1")
+    fields = {"phase", "completedFiles", "totalFiles", "observedUnix"}
+    phase = value["phase"]
+    require(phase in PROGRESS_PHASES)
+    total = integer(value["totalFiles"], 1, 4096)
+    done = integer(value["completedFiles"], 0, total)
+    integer(value["observedUnix"], 1, int(time.time()))
+    if phase == "PLANNED":
+        require(done == 0)
+    elif phase != "CAPTURING":
+        require(done == total)
+    if set(value) != fields:
+        require(set(value) == fields | {"currentFileBytes", "currentFileSize"}
+                and phase == "CAPTURING" and done < total)
+        size = integer(value["currentFileSize"], 1, 128 << 30)
+        integer(value["currentFileBytes"], 1, size)
+    return value
+
+
+def observed_run(argv, progress):
+    """Only this locally launched child may be stopped. Its samples never certify a backup."""
+    deadline = time.monotonic() + 600
+    raw = bytearray()
+    reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    with reader, writer, selectors.DefaultSelector() as events:
+        reader.setblocking(False)
+        events.register(reader, selectors.EVENT_READ)
+        fd = writer.fileno()
+        with subprocess.Popen([*argv, "--capture-progress-fd", str(fd)], pass_fds=(fd,), env={},
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as child:
+            writer.close()
+            try:
+                events.register(child.stdout, selectors.EVENT_READ)
+                stopping = False
+                eof = False
+                while child.poll() is None or not eof:
+                    now = time.monotonic()
+                    if not stopping and progress.stop.is_set() and child.poll() is None:
+                        child.terminate()
+                        stopping = True
+                        deadline = min(deadline, now + 30)
+                    if now >= deadline:
+                        raise TimeoutError
+                    for key, _ in events.select(0.1):
+                        if key.fileobj is child.stdout:
+                            block = os.read(child.stdout.fileno(), 65536)
+                            require(len(raw) + len(block) <= 1 << 20)
+                            if not block:
+                                events.unregister(child.stdout)
+                                eof = True
+                            raw.extend(block)
+                        else:
+                            try:
+                                sample = progress_sample(reader.recv(257))
+                            except (BlockingIOError, ValueError, KeyError, TypeError):
+                                # A missing or malformed sample cannot affect a running job.
+                                continue
+                            progress.observe(sample)
+                require(child.returncode == 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+    return bytes(raw)
 
 
 def absolute(value):
@@ -373,22 +449,36 @@ class Agent:
     def validate(self) -> int:
         return self._scope()[1]
 
-    def _call(self, command, *args):
-        options = () if command == "version" else ("--bootstrap", self.profile, *args)
-        reply = subprocess.run([self.op, command, *options],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               env={}, check=True, timeout={"source-run": 600, "source-schedule-pass": 660}.get(command, 60))
-        require(len(reply.stdout) <= 1 << 20)
-        envelope = decode(reply.stdout)
+    def _call(self, command, *args, progress=None):
+        options = () if command in ("version", "help") else ("--bootstrap", self.profile, *args)
+        argv = [self.op, command, *options]
+        if progress is not None:
+            require(command == "source-run" and not args and self.schedule_owned is False)
+            raw = observed_run(argv, progress)
+        else:
+            timeout = {"source-run": 600, "source-schedule-pass": 660}.get(command, 60)
+            raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 env={}, check=True, timeout=timeout).stdout
+        require(len(raw) <= 1 << 20)
+        envelope = decode(raw)
         require(envelope["format"] == "outpost-cli-1" and isinstance(envelope["result"], dict)
                 and (self.revision is None or envelope["revision"] == self.revision))
         return envelope["result"]
 
-    def _status(self, grant, command="source-status", *args):
+    @guarded
+    def verify_manual_cli(self):
+        # A mismatched CLI must refuse before source-next creates a durable intent.
+        require(self.schedule_owned is False)
+        self._scope()
+        help_info = self._call("help")
+        require(help_info["format"] == "outpost-cli-1"
+                and help_info["sourceProgress"] == "outpost-source-progress-1")
+
+    def _status(self, grant, command="source-status", *args, progress=None):
         self._scope()
         if command == "source-status":
             args = ("--primary-ingress-readback",)
-        result = self._call(command, *args)
+        result = self._call(command, *args) if progress is None else self._call(command, *args, progress=progress)
         require(result["format"] == "outpost-source-agent-1" and result["profile"] == grant["profile"]
                 and "writerFence" not in result and not result.get("supersededReceivers"))
         if self.schedule_owned:
@@ -465,13 +555,15 @@ class Agent:
         return verified
 
     @guarded
-    def capture(self, previous: int, resume: bool = False) -> dict:
+    def capture(self, previous: int, resume: bool = False, *, progress=None) -> dict:
         require(self.schedule_owned is False)
         integer(previous, 0, (1 << 64) - 2)
         require(type(resume) is bool)
         grant, _ = self._scope()
         head = self._status(grant)
         require(head["sequence"] == previous)
+        if progress is not None:
+            require(head.get("generation", "") == progress.generation)
         output = self.checkpoints / f"{previous + 1}.json"
         absent(output)
         if previous:
@@ -483,14 +575,42 @@ class Agent:
             pending = self._status(grant, "source-next")
         require(self._resumable(pending) and pending["sequence"] == previous
                 and pending.get("generation") == head.get("generation"))
-        completed = self._status(grant, "source-run")
+        if progress is not None:
+            progress.bind(pending["operation"], head.get("generation", ""))
+        try:
+            completed = self._status(grant, "source-run", progress=progress)
+        finally:
+            if progress is not None:
+                progress.verifying()
         require(completed["phase"] == "COMPLETE" and completed["operation"] == pending["operation"]
                 and completed["sequence"] == previous + 1 and completed["generation"] != head.get("generation"))
-        for request in (("source-status",), ("source-checkpoint", "--output", output)):
-            state = self._status(grant, *request)
-            require(all(state[key] == completed[key] for key in ("phase", "sequence", "generation", "operation")))
-        self._checkpoint(grant, completed)
-        return dict(sequence=completed["sequence"], generation=completed["generation"])
+        state = self._status(grant)
+        require(all(state[key] == completed[key] for key in ("phase", "sequence", "generation", "operation")))
+        self._verified_checkpoint(grant, state, True)
+        return dict(sequence=state["sequence"], generation=state["generation"])
+
+    @guarded
+    def recover_manual(self, operation, previous, generation):
+        """Reconcile only an already selected manual operation. Never initiate or resume one."""
+        require(self.schedule_owned is False)
+        identifier(operation)
+        integer(previous, 0, (1 << 64) - 2)
+        if previous:
+            identifier(generation)
+        else:
+            require(generation == "")
+        grant, _ = self._scope()
+        state = self._schedule_state(grant)
+        require(state["operation"] == operation)
+        seq, current = state["sequence"], state.get("generation", "")
+        if state["phase"] == "COMPLETE":
+            require(seq == previous + 1 and current != generation)
+            self._verified_checkpoint(grant, state, True)
+            return dict(sequence=seq, generation=current, resumable=False)
+        require(self._resumable(state) and seq == previous and current == generation)
+        if seq:
+            self._verified_checkpoint(grant, state, False)
+        return dict(sequence=seq, generation=current, resumable=True)
 
     def _schedule_scope(self):
         require(self.schedule_owned is True)
@@ -622,7 +742,7 @@ class Agent:
                 provenance="RECEIVER_ATTESTED", verifiedUnix=verified))
         return state
 
-    def _schedule_checkpoint(self, grant, state, advanced):
+    def _verified_checkpoint(self, grant, state, advanced):
         # Never trust a pre-existing export by fields alone. Compare it with
         # Go's freshly authenticated bytes, also after a lost console write.
         destination = self.checkpoints / f"{state['sequence']}.json"
@@ -632,7 +752,10 @@ class Agent:
             require(all(latest[k] == state[k] for k in ("sequence", "generation", "operation", "phase")))
             raw = read(export, 65536)
             verified = self._checkpoint(grant, state, raw)
-            self._schedule_scope()
+            if self.schedule_owned:
+                self._schedule_scope()
+            else:
+                self._scope()
             if advanced:
                 _install_checkpoint(self.checkpoints, export, destination)
             require(read(destination, 65536) == raw)
@@ -652,7 +775,7 @@ class Agent:
         advanced = seq == previous + 1
         require((seq == previous and current == generation)
                 or (allow_advance and advanced and phase == "COMPLETE" and current != generation))
-        verified = self._schedule_checkpoint(grant, state, advanced) if seq else 0
+        verified = self._verified_checkpoint(grant, state, advanced) if seq else 0
         operation = state["operation"] if phase in ("ACTIVE", "PREPARING") else ""
         return dict(sequence=seq, generation=current, phase=phase, operation=operation, completedUnix=verified)
 

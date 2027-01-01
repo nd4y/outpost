@@ -30,20 +30,32 @@ class FakeAgent:
     def validate(self):
         return 16777216
 
+    def verify_manual_cli(self):
+        pass
+
     def initialize(self):
         self.calls.append("initialize")
 
     def status(self):
         return self.report.copy()
 
-    def capture(self, previous, resume):
+    def recover_manual(self, operation, previous, generation):
+        if self.receipt != (operation, self.report["sequence"], self.report["generation"]):
+            raise RuntimeError("unverified head")
+        return self.status()
+
+    def capture(self, previous, resume, *, progress):
         self.calls.append((previous, resume))
+        operation = f"{100 + previous:064x}"
+        progress.bind(operation, self.report["generation"])
+        self.receipt = (operation, previous, self.report["generation"])
         if self.interrupt:
             self.interrupt = False
             self.report.update(phase="ACTIVE", resumable=True)
             raise InterruptedError
         self.report.update(phase="COMPLETE", sequence=previous + 1,
                            generation=f"{previous + 1:064x}", resumable=False)
+        self.receipt = (operation, self.report["sequence"], self.report["generation"])
         return self.status()
 
 
@@ -88,6 +100,12 @@ class SourceConsoleTests(unittest.TestCase):
     def form(self, action, **fields):
         return dict(action=action, token=self.app.token(), confirm="yes", lang="en", **fields)
 
+    def finish_manual(self):
+        self.assertEqual(self.app.state["phase"], "RUNNING")
+        self.app.manual.worker.join(3)
+        self.app.finish_manual()
+        self.assertIsNone(self.app.manual)
+
     def upgrade_args(self):
         self.app.lock.close()
         return SimpleNamespace(config=None, enroll=self.config.parent, directory=self.app.dir,
@@ -104,6 +122,7 @@ class SourceConsoleTests(unittest.TestCase):
     def test_upgrade_checks_cli_before_reconcile_and_keeps_enrollment(self):
         self.app.act(self.form("configure", profile="documents"))
         self.app.act(self.form("capture"))
+        self.finish_manual()
         args = self.saved_enrollment()
         files = [self.config, self.app.path, *self.app.paths.values()]
         before = [path.read_bytes() for path in files]
@@ -210,11 +229,13 @@ class SourceConsoleTests(unittest.TestCase):
         self.app.act(first)
         with self.assertRaises(ValueError):
             self.app.act(first)
+        self.finish_manual()
         stale = self.form("capture")
         self.open_console()
         with self.assertRaises(ValueError):
             self.app.act(stale)
         self.app.act(self.form("capture"))
+        self.finish_manual()
         self.assertEqual(self.other.calls, [])
         self.assertEqual(self.agent.calls, ["initialize", (0, False), (1, False)])
         self.assertEqual([r["generation"] for r in self.app.view()["history"]], [f"{i:064x}" for i in (1, 2)])
@@ -229,11 +250,138 @@ class SourceConsoleTests(unittest.TestCase):
         self.assertEqual(self.agent.calls, ["initialize"])
         self.assertEqual(self.other.calls, [])
 
+    def test_manual_recheck_after_transient_read_failure_never_starts_a_capture(self):
+        self.interrupt_second_capture()
+        with mock.patch.object(self.agent, "recover_manual", side_effect=RuntimeError):
+            self.open_console()
+        self.assertEqual(self.app.state["phase"], "BLOCKED")
+        for lang, title in (("ru", "Повторить сверку"), ("en", "Recheck result")):
+            page = console.render(self.app.view(), self.app.token(), lang)
+            self.assertIn(title, page)
+            self.assertIn('name="action" value="check-capture"', page)
+            self.assertNotIn(self.agent.receipt[0], page)
+            self.assertNotIn('name="action" value="resume"', page)
+        self.app.control = mock.Mock()
+        self.app.control.refresh.return_value = False
+        form = self.form("check-capture")
+        self.app.act(form)
+        self.finish_manual()
+        self.app.control.refresh.assert_not_called()
+        self.assertEqual(self.app.state["message"], "RESUME")
+        with self.assertRaises(ValueError):
+            self.app.act(form)
+        self.assertEqual(self.agent.calls, ["initialize", (0, False), (1, False)])
+
+    def test_manual_restart_rechecks_only_a_blocked_bound_operation(self):
+        self.interrupt_second_capture()
+        with mock.patch.object(self.agent, "recover_manual", side_effect=RuntimeError):
+            self.open_console()
+            self.assertEqual(self.app.state["phase"], "BLOCKED")
+        self.open_console()
+        self.assertEqual(self.app.state["message"], "RESUME")
+        blocked = dict(self.app.state, phase="BLOCKED", message="CHECK_SOURCE")
+        del blocked["manualOperation"]
+        console.persist(self.app.path, blocked)
+        with mock.patch.object(self.agent, "status") as status:
+            self.open_console()
+            status.assert_not_called()
+        self.assertEqual(self.app.state["phase"], "BLOCKED")
+        self.assertNotIn("canRecheck", self.app.view())
+        with self.assertRaises(ValueError):
+            self.app.act(self.form("check-capture"))
+
+    def test_manual_older_cli_refused_before_any_intent(self):
+        self.app.act(self.form("configure", profile="documents"))
+        before = self.app.path.read_bytes()
+        with mock.patch.object(self.agent, "verify_manual_cli", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.app.act(self.form("capture"))
+        self.assertEqual(self.agent.calls, ["initialize"])
+        self.assertEqual(self.app.path.read_bytes(), before)
+        self.assertIsNone(self.app.manual)
+
+    def test_manual_restart_after_verified_head_records_only_one_generation(self):
+        self.app.act(self.form("configure", profile="documents"))
+        self.app.act(self.form("capture"))
+        old = self.app.manual
+        old.worker.join(3)
+        self.assertFalse(old.worker.is_alive())
+        self.assertNotIn("manualOperation", self.app.view())
+        self.assertEqual(console.read(self.app.path)["manualOperation"], self.agent.receipt[0])
+        self.assertEqual(self.app.state["phase"], "RUNNING")
+        # Simulate losing the console write after a successful child exit.
+        self.open_console()
+        self.assertNotIn("manualOperation", self.app.state)
+        self.assertEqual(self.app.state["phase"], "COMPLETE")
+        self.open_console()
+        self.assertEqual(self.agent.calls, ["initialize", (0, False)])
+        self.assertEqual([row["sequence"] for row in self.app.view()["history"]], [1])
+
+    def test_manual_resume_must_match_the_bound_operation(self):
+        self.interrupt_second_capture()
+        saved = self.app.state.copy()
+        console.persist(self.app.path, dict(saved, manualOperation="f" * 64))
+        self.open_console()
+        self.assertEqual(self.app.state["phase"], "BLOCKED")
+        self.assertNotIn("manualOperation", self.app.view())
+        with self.assertRaises(ValueError):
+            self.app.act(self.form("resume"))
+        self.assertEqual(self.agent.calls, ["initialize", (0, False), (1, False)])
+
+    def test_manual_progress_is_private_and_pause_is_one_local_action(self):
+        import threading
+        self.app.act(self.form("configure", profile="documents"))
+        arrived, release = threading.Event(), threading.Event()
+
+        def run(previous, *, resume, progress):
+            progress.bind("1" * 64, "")
+            progress.observe(dict(phase="CAPTURING", completedFiles=1, totalFiles=3, observedUnix=9))
+            progress.observe(dict(phase="CAPTURING", completedFiles=0, totalFiles=3, observedUnix=10))
+            progress.observe(dict(phase="CAPTURING", completedFiles=2, totalFiles=4, observedUnix=10))
+            arrived.set()
+            release.wait(5)
+            self.agent.report.update(phase="ACTIVE", resumable=True)
+            self.agent.receipt = ("1" * 64, 0, "")
+            raise InterruptedError
+
+        self.agent.capture = run
+        self.app.act(self.form("capture"))
+        try:
+            self.assertTrue(arrived.wait(3))
+            self.app.control = mock.Mock()
+            self.app.control.refresh.return_value = False
+            manual = self.app.view()["manual"]
+            self.assertEqual((manual["completedFiles"], manual["totalFiles"]), (1, 3))
+            self.assertTrue(manual["canPause"])
+            pause = self.form("pause-capture")
+            for bad in (dict(pause, confirm=""), dict(pause, extra="1"), self.form("schedule-create",
+                        intervalMinutes="15"), self.form("capture"), self.form("resume")):
+                with self.assertRaises(ValueError):
+                    self.app.act(bad)
+            self.app.act(pause)
+            self.assertTrue(self.app.manual.stop.is_set())
+            self.assertFalse(self.app.view()["manual"]["canPause"])
+            self.assertTrue(self.app.view()["manual"]["pauseRequested"])
+            for duplicate in (pause, self.form("pause-capture")):
+                with self.assertRaises(ValueError):
+                    self.app.act(duplicate)
+            self.app.control.refresh.assert_not_called()
+        finally:
+            release.set()
+            self.finish_manual()
+        self.assertNotIn("manual", self.app.view())
+        self.assertEqual(self.app.state["message"], "RESUME")
+        self.app.act(self.form("resume"))
+        self.app.control.refresh.assert_called_once_with()
+        self.assertIsNone(self.app.manual)
+
     def interrupt_second_capture(self):
         self.app.act(self.form("configure", profile="documents"))
         self.app.act(self.form("capture"))
+        self.finish_manual()
         self.agent.interrupt = True
         self.app.act(self.form("capture"))
+        self.finish_manual()
         self.assertEqual(self.app.view()["message"], "RESUME")
 
     def test_reopening_never_resumes_without_confirmation(self):
@@ -244,6 +392,7 @@ class SourceConsoleTests(unittest.TestCase):
             self.app.act(self.form("capture"))
         self.assertEqual(self.agent.calls, ["initialize", (0, False), (1, False)])
         self.app.act(self.form("resume"))
+        self.finish_manual()
         self.assertEqual(self.agent.calls[-1], (1, True))
         self.assertEqual(self.app.view()["phase"], "COMPLETE")
         self.assertEqual([row["sequence"] for row in self.app.view()["history"]], [1, 2])

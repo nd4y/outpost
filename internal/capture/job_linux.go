@@ -90,7 +90,24 @@ type Options struct {
 	Copies    func(context.Context, string) ([]CopyReceipt, error)
 	Admission func(string) statefile.Admission
 	Guard     func(context.Context) error
+	// OnProgress runs synchronously under the job lease on saved states,
+	// validated resume and active file reads. It must not block or reenter the job.
+	OnProgress func(Progress)
 }
+
+// Progress counts saved plan entries, including directories and symbolic links.
+// CurrentFileBytes and CurrentFileSize describe only the active source read in
+// this attempt. Even a full read does not imply delivery or a saved receipt.
+// ObservedUnix is the time of the read sample or the saved state's timestamp.
+type Progress struct {
+	Phase            string `json:"phase"`
+	CompletedFiles   int    `json:"completedFiles"`
+	TotalFiles       int    `json:"totalFiles"`
+	ObservedUnix     int64  `json:"observedUnix"`
+	CurrentFileBytes int64  `json:"currentFileBytes,omitempty"`
+	CurrentFileSize  int64  `json:"currentFileSize,omitempty"`
+}
+
 type filePlan struct {
 	Entry           source.Entry `json:"entry"`
 	File            string       `json:"file"`
@@ -317,8 +334,11 @@ func Open(ctx context.Context, o Options) (*Job, error) {
 			return currentError
 		}
 		if phase(s.Phase) >= phase("CHECKPOINTED") {
-			return j.validateCheckpoint(s)
+			if e = j.validateCheckpoint(s); e != nil {
+				return e
+			}
 		}
+		j.observeProgress(raw)
 		return nil
 	})
 	if e != nil {
@@ -414,9 +434,29 @@ func (j *Job) save(s *State) error {
 	e = j.state.Write("job.json", raw)
 	if e != nil {
 		j.poisoned = true
+	} else {
+		j.observeProgress(raw)
 	}
 	return e
 }
+
+func (j *Job) observeProgress(raw []byte) {
+	if j.options.OnProgress == nil || j.options.ReadOnly {
+		return
+	}
+	s, err := j.decodeState(raw)
+	total := len(j.plan.Files)
+	if err != nil || total < 1 || total > generation.MaxKits || s.CompletedFiles > total ||
+		s.Phase == "PLANNED" && s.CompletedFiles != 0 ||
+		phase(s.Phase) >= phase("SEALED") && s.CompletedFiles != total {
+		return
+	}
+	j.options.OnProgress(Progress{
+		Phase: s.Phase, CompletedFiles: s.CompletedFiles,
+		TotalFiles: total, ObservedUnix: s.ObservedUnix,
+	})
+}
+
 func (j *Job) Status(ctx context.Context) (State, error) {
 	var s State
 	e := j.state.WithLock(ctx, func() error {
@@ -862,6 +902,10 @@ func (j *Job) capture(ctx context.Context, root *os.Root, s *State) error {
 	if e := j.save(s); e != nil {
 		return e
 	}
+	var reads *fileReadProgress
+	if j.options.OnProgress != nil {
+		reads = &fileReadProgress{sample: j.options.OnProgress}
+	}
 	versions := make([]string, 0, len(j.plan.Files))
 	for index, file := range j.plan.Files {
 		if e := j.guard(ctx); e != nil {
@@ -873,7 +917,11 @@ func (j *Job) capture(ctx context.Context, root *os.Root, s *State) error {
 			if index < s.CompletedFiles {
 				return ErrInvalid
 			}
-			result, e = j.plan.Source.CaptureEntryProgress(ctx, root, file.Entry, j.options.Cache, file.File, file.Previous, j.progressScope(), j.options.PreviousProgress)
+			entryCtx := ctx
+			if reads != nil && index == s.CompletedFiles {
+				entryCtx = reads.forEntry(ctx, s, len(j.plan.Files), file.Entry.Identity)
+			}
+			result, e = j.plan.Source.CaptureEntryProgress(entryCtx, root, file.Entry, j.options.Cache, file.File, file.Previous, j.progressScope(), j.options.PreviousProgress)
 			if e != nil {
 				return e
 			}

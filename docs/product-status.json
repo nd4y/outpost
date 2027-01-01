@@ -12394,6 +12394,30 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner exports a Go selection and reconciles a real signed hold after response loss"
+        },
+        {
+          "path": "cmd/outpost/source_progress_linux_test.go",
+          "name": "TestSourceProgressSocketScope"
+        },
+        {
+          "path": "internal/capture/progress_linux_test.go",
+          "name": "TestCaptureProgressRejectsCorruptResumePlan"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_resume_must_match_the_bound_operation"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_progress_sample_rejects_extra_duplicate_oversized_and_inconsistent_fields"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_recovery_refuses_replaced_operation_gap_and_stale_or_missing_head"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_current_file_requires_a_bounded_pair_during_capture"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -12433,7 +12457,13 @@
         "internal/worker/recovery_linux.go",
         "internal/management/command_observation.go",
         "internal/management/ui/recovery-list.js",
-        "internal/management/ui/retention-panel.js"
+        "internal/management/ui/retention-panel.js",
+        "cmd/outpost/main_linux.go",
+        "cmd/outpost/source_progress_linux.go",
+        "internal/capture/job_linux.go",
+        "internal/capture/read_progress_linux.go",
+        "internal/filekit/backup_linux.go",
+        "internal/sourceagent/runtime_linux.go"
       ],
       "checks": [
         {
@@ -12959,10 +12989,130 @@
         {
           "path": "scripts/test_source_exclusions.py",
           "name": "test_setup_review_posts_only_edit_or_explicit_apply"
+        },
+        {
+          "path": "cmd/outpost/source_progress_linux_test.go",
+          "name": "TestSourceProgressSocketScope"
+        },
+        {
+          "path": "cmd/outpost/source_progress_linux_test.go",
+          "name": "TestSourceProgressSocketDoesNotBlockTheWriter"
+        },
+        {
+          "path": "internal/capture/progress_linux_test.go",
+          "name": "TestCaptureProgressRequiresCommittedState"
+        },
+        {
+          "path": "internal/capture/progress_linux_test.go",
+          "name": "TestCaptureProgressRejectsCorruptResumePlan"
+        },
+        {
+          "path": "internal/capture/progress_linux_test.go",
+          "name": "TestCaptureReadProgressBoundsAndFinalSample"
+        },
+        {
+          "path": "internal/capture/progress_linux_test.go",
+          "name": "TestCaptureReadProgressClearsAfterReceipt"
+        },
+        {
+          "path": "internal/filekit/source_read_linux_test.go",
+          "name": "TestSourceReadObserverCountsOnlyThisBackup"
+        },
+        {
+          "path": "internal/sourceagent/capture_progress_linux_test.go",
+          "name": "TestRunWithCaptureProgressResumesOnlySavedCounts"
+        },
+        {
+          "path": "internal/sourceagent/manual_console_process_linux_test.go",
+          "name": "TestSourceConsoleManualProcessPausesAndRestoresOneGeneration"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_recheck_after_transient_read_failure_never_starts_a_capture"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_restart_rechecks_only_a_blocked_bound_operation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_older_cli_refused_before_any_intent"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_restart_after_verified_head_records_only_one_generation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_resume_must_match_the_bound_operation"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_progress_is_private_and_pause_is_one_local_action"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_progress_sample_accepts_only_bounded_capture_measurements"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_cli_requires_the_correct_progress_protocol"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_progress_sample_rejects_extra_duplicate_oversized_and_inconsistent_fields"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_active_verifies_the_previous_generation_without_advancing"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_lost_result_recovers_exact_completion_once_and_preserves_export"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_recovery_refuses_replaced_operation_gap_and_stale_or_missing_head"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_recovery_rechecks_operation_during_checkpoint_export"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_observed_run_separates_datagrams_from_stdout_and_stops_only_its_child"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_progress_localizes_each_stage_without_claiming_success"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_missing_measurements_are_distinct_from_zero"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_current_file_read_is_separate_from_entries_and_delivery"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_current_file_requires_a_bounded_pair_during_capture"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_pause_requires_only_confirmed_current_action"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_pause_pending_and_unavailable_prevent_repeat"
+        },
+        {
+          "path": "scripts/test_source_manual_ui.py",
+          "name": "test_manual_pause_remains_available_when_policy_blocks_new_work"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",
@@ -13153,6 +13303,14 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_selected_notes_match_each_other_and_the_manifest"
+        },
+        {
+          "path": "scripts/test_source_console.py",
+          "name": "test_manual_older_cli_refused_before_any_intent"
+        },
+        {
+          "path": "scripts/test_source_manual_agent.py",
+          "name": "test_manual_cli_requires_the_correct_progress_protocol"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],

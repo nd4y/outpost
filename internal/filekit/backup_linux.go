@@ -14,14 +14,27 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type sourceReadKey struct{}
+
+// WithSourceReadObserver reports cumulative source bytes for each BackupFile
+// call, synchronously on the reader. The callback must not block or reenter
+// the store. A read does not imply a successful write or a stable snapshot.
+func WithSourceReadObserver(ctx context.Context, observe func(int64)) context.Context {
+	return context.WithValue(ctx, sourceReadKey{}, observe)
+}
+
 type countedReader struct {
-	r     io.Reader
-	count *int64
+	r       io.Reader
+	count   *int64
+	observe func(int64)
 }
 
 func (r countedReader) Read(p []byte) (int, error) {
 	n, e := r.r.Read(p)
 	*r.count += int64(n)
+	if n > 0 && r.observe != nil {
+		r.observe(*r.count)
+	}
 	return n, e
 }
 
@@ -134,7 +147,8 @@ func (s *Store) BackupFile(ctx context.Context, f *os.File, opt BackupOptions) (
 	}
 	d := Descriptor{Format: Format, Domain: s.Owner.Domain, File: opt.File, Names: append([]string(nil), opt.Names...), Metadata: meta}
 	h := sha256.New()
-	input := io.TeeReader(countedReader{contextReader{ctx, f}, &s.Stats.SourceBytes}, h)
+	observe, _ := ctx.Value(sourceReadKey{}).(func(int64))
+	input := io.TeeReader(countedReader{r: contextReader{ctx, f}, count: &s.Stats.SourceBytes, observe: observe}, h)
 	c := chunker.New(input, chunker.Pol(0x3da3358b4dc173), chunker.WithBoundaries(256<<10, MaxChunk), chunker.WithAverageBits(20))
 	buf := make([]byte, MaxChunk)
 	pack := make([]byte, 0, MaxObject)

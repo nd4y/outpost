@@ -111,7 +111,11 @@ class SourceControlTests(unittest.TestCase):
         app.profile_pins = {"job": hashlib.sha256(self.raw).digest()}
         agent = mock.Mock()
         app.agents = {"job": agent}
-        agent.capture.return_value = dict(sequence=1, generation="e" * 64)
+        def capture(previous, *, resume, progress):
+            progress.bind("1" * 64, "")
+            return dict(sequence=1, generation="e" * 64)
+
+        agent.capture.side_effect = capture
         self.assertIn("matches", app.control.decorate("<main></main>", "en"))
         form = dict(action="capture", confirm="yes", lang="en", token=app.token())
         self.reply.read.return_value = b"{}"
@@ -124,7 +128,10 @@ class SourceControlTests(unittest.TestCase):
             app.act(form)
         self.client.request.side_effect = ConnectionRefusedError
         app.act(dict(form, token=app.token()))
-        agent.capture.assert_called_once_with(0, resume=False)
+        job = app.manual
+        job.worker.join(3)
+        app.finish_manual()
+        agent.capture.assert_called_once_with(0, resume=False, progress=job)
         self.assertEqual(app.state["phase"], "COMPLETE")
         self.assertIn("Центр недоступен", app.control.decorate("<main></main>", "ru"))
 

@@ -13,13 +13,14 @@ import secrets
 import socketserver
 import stat
 import sys
+import threading
 import time
 import tempfile
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from source_console_agent import Agent, parse_exclusions, receiver_window, selection_rules
+from source_console_agent import Agent, PROGRESS_PHASES, parse_exclusions, receiver_window, selection_rules
 from source_console_ui import render, render_setup
 
 
@@ -64,7 +65,86 @@ def persist(path, value):
         os.close(fd)
 
 
+class ManualCapture:
+    """One explicit action. Only the server records the final result."""
+
+    def __init__(self, app, agent, resume, *, checking=False):
+        self.app, self.agent, self.resume = app, agent, resume
+        self.checking = checking
+        self.sequence, self.generation = app.state["sequence"], app.state["generation"]
+        self.expected = app.state.get("manualOperation", "")
+        require((checking and self.expected and not resume) or (not checking and (resume or not self.expected)))
+        self.operation = ""
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.start = time.monotonic()
+        self.sample = dict(phase="VERIFYING" if checking else "STARTING")
+        self.result = None
+        self.worker = threading.Thread(target=self.run, name="source-capture")
+
+    def bind(self, operation, generation):
+        # Record the operation before source-run. This change is private and
+        # does not invalidate the confirmation just rendered for this capture.
+        require(generation == self.generation and re.fullmatch("[0-9a-f]{64}", operation)
+                and (not self.expected or operation == self.expected))
+        with self.lock:
+            require(not self.operation and self.app.manual is self and self.app.state["phase"] == "RUNNING")
+            state = dict(self.app.state, manualOperation=operation)
+            persist(self.app.path, state)
+            self.app.state = state
+            self.operation = operation
+
+    def observe(self, sample):
+        with self.lock:
+            last = self.sample
+            if last["phase"] == "VERIFYING":
+                return
+            if last["phase"] != "STARTING":
+                if (PROGRESS_PHASES.index(sample["phase"]) < PROGRESS_PHASES.index(last["phase"])
+                        or last["totalFiles"] != sample["totalFiles"]
+                        or last["completedFiles"] > sample["completedFiles"]
+                        or last["observedUnix"] > sample["observedUnix"]):
+                    return
+            self.sample = sample
+
+    def verifying(self):
+        with self.lock:
+            self.sample = dict(phase="VERIFYING")
+
+    def _can_pause(self):
+        return (bool(self.operation) and not self.stop.is_set()
+                and self.sample["phase"] in ("PLANNED", "CAPTURING", "SEALED", "WAITING_COPIES"))
+
+    def pause(self):
+        with self.lock:
+            require(self._can_pause())
+            self.app.save()
+            self.stop.set()
+
+    def view(self):
+        with self.lock:
+            return dict(self.sample, elapsedSeconds=max(0, int(time.monotonic() - self.start)),
+                        canPause=self._can_pause(), pauseRequested=self.stop.is_set())
+
+    def run(self):
+        try:
+            if not self.checking:
+                try:
+                    self.result = self.agent.capture(self.sequence, resume=self.resume, progress=self)
+                    return
+                except Exception:
+                    self.verifying()
+            self.result = self.app.manual_status()
+        except Exception:
+            # The durable state remains authoritative. Never guess which
+            # operation completed or submit another attempt on a read error.
+            pass
+        finally:
+            self.verifying()
+
+
 class Console:
+    manual = None
     control = None
     scheduler = None
 
@@ -146,7 +226,8 @@ class Console:
             require(self.state["plan"] == self.plan)
             if owned is not None:
                 require(owned in self.agents)
-            elif self.state["phase"] in ("RUNNING", "READY", "COMPLETE", "FAILED"):
+            elif (self.state["phase"] in ("RUNNING", "READY", "COMPLETE", "FAILED")
+                  or (self.state["phase"] == "BLOCKED" and "manualOperation" in self.state)):
                 self.reconcile()
         else:
             self.state = dict(plan=self.plan, selected="", phase="UNCONFIGURED",
@@ -155,6 +236,8 @@ class Console:
 
     def save(self, **values):
         state = dict(self.state, **values, nonce=secrets.token_hex(16))
+        if state["phase"] in ("COMPLETE", "READY"):
+            state.pop("manualOperation", None)
         persist(self.path, state)
         self.state = state
 
@@ -164,14 +247,57 @@ class Console:
     def view(self):
         view = dict(self.state, profiles=self.profiles, revision=self.revision)
         view.pop("schedulePlan", None)
-        if self.scheduler and (self.scheduler.owned or self.state["phase"] in ("READY", "COMPLETE")):
+        view.pop("manualOperation", None)
+        if self.state["phase"] == "BLOCKED" and "manualOperation" in self.state:
+            view["canRecheck"] = True
+        if self.manual is not None:
+            view["manual"] = self.manual.view()
+        elif self.scheduler and (self.scheduler.owned or self.state["phase"] in ("READY", "COMPLETE")):
             view["schedule"] = self.scheduler.view()
         return view
 
-    def reconcile(self):
-        # Never submit new work on startup or infer completion after a crash.
+    def manual_status(self):
+        agent = self.agents[self.state["selected"]]
+        if "manualOperation" in self.state:
+            require(self.state["phase"] in ("RUNNING", "FAILED", "BLOCKED"))
+            return agent.recover_manual(self.state["manualOperation"], self.state["sequence"],
+                                        self.state["generation"])
+        return agent.status()
+
+    def _record_manual(self, result):
+        previous = self.state["sequence"]
+        if result.get("resumable") is True:
+            require(result["sequence"] == previous and result["generation"] == self.state["generation"])
+            self.save(phase="FAILED", message="RESUME")
+            return
+        require("manualOperation" in self.state and type(result["sequence"]) is int
+                and result["sequence"] == previous + 1 and re.fullmatch("[0-9a-f]{64}", result["generation"])
+                and result["generation"] != self.state["generation"])
+        row = dict(sequence=result["sequence"], generation=result["generation"],
+                   when=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
+        self.save(phase="COMPLETE", message="", sequence=row["sequence"], generation=row["generation"],
+                  history=self.state["history"][-99:] + [row])
+
+    def finish_manual(self):
+        job = self.manual
+        if not job or job.worker.is_alive():
+            return
+        job.worker.join()
         try:
-            status = self.agents[self.state["selected"]].status()
+            require(job.result is not None)
+            self._record_manual(job.result)
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            self.save(phase="BLOCKED", message="CHECK_SOURCE")
+        self.manual = None
+
+    def reconcile(self):
+        # No automatic retry. An advance requires this exact operation and
+        # a freshly verified checkpoint, even if source-run did not reply.
+        try:
+            status = self.manual_status()
+            if "manualOperation" in self.state:
+                self._record_manual(status)
+                return
             seq = self.state["sequence"]
             if (status["resumable"] and status["sequence"] == seq
                     and status["generation"] == self.state["generation"]):
@@ -198,6 +324,9 @@ class Console:
         require(set(fields) == expected and fields["confirm"] == "yes" and fields["lang"] in ("ru", "en"))
         require(hmac.compare_digest(self.token(), fields["token"]))
         phase = self.state["phase"]
+        if self.manual is not None:
+            require(phase == "RUNNING" and action == "pause-capture")
+            return self.manual.pause()
         if action in ("schedule-create", "schedule-enable", "schedule-pause",
                       "schedule-delegate", "schedule-hold", "schedule-release"):
             require(self.scheduler is not None)
@@ -209,13 +338,16 @@ class Console:
         else:
             selected = self.state["selected"]
             require((action == "capture" and phase in ("READY", "COMPLETE")) or
-                    (action == "resume" and phase == "FAILED" and self.state["message"] == "RESUME"))
+                    (action == "resume" and phase == "FAILED" and self.state["message"] == "RESUME") or
+                    (action == "check-capture" and phase == "BLOCKED" and "manualOperation" in self.state))
         agent = self.agents[selected]
         require(hashlib.sha256(private(self.paths[selected]).read_bytes()).digest() == self.profile_pins[selected])
-        if self.control and not self.control.refresh():
+        if action != "check-capture" and self.control and not self.control.refresh():
             # Consume this confirmation. A later policy recovery needs a fresh review.
             self.save()
             return
+        if action in ("capture", "resume"):
+            agent.verify_manual_cli()
         self.save(phase="RUNNING", selected=selected, message="")
         try:
             agent.validate()
@@ -223,15 +355,10 @@ class Console:
                 agent.initialize()
                 self.save(phase="READY")
                 return
-            previous = self.state["sequence"]
-            result = agent.capture(previous, resume=action == "resume")
-            require(result["sequence"] == previous + 1 and re.fullmatch("[0-9a-f]{64}", result["generation"])
-                    and result["generation"] != self.state["generation"])
-            row = dict(sequence=result["sequence"], generation=result["generation"],
-                       when=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
-            self.save(phase="COMPLETE", sequence=row["sequence"], generation=row["generation"],
-                      history=self.state["history"][-99:] + [row])
+            self.manual = ManualCapture(self, agent, action == "resume", checking=action == "check-capture")
+            self.manual.worker.start()
         except Exception:
+            self.manual = None
             self.reconcile()
 
 
@@ -448,7 +575,9 @@ class Request(BaseHTTPRequestHandler):
         page = render_setup if isinstance(app, Enrollment) else render
         lang = "en" if self.path.endswith("=en") else "ru"
         body = page(app.view(), app.token(), lang)
-        if app.control:
+        # A local stop must stay usable during a control outage. Fresh
+        # policy is checked in act() before any subsequent start or resume.
+        if app.control and not (isinstance(app, Console) and app.manual is not None):
             body = app.control.decorate(body, lang)
         return self.reply(200, body)
 
@@ -480,8 +609,11 @@ class Request(BaseHTTPRequestHandler):
 
 class Server(socketserver.UnixStreamServer):
     def service_actions(self):
-        if isinstance(self.app, Console) and self.app.scheduler:
-            self.app.scheduler.tick()
+        if isinstance(self.app, Console):
+            if self.app.manual is not None:
+                self.app.finish_manual()
+            elif self.app.scheduler:
+                self.app.scheduler.tick()
 
     def handle_error(self, request, client_address):
         print("console request failed", file=sys.stderr)

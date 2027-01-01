@@ -941,7 +941,11 @@ func (a *Agent) openJobMode(ctx context.Context, s state, inspect bool, settleme
 	} else if len(a.observation) > 0 {
 		copies = a.copies
 	}
-	job, e := capture.Open(ctx, capture.Options{Parent: a.root, Directory: prefix + "/job", Initialize: initialize, ReadOnly: inspect, Settlement: settlement, Profile: p, Authority: authority, Intent: intentRaw, Owner: a.b.Local.Owner, Data: a.owner, Writer: a.writer, Provider: provider, Sink: sink, Cache: cache, Previous: previous, ProgressScope: progress, PreviousProgress: priorProgress, RoutePlan: s.RoutePlan, InheritedCatalog: s.RouteCatalog, Sealed: sealed, Copies: copies, Guard: a.guard, Admission: func(p string) statefile.Admission { return a.admission(prefix + "/job/" + p) }})
+	var sample func(capture.Progress)
+	if !inspect && len(settlement) == 0 {
+		sample, _ = ctx.Value(captureProgressKey{}).(func(capture.Progress))
+	}
+	job, e := capture.Open(ctx, capture.Options{Parent: a.root, Directory: prefix + "/job", Initialize: initialize, ReadOnly: inspect, Settlement: settlement, Profile: p, Authority: authority, Intent: intentRaw, Owner: a.b.Local.Owner, Data: a.owner, Writer: a.writer, Provider: provider, Sink: sink, Cache: cache, Previous: previous, ProgressScope: progress, PreviousProgress: priorProgress, RoutePlan: s.RoutePlan, InheritedCatalog: s.RouteCatalog, Sealed: sealed, Copies: copies, Guard: a.guard, OnProgress: sample, Admission: func(p string) statefile.Admission { return a.admission(prefix + "/job/" + p) }})
 	if e != nil {
 		cache.Close()
 		provider.Close()
@@ -954,6 +958,18 @@ func (a *Agent) openJobMode(ctx context.Context, s state, inspect bool, settleme
 
 func (a *Agent) Run(ctx context.Context) error {
 	return a.lease.WithLock(ctx, func() error { return a.run(ctx) })
+}
+
+type captureProgressKey struct{}
+
+// RunWithCaptureProgress runs a direct capture with a process-local observer
+// for this call only. The observer must not block or reenter the agent.
+// A COMPLETE capture can precede the agent's durable head update.
+func (a *Agent) RunWithCaptureProgress(ctx context.Context, sample func(capture.Progress)) error {
+	if sample != nil {
+		ctx = context.WithValue(ctx, captureProgressKey{}, sample)
+	}
+	return a.Run(ctx)
 }
 
 func (a *Agent) RunWithRelay(ctx context.Context, authority []byte) error {
