@@ -64,6 +64,8 @@ jobs:
           python3 -B -O scripts/test_source_dispatch.py
           python3 -B scripts/test_source_exclusions.py
           python3 -B -O scripts/test_source_exclusions.py
+          python3 -B scripts/test_source_enrollment_limits.py
+          python3 -B -O scripts/test_source_enrollment_limits.py
           python3 -B scripts/test_source_manual_agent.py
           python3 -B -O scripts/test_source_manual_agent.py
           python3 -B scripts/test_source_manual_ui.py
@@ -413,6 +415,7 @@ jobs:
           export OUTPOST_DISPATCH_CONSOLE_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceAssignmentDispatchConsoleProcess$' -v ./internal/sourceagent
           go test -count=1 -timeout=420s -run '^TestSourceAssignmentRefusalConsoleProcess$' -v ./internal/sourceagent
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleExtendedEnrollmentRestoresBothGenerations$' -v ./internal/sourceagent
       - name: Verify WebDAV MOVE on native workers and previous CLI
         env:
           ARCHITECTURE: ${{ matrix.architecture }}

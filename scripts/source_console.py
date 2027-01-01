@@ -21,7 +21,10 @@ from urllib.parse import parse_qsl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from source_console_agent import Agent, ExpiredGrant, PROGRESS_PHASES, parse_exclusions, receiver_window, selection_rules
+from source_console_agent import read as read_private_bytes
 from source_console_ui import render, render_setup
+
+ENROLLMENT_LIMITS = Path("/private/limits.json")
 
 
 def require(ok):
@@ -513,19 +516,51 @@ class Console:
             self.reconcile()
 
 
+def enrollment_limits_path(args):
+    option = getattr(args, "enrollment_limits", None)
+    if option is None:
+        return None
+    require(not getattr(args, "config", None) and str(option) == str(ENROLLMENT_LIMITS)
+            and args.enroll == ENROLLMENT_LIMITS.parent)
+    return ENROLLMENT_LIMITS
+
+
+def read_enrollment_limits(path, grant):
+    private(path.parent, True)
+    raw = read_private_bytes(path, 1 << 20)
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    require(type(value) is dict and set(value) == {"format", "profile", "source", "ingress", "maxMiB", "entryLimit"})
+    require(value["format"] == "outpost-source-enrollment-limits-1")
+    for key in ("profile", "source", "ingress"):
+        require(type(value[key]) is str and re.fullmatch("[0-9a-f]{64}", value[key]) and value[key] == grant[key])
+    mib, entries = value["maxMiB"], value["entryLimit"]
+    require(type(mib) is int and 1 <= mib <= 131072 and type(grant["maxBytes"]) is int
+            and mib <= grant["maxBytes"] // (2 << 20))
+    require(type(entries) is int and 1 <= entries <= 32768)
+    return mib, entries, hashlib.sha256(raw).digest()
+
+
 class Enrollment:
     """The root and destination come from the installation. Only relative denials can be added."""
     control = None
 
     def __init__(self, args):
-        from urllib.parse import urlsplit
         self.args = args
+        self.limits_path = enrollment_limits_path(args)
         self.dir = private(args.directory, True)
         self.dest = self.dir / "enrollment"
         self.host = "127.0.0.1:" + str(args.port)
         self.secret = secrets.token_hex(32)
         self.review = self.editing = None
         self.lock = (self.dir / "console.lock").open("a")
+        try:
+            self._load()
+        except Exception:
+            self.lock.close()
+            raise
+
+    def _load(self):
+        from urllib.parse import urlsplit
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.inputs = self.inventory()
         volume, tree, grant, policy, public = self.inputs
@@ -550,7 +585,12 @@ class Enrollment:
                 and self.endpoint == "https://" + parts.netloc and parts.port != 0)
         require(re.fullmatch("[0-9a-f]{64}", grant["profile"]) and re.fullmatch("[0-9a-f]{64}", receiver))
         self.start, self.expiry = receiver_window(policy, grant)
-        self.limit = min(64, grant["maxBytes"] // (2 << 20))
+        if self.limits_path is None:
+            self.limit = min(64, grant["maxBytes"] // (2 << 20))
+        else:
+            self.limit, self.max_entries, self.limits_pin = read_enrollment_limits(self.limits_path, grant)
+            self.authority_pin = read_private_bytes(self.args.enroll / "authority.json", 16 << 10)
+            require(json.loads(self.authority_pin, object_pairs_hook=unique) == grant)
         require(self.limit > 0 and self.start <= time.time() < self.expiry)
 
     def inventory(self):
@@ -562,25 +602,36 @@ class Enrollment:
         return self.secret
 
     def view(self):
-        return dict(tree=self.inputs[1]["path"], receiver=self.inputs[2]["ingress"], target=self.endpoint,
+        view = dict(tree=self.inputs[1]["path"], receiver=self.inputs[2]["ingress"], target=self.endpoint,
                     maxMiB=self.limit, revision=self.args.revision, review=self.review, editing=self.editing,
                     expires=datetime.datetime.fromtimestamp(self.expiry, datetime.timezone.utc).isoformat())
+        if self.limits_path is not None:
+            view["maxEntries"] = self.max_entries
+        return view
 
     def form(self, fields):
-        require(set(fields) == {"token", "tree", "receiver", "label", "targetLabel",
-                                "limit", "confirm", "lang", "exclusions"})
+        view = self.view()
+        keys = {"token", "tree", "receiver", "label", "targetLabel", "limit", "confirm", "lang", "exclusions"}
+        if "maxEntries" in view:
+            keys.add("entryLimit")
+        require(set(fields) == keys)
         require(all(type(v) is str for v in fields.values()))
         require(fields["token"].isascii() and hmac.compare_digest(self.token(), fields["token"]))
         require(fields["lang"] in ("ru", "en") and fields["confirm"] == "yes")
-        view = self.view()
         require(fields["tree"] == view["tree"] and fields["receiver"] == view["receiver"])
-        require(re.fullmatch("[1-9][0-9]?", fields["limit"]) and int(fields["limit"]) <= view["maxMiB"])
+        require(re.fullmatch("[1-9][0-9]{0,5}", fields["limit"]) and int(fields["limit"]) <= view["maxMiB"])
+        if "maxEntries" in view:
+            require(re.fullmatch("[1-9][0-9]{0,4}", fields["entryLimit"])
+                    and int(fields["entryLimit"]) <= view["maxEntries"])
         for k in ("label", "targetLabel"):
             value = fields[k]
             require(value.isprintable() and value.strip() == value and 1 <= len(value) <= 80)
         return fields["label"], fields["targetLabel"], int(fields["limit"]), parse_exclusions(fields["exclusions"])
 
     def unchanged(self):
+        if self.limits_path is not None:
+            require(read_enrollment_limits(self.limits_path, self.inputs[2])[2] == self.limits_pin)
+            require(read_private_bytes(self.args.enroll / "authority.json", 16 << 10) == self.authority_pin)
         require(self.inventory() == self.inputs and self.start <= time.time() < self.expiry)
         require(not self.dest.exists() and not self.dest.is_symlink())
 
@@ -589,6 +640,8 @@ class Enrollment:
             label, target, mib, exclusions = self.form(fields)
             self.unchanged()
             self.review = dict(label=label, targetLabel=target, limit=mib, exclusions=exclusions)
+            if self.limits_path is not None:
+                self.review["entryLimit"] = int(fields["entryLimit"])
             self.editing = None
             self.secret = secrets.token_hex(32)
             return self
@@ -617,7 +670,7 @@ class Enrollment:
                      certificateFile=str(base / "source.crt"), privateKeyFile=str(base / "source.key"),
                      caFile=str(base / "ca.crt"))
         selection = dict(rules=selection_rules(domain, self.review["exclusions"]),
-                         domains={domain: True}, entryLimit=128)
+                         domains={domain: True}, entryLimit=self.review.get("entryLimit", 128))
         profile = dict(id=grant["profile"], origin=tree["origin"], consistency="best-effort", selection=selection,
                        maxSourceBytes=mib << 20, minimumCopies=1, copyTargets=[grant["ingress"]])
         boot = dict(format="outpost-source-agent-1", local=local, profile=profile, tree=tree,
@@ -637,6 +690,7 @@ class Enrollment:
             persist(staging / "console.json", config)
             agent = Agent(self.args.op, staging / "source.json", staging)
             require(agent.validate() == mib << 20)
+            self.unchanged()
             os.rename(staging, self.dest)
         finally:
             if staging.exists():
@@ -683,6 +737,8 @@ def application(args):
 
 
 def local_application(args):
+    # Validate the option even on restart. Only a new profile reads the file.
+    enrollment_limits_path(args)
     renewal = getattr(args, "renewal_input", None)
     if renewal is not None:
         require(not getattr(args, "schedule_console", False) and getattr(args, "control_endpoint", None) is None)
@@ -759,8 +815,11 @@ class Request(BaseHTTPRequestHandler):
             # Decoding with replacement could silently turn a denial into a
             # different path. Bound the encoded request before decoding it.
             require(len(raw) == size and not re.search(rb"%(?![0-9A-Fa-f]{2})", raw))
+            count = 8
+            if setup:
+                count = 10 if app.limits_path is not None else 9
             fields = unique(parse_qsl(raw.decode("ascii"), strict_parsing=True, errors="strict",
-                                      keep_blank_values=True, max_num_fields=9 if setup else 8))
+                                      keep_blank_values=True, max_num_fields=count))
             if setup:
                 self.server.app = app.submit(fields)
             else:
@@ -787,6 +846,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", type=Path)
     mode.add_argument("--enroll", type=Path)
+    parser.add_argument("--enrollment-limits", choices=[str(ENROLLMENT_LIMITS)],
+                        help="use prepared local limits for a new enrollment only")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--op", type=Path)
     parser.add_argument("--revision")

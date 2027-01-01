@@ -475,15 +475,30 @@ python3 -I scripts/source_console.py --enroll /private --directory /console \
 
 A successful empty attribute list is valid even when the filesystem initially reports space for hidden names. Errors reading the list or visible values still stop capture.
 
-**Operator.** [Open the console](#open-the-console), select the bound folder and the sole HTTPS address in the signed policy, and name the job and receiver. The wizard allows up to 128 entries. Choose a whole MiB limit up to half the grant, capped at 64 MiB (32 MiB for the example above).
+**Operator.** [Open the console](#open-the-console), select the bound folder and the sole HTTPS address in the signed policy, and name the job and receiver. By default the wizard allows up to 128 entries. Choose a whole MiB limit up to half the grant, capped at 64 MiB (32 MiB for the example above).
 
 Before transfer, check the address, receiver identity, domain and grant validity against the approved policy. Stop on any mismatch. Confirmation creates `source.json` and `console.json` together in one atomic step under `/console/enrollment`. Select and activate the saved profile separately. Restarting with the same command reopens it.
+
+#### Larger source folders
+
+For a **new** direct source the installer can place a private `limits.json` beside `authority.json` and pass `--enrollment-limits /private/limits.json` with `--enroll /private`. Use the same read-only installation mount. Keep the file accessible only to the source account. Set these six fields, with numeric limits in whole units.
+
+| Field                          | Value                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------- |
+| `format`                       | `outpost-source-enrollment-limits-1`                                            |
+| `profile`, `source`, `ingress` | The three exact identifiers in the signed grant                                 |
+| `maxMiB`                       | 1 through 131072, at most half the grant's `maxBytes` rounded down to whole MiB |
+| `entryLimit`                   | 1 through 32768 names during traversal                                          |
+
+In the web console choose a size and entry count within those ceilings. The initial values stay at or below 64 MiB and 128 entries. Review both values, the source, destination and exclusions. If the file or grant changes during review, start the wizard again. Confirmation saves the profile without starting a backup. Reopening it no longer requires the limits file. The option cannot resize an installed profile or be used with `--config`.
+
+The local limits file cannot expand the signed grant. The agent still checks authorization and enforces the object and storage budgets. Verify the destination's available space and the limits on objects and metadata first. Raising a scan limit does not reserve space or change the source volume budget. For a profile above 64 MiB also check the [attempt time limit](source-scheduling.md).
 
 #### Exclude local files and folders
 
 In the first-run wizard you can leave **Exclusions** empty to include the whole mounted tree. To keep particular entries out of this profile, enter one literal path per line. For example, `work/cache` excludes that directory and its descendants. It does not match `work/cache-old`. Excluding one hard link excludes the same file through its other names in the scan.
 
-Use `/` relative to the selected root. Check spelling and case, including on the review screen. The wizard does not scan for matches. A rule can cover future files. Avoid wildcards, absolute paths, empty components, `.`, `..`, leading or trailing spaces in a component, repeated entries and overlapping directory rules. The list allows 32 paths, up to 1024 UTF-8 bytes per path and 4096 bytes in total including LF separators. The 128-entry scan limit includes excluded entries.
+Use `/` relative to the selected root. Check spelling and case, including on the review screen. The wizard does not scan for matches. A rule can cover future files. Avoid wildcards, absolute paths, empty components, `.`, `..`, leading or trailing spaces in a component, repeated entries and overlapping directory rules. The list allows 32 paths, up to 1024 UTF-8 bytes per path and 4096 bytes in total including LF separators. The selected scan limit includes excluded entries and counts each name, including aliases of a hard-linked file.
 
 Review the paths, receiver, expiry and size. **Edit settings** returns to the form. Confirmation uses the selection held by the console. It rejects stale forms and changed installation inputs. Creating a profile starts no transfer. The local profile stores these paths privately. The receiver and the domain stay fixed. A rule limits future captures under this profile and does not erase older generations or change another profile. Existing enrolled roots keep their original selection.
 

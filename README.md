@@ -276,6 +276,8 @@ The [bounded maintenance-plan receipt](docs/maintenance-plan-evidence.json) cove
 
 [Whole-operation windows](docs/en/operation-windows.md) let the owner explicitly admit long generation work while keeping short request, claim and authority deadlines. Omitted settings preserve the prior effective budget and default queue identity.
 
+For a new direct source, the private [setup wizard](docs/en/worker-install.md#larger-source-folders) can offer a larger folder or more entries when the installation provides explicit limits. The default remains 64 MiB or less and 128 entries.
+
 The [source console](docs/en/worker-install.md#manual-backup-progress) shows how many entries the agent has saved and how many bytes it has read from the current file. You can request a pause, check the result after a lost response and resume the same operation. The console records completion only after it verifies the receiver's receipt.
 
 The [source observation contract](docs/en/management-api.md#source-schedule-observations) lets an owner distinguish an installation receipt from a later local hold. It keeps the original observation time and marks old evidence as stale.

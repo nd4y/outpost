@@ -122,6 +122,10 @@ assert(consoleWorkflow.includes("export OUTPOST_DISPATCH_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProcess$'"));
 assert(consoleWorkflow.includes("-run '^TestSourceAssignmentRefusalConsoleProcess$'"));
 assert(
+  consoleWorkflow.includes("-run '^TestSourceConsoleExtendedEnrollmentRestoresBothGenerations$'"),
+);
+assert(read("scripts/source_enrollment_limits_flow.py").includes("console.main()"));
+assert(
   read("internal/sourceagent/dispatch_process_linux_test.go").includes(
     "SOURCE_ASSIGNMENT_REFUSAL_CONSOLE_PASS",
   ),
@@ -130,6 +134,41 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-44", "REQ-49"],
+    "internal/sourceagent/enrollment_limits_process_linux_test.go",
+    "TestSourceConsoleExtendedEnrollmentRestoresBothGenerations",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_enrollment_limits.py",
+    "test_limits_require_private_fixed_path_and_enroll",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_enrollment_limits.py",
+    "test_limits_bind_scope_shape_and_grant_ceiling",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_enrollment_limits.py",
+    "test_form_enforces_canonical_limits_and_small_defaults",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_enrollment_limits.py",
+    "test_review_apply_and_reopen_use_only_confirmed_limits",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_enrollment_limits.py",
+    "test_changed_inputs_or_expiry_abort_publication",
+  ],
+  [
+    ["REQ-44", "REQ-49"],
+    "scripts/test_source_enrollment_limits.py",
+    "test_legacy_setup_keeps_original_limits",
+  ],
   [
     ["REQ-45"],
     "cmd/outpost/assignment_linux_test.go",
@@ -4311,6 +4350,7 @@ for (const item of product.requirements) {
         "scripts/test_source_renewal_agent.py",
         "scripts/test_source_renewal_console.py",
         "scripts/test_source_renewal_ui.py",
+        "scripts/test_source_enrollment_limits.py",
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",
         "scripts/test_external_recovery_view.py",
@@ -4321,6 +4361,8 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_source_enrollment_limits.py":
+          /^class SourceEnrollmentLimitTests\(unittest\.TestCase\):/u,
         "scripts/test_external_recovery_state.py":
           /^class ExternalRecoveryStateTests\(unittest\.TestCase\):/u,
         "scripts/test_external_recovery_console.py":
@@ -4382,6 +4424,7 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_enrollment_limits.py",
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",
         "scripts/test_external_recovery_view.py",

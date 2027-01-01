@@ -942,6 +942,14 @@ def render_setup(view, token, lang) -> str:
     tree = _text(view["tree"])
     receiver = _text(view["receiver"])
     target = _text(view["target"])
+    entries_label = tr("Лимит записей при обходе", "Scan entry limit")
+    limits_note = ""
+    if "maxEntries" in view:
+        limits_note = f"""
+      <p id="limits-note">{tr("При обходе учитываются файлы, папки и ссылки, включая исключённые пути. "
+                              "Выбранные лимиты не гарантируют, что на приёмнике хватит места.",
+                              "The scan counts files, directories and links, including excluded paths. "
+                              "The selected limits do not guarantee enough space on the receiver.")}</p>"""
     access = f"""
     <section aria-labelledby="access">
       <h2 id="access">{tr("Параметры доступа", "Access details")}</h2>
@@ -949,7 +957,7 @@ def render_setup(view, token, lang) -> str:
          <code class="generation">{tree}</code></p>
       <p>{tr("Адрес приёмника", "Receiver address")}<code class="generation">{target}</code></p>
       <p id="receiver-id">{tr("Идентификатор приёмника", "Receiver ID")}<code class="generation">{receiver}</code></p>
-      <p>{tr("Доступ до", "Access expires")} <bdi>{_text(view["expires"])}</bdi></p>
+      <p>{tr("Доступ до", "Access expires")} <bdi>{_text(view["expires"])}</bdi></p>{limits_note}
       <h2>{tr("После создания профиля", "After creating the profile")}</h2>
       <p>{tr("Выберите профиль и активируйте его. Затем запустите копирование отдельно.",
              "Select and activate the profile. Then start the backup separately.")}</p>
@@ -961,6 +969,10 @@ def render_setup(view, token, lang) -> str:
     review = view.get("review")
     if review is not None:
         title = tr("Проверка параметров", "Review settings")
+        entry_review = ""
+        if "maxEntries" in view:
+            entry_review = f"""
+        <div><dt>{entries_label}</dt><dd>{_text(review["entryLimit"])}</dd></div>"""
         body = f"""
   <div class="heading">
     <h1>{title}</h1>
@@ -972,7 +984,7 @@ def render_setup(view, token, lang) -> str:
       <dl>
         <div><dt>{tr("Имя задания", "Job name")}</dt><dd><bdi>{_text(review["label"])}</bdi></dd></div>
         <div><dt>{tr("Имя приёмника", "Receiver name")}</dt><dd><bdi>{_text(review["targetLabel"])}</bdi></dd></div>
-        <div><dt>{tr("Лимит", "Limit")}</dt><dd>{_text(review["limit"])} {tr("МиБ", "MiB")}</dd></div>
+        <div><dt>{tr("Лимит", "Limit")}</dt><dd>{_text(review["limit"])} {tr("МиБ", "MiB")}</dd></div>{entry_review}
         <div><dt>{tr("Исключения", "Exclusions")}</dt><dd>{_exclusions(review["exclusions"], tr)}</dd></div>
       </dl>
       <p>{_exclusion_effect(tr)}</p>
@@ -1007,6 +1019,14 @@ def render_setup(view, token, lang) -> str:
     selected = " selected" if editing else ""
     maximum = _text(view["maxMiB"])
     default = _text(editing.get("limit", min(64, view["maxMiB"])))
+    entry_input = ""
+    if "maxEntries" in view:
+        entries = _text(editing.get("entryLimit", min(128, view["maxEntries"])))
+        ceiling = _text(view["maxEntries"])
+        entry_input = f"""
+        <label for="entryLimit">{entries_label} (1 - {ceiling})</label>
+        <input class="field" id="entryLimit" name="entryLimit" type="number" min="1" max="{ceiling}" step="1"
+               value="{entries}" required aria-describedby="limits-note">"""
     exclusions = _text("\n".join(editing.get("exclusions", [])))
     body = f"""
   <div class="heading">
@@ -1048,7 +1068,7 @@ def render_setup(view, token, lang) -> str:
         <label for="targetLabel">{tr("Имя приёмника", "Receiver name")}</label>
         <input class="field" id="targetLabel" name="targetLabel" type="text" maxlength="80" value="{_text(editing.get('targetLabel', ''))}" required>
         <label for="limit">{tr("Лимит, МиБ", "Limit in MiB")} (1 - {maximum})</label>
-        <input class="field" id="limit" name="limit" type="number" min="1" max="{maximum}" step="1" value="{default}" required>
+        <input class="field" id="limit" name="limit" type="number" min="1" max="{maximum}" step="1" value="{default}" required>{entry_input}
         <label class="confirm"><input type="checkbox" name="confirm" value="yes" required>
           {tr("Подтверждаю выбор источника и приёмника для проверки.",
               "I confirm the selected source and receiver for review.")}
