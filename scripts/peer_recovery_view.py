@@ -1,4 +1,4 @@
-"""Local, script-free view for the owner's selected peer recovery."""
+"""Local, script-free view for owner recovery from a peer or external storage."""
 
 from datetime import datetime, timezone
 from html import escape
@@ -147,15 +147,40 @@ def page(lang, model, token):
     require(type(destination) is str and 0 < len(destination) <= 128 and destination.strip()
             and not any(c in "/\\" or invisible(c) for c in destination))
     title = tr(*TITLES[phase])
-    scope = [(tr("Поколение", "Generation"), "generation"), (tr("Держатель", "Holder"), "peer"),
-             (tr("Домен", "Domain"), "domain"), (tr("Организация", "Tenant"), "tenant")]
+    external = "storageKind" in model
+    source = "<section>"
+    if external:
+        storage = model["storageKind"]
+        require(type(storage) is str and storage in ("s3", "webdav"))
+        require("peer" not in model and "tenant" not in model and not pending and phase != "RELEASING")
+        source = f'<section id="external-source" data-storage-kind="{storage}">'
+        scope = [(tr("Идентификатор хранилища", "Storage ID"), "target"),
+                 (tr("Домен", "Domain"), "domain"), (tr("Поколение", "Generation"), "generation")]
+    else:
+        scope = [(tr("Поколение", "Generation"), "generation"), (tr("Держатель", "Holder"), "peer"),
+                 (tr("Домен", "Domain"), "domain"), (tr("Организация", "Tenant"), "tenant")]
     rows = [(label, f"<code>{identifier(model.get(key))}</code>") for label, key in scope]
+    if external:
+        kind = tr("S3-совместимое", "S3-compatible") if storage == "s3" else "WebDAV"
+        rows.insert(0, (tr("Внешнее хранилище", "External storage"), kind))
     rows.append((tr("Назначение", "Destination"), f"<bdi>{escape(destination)}</bdi>"))
-    body = [f'<section><h2>{tr("Источник и назначение", "Source and destination")}</h2>{details(rows)}</section>']
+    body = [f'{source}<h2>{tr("Источник и назначение", "Source and destination")}</h2>{details(rows)}</section>']
+    if external and phase in ("READY", "REVIEW"):
+        cost = tr("Поставщик может взимать плату за запросы и передачу данных. Проверьте свой тариф.",
+                  "Your provider may charge for requests and data transfer. Check your pricing plan.")
+        body.append(f'<p class="notice" id="external-cost">{cost}</p>')
     busy = phase in ("LISTING", "RESTORING", "RELEASING")
     if busy:
         body.append(tr("<p>Итог пока неизвестен. Обновите состояние, не отправляя форму повторно.</p>",
                        "<p>The outcome is still unknown. Refresh the status without resubmitting the form.</p>"))
+    elif phase == "READY" and external:
+        body.append(tr("<p>Для выбора версии прочитайте метаданные одного поколения из внешнего хранилища. "
+                       "Ключ и список имён остаются у владельца. Восстановление потребует отдельного подтверждения.</p>",
+                       "<p>Read metadata for one generation from external storage to choose a version. "
+                       "The key and list of names stay with the owner. Restoring requires separate confirmation.</p>"))
+        body.append(form("list", reason(), tr("Получить список", "Get list"),
+                         consent=tr("Разрешаю прочитать метаданные указанного поколения из этого хранилища.",
+                                    "I authorize reading metadata for this generation from this storage.")))
     elif phase == "READY":
         body.append(tr("<p>Получите у держателя метаданные одного поколения. Ключ и список имён остаются у владельца. "
                        "Выбор версии будет доступен после получения списка.</p>",

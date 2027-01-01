@@ -102,6 +102,16 @@ assert(
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
+assert(consoleWorkflow.includes("-run '^TestCLIExternalRecoveryConsoleRestoresBothGenerations$'"));
+assert(
+  consoleWorkflow.includes(
+    "grep -q '^--- PASS: TestCLIExternalRecoveryConsoleRestoresBothGenerations '",
+  ),
+);
+assert(
+  consoleWorkflow.includes('export OUTPOST_EXTERNAL_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'),
+);
+assert(consoleWorkflow.includes('grep -q "EXTERNAL_RECOVERY_CONSOLE_PASS $target$"'));
 assert(consoleWorkflow.includes("-run '^TestCLIPeerRecoveryConsoleProcess$'"));
 assert(consoleWorkflow.includes("grep -q '^--- PASS: TestCLIPeerRecoveryConsoleProcess '"));
 assert(
@@ -113,6 +123,148 @@ assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProce
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-36", "REQ-38", "REQ-43"],
+    "cmd/outpost/recovery_audit_linux_test.go",
+    "TestExternalMetadataAuditBindsOperationBeforeListing",
+  ],
+  [
+    ["REQ-34", "REQ-36", "REQ-37", "REQ-38"],
+    "cmd/outpost/external_recovery_console_linux_test.go",
+    "TestCLIExternalRecoveryConsoleRestoresBothGenerations",
+  ],
+  [["REQ-36", "REQ-37", "REQ-49"], "scripts/browser/external-recovery.mjs", "journey"],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_busy_refresh_cannot_start_a_second_read",
+  ],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_denial_requires_matching_error_and_failure_record_without_output",
+  ],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_external_cli_arguments_only_use_bound_inputs",
+  ],
+  [
+    ["REQ-36", "REQ-38", "REQ-43"],
+    "scripts/test_external_recovery_console.py",
+    "test_loss_of_verified_evidence_disables_readback_and_replay",
+  ],
+  [
+    ["REQ-36", "REQ-38", "REQ-43"],
+    "scripts/test_external_recovery_console.py",
+    "test_lost_listing_or_audit_blocks_restore_and_preserves_existing_output",
+  ],
+  [
+    ["REQ-36", "REQ-38", "REQ-43"],
+    "scripts/test_external_recovery_console.py",
+    "test_mismatched_audit_never_confirms_metadata_or_restore",
+  ],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_only_confirmed_metadata_request_with_no_browser_paths",
+  ],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_recheck_private_inputs_and_scope_before_restore",
+  ],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_rejects_malformed_or_wrong_checkpoint_receipts",
+  ],
+  [
+    ["REQ-36", "REQ-38", "REQ-43"],
+    "scripts/test_external_recovery_console.py",
+    "test_restart_after_cli_effects_before_terminal_commit",
+  ],
+  [
+    ["REQ-36", "REQ-38", "REQ-43"],
+    "scripts/test_external_recovery_console.py",
+    "test_review_binds_version_and_is_revoked_by_cancel_or_restart",
+  ],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_select_one_version_restore_aliases_and_reopen_both_readers",
+  ],
+  [
+    ["REQ-36", "REQ-37"],
+    "scripts/test_external_recovery_console.py",
+    "test_thread_start_failure_does_not_authorize_another_read",
+  ],
+  [
+    ["REQ-36", "REQ-38", "REQ-43"],
+    "scripts/test_external_recovery_console.py",
+    "test_timeout_after_publication_never_repeats_a_read",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_binding_detects_replacements_same_bytes_and_new_destination",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_executable_identity_and_modification_time_are_pinned",
+  ],
+  [["REQ-36"], "scripts/test_external_recovery_state.py", "test_rejects_ambiguous_endpoint"],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_rejects_archive_extra_fields_duplicate_keys_and_invalid_paths",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_rejects_inconsistent_webdav_staging",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_rejects_invalid_storage_even_with_recomputed_target",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_rejects_public_files_aliases_and_unsafe_destination_parent",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_rejects_wrong_trust_and_invalid_local_scope",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_s3_binds_scope_without_reading_credentials_or_owner_key",
+  ],
+  [
+    ["REQ-36"],
+    "scripts/test_external_recovery_state.py",
+    "test_webdav_move_profile_with_system_roots_and_account_scope",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_external_recovery_view.py",
+    "test_metadata_consent_and_separate_restore_review",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_external_recovery_view.py",
+    "test_no_retry_or_release_for_busy_and_unconfirmed_results",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_external_recovery_view.py",
+    "test_reject_invalid_or_mixed_sources",
+  ],
   [
     ["REQ-31", "REQ-32"],
     "internal/management/retention_preflight_linux_test.go",
@@ -4052,6 +4204,9 @@ for (const item of product.requirements) {
         "scripts/test_source_renewal_agent.py",
         "scripts/test_source_renewal_console.py",
         "scripts/test_source_renewal_ui.py",
+        "scripts/test_external_recovery_state.py",
+        "scripts/test_external_recovery_console.py",
+        "scripts/test_external_recovery_view.py",
         "scripts/test_report_setup.py",
         "scripts/test_management_socket.py",
         "scripts/test_peer_recovery_console.py",
@@ -4059,6 +4214,12 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_external_recovery_state.py":
+          /^class ExternalRecoveryStateTests\(unittest\.TestCase\):/u,
+        "scripts/test_external_recovery_console.py":
+          /^class ExternalRecoveryConsoleTests\(unittest\.TestCase\):/u,
+        "scripts/test_external_recovery_view.py":
+          /^class ExternalRecoveryViewTests\(unittest\.TestCase\):/u,
         "scripts/test_source_renewal_agent.py":
           /^class SourceRenewalAgentTests\(unittest\.TestCase\):/u,
         "scripts/test_source_renewal_console.py":
@@ -4114,6 +4275,9 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_external_recovery_state.py",
+        "scripts/test_external_recovery_console.py",
+        "scripts/test_external_recovery_view.py",
         "scripts/test_source_renewal_agent.py",
         "scripts/test_source_renewal_console.py",
         "scripts/test_source_renewal_ui.py",
@@ -4135,6 +4299,22 @@ for (const item of product.requirements) {
         ? ["-B", "-B -O"]
         : ["-B"];
       for (const flags of requiredFlags) assert(lines.includes(`python3 ${flags} ${check.path}`));
+      continue;
+    }
+    if (check.path === "scripts/browser/external-recovery.mjs") {
+      const flow = read(check.path);
+      assert.equal(check.name, "journey");
+      assert(/async function journey\(browser, lang, kind\)/u.test(flow));
+      assert(
+        /for \(const locale of \["en",\s*"ru"\]\)\s*for \(const kind of \["s3",\s*"webdav"\]\)\s*await journey\(browser, locale, kind\)/u.test(
+          flow,
+        ),
+      );
+      assert(
+        read(".github/workflows/browser.yml").includes(
+          "run: node scripts/browser/external-recovery.mjs",
+        ),
+      );
       continue;
     }
     if (check.path === "scripts/browser/peer-recovery.mjs") {

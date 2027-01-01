@@ -38,6 +38,8 @@ jobs:
           scripts/browser/retention.test.mjs scripts/browser/retention-panel.test.mjs
       - name: Check the owner recovery console in both languages
         run: node scripts/browser/peer-recovery.mjs
+      - name: Review and restore external versions in both languages
+        run: node scripts/browser/external-recovery.mjs
       - name: Compile isolated loopback fixture
         id: compile
         env:

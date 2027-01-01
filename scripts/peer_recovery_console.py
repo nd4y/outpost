@@ -56,24 +56,41 @@ def launch(args, profile, action, intent, guard):
 
 
 class Session:
+    session_format = "outpost-peer-console/v1"
+    uses_hold = True
+
+    def profile_for(self):
+        return Profile(self.args)
+
+    def locations(self):
+        args = self.args
+        return ((args.directory, args.state, args.output, self.profile.reader),
+                (args.bootstrap, args.key, args.enrollment, args.policy, args.outpost))
+
+    def run_child(self, action, intent):
+        return launch(self.args, self.profile, action, intent, self.guard)
+
+    def verified_time(self, intent):
+        return intent["result"]["verifiedUnix"]
+
     def __init__(self, args, guard):
         self.args, self.guard = args, guard
         self.lock = threading.Lock()
         self.thread = None
         self.secret = secrets.token_bytes(32)
         self.review = None
-        self.profile = profile = Profile(args)
+        self.profile = profile = self.profile_for()
         self.path = args.state / "session.json"
         self.request = args.state / "request.json"
         self.listfile = args.state / "versions.json"
         require(args.output.is_absolute() and args.output.name not in ("", ".", ".."))
-        locations = (args.directory, args.state, args.output, profile.reader)
+        locations, inputs = self.locations()
         for i, folder in enumerate(locations):
             for other in locations[:i]:
                 distinct(folder, other)
-            for item in (args.bootstrap, args.key, args.enrollment, args.policy, args.outpost):
+            for item in inputs:
                 distinct(folder, item)
-        self.current = dict(format="outpost-peer-console/v1", binding=profile.binding,
+        self.current = dict(format=self.session_format, binding=profile.binding,
                             phase="READY", cleanupPending=False)
         self.saved = None
         if os.path.lexists(self.path):
@@ -81,13 +98,14 @@ class Session:
             record = decode(raw)
             require(record["binding"] == profile.binding and record["format"] == self.current["format"]
                     and record["phase"] in ("PREPARING", "READY", "LISTING", "LISTED", "RESTORING", "VERIFIED", "FAILED", "UNCONFIRMED")
-                    and type(record["cleanupPending"]) is bool)
+                    and type(record["cleanupPending"]) is bool
+                    and (self.uses_hold or not record["cleanupPending"]))
             self.current, self.saved = record, digest(raw)
             if record["phase"] == "PREPARING":
                 self.prepare()
             # Never rerun an operation that might have reached disk or the holder.
             if record["phase"] in ("LISTING", "RESTORING"):
-                self.commit(dict(record, phase="UNCONFIRMED", cleanupPending=True))
+                self.commit(dict(record, phase="UNCONFIRMED", cleanupPending=self.uses_hold))
         else:
             self.current["resources"] = self.resources()
         self.snapshot()
@@ -104,25 +122,32 @@ class Session:
 
     def prepare(self):
         require(self.current["phase"] == "PREPARING")
-        require(self.elements() <= {"session.json", "audit", "request.json"})
+        allowed = {"session.json", "audit"}
+        if self.uses_hold:
+            allowed.add("request.json")
+        require(self.elements() <= allowed)
         directory = self.args.state / "audit"
         directory.mkdir(mode=0o700, exist_ok=True)
         web.directory(directory)
         require(not any(directory.iterdir()))
-        if not os.path.lexists(self.request):
-            persist(self.request, self.profile.request)
-        require(private(self.request, 128 << 10) == self.profile.request)
+        if self.uses_hold:
+            if not os.path.lexists(self.request):
+                persist(self.request, self.profile.request)
+            require(private(self.request, 128 << 10) == self.profile.request)
         self.commit(dict(self.current, phase="READY"))
 
     def validate(self):
         web.directory(self.args.state)
         web.directory(self.args.directory)
-        require(Profile(self.args).binding == self.profile.binding)
+        require(self.profile_for().binding == self.profile.binding)
         if self.saved is None:
             require(not self.elements() and not os.path.lexists(self.args.output))
         else:
-            require(digest(private(self.path, 65536)) == self.saved
-                    and private(self.request, 128 << 10) == self.profile.request)
+            require(digest(private(self.path, 65536)) == self.saved)
+            if self.uses_hold:
+                require(private(self.request, 128 << 10) == self.profile.request)
+            else:
+                require(not os.path.lexists(self.request))
         if self.current["phase"] == "READY":
             require(not os.path.lexists(self.args.output) and self.current["resources"] == self.resources())
 
@@ -146,13 +171,16 @@ class Session:
         record = audit(self.args.state, self.profile, intent)
         require(intent["action"] == "restore" and intent["version"] == entry["version"])
         count = verified_restore(intent["result"], self.profile, record, entry, sequence)
+        self.verify_published(intent)
+        return count
+
+    def verify_published(self, intent):
         # The CLI validated and published these bytes. This is a historical
         # result. Never open a restored path or follow a link to render a page.
         output = self.args.output
         require(output.is_dir() and output.resolve(strict=True) == output)
         info = output.stat()
         require(intent["published"] == [info.st_dev, info.st_ino])
-        return count
 
     def snapshot(self, index=0, choice=None):
         self.validate()
@@ -172,7 +200,7 @@ class Session:
                 intent = record["restore"]
                 entry = versions[intent["version"]]
                 size = self.verify_output(intent, entry, sequence)
-                model.update(entry=entry, restoredBytes=size, verifiedUnix=intent["result"]["verifiedUnix"],
+                model.update(entry=entry, restoredBytes=size, verifiedUnix=self.verified_time(intent),
                              operation=intent["operation"])
             elif choice is not None:
                 model.update(phase="REVIEW", entry=versions[choice])
@@ -205,6 +233,7 @@ class Session:
                 require(method == "POST" and self.thread is None)
                 data = fields(body)
                 action = data["action"]
+                require(self.uses_hold or action != "release")
                 choice = data.get("version")
                 expected = self.token(choice if action == "restore" else None)
                 require(hmac.compare_digest(identifier(data["token"]), expected))
@@ -233,7 +262,7 @@ class Session:
                 return 503, page(lang, dict(self.profile.labels, phase="UNCONFIRMED", cleanupPending=False), "")
 
     def start(self, action, data):
-        require(self.thread is None)
+        require(self.thread is None and (self.uses_hold or action in ("list", "restore")))
         intent = None
         if action != "release":
             require(not os.path.lexists(self.args.output))
@@ -284,6 +313,9 @@ class Session:
                                    operationId=self.profile.pull, state="RELEASED"))
             record["cleanupPending"] = False
             return record
+        return self.accept(record, action, intent, result)
+
+    def accept(self, record, action, intent, result):
         confirmed = dict(intent, result=result)
         if action == "list":
             confirmed["listSHA256"] = digest(private(self.listfile, 4 << 20))
@@ -296,14 +328,14 @@ class Session:
             self.verify_output(confirmed, versions[intent["version"]], sequence)
             record["phase"] = "VERIFIED"
         record[action] = confirmed
-        record["cleanupPending"] = result["cleanupPending"]
+        record["cleanupPending"] = result["cleanupPending"] if self.uses_hold else False
         return record
 
     def interrupted(self, action):
         # A failed release cannot erase a verified restore. If an outcome
         # write fails, keep the existing intent as a fence across restart.
         if action != "release":
-            record = dict(self.current, phase="UNCONFIRMED", cleanupPending=True)
+            record = dict(self.current, phase="UNCONFIRMED", cleanupPending=self.uses_hold)
             try:
                 self.commit(record)
             except Exception:
@@ -311,7 +343,7 @@ class Session:
 
     def process(self, action, intent):
         try:
-            proc = launch(self.args, self.profile, action, intent, self.guard)
+            proc = self.run_child(action, intent)
         except Exception:
             proc = None
         # A terminal result and its idle state must become visible together.
@@ -334,7 +366,10 @@ def main():
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--destination", required=True)
     parser.add_argument("--generation", required=True)
-    args = parser.parse_args()
+    serve(parser.parse_args(), Session)
+
+
+def serve(args, session_type):
     require(1024 <= args.port <= 65535)
     os.umask(0o077)
     web.directory(args.directory)
@@ -342,7 +377,7 @@ def main():
     lock = os.open(args.state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        application = Session(args, lock)
+        application = session_type(args, lock)
         os.chdir(args.directory)
         with web.listener(args.directory, relative=True) as server:
             server.host = f"127.0.0.1:{args.port}"

@@ -14,6 +14,44 @@ import (
 	"github.com/nd4y/outpost/internal/teststore"
 )
 
+func TestExternalMetadataAuditBindsOperationBeforeListing(t *testing.T) {
+	root := teststore.Root(t)
+	dir := filepath.Join(root, "audit")
+	containerMust(t, os.Mkdir(dir, 0700))
+	op := storage.Hash([]byte("discovery"))
+	gen := storage.Hash([]byte("selected-checkpoint"))
+	a := recoveryAudit{dir: dir, reason: "RECOVERY_DRILL"}
+	containerMust(t, a.configure("list-external", op, gen, "", filepath.Join(root, "selection")))
+	check := func(want string) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(dir, op+".json"))
+		containerMust(t, err)
+		var event recoveryaudit.Record
+		containerMust(t, json.Unmarshal(raw, &event))
+		if event.OperationID != op || event.Target != gen || event.Command != "list-external" || event.Scope != "METADATA" || event.Result != want || event.Reason != "RECOVERY_DRILL" || event.ActorUID != os.Geteuid() {
+			t.Fatal("external list is missing its metadata-only audit")
+		}
+	}
+	_, err := a.run(t.Context(), "", filepath.Join(root, "versions"), func() (any, error) {
+		check("ADMITTED")
+		return true, nil
+	})
+	containerMust(t, err)
+	check("COMPLETE")
+	if _, err := a.run(t.Context(), "", filepath.Join(root, "replay"), func() (any, error) {
+		t.Fatal("list operation repeated")
+		return nil, nil
+	}); !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	check("COMPLETE")
+	for _, scope := range []string{"SELECTED", "WHOLE", "KIT"} {
+		if _, err := recoveryaudit.New(recoveryaudit.Options{Directory: dir, OperationID: op, Reason: "RECOVERY_DRILL", Command: "list-external", Target: gen, Scope: scope}); !errors.Is(err, recoveryaudit.ErrInvalid) {
+			t.Fatal("list must not claim recovery of content")
+		}
+	}
+}
+
 func TestRecoveryAuditAdmissionCancelAndInterruptedReplay(t *testing.T) {
 	base := teststore.Root(t)
 	dir, target := filepath.Join(base, "journal"), storage.Hash([]byte("checkpoint"))

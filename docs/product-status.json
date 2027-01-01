@@ -7219,7 +7219,8 @@
         "internal/recoverybundle",
         "internal/worker",
         "internal/storage",
-        "cmd/outpost"
+        "cmd/outpost",
+        "scripts/external_recovery_console.py"
       ],
       "checks": [
         {
@@ -7401,6 +7402,10 @@
         {
           "path": "internal/peer/journal_history_linux_test.go",
           "name": "TestPeerJournalPagedPullRetainsReceiptAndReleasesPin"
+        },
+        {
+          "path": "cmd/outpost/external_recovery_console_linux_test.go",
+          "name": "TestCLIExternalRecoveryConsoleRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-13"],
@@ -7578,7 +7583,9 @@
         "cmd/outpost/peer_recovery_linux.go",
         "scripts/peer_recovery_console.py",
         "scripts/peer_recovery_view.py",
-        "scripts/peer_recovery_state.py"
+        "scripts/peer_recovery_state.py",
+        "scripts/external_recovery_console.py",
+        "scripts/external_recovery_state.py"
       ],
       "checks": [
         {
@@ -7928,10 +7935,118 @@
         {
           "path": "scripts/test_peer_recovery_view.py",
           "name": "test_review_exposes_all_aliases_and_visible_control_escapes"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_linux_test.go",
+          "name": "TestExternalMetadataAuditBindsOperationBeforeListing"
+        },
+        {
+          "path": "cmd/outpost/external_recovery_console_linux_test.go",
+          "name": "TestCLIExternalRecoveryConsoleRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/browser/external-recovery.mjs",
+          "name": "journey"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_busy_refresh_cannot_start_a_second_read"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_denial_requires_matching_error_and_failure_record_without_output"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_external_cli_arguments_only_use_bound_inputs"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_loss_of_verified_evidence_disables_readback_and_replay"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_lost_listing_or_audit_blocks_restore_and_preserves_existing_output"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_mismatched_audit_never_confirms_metadata_or_restore"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_only_confirmed_metadata_request_with_no_browser_paths"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_recheck_private_inputs_and_scope_before_restore"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_rejects_malformed_or_wrong_checkpoint_receipts"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_restart_after_cli_effects_before_terminal_commit"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_review_binds_version_and_is_revoked_by_cancel_or_restart"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_select_one_version_restore_aliases_and_reopen_both_readers"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_thread_start_failure_does_not_authorize_another_read"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_timeout_after_publication_never_repeats_a_read"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_binding_detects_replacements_same_bytes_and_new_destination"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_executable_identity_and_modification_time_are_pinned"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_rejects_ambiguous_endpoint"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_rejects_archive_extra_fields_duplicate_keys_and_invalid_paths"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_rejects_inconsistent_webdav_staging"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_rejects_invalid_storage_even_with_recomputed_target"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_rejects_public_files_aliases_and_unsafe_destination_parent"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_rejects_wrong_trust_and_invalid_local_scope"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_s3_binds_scope_without_reading_credentials_or_owner_key"
+        },
+        {
+          "path": "scripts/test_external_recovery_state.py",
+          "name": "test_webdav_move_profile_with_system_roots_and_account_scope"
         }
       ],
       "acceptance": ["AT-24"],
-      "remaining": "A private owner console lists the metadata of one approved peer checkpoint and restores a confirmed version. It requires a dedicated signed reader and a reachable holder. A dedicated trusted reader can now list metadata and recover a single exact version over a signed PULL from one reachable holder. This is separate from network-free materialized and kit recovery. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
+      "remaining": "A private owner can review the metadata of one approved online S3-compatible or WebDAV generation and separately restore a selected version. Archived objects and unavailable credentials need separate recovery steps. A private owner console lists the metadata of one approved peer checkpoint and restores a confirmed version. It requires a dedicated signed reader and a reachable holder. A dedicated trusted reader can now list metadata and recover a single exact version over a signed PULL from one reachable holder. This is separate from network-free materialized and kit recovery. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
     },
     {
       "id": "REQ-37",
@@ -7988,7 +8103,9 @@
         "internal/sourceorder/observation.go",
         "internal/sourceagent/observation_linux.go",
         "internal/management/external_history_linux.go",
-        "internal/management/generation_external_coverage_linux.go"
+        "internal/management/generation_external_coverage_linux.go",
+        "scripts/external_recovery_console.py",
+        "scripts/external_recovery_state.py"
       ],
       "checks": [
         {
@@ -9066,6 +9183,58 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "operator distinguishes blocked peer transfers from retries and historical errors"
+        },
+        {
+          "path": "cmd/outpost/external_recovery_console_linux_test.go",
+          "name": "TestCLIExternalRecoveryConsoleRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/browser/external-recovery.mjs",
+          "name": "journey"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_busy_refresh_cannot_start_a_second_read"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_denial_requires_matching_error_and_failure_record_without_output"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_external_cli_arguments_only_use_bound_inputs"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_only_confirmed_metadata_request_with_no_browser_paths"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_recheck_private_inputs_and_scope_before_restore"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_rejects_malformed_or_wrong_checkpoint_receipts"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_select_one_version_restore_aliases_and_reopen_both_readers"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_thread_start_failure_does_not_authorize_another_read"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_metadata_consent_and_separate_restore_review"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_no_retry_or_release_for_busy_and_unconfirmed_results"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_reject_invalid_or_mixed_sources"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -9088,7 +9257,9 @@
         "scripts/verify-release.py",
         "scripts/report_setup.py",
         "scripts/management_socket.py",
-        "internal/worker/peer_recovery_linux.go"
+        "internal/worker/peer_recovery_linux.go",
+        "scripts/external_recovery_console.py",
+        "internal/recoveryaudit/journal_linux.go"
       ],
       "checks": [
         {
@@ -9490,6 +9661,38 @@
         {
           "path": "internal/management/source_schedule_pairs_linux_test.go",
           "name": "TestSourceScheduleHTTPIndependentPairs"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_linux_test.go",
+          "name": "TestExternalMetadataAuditBindsOperationBeforeListing"
+        },
+        {
+          "path": "cmd/outpost/external_recovery_console_linux_test.go",
+          "name": "TestCLIExternalRecoveryConsoleRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_loss_of_verified_evidence_disables_readback_and_replay"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_lost_listing_or_audit_blocks_restore_and_preserves_existing_output"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_mismatched_audit_never_confirms_metadata_or_restore"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_restart_after_cli_effects_before_terminal_commit"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_review_binds_version_and_is_revoked_by_cancel_or_restart"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_timeout_after_publication_never_repeats_a_read"
         }
       ],
       "acceptance": ["AT-27"],
@@ -11099,7 +11302,8 @@
         "internal/recoveryaudit",
         "cmd/outpost/peer_recovery_linux.go",
         "internal/recoveryaudit/journal_linux.go",
-        "scripts/peer_recovery_state.py"
+        "scripts/peer_recovery_state.py",
+        "scripts/external_recovery_console.py"
       ],
       "checks": [
         {
@@ -11505,6 +11709,34 @@
         {
           "path": "scripts/test_peer_recovery_view.py",
           "name": "test_verified_shows_original_audit_time_and_zero_bytes"
+        },
+        {
+          "path": "cmd/outpost/recovery_audit_linux_test.go",
+          "name": "TestExternalMetadataAuditBindsOperationBeforeListing"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_loss_of_verified_evidence_disables_readback_and_replay"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_lost_listing_or_audit_blocks_restore_and_preserves_existing_output"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_mismatched_audit_never_confirms_metadata_or_restore"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_restart_after_cli_effects_before_terminal_commit"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_review_binds_version_and_is_revoked_by_cancel_or_restart"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_timeout_after_publication_never_repeats_a_read"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -14618,7 +14850,8 @@
         "internal/worker/state_linux.go",
         "internal/worker/reporting_linux.go",
         "internal/worker/peer_capacity_linux.go",
-        "internal/management/reports_linux.go"
+        "internal/management/reports_linux.go",
+        "scripts/peer_recovery_view.py"
       ],
       "checks": [
         {
@@ -15472,6 +15705,22 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "operator distinguishes blocked peer transfers from retries and historical errors"
+        },
+        {
+          "path": "scripts/browser/external-recovery.mjs",
+          "name": "journey"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_metadata_consent_and_separate_restore_review"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_no_retry_or_release_for_busy_and_unconfirmed_results"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_reject_invalid_or_mixed_sources"
         }
       ],
       "acceptance": ["AT-31"],

@@ -57,7 +57,7 @@ For a separately exported file kit, use `restore-kit --key ... --store ... --ver
 
 For an audited restore, provision an existing private directory owned by the account running Outpost (mode `0700`). Keep it separate from the kit or replica, the output tree and the keys. Do not nest the journal and either data tree. Check that the volume has free space and keep the directory stable during recovery. Retain the records privately according to your audit policy. No server, signing key or write access to the backup is needed for this journal.
 
-Append the following three arguments together to `restore-kit`, `restore-replica` or `restore-external`. Use a fresh opaque operation ID consisting of 64 lowercase hexadecimal digits, independent of the file name. Use absolute paths. For example, for a drill with a detached kit run
+Append the following three arguments together to `restore-kit`, `restore-replica`, `restore-external` or `list-external`. A list operation records the generation and `METADATA` scope. Use a fresh opaque operation ID consisting of 64 lowercase hexadecimal digits, independent of the file name. Use absolute paths. For example, for a drill with a detached kit run
 
 ```sh
 /owner/tools/outpost restore-kit --store /ciphertext/kit \
@@ -118,6 +118,27 @@ Find the name in `names`. Hard links can give one version several names. To narr
 ```
 
 For the external copy use `restore-external --bootstrap /owner/private/reader.json` in place of `restore-replica --store /ciphertext/replica`. Always choose a new output directory and verify the restored data and attributes.
+
+### Choose an external version in the browser
+
+Use a trusted Linux workstation with the verified CLI and `scripts` from the same revision. Select one online S3-compatible or WebDAV reader and an independently recorded generation. Provision read-only credentials for this namespace. A local `noDelete` setting cannot restrict permissions on the storage account. This console issues only list and restore reads. For archived objects follow the separate retrieval procedure.
+
+Protect the reader, trust file, recovery key, credentials and any custom CA with mode 0400 or 0600. Create empty private directories `/owner/web` and `/owner/external-session` and a separate output parent `/restore` (0700). Keep the inputs outside these session directories. Choose a recognizable label and an absent destination.
+
+```sh
+python3 -I -B /owner/tools/scripts/external_recovery_console.py \
+  --directory /owner/web --state /owner/external-session --port 39876 \
+  --outpost /owner/tools/outpost --bootstrap /owner/private/reader.json \
+  --trust /owner/private/unpacked-001/trust.json \
+  --generation "$GENERATION_ID" --key /owner/private/unpacked-001/recovery-owner.json \
+  --destination 'Recovery station' --output /restore/fresh
+```
+
+The listener is `/owner/web/management.sock`. The port sets the expected browser origin. From the operator's private machine run `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:39876:/owner/web/management.sock "$READER"` and open `http://127.0.0.1:39876/setup?lang=en`. Anyone with access to this tunnel can use the session. Close it and stop the console after use. The CLI has a one-hour deadline for each read by default. To set a different limit, choose `--timeout-seconds` between 1 and 86400 before starting the session.
+
+1. Check the target identifier, domain, generation and destination. Confirm the metadata read and select a reason. The storage operator may charge for requests and downloads. The private file `versions.json` contains decrypted names. A list alone cannot establish payload availability.
+2. Select one version and check every name, including any hard links. Confirm the destination and reason again. Only the dependencies of that selection are fetched for restore. A separate local audit entry covers each operation. The restore entry identifies the generation. The private session binds the selected version to that operation.
+3. Refresh after an interrupted response. Restart with the same arguments and unchanged inputs to inspect a completed session. An interrupted or inconsistent result stays unconfirmed. Keep the session, audit records and any output, then inspect the destination independently. There is no automatic retry, overwrite or release step. For another attempt use new empty session directories and a new destination. A verified result records the original restore. It does not recheck later changes inside the output tree.
 
 ### Save one version for offline recovery
 

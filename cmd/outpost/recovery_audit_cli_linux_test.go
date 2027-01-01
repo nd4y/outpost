@@ -41,6 +41,7 @@ func TestCLIRecoveryAuditRequiresCompleteFlags(t *testing.T) {
 		{"restore-kit", "--store", filepath.Join(root, "store"), "--key", key, "--version", id, "--output", output},
 		{"restore-replica", "--store", filepath.Join(root, "store"), "--key", key, "--trust", key, "--generation", id, "--output", output},
 		{"restore-external", "--bootstrap", key, "--key", key, "--trust", key, "--generation", id, "--output", output},
+		{"list-external", "--bootstrap", key, "--key", key, "--trust", key, "--generation", id, "--output", output},
 	} {
 		for i := 0; i < len(flags); i += 2 {
 			reject(append(base, flags[i:i+2]...))

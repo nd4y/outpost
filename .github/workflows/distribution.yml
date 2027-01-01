@@ -76,6 +76,12 @@ jobs:
           python3 -B -O scripts/test_source_schedule_console.py
           python3 -B scripts/test_management_setup.py
           python3 -B scripts/test_management_socket.py
+          python3 -B scripts/test_external_recovery_state.py
+          python3 -B -O scripts/test_external_recovery_state.py
+          python3 -B scripts/test_external_recovery_console.py
+          python3 -B -O scripts/test_external_recovery_console.py
+          python3 -B scripts/test_external_recovery_view.py
+          python3 -B -O scripts/test_external_recovery_view.py
           python3 -B scripts/test_peer_recovery_console.py
           python3 -B -O scripts/test_peer_recovery_console.py
           python3 -B scripts/test_peer_recovery_view.py
@@ -432,6 +438,14 @@ jobs:
           export OUTPOST_TEST_ROOT="$TMPDIR"
           export OUTPOST_EXTERNAL_RECOVERY_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
           "$OUTPOST_EXTERNAL_RECOVERY_CLI" version
+          set -o pipefail
+          export OUTPOST_EXTERNAL_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          go test -count=1 -timeout=160s -run '^TestCLIExternalRecoveryConsoleRestoresBothGenerations$' -v ./cmd/outpost \
+            | tee "$TMPDIR/external-console.log"
+          grep -q '^--- PASS: TestCLIExternalRecoveryConsoleRestoresBothGenerations ' "$TMPDIR/external-console.log"
+          for target in s3 webdav; do
+            grep -q "EXTERNAL_RECOVERY_CONSOLE_PASS $target$" "$TMPDIR/external-console.log"
+          done
           go test -count=1 -timeout=110s -run 'CLIExternalRestore|CLIArchiveRetrieval|CLIUploadPlan|WorkerOwnerAdmitsMissingRepair|TargetAuditWindowResumesAfterSIGKILL|SignedWeightedAssignments|WeightedWorkerSIGKILL' \
             -v ./cmd/outpost ./internal/worker ./internal/upload
           # Give each scheduler scenario its own deadline. A skipped case or

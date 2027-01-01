@@ -162,13 +162,15 @@ def read_list(path, profile):
     return digest(raw), sequence, versions
 
 
-def audit(state, profile, intent):
+def audit(state, profile, intent, *, external=False):
     op = identifier(intent["operation"])
-    require(op != profile.pull and intent["reason"] in REASONS)
+    require(intent["action"] in ("list", "restore") and (external or op != profile.pull)
+            and intent["reason"] in REASONS)
+    command = intent["action"] + ("-external" if external else "-peer")
     expected = "SELECTED" if intent["action"] == "restore" else "METADATA"
     item = decode(private(state / "audit" / (op + ".json"), 8192))
     require(type(item["format"]) is int and item["format"] == 1 and item["operationId"] == op
-            and item["command"] == intent["action"] + "-peer" and item["scope"] == expected
+            and item["command"] == command and item["scope"] == expected
             and type(item["actorUID"]) is int and item["actorUID"] == os.geteuid()
             and item["reason"] == intent["reason"] and item["target"] == profile.labels["generation"]
             and item["result"] in ("COMPLETE", "FAILED"))
@@ -188,8 +190,11 @@ def verified_restore(result, profile, record, entry, sequence):
     common_receipt(profile, result, "restore")
     require(result["version"] == entry["version"] and record["result"] == "COMPLETE")
     number(result["verifiedUnix"], record["startedUnix"], record["completedUnix"])
-    receipt = result["recovery"]
-    require(receipt["checkpointMatch"] is True and receipt["generation"] == result["generation"])
+    return restored_size(result["recovery"], profile, entry, sequence)
+
+
+def restored_size(receipt, profile, entry, sequence):
+    require(receipt["checkpointMatch"] is True and receipt["generation"] == profile.labels["generation"])
     number(receipt["epoch"], profile.epoch, profile.epoch)
     number(receipt["sequence"], sequence, sequence)
     counts, kind = receipt["restored"], entry["kind"]

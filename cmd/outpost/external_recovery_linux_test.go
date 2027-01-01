@@ -25,17 +25,28 @@ import (
 )
 
 func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
+	checkExternalRecoveryFixture(t, "")
+}
+
+func checkExternalRecoveryFixture(t *testing.T, consoleFlow string) {
+	t.Helper()
 	for _, protocol := range []string{"s3", "webdav"} {
 		t.Run(protocol, func(t *testing.T) {
 			// Publication and failure fixtures include durable writes on rotational test volumes.
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			root := teststore.Root(t)
+			var console externalConsoleFixture
 			must := func(err error) {
 				t.Helper()
 				if err != nil {
 					t.Fatal(err)
 				}
+			}
+			if consoleFlow != "" {
+				resolved, err := filepath.EvalSymlinks(root)
+				must(err)
+				root = resolved
 			}
 			write := func(name string, value any) string {
 				t.Helper()
@@ -73,6 +84,9 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 					invalidWrite.Store(true)
 					w.WriteHeader(http.StatusForbidden)
 					return true
+				}
+				if consoleFlow != "" && actor == "fixture-reader" {
+					console.record(key)
 				}
 				if actor == "fixture-reader" && observeAdmission.CompareAndSwap(true, false) {
 					// Capture the file before returning any bytes. Check it on the test goroutine.
@@ -125,6 +139,7 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 			var selectedKit generation.Kit
 			var checkpoints, versions []string
 			var payloads [][]byte
+			var selectedFile string
 			for seq := range 2 {
 				data := make([]byte, 104<<10)
 				_, err := rand.Read(data)
@@ -138,8 +153,17 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 				if info.Mode().Perm() != 0640 {
 					t.Fatal("cannot prepare source permission fixture")
 				}
-				version, err := source.Backup(ctx, primary, filekit.BackupOptions{Names: []string{"private/данные", "outside-alias"}})
+				opts := filekit.BackupOptions{Names: []string{"private/данные", "outside-alias"}}
+				if consoleFlow != "" && seq > 0 {
+					// Preserve the logical file identity across its two independent versions.
+					opts.File, opts.Previous = selectedFile, versions[seq-1]
+				}
+				version, err := source.Backup(ctx, primary, opts)
 				must(err)
+				if consoleFlow != "" && seq > 0 && (version.File != selectedFile || version.Version == versions[seq-1]) {
+					t.Fatal("expected a second version of the same selected file")
+				}
+				selectedFile = version.File
 				checkpoint, err := generation.Seal(ctx, source, []string{version.Version, unrelated.Version}, replica, generation.Catalog{Format: generation.Format, Domain: trust.Domain, Repository: trust.Repository, Epoch: 1, Sequence: uint64(seq + 1), Parent: previous, SnapshotUnix: int64(seq + 1), Policy: 1}, signing)
 				must(err)
 				raw, err := replica.Catalog(ctx, checkpoint)
@@ -162,6 +186,9 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 					must(backend.PutBlob(ctx, ref, object))
 				}
 				must(backend.Publish(ctx, raw, trust))
+				if consoleFlow != "" {
+					console.expect(t, source, server, catalog, checkpoint, version.Version, info.ModTime())
+				}
 				previous = checkpoint
 				checkpoints, versions, payloads = append(checkpoints, checkpoint), append(versions, version.Version), append(payloads, data)
 			}
@@ -249,6 +276,18 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 				if !bytes.Equal(data, payloads[index]) || a.Mode().Perm() != 0640 || !os.SameFile(a, b) {
 					t.Fatal("external recovery changed bytes, mode or hardlink")
 				}
+			}
+			if consoleFlow != "" {
+				inputs := externalConsoleReader{root, consoleFlow, current, readerFile, ownerFile, trustFile}
+				for i := range checkpoints {
+					output := console.restore(t, ctx, server, i, inputs)
+					verify(output, i)
+				}
+				if invalidWrite.Load() {
+					t.Fatal("external console attempted a non-GET storage request")
+				}
+				t.Log("EXTERNAL_RECOVERY_CONSOLE_PASS " + protocol)
+				return
 			}
 			audit := func(id, suffix, state string, wantCode int) storage.GenerationAudit {
 				t.Helper()

@@ -112,6 +112,8 @@ With [audit history](management-api.md#scheduled-external-audits-across-generati
 
 With the owner or recovery role, choose **Restore**. Check the node, domain, exact generation and local recovery preset. An empty version field alone cannot start a restore.
 
+For online S3-compatible or WebDAV storage, open the [private external recovery console](owner-recovery-package.md#choose-an-external-version-in-the-browser) on a trusted workstation. Use a generation ID you have checked independently. The operator confirms a metadata read and then a separate restore. Do not send the key or file list to the management server.
+
 **Check all names before selecting a version.** A list filtered by directory can hide hard links outside that directory. A restore by version ID includes all eligible names, even those missing from the filtered list. Ask the owner to generate a full list for the same source and generation without `--input`. In that trusted file, find each exact `version` in `entries` and check every value in `names`. If you cannot confirm the full set of names, stop before submitting.
 
 1. To choose by name, have the owner use a verified CLI and a [separately verified checkpoint](owner-recovery-package.md#find-a-version-by-name). Run `outpost list-replica` with `--store` for a local replica or `outpost list-external` with `--bootstrap` for an online reader. Supply the owner's key, trust file and exact `--generation`. Use the private JSON file written by `--output` (mode `0600` in an owner-only `0700` directory). The console summary has no names.
