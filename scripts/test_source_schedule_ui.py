@@ -24,6 +24,14 @@ def delegation(**changes):
     return status
 
 
+def policy_preview(**changes):
+    preview = dict(format="outpost-source-policy-review-1", previousDigest="a" * 64, configurationDigest="b" * 64,
+                   previousRevision=12, configurationRevision=19, orderDigest="e" * 64, operationId="d" * 64,
+                   revision=9, expiresUnix=1704153600, approval="c" * 64)
+    preview.update(changes)
+    return preview
+
+
 def page(lang, phase=None, source="READY", **changes):
     view = dict(phase=source, message="RESUME" if source == "FAILED" else "", profiles=[],
                 selected="", sequence=0, generation="", history=[], revision="a" * 40)
@@ -58,16 +66,22 @@ class Forms(HTMLParser):
 
 
 class ScheduleUITests(unittest.TestCase):
-    def check_form(self, html, lang, action, minutes=None, *, start_now=False):
+    def check_form(self, html, lang, action, minutes=None, *, start_now=False, approval=None):
         forms = Forms(html)
         form = forms.forms[forms.actions().index(action)]
         self.assertEqual(form["attrs"]["method"], "post")
         self.assertEqual(form["attrs"]["action"], "/action")
         heading = "delegate" if action == "schedule-delegate" else "schedule"
+        policy = action in ("schedule-review-policy", "schedule-apply-policy")
+        if policy:
+            heading = "schedule-policy"
         self.assertEqual(form["attrs"]["aria-labelledby"], heading)
         self.assertIn(f'id="{heading}"', html)
         fields = {item["name"]: item for item in form["inputs"]}
         expected = ["token", "lang", "action", "confirm"]
+        if approval is not None:
+            expected.append("approval")
+            self.assertEqual(fields["approval"], dict(type="hidden", name="approval", value=approval))
         if start_now:
             expected.append("startNow")
         if minutes is not None:
@@ -90,6 +104,7 @@ class ScheduleUITests(unittest.TestCase):
         self.assertIn(f'id="{confirm["aria-describedby"]}"', html)
         self.assertEqual(len(form["buttons"]), 1)
         self.assertEqual(form["buttons"][0]["type"], "submit")
+        self.assertEqual("data-schedule-policy" in form["buttons"][0], policy)
         self.assertEqual("data-schedule-pause" in form["buttons"][0], action in ("schedule-pause", "schedule-hold"))
 
     def test_manual_without_schedule_module(self):
@@ -305,6 +320,68 @@ class ScheduleUITests(unittest.TestCase):
                 self.assertNotIn("/private", html)
                 self.assertNotIn("1970-", html)
                 self.assertEqual(Forms(html).actions(), ["schedule-hold"])
+
+    def test_policy_review_requires_separate_confirmation_on_hold(self):
+        control = SimpleNamespace(refresh=lambda: False, revision=12, status="changed")
+        for lang, label, effect in (("ru", "Проверить новую политику", "Изменить приёмник или права доступа здесь нельзя"),
+                                    ("en", "Check new policy", "You cannot change the receiver or access rights here")):
+            for phase in ("PAUSED", "BLOCKED"):
+                status = delegation(hold=True, blocked=phase == "BLOCKED", policyReviewAvailable=True)
+                html = PinnedControl.decorate(control, page(lang, phase, **status), lang)
+                forms = Forms(html)
+                self.assertEqual(forms.actions(), ["schedule-release", "schedule-review-policy"])
+                self.assertIn("disabled", forms.forms[0]["buttons"][0])
+                self.assertNotIn("disabled", forms.forms[1]["buttons"][0])
+                self.check_form(html, lang, "schedule-review-policy")
+                self.assertIn(label, html)
+                self.assertIn(effect, html)
+                self.assertNotIn('name="approval"', html)
+
+    def test_policy_apply_shows_only_reviewed_fields_and_submits_approval(self):
+        preview = policy_preview(privatePath="/private/<secret>")
+        status = delegation(hold=True, policyReviewAvailable=True, policyReview=preview)
+        control = SimpleNamespace(refresh=lambda: False, revision=12, status="changed")
+        for lang, label, effect in (("ru", "Применить новую политику", "Расписание останется приостановленным"),
+                                    ("en", "Apply new policy", "The schedule will remain paused")):
+            html = PinnedControl.decorate(control, page(lang, "PAUSED", **status), lang)
+            forms = Forms(html)
+            self.assertEqual(forms.actions(), ["schedule-release", "schedule-apply-policy"])
+            self.assertIn("disabled", forms.forms[0]["buttons"][0])
+            self.assertNotIn("disabled", forms.forms[1]["buttons"][0])
+            self.check_form(html, lang, "schedule-apply-policy", approval=preview["approval"])
+            self.assertEqual(html.count(preview["approval"]), 1)
+            for item in (label, effect, "2024-01-02 00:00:00 UTC", preview["previousDigest"],
+                         preview["configurationDigest"], "<dd>12</dd>", "<dd>19</dd>", "<dd>9</dd>"):
+                self.assertIn(item, html)
+            for private in ("/private/", "secret", preview["operationId"], preview["orderDigest"]):
+                self.assertNotIn(private, html)
+
+    def test_policy_pending_hides_release_review_and_apply(self):
+        for lang, message in (("ru", "Источник сверяет результат смены политики"),
+                              ("en", "The source is checking the policy change")):
+            for preview in (None, policy_preview()):
+                status = delegation(hold=True, policyPending=True, policyReviewAvailable=True, policyReview=preview)
+                html = page(lang, "BLOCKED", **status)
+                self.assertIn(message, html)
+                self.assertEqual(Forms(html).actions(), [])
+                self.assertNotIn("data-schedule-policy", html)
+                self.assertNotIn("c" * 64, html)
+
+    def test_policy_review_rejects_stale_context_and_invalid_preview(self):
+        status = delegation(hold=True, policyReviewAvailable=True, policyReview=policy_preview())
+        for phase, changes in (("PAUSED", dict(policyReviewAvailable=False)), ("PAUSED", dict(hold=False)),
+                               ("PAUSED", dict(delegated=False)), ("PAUSED", dict(authority="")),
+                               ("PAUSED", dict(pending=True)), ("RUNNING", dict(enabled=False)), ("READY", {})):
+            html = page("en", phase, **{**status, **changes})
+            self.assertNotIn("data-schedule-policy", html)
+            self.assertNotIn("c" * 64, html)
+        for changes in (dict(approval='"><script>'), dict(previousDigest="<script>"), dict(configurationRevision=12),
+                        dict(configurationDigest="a" * 64), dict(revision=7), dict(expiresUnix=True)):
+            html = page("en", "PAUSED", **dict(status, policyReview=policy_preview(**changes)))
+            self.assertIn("The policy review could not be verified", html)
+            self.assertEqual(Forms(html).actions(), ["schedule-release"])
+            self.assertNotIn('name="approval"', html)
+            self.assertNotIn("<script>", html)
 
     def test_policy_mismatch_preserves_local_hold_and_escapes_service_id(self):
         control = SimpleNamespace(refresh=lambda: False, revision=3, status="changed")

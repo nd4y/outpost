@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/management"
 	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/sourceorder"
@@ -171,7 +172,8 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 	bootstrap, err := json.Marshal(f.b)
 	must(t, err)
 	must(t, os.WriteFile(profile, bootstrap, 0600))
-	_, policy, _ := signedAssignmentPolicy(t, f)
+	receiverPolicy, policy, mounted := signedAssignmentPolicy(t, f)
+	original := bytes.Clone(policy)
 	calls := make(chan dispatchCall, 12)
 	registry, server, client, owner, serviceID := dispatchManagement(t, f, service, policy, calls)
 	g := f.grant
@@ -249,20 +251,65 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 			t.Fatalf("dispatch cycle %d: %v, %.1400s", step, err, out)
 		}
 	}
+	checkAudit := func(wantOrders, wantReceipts int) {
+		t.Helper()
+		events, _, err := registry.Audit(ctx, owner, g.Tenant, 0, 50)
+		must(t, err)
+		var orders, receipts int
+		for _, event := range events {
+			switch event.Action {
+			case "SOURCE_SCHEDULE":
+				if event.Actor != owner.Actor {
+					t.Fatal("order not attributed to the owner")
+				}
+				orders++
+			case "SOURCE_SCHEDULE_RECEIPT":
+				if event.Actor != g.Source {
+					t.Fatal("receipt not attributed to the source")
+				}
+				receipts++
+			}
+		}
+		if orders != wantOrders || receipts != wantReceipts {
+			t.Fatalf("expected %d orders and %d installations, got %d and %d", wantOrders, wantReceipts, orders, receipts)
+		}
+	}
 	remote := exchange(nil)
 	if remote.Phase != "NONE" || remote.Revision != 0 {
 		t.Fatal("unexpected initial assignment")
 	}
 	var ready, held ScheduleStatus
 	var installed management.SourceScheduleStatus
-	for step := 1; step <= 6; step++ {
-		// Revision 2 arrives during the emergency hold. Releasing it must
-		// wait for the next owner order, even after another process restart.
-		if step == 1 || step == 3 || step == 5 || step == 6 {
+	for step := 1; step <= 10; step++ {
+		if step == 7 {
+			// Renew only the signed revision at the same management service.
+			// The original private mount must remain unchanged across restarts.
+			checkAudit(4, 3)
+			receiverPolicy.Revision++
+			policy, err = control.Sign(receiverPolicy, f.ownerSigner)
+			must(t, err)
+			input := management.SignedMutation{
+				Operation: storage.Hash([]byte("renew-dispatch-policy")), Reason: "POLICY_CHANGE",
+				Document: policy, Expected: receiverPolicy.Revision - 1,
+			}
+			preview, err := registry.PreviewConfiguration(ctx, owner, g.Tenant, g.Ingress, input)
+			must(t, err)
+			input.PreviewDigest = preview.CandidateDigest
+			_, err = registry.ApplyConfiguration(ctx, owner, g.Tenant, g.Ingress, input)
+			must(t, err)
+			remote = exchange(nil)
+			if remote.Phase != "NONE" || remote.Revision != installed.Revision || remote.LocalRevision != 0 {
+				t.Fatal("renewal inherited a receipt or lost assignment history")
+			}
+		}
+		// Enabled orders 2 and 6 arrive during local holds. Neither may
+		// start work on release, even after another process restart.
+		switch step {
+		case 1, 3, 5, 6, 7, 9, 10:
 			control := management.SourceScheduleControl{
 				Format: "outpost-source-schedule-control-1", OperationID: storage.Hash([]byte(fmt.Sprint("owner-order-", step))),
 				ExpectedRevision: remote.Revision, Source: g.Source, Profile: g.Profile,
-				ConfigurationDigest: storage.Hash(policy), Enabled: step != 6, IntervalMinutes: 15,
+				ConfigurationDigest: storage.Hash(policy), Enabled: step != 6 && step != 7, IntervalMinutes: 15,
 			}
 			remote = exchange(&control)
 			if remote.Phase != "PENDING" || remote.OperationID != control.OperationID || remote.Revision != control.ExpectedRevision+1 ||
@@ -272,6 +319,11 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 		}
 		started := time.Now().Unix()
 		cycle(step)
+		pinned, err := os.ReadFile(mounted)
+		must(t, err)
+		if !bytes.Equal(pinned, original) {
+			t.Fatalf("step %d: changed the original policy mount", step)
+		}
 		observed := exchange(nil)
 		a, err := Open(ctx, f.b, false)
 		must(t, err)
@@ -294,8 +346,24 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 			} else if local != held {
 				t.Fatalf("step %d: release or restart changed the held schedule", step)
 			}
+		case 7:
+			if observed != remote || observed.Phase != "PENDING" || local.Config.Revision != 6 ||
+				local.Config.Enabled || local.Phase != "PAUSED" || local.Config.AssignmentAppliedUnix < observed.IssuedUnix ||
+				local.Config.AssignmentAppliedUnix >= observed.ExpiresUnix {
+				t.Fatal("policy approval resumed work or sent a receipt before the next poll")
+			}
+			held = local
+			installed = remote
+			installed.AppliedUnix = local.Config.AssignmentAppliedUnix
+		case 9:
+			if observed != remote || observed.Phase != "PENDING" || !observed.Enabled || local != held {
+				t.Fatal("release admitted an enabled order issued during the policy hold")
+			}
 		default:
-			want := map[int]uint64{1: 2, 5: 4, 6: 5}[step]
+			want := map[int]uint64{1: 2, 5: 4, 6: 5, 8: 6, 10: 7}[step]
+			if step == 8 && local != held {
+				t.Fatal("restart or receipt delivery reinstalled the reviewed policy")
+			}
 			remote.Phase, remote.LocalRevision, remote.AppliedUnix = "APPLIED", want, local.Config.AssignmentAppliedUnix
 			if observed != remote || observed.AppliedUnix < observed.IssuedUnix || observed.AppliedUnix >= observed.ExpiresUnix ||
 				local.Config.Revision != want || local.Config.Enabled != observed.Enabled ||
@@ -347,10 +415,10 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 			}
 			return document, o.ObservedUnix
 		}
-		// During a hold the only source-schedule request is a status PUT.
-		// A GET is allowed again only when the owner explicitly releases it.
+		// Under a hold, only explicit review, approval or release may
+		// fetch an order. Deliver the pending receipt without a fetch.
 		var latest []byte
-		if step == 1 || step == 2 || step >= 5 {
+		if step == 1 || step == 2 || step == 5 || step == 6 || step == 10 {
 			expect("GET /assignment", http.StatusOK)
 			expect("PUT /receipt", http.StatusOK)
 		}
@@ -362,13 +430,19 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 			if after <= before {
 				t.Fatal("local hold must supersede the earlier ready observation")
 			}
-		case 3, 4:
+		case 3, 4, 9:
 			upload(http.StatusConflict, held, true)
-			if step == 4 {
+			if step == 4 || step == 9 {
 				expect("GET /assignment", http.StatusOK) // Explicit release review.
 				expect("GET /assignment", http.StatusOK) // Normal poll after release.
 			}
-		case 5, 6:
+		case 7:
+			expect("GET /assignment", http.StatusOK) // Explicit local review.
+			expect("GET /assignment", http.StatusOK) // Recheck before installation.
+		case 8:
+			expect("PUT /receipt", http.StatusOK)
+			latest, _ = upload(http.StatusOK, local, true)
+		case 5, 6, 10:
 			latest, _ = upload(http.StatusOK, local, false)
 			if step == 5 {
 				expect("GET /assignment", http.StatusOK) // Repeated poll, no reinstall or resend.
@@ -379,24 +453,5 @@ func TestSourceAssignmentDispatchConsoleProcess(t *testing.T) {
 		}
 		checkReadback(step, observed, latest)
 	}
-	events, _, err := registry.Audit(ctx, owner, g.Tenant, 0, 50)
-	must(t, err)
-	var orders, receipts int
-	for _, event := range events {
-		switch event.Action {
-		case "SOURCE_SCHEDULE":
-			if event.Actor != owner.Actor {
-				t.Fatal("order not attributed to the owner")
-			}
-			orders++
-		case "SOURCE_SCHEDULE_RECEIPT":
-			if event.Actor != g.Source {
-				t.Fatal("receipt not attributed to the source")
-			}
-			receipts++
-		}
-	}
-	if orders != 4 || receipts != 3 {
-		t.Fatalf("expected four orders and three installations, got %d and %d", orders, receipts)
-	}
+	checkAudit(7, 5)
 }

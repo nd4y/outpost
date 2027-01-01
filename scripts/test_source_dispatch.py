@@ -104,6 +104,307 @@ class SourceDispatchTests(unittest.TestCase):
         self.assertEqual(self.clock.error, "")
         self.assertTrue(self.clock.view()["acknowledged"])
 
+    def policy_fixture(self):
+        self.install()
+        self.act("schedule-hold")
+        self.base_pin = self.control.pin
+        self.control.policy_path = Path("/policy.json")
+        self.agent.policy_file = None
+        self.control.interlock = mock.Mock()
+        self.control.select_reviewed = mock.Mock(side_effect=self.select_policy)
+        self.control.candidate = mock.Mock()
+        self.agent.review_policy = mock.Mock(side_effect=self.review_policy)
+        self.agent.apply_policy = mock.Mock(side_effect=self.apply_policy)
+        self.control.assignment.reset_mock()
+        self.control.acknowledge.reset_mock()
+        self.prepare_policy(2)
+
+    def prepare_policy(self, revision, **kw):
+        raw = b" signed receiver policy %d\n" % revision
+        digest = hashlib.sha256(raw).hexdigest()
+        order = self.order(revision, enabled=False, configurationDigest=digest, **kw)
+        self.control.candidate.return_value = (raw, as_document(order))
+        return raw
+
+    def select_policy(self, path, digest, restore=False):
+        self.assertTrue(restore)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+        self.control.pin, self.control.policy_path = path.read_bytes(), path
+        self.policy = digest
+
+    def review_policy(self, path, document, expected, service, minimum):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        order, order_digest = assignment_metadata(document, service, digest)
+        self.assertEqual(self.control.pin, self.base_pin if self.agent.policy_file is None
+                         else self.agent.policy_file.read_bytes())
+        self.assertEqual(expected["assignmentPolicy"], hashlib.sha256(self.control.pin).hexdigest())
+        self.assertFalse(expected["enabled"])
+        self.assertEqual(minimum, 30)
+        previous = expected["assignmentRevision"]
+        return dict(previousDigest=expected["assignmentPolicy"], configurationDigest=digest, previousRevision=previous,
+                    configurationRevision=order["revision"], orderDigest=order_digest, revision=order["revision"],
+                    expiresUnix=order["expiresUnix"], approval=hashlib.sha256(document.encode()).hexdigest())
+
+    def apply_policy(self, path, document, expected, service, minimum, approval):
+        review = self.review_policy(path, document, expected, service, minimum)
+        self.assertEqual(approval, review["approval"])
+        old = self.policy
+        self.policy = review["configurationDigest"]
+        try:
+            return self.apply(document, expected, service, minimum)
+        finally:
+            self.policy = old
+
+    def reopen_policy(self):
+        self.control.pin = self.base_pin
+        self.control.policy_path = Path("/policy.json")
+        self.agent.policy_file = None
+        self.open()
+        self.clock.dispatch.restore_policy()
+
+    def preview(self):
+        self.act("schedule-review-policy")
+        return self.app.view()["schedule"]["policyReview"]["approval"]
+
+    def commit(self):
+        self.act("schedule-apply-policy", approval=self.preview())
+
+    def test_policy_change_rotates_two_slots_and_never_arms_capture(self):
+        self.policy_fixture()
+        for revision in range(2, 6):
+            raw = self.prepare_policy(revision)
+            old_pin = self.control.pin
+            self.control.acknowledge.reset_mock()
+            self.commit()
+            config = self.agent.schedule["config"]
+            self.assertFalse(config["enabled"])
+            self.assertEqual(config["assignmentRevision"], revision)
+            self.assertEqual(self.control.pin, raw)
+            self.assertEqual(self.control.policy_path, self.agent.policy_file)
+            self.assertEqual(self.agent.policy_file.name, "policy-%d.json" % (revision % 2))
+            self.assertEqual(self.agent.policy_file.read_bytes(), raw)
+            self.assertEqual(self.agent.policy_file.stat().st_mode & 0o777, 0o600)
+            if revision != 2:
+                self.assertEqual((self.app.dir / ("policy-%d.json" % ((revision + 1) % 2))).read_bytes(), old_pin)
+            self.assertTrue(self.clock.view()["hold"])
+            self.assertFalse(self.clock.view()["acknowledged"])
+            self.assertNotIn("policyReview", self.clock.view())
+            self.reopen_policy()
+            self.assertEqual(self.control.pin, raw)
+            self.assertEqual(self.agent.policy_file, self.control.policy_path)
+            self.control.acknowledge.side_effect = lambda _: None
+            self.poll()
+            receipt = self.clock.record["dispatch"]["receipt"]
+            self.assertIsNotNone(receipt)
+            self.control.acknowledge.assert_called_once_with(receipt)
+            self.control.acknowledge.side_effect = self.ack
+            self.poll()
+            self.control.acknowledge.assert_called_with(receipt)
+            self.assertTrue(self.clock.view()["acknowledged"])
+            self.control.assignment.assert_not_called()
+            self.assertEqual(self.agent.passes, [])
+        self.control.interlock.assert_called_with()
+        self.assertEqual(len(list(self.app.dir.glob("policy-*.json"))), 2)
+        self.order(6)
+        self.act("schedule-release")
+        self.poll()
+        self.assertFalse(self.clock.view()["enabled"])
+        self.assertEqual(self.clock.record["dispatch"]["floor"], 6)
+        self.order(7)
+        self.poll()
+        self.assertTrue(self.clock.view()["enabled"])
+        self.assertTrue(self.clock.view()["acknowledged"])
+
+    def test_policy_change_rejects_replaced_proposal_unknown_fields_and_stale_consent(self):
+        self.policy_fixture()
+        before = self.app.path.read_bytes()
+        for extra in (dict(approval="a" * 64), dict(confirm="no"), dict(path="private"), dict(token="bad")):
+            with self.assertRaises(ValueError):
+                self.act("schedule-review-policy", **extra)
+        self.control.candidate.assert_not_called()
+        approval = self.preview()
+        self.assertEqual(self.app.path.read_bytes(), before)
+        self.assertEqual(self.control.pin, self.base_pin)
+        self.assertFalse(list(self.app.dir.glob("policy-*.json")))
+        for fields in ({}, dict(approval=approval, path="foreign"), dict(approval="b" * 64)):
+            with self.assertRaises(ValueError):
+                self.act("schedule-apply-policy", **fields)
+        approval = self.preview()
+        self.reopen_policy()
+        with self.assertRaises(ValueError):
+            self.act("schedule-apply-policy", approval=approval)
+        approval = self.preview()
+        self.prepare_policy(3)
+        with self.assertRaises(ValueError):
+            self.act("schedule-apply-policy", approval=approval)
+        approval = self.preview()
+        self.prepare_policy(3, intervalMinutes=45)
+        with self.assertRaises(ValueError):
+            self.act("schedule-apply-policy", approval=approval)
+        approval = self.preview()
+        self.control.assignment.return_value = ""
+        self.act("schedule-release")
+        with self.assertRaises(ValueError):
+            self.act("schedule-apply-policy", approval=approval)
+        self.agent.apply_policy.assert_not_called()
+        self.assertFalse(list(self.app.dir.glob("policy-*.json")))
+
+    def test_policy_change_needs_a_settled_checkpoint_and_exact_signed_pause(self):
+        self.install()
+        with self.assertRaises(ValueError):
+            self.act("schedule-review-policy")
+        self.act("schedule-hold")
+        self.agent.head.update(phase="ACTIVE", operation="b" * 64)
+        with self.assertRaises(ValueError):
+            self.act("schedule-review-policy")
+        self.agent.head.update(phase="IDLE", operation="")
+        self.control.candidate = mock.Mock()
+        self.agent.review_policy = mock.Mock()
+        for revision, enabled in ((1, False), (2, True)):
+            raw = self.prepare_policy(revision)
+            self.control.candidate.return_value = (raw, as_document(self.order(
+                revision, enabled=enabled, configurationDigest=hashlib.sha256(raw).hexdigest())))
+            with self.assertRaises(ValueError):
+                self.act("schedule-review-policy")
+        self.agent.review_policy.assert_not_called()
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertEqual(self.agent.passes, [])
+
+    def test_policy_change_interrupted_slot_preserves_prior_unacknowledged_receipt(self):
+        self.policy_fixture()
+        self.commit()
+        receipt = self.clock.record["dispatch"]["receipt"]
+        self.assertIsNotNone(receipt)
+        self.prepare_policy(3)
+        with mock.patch("source_dispatch._place", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                self.commit()
+        self.reopen_policy()
+        self.control.acknowledge.side_effect = lambda _: None
+        self.poll()
+        self.control.acknowledge.assert_called_once_with(receipt)
+        self.assertEqual(self.clock.record["dispatch"]["receipt"], receipt)
+        self.assertEqual(self.clock.view()["assignmentRevision"], 2)
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertFalse(self.clock.view()["policyPending"])
+        self.assertEqual(self.agent.passes, [])
+
+    def test_policy_change_interruption_before_commit_requires_fresh_review(self):
+        self.policy_fixture()
+        self.interrupt = "before"
+        approval = self.preview()
+        with self.assertRaises(RuntimeError):
+            self.act("schedule-apply-policy", approval=approval)
+        self.assertTrue(self.clock.view()["policyPending"])
+        with self.assertRaises(ValueError):
+            self.act("schedule-release")
+        self.interrupt = ""
+        self.reopen_policy()
+        self.poll()
+        self.assertEqual(self.control.pin, self.base_pin)
+        self.assertFalse(self.clock.view()["policyPending"])
+        self.assertTrue(self.clock.view()["hold"])
+        self.agent.apply_policy.assert_called_once()
+        with self.assertRaises(ValueError):
+            self.act("schedule-apply-policy", approval=approval)
+        self.commit()
+        self.assertEqual(self.agent.apply_policy.call_count, 2)
+        self.assertEqual(self.clock.view()["assignmentRevision"], 2)
+
+    def test_policy_change_lost_reply_recovers_once_without_fetching_an_order(self):
+        self.policy_fixture()
+        self.interrupt = "after"
+        with self.assertRaises(RuntimeError):
+            self.commit()
+        first = self.agent.apply_policy.call_args
+        actual = self.agent.schedule_status()
+        self.assertTrue(self.clock.view()["policyPending"])
+        self.interrupt = ""
+        self.reopen_policy()
+        self.poll()
+        self.assertEqual(self.clock.error, "")
+        self.assertEqual(self.agent.apply_policy.call_args, first)
+        self.assertEqual(self.agent.apply_policy.call_count, 2)
+        self.assertEqual(self.agent.schedule_status(), actual)
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.control.assignment.assert_not_called()
+        self.assertFalse(self.clock.view()["policyPending"])
+        self.reopen_policy()
+        self.poll()
+        self.assertEqual(self.agent.apply_policy.call_count, 2)
+        self.control.acknowledge.assert_called_once()
+        self.assertEqual(self.agent.passes, [])
+
+    def test_policy_change_expired_lost_reply_cannot_replay_or_arm(self):
+        self.policy_fixture()
+        self.commit()
+        self.poll()
+        self.control.acknowledge.reset_mock()
+        raw = self.prepare_policy(3)
+        self.interrupt = "after"
+        with self.assertRaises(RuntimeError):
+            self.commit()
+        self.interrupt = ""
+        self.reopen_policy()
+        with mock.patch("source_dispatch.time.time", return_value=self.now + 3600):
+            self.poll()
+            self.assertEqual(self.clock.error, "")
+            self.assertEqual(self.control.pin, raw)
+            self.assertTrue(self.clock.view()["hold"])
+            self.assertFalse(self.clock.view()["acknowledged"])
+            self.assertFalse(self.clock.view()["enabled"])
+            self.assertEqual(self.agent.apply_policy.call_count, 2)
+            self.control.acknowledge.assert_not_called()
+            self.assertIsNone(self.clock.record["dispatch"]["receipt"])
+            self.assertEqual(self.agent.passes, [])
+            with self.assertRaises(ValueError):
+                self.clock.dispatch.admit()
+
+    def test_policy_change_spare_and_installed_slots_fail_closed_on_drift(self):
+        self.policy_fixture()
+        spare = self.app.dir / "policy-0.json"
+        spare.write_bytes(b"not owned")
+        spare.chmod(0o600)
+        with self.assertRaises(ValueError):
+            self.commit()
+        self.assertEqual(spare.read_bytes(), b"not owned")
+        spare.unlink()
+        spare.symlink_to(self.app.path)
+        with self.assertRaises(ValueError):
+            self.commit()
+        self.agent.apply_policy.assert_not_called()
+        spare.unlink()
+        self.commit()
+        self.prepare_policy(3)
+        self.commit()
+        self.prepare_policy(4)
+        spare.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.commit()
+        self.assertEqual(spare.read_bytes(), b"changed")
+        self.agent.policy_file.write_bytes(b"other")
+        self.poll()
+        self.assertEqual(self.clock.view()["phase"], "BLOCKED")
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertEqual(self.agent.passes, [])
+
+    def test_policy_change_unrelated_schedule_cannot_finish_local_transaction(self):
+        self.policy_fixture()
+        self.interrupt = "after"
+        with self.assertRaises(RuntimeError):
+            self.commit()
+        self.agent.schedule["config"]["assignmentDigest"] = "2" * 64
+        self.interrupt = ""
+        self.reopen_policy()
+        self.poll()
+        self.assertEqual(self.clock.view()["phase"], "BLOCKED")
+        self.assertTrue(self.clock.view()["policyPending"])
+        self.assertEqual(self.control.pin, self.base_pin)
+        self.control.select_reviewed.assert_not_called()
+        self.control.acknowledge.assert_not_called()
+        self.assertEqual(self.agent.passes, [])
+
     def observe_fixture(self):
         patch = mock.patch("source_dispatch.time", wraps=time)
         self.timer = patch.start()

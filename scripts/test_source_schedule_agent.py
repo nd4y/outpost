@@ -23,6 +23,10 @@ def encoded(value, length=32):
     return base64.b64encode(bytes([value]) * length).decode()
 
 
+def signed(fields):
+    return base64.b64encode(json.dumps(fields, separators=(",", ":")).encode()).decode()
+
+
 def write(path, document):
     path.write_bytes(json.dumps(document, separators=(",", ":")).encode())
     path.chmod(0o600)
@@ -94,6 +98,12 @@ class SourceScheduleAgentTests(unittest.TestCase):
         elif command == "source-schedule-status":
             self.assertTrue(self.schedule.is_file())
             result = self.status
+        elif command in ("source-schedule-policy-preview", "source-schedule-policy-apply"):
+            flag, file = args
+            self.assertEqual((flag, file.parent, kwargs["env"]), ("--input", self.checkpoints, {}))
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+            self.changes.append((command, adapter.decode(file.read_bytes())))
+            result = self.policy_reply()
         elif command in ("source-schedule-set", "source-schedule-pass"):
             flag, file = args
             self.assertEqual((flag, file.parent), ("--input", self.checkpoints))
@@ -140,9 +150,6 @@ class SourceScheduleAgentTests(unittest.TestCase):
                      updatedUnix=self.now, enabled=False, hold=True, blocked=False, phase="PAUSED",
                      nextUnix=config["startUnix"], lastSequence=0, attempts=0, signature=encoded(3, 64))
 
-        def signed(fields):
-            return base64.b64encode(json.dumps(fields, separators=(",", ":")).encode()).decode()
-
         result = dict(format="outpost-source-observation-result-1", document=signed(value))
 
         def sign(argv, **kwargs):
@@ -163,6 +170,9 @@ class SourceScheduleAgentTests(unittest.TestCase):
             observe = self.agent.observe_assignment
             self.assertEqual(observe(config, service, 15, True, False), result["document"])
             self.assertFalse(cli.call_args.args[0][-1].exists())
+            self.agent.policy_file = policy
+            with mock.patch("source_control.POLICY", policy.with_name("unused.json")):
+                self.assertEqual(observe(config, service, 15, True, False), result["document"])
             for change in (dict(orderDigest="0" * 64), dict(source=self.profile), dict(revision=True),
                            dict(localRevision=2), dict(hold=False), dict(blocked=True), dict(phase="RUNNING"),
                            dict(observedUnix=now - 1), dict(observedUnix=now + 1), dict(updatedUnix=self.now - 1),
@@ -179,6 +189,163 @@ class SourceScheduleAgentTests(unittest.TestCase):
                 observe(config, service, 15, True, False)
             self.assertEqual(cli.call_count, before)
             self.assertFalse(list(self.checkpoints.iterdir()))
+
+    def policy_fixture(self):
+        self.agent.schedule_owned = True
+        root = self.checkpoints.parent
+        policy = dict(node=self.receiver, ingress=[self.grant], revision=1, notBefore=self.now - 100,
+                      expiresUnix=self.now + 3600, domains=[dict(trust=self.grant["trust"])])
+        self.previous = write(root / "previous.json", policy)
+        self.candidate = write(root / "candidate.json", dict(policy, revision=3))
+        self.agent.policy_file = self.previous
+        previous = hashlib.sha256(self.previous.read_bytes()).hexdigest()
+        digest = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
+        service = "9" * 64
+        expected = dict(self.config, revision=4, enabled=False, startUnix=self.now + 900,
+                        assignmentService=service, assignmentPolicy=previous, assignmentDigest="7" * 64,
+                        assignmentRevision=2, assignmentAppliedUnix=self.now, assignmentUntilUnix=self.now + 3600)
+        self.status.update(config=expected, phase="PAUSED", nextUnix=expected["startUnix"],
+                           attempts=2, passID=self.pass_id, lastSequence=1, lastGeneration=self.generation,
+                           lastCompletedUnix=self.now - 1)
+        write(self.schedule, self.status)
+        scope = dict(tenant=self.grant["tenant"], node=self.receiver, domain=self.domain, source=self.grant["source"],
+                     profile=self.profile, operationId=self.operation, revision=5)
+        self.order = dict(scope, format="outpost-source-assignment-1", service=service, publicKey=encoded(4),
+                          configurationDigest=digest, actor="8" * 64, enabled=False, intervalMinutes=30,
+                          issuedUnix=self.now + 1, expiresUnix=self.now + 1800, signature=encoded(4, 64))
+        document = signed(self.order)
+        order_digest = hashlib.sha256(base64.b64decode(document)).hexdigest()
+        self.args = (self.candidate, document, expected, service, 15)
+        self.request = dict(format="outpost-source-policy-review-input-1", service=service,
+                            previousFile=str(self.previous), configurationFile=str(self.candidate),
+                            minimumMinutes=15, document=document, expected=expected)
+        self.preview = dict(format="outpost-source-policy-review-1", previousDigest=previous,
+                            configurationDigest=digest, previousRevision=1, configurationRevision=3,
+                            orderDigest=order_digest, operationId=self.operation, revision=5,
+                            expiresUnix=self.order["expiresUnix"], approval="6" * 64)
+        applied = self.now + 2
+        config = dict(expected, revision=5, intervalSeconds=1800, startUnix=applied + 1800,
+                      assignmentPolicy=digest, assignmentDigest=order_digest, assignmentRevision=5,
+                      assignmentAppliedUnix=applied, assignmentUntilUnix=self.order["expiresUnix"])
+        self.installed = dict(self.status, config=config, nextUnix=config["startUnix"], updatedUnix=applied)
+        self.receipt = dict(scope, format="outpost-source-assignment-receipt-1", orderDigest=order_digest,
+                            localRevision=5, appliedUnix=applied, signature=encoded(5, 64))
+        self.result = dict(format="outpost-source-assignment-result-1", status=self.installed,
+                           receipt=signed(self.receipt))
+        self.policy_reply = lambda: self.preview
+
+    def test_policy_review_private_input_and_paused_apply_replay(self):
+        self.policy_fixture()
+        before = self.schedule.read_bytes()
+        self.agent.policy_file = None
+        with mock.patch("source_control.POLICY", self.previous):
+            self.assertEqual(self.agent.review_policy(*self.args), self.preview)
+        self.assertIsNone(self.agent.policy_file)
+        self.assertEqual(before, self.schedule.read_bytes())
+        self.agent.policy_file = self.previous
+        approval = self.preview["approval"]
+
+        def commit():
+            self.status = self.installed
+            write(self.schedule, self.status)
+            return self.result
+
+        self.policy_reply = commit
+        for _ in range(2):
+            self.assertEqual(self.agent.apply_policy(*self.args, approval), (self.installed, self.result["receipt"]))
+            self.assertEqual(self.agent.policy_file, self.previous)
+        self.assertEqual(self.changes, [("source-schedule-policy-preview", self.request)] +
+                         [("source-schedule-policy-apply", dict(self.request, approval=approval))] * 2)
+        self.assertEqual(list(self.checkpoints.iterdir()), [])
+        self.agent.policy_file = self.candidate
+        request, *_ = self.agent._assignment_input(self.args[1], self.installed["config"], self.args[3], 15)
+        self.assertEqual(request["configurationFile"], str(self.candidate))
+
+    def test_policy_review_refuses_wrong_binding_or_unpaused_order_before_preview(self):
+        self.policy_fixture()
+        path, document, expected, service, minimum = self.args
+        review = self.agent.review_policy
+        for patch in (dict(enabled=True), dict(revision=2), dict(tenant=self.domain), dict(profile=self.domain),
+                      dict(node=self.domain), dict(source=self.domain), dict(domain=self.profile),
+                      dict(service=self.profile), dict(configurationDigest=self.domain),
+                      dict(expiresUnix=self.now + 3601), dict(issuedUnix=self.now + 100)):
+            with self.subTest(patch=patch), self.assertRaises(RuntimeError):
+                review(path, signed(dict(self.order, **patch)), expected, service, minimum)
+        for patch in (dict(enabled=True), dict(assignmentPolicy=self.domain), dict(assignmentService=self.domain)):
+            with self.assertRaises(RuntimeError):
+                review(path, document, dict(expected, **patch), service, minimum)
+        for invalid in ("", "A" * 64, None, "a" * 63):
+            with self.assertRaises(RuntimeError):
+                self.agent.apply_policy(*self.args, invalid)
+        with self.assertRaises(RuntimeError):
+            review(path, document, expected, service, 31)
+        with self.assertRaises(RuntimeError):
+            review(path, "", expected, service, minimum)
+        with self.assertRaises(RuntimeError):
+            review(self.previous, document, expected, service, minimum)
+        candidate = adapter.decode(path.read_bytes())
+        for patch in (dict(revision=1), dict(revision=1 << 53), dict(notBefore=self.now - 101),
+                      dict(node=self.profile), dict(ingress=[]), dict(domains=[])):
+            write(path, dict(candidate, **patch))
+            new_order = dict(self.order, configurationDigest=hashlib.sha256(path.read_bytes()).hexdigest())
+            with self.subTest(patch=patch), self.assertRaises(RuntimeError):
+                review(path, signed(new_order), expected, service, minimum)
+        path.unlink()
+        with self.assertRaises(RuntimeError):
+            review(*self.args)
+        self.assertFalse(self.commands)
+
+    def test_policy_review_rechecks_preview_fields_files_and_status(self):
+        self.policy_fixture()
+        for patch in (dict(previousDigest=self.domain), dict(configurationDigest=self.domain),
+                      dict(previousRevision=True), dict(configurationRevision=2), dict(orderDigest=self.domain),
+                      dict(operationId=self.profile), dict(revision=3), dict(expiresUnix=self.now + 300),
+                      dict(approval="bad"), dict(path="private")):
+            self.policy_reply = lambda: dict(self.preview, **patch)
+            with self.subTest(patch=patch), self.assertRaisesRegex(RuntimeError, "^source operation failed$"):
+                self.agent.review_policy(*self.args)
+        for path in (self.previous, self.candidate):
+            original = path.read_bytes()
+
+            def change_file():
+                path.write_bytes(original + b" ")
+                return self.preview
+
+            self.policy_reply = change_file
+            with self.assertRaises(RuntimeError):
+                self.agent.review_policy(*self.args)
+            path.write_bytes(original)
+
+        def change_status():
+            self.status.update(attempts=3)
+            return self.preview
+
+        self.policy_reply = change_status
+        with self.assertRaises(RuntimeError):
+            self.agent.review_policy(*self.args)
+        self.assertEqual(self.agent.policy_file, self.previous)
+        self.assertEqual(list(self.checkpoints.iterdir()), [])
+
+    def test_policy_apply_checks_receipt_and_durable_readback(self):
+        self.policy_fixture()
+        approval = self.preview["approval"]
+        self.policy_reply = lambda: self.result
+        with self.assertRaises(RuntimeError):
+            self.agent.apply_policy(*self.args, approval)
+        self.status = self.installed
+        self.policy_reply = lambda: dict(self.result, status=dict(self.installed, attempts=3))
+        with self.assertRaises(RuntimeError):
+            self.agent.apply_policy(*self.args, approval)
+        for patch in (dict(localRevision=4), dict(orderDigest=self.domain), dict(operationId=self.profile),
+                      dict(domain=self.profile), dict(source=self.domain), dict(revision=2)):
+            self.policy_reply = lambda: dict(self.result, receipt=signed(dict(self.receipt, **patch)))
+            with self.subTest(patch=patch), self.assertRaises(RuntimeError):
+                self.agent.apply_policy(*self.args, approval)
+        self.failure = "source-schedule-policy-apply"
+        with self.assertRaises(RuntimeError):
+            self.agent.apply_policy(*self.args, approval)
+        self.assertEqual(self.agent.policy_file, self.previous)
+        self.assertEqual(list(self.checkpoints.iterdir()), [])
 
     def test_schedule_owned_is_explicit_and_never_part_of_manual_capture(self):
         self.assertEqual(self.agent.validate(), 1 << 20)

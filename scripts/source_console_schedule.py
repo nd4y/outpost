@@ -15,7 +15,8 @@ from source_console_agent import identifier, integer, require, validate_schedule
 
 FORMAT = "outpost-console-schedule-1"
 ACTIONS = ("schedule-create", "schedule-enable", "schedule-pause",
-           "schedule-delegate", "schedule-hold", "schedule-release")
+           "schedule-delegate", "schedule-hold", "schedule-release",
+           "schedule-review-policy", "schedule-apply-policy")
 
 
 def owner(state, allowed, authority=None):
@@ -25,7 +26,7 @@ def owner(state, allowed, authority=None):
     record = state["schedulePlan"]
     keys = {"format", "selected", "plan", "policy", "current", "desired", "inFlight"}
     require(allowed and state["phase"] in ("READY", "COMPLETE")
-            and set(record) in (keys, keys | {"dispatch"})
+            and set(record) in (keys, keys | {"dispatch"}, keys | {"dispatch", "policyChange"})
             and record["format"] == FORMAT and record["selected"] == state["selected"]
             and record["plan"] == state["plan"])
     if record["inFlight"] is not None:
@@ -197,11 +198,15 @@ class ConsoleSchedule:
     def act(self, fields):
         action = fields["action"]
         require(action in ACTIONS)
-        if action in ("schedule-hold", "schedule-release"):
+        if action in ("schedule-hold", "schedule-release", "schedule-review-policy", "schedule-apply-policy"):
             require(self.delegated and self.dispatch is not None)
             self.check_at = 0.0
             if action == "schedule-hold":
                 self.dispatch.hold()
+            elif action == "schedule-review-policy":
+                self.dispatch.preview_policy()
+            elif action == "schedule-apply-policy":
+                self.dispatch.apply_policy(fields["approval"])
             else:
                 self.dispatch.release()
             self.error = ""

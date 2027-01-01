@@ -370,6 +370,231 @@ class SourceControlTests(unittest.TestCase):
                 action()
             self.reply.length = None
 
+    # Transport fixtures exercise bounded envelopes and bindings. The policy
+    # and order signatures themselves belong to the separate Go verifier.
+    def successor(self, **changes):
+        policy = dict(json.loads(self.raw), format="outpost-control-1", revision=43,
+                      signature=base64.b64encode(bytes(64)).decode())
+        return json.dumps({**policy, **changes}).encode()
+
+    def delivery(self, policy, **changes):
+        grant = json.loads(self.config.authority)
+        order = dict(format="outpost-source-assignment-1", service="1" * 64,
+                     publicKey=base64.b64encode(bytes(32)).decode(), tenant=self.tenant,
+                     node=self.receiver, domain=grant["trust"]["domain"], source=grant["source"],
+                     profile=grant["profile"], configurationDigest=hashlib.sha256(policy).hexdigest(),
+                     operationId="2" * 64, actor="3" * 64, revision=2, enabled=False,
+                     intervalMinutes=30, issuedUnix=int(time.time()) - 10, expiresUnix=grant["expiresUnix"],
+                     signature=base64.b64encode(bytes(64)).decode())
+        document = base64.b64encode(json.dumps({**order, **changes}).encode()).decode()
+        return json.dumps(dict(format="outpost-source-assignment-delivery-1", document=document)).encode()
+
+    def slot(self, name, policy):
+        path = self.root / name
+        path.write_bytes(policy)
+        path.chmod(0o600)
+        return path, hashlib.sha256(policy).hexdigest()
+
+    def test_candidate_reads_paused_successor_without_unblocking_or_ack(self):
+        raw = self.successor()
+        self.reply.read.return_value = raw
+        self.assertFalse(self.config.refresh())
+        before = self.config.marker.read_bytes()
+        self.config.persist = mock.Mock()
+        self.connect.reset_mock()
+        delivery = self.delivery(raw)
+        self.reply.read.side_effect = [raw, delivery]
+        self.assertEqual(self.config.candidate(), (raw, json.loads(delivery)["document"]))
+        self.connect.assert_called_once_with("control", 9443, context=self.config.tls, timeout=3)
+        path = f"/api/v1/tenants/{self.tenant}/nodes/{self.receiver}/domains/{'d' * 64}/source-schedule"
+        headers = {"Accept": "application/json"}
+        self.assertEqual(self.client.request.call_args_list, [
+            mock.call("GET", "/v1/config/" + self.receiver, headers=headers),
+            mock.call("GET", path + "/assignment", headers=headers)])
+        self.assertEqual(self.reply.read.call_args_list, [mock.call(control.LIMIT + 1), mock.call((16 << 10) + 1)])
+        self.client.close.assert_called_once()
+        self.assertTrue(self.config.blocked)
+        self.assertEqual((self.config.pin, self.config.revision), (self.raw, 42))
+        self.assertEqual(self.config.marker.read_bytes(), before)
+        self.config.persist.assert_not_called()
+        for action in (self.config.assignment, lambda: self.config.acknowledge("e30=")):
+            with self.assertRaises(ValueError):
+                action()
+        self.assertEqual(self.client.request.call_count, 2)
+
+    def test_candidate_rejects_replaced_grant_wrong_scope_and_non_successor(self):
+        grant = json.loads(self.config.authority)
+        for change in (dict(revision=42), dict(revision=1), dict(revision=True), dict(revision=43.0),
+                       dict(node="5" * 64), dict(format="other"), dict(signature=""),
+                       dict(ingress=[grant, grant]), dict(ingress=[dict(grant, source="5" * 64)]),
+                       dict(ingress=[dict(grant, trust=dict(grant["trust"], epoch=True))]),
+                       dict(ingress=[dict(reversed(list(grant.items())))]),
+                       dict(notBefore=grant["expiresUnix"] - 1), dict(expiresUnix=2),
+                       dict(domains=[dict(trust=grant["trust"]), dict(trust={"domain": "1" * 64})]),
+                       dict(domains=[dict(trust=grant["trust"], offlineUntilUnix=2)])):
+            before = self.client.request.call_count
+            self.reply.read.side_effect = [self.successor(**change)]
+            with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
+                self.config.candidate()
+            self.assertEqual(self.client.request.call_count, before + 1)
+        raw = self.successor()
+        for change in (dict(enabled=True), dict(enabled=0), dict(domain="1" * 64), dict(tenant="1" * 64),
+                       dict(source="1" * 64), dict(node="1" * 64), dict(profile="1" * 64),
+                       dict(configurationDigest="1" * 64), dict(expiresUnix=grant["expiresUnix"] + 1),
+                       dict(issuedUnix=grant["expiresUnix"] - 1), dict(expiresUnix=int(time.time()) - 1),
+                       dict(signature=""), dict(extra=1)):
+            self.reply.read.side_effect = [raw, self.delivery(raw, **change)]
+            with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
+                self.config.candidate()
+        self.assertFalse(self.config.marker.exists())
+        self.assertEqual(self.config.pin, self.raw)
+
+    def test_candidate_transport_is_bounded_and_fails_closed(self):
+        raw = self.successor()
+        delivery = self.delivery(raw)
+        for status in (301, 403, 404, 503):
+            self.reply.status = status
+            with self.assertRaises(ValueError):
+                self.config.candidate()
+        self.reply.status = 200
+        for first, second in ((raw, TimeoutError), (raw, ssl.SSLError), (raw, b'{}'),
+                              (raw, b'{"format":"outpost-source-assignment-delivery-1","document":""}'),
+                              (raw, delivery.ljust((16 << 10) + 1)), (raw.ljust(control.LIMIT + 1), delivery)):
+            self.reply.read.side_effect = [first, second]
+            with self.assertRaises(ValueError):
+                self.config.candidate()
+        self.reply.length = control.LIMIT + 1
+        self.reply.read.reset_mock()
+        with self.assertRaises(ValueError):
+            self.config.candidate()
+        self.reply.read.assert_not_called()
+        large = raw.ljust(control.LIMIT)
+        envelope = self.delivery(large)
+        self.reply.length = len(large)
+        self.reply.getheader.side_effect = lambda name: {
+            "Content-Type": "application/json", "Content-Length": str(self.reply.length)}.get(name)
+
+        def body(size):
+            if size == control.LIMIT + 1:
+                self.reply.length = len(envelope)
+                return large
+            return envelope
+
+        self.reply.read.side_effect = body
+        self.assertEqual(self.config.candidate()[0], large)
+        self.assertEqual(self.client.close.call_count, self.connect.call_count)
+
+    def test_candidate_rechecks_local_files_and_expiry_during_download(self):
+        raw = self.successor()
+        for path in (self.policy, self.root / "authority.json"):
+            saved = path.read_bytes()
+            for during_policy in (True, False):
+                def change(size):
+                    if (size == control.LIMIT + 1) == during_policy:
+                        path.write_bytes(saved + b"\n")
+                    return raw if size == control.LIMIT + 1 else self.delivery(raw)
+
+                self.reply.read.side_effect = change
+                with self.assertRaises(ValueError):
+                    self.config.candidate()
+                path.write_bytes(saved)
+        end = self.config.end
+        self.reply.read.side_effect = [raw, self.delivery(raw)]
+        with mock.patch.object(control.time, "time", side_effect=[end - 1, end - 1, end]), self.assertRaises(ValueError):
+            self.config.candidate()
+        before = self.connect.call_count
+        with mock.patch.object(control.time, "time", return_value=end), self.assertRaises(ValueError):
+            self.config.candidate()
+        self.assertEqual(self.connect.call_count, before)
+
+    def test_select_reviewed_requires_match_before_offline_restart(self):
+        raw = self.successor()
+        path, digest = self.slot("policy-0.json", raw)
+        self.config.select_reviewed(path, digest)
+        self.assertEqual((self.config.pin, self.config.revision, self.config.policy_path), (raw, 43, path))
+        self.assertTrue(self.config.blocked)
+        self.assertTrue(console.read(self.config.marker)["blocked"])
+        self.assertEqual(self.policy.read_bytes(), self.raw)
+        self.connect.assert_not_called()
+        self.client.request.side_effect = TimeoutError
+        self.assertFalse(self.config.refresh())
+        for blocked in (True, False):
+            restarted = self.open_control()
+            self.assertEqual(restarted.pin, self.raw)
+            restarted.persist = mock.Mock()
+            restarted.select_reviewed(path, digest, restore=True)
+            self.assertIs(restarted.blocked, blocked)
+            self.assertIs(restarted.refresh(), not blocked)
+            restarted.persist.assert_not_called()
+            if blocked:
+                self.client.request.side_effect = None
+                self.reply.read.return_value = raw
+                self.assertTrue(self.config.refresh())
+                self.client.request.side_effect = TimeoutError
+        next_raw = self.successor(revision=44)
+        restarted.select_reviewed(*self.slot("policy-1.json", next_raw))
+        restarted.persist.assert_called_once_with(restarted.marker, {"blocked": True})
+        self.assertTrue(restarted.blocked)
+        self.assertEqual(restarted.pin, next_raw)
+        with self.assertRaises(ValueError):
+            restarted.select_reviewed(path, digest)
+        self.assertEqual(self.policy.read_bytes(), self.raw)
+
+    def test_reviewed_policy_is_private_pinned_and_rechecked(self):
+        raw = self.successor()
+        path, digest = self.slot("policy-0.json", raw)
+        other, _ = self.slot("policy-2.json", raw)
+        alias = self.root / "policy-1.json"
+        alias.symlink_to(path)
+        for target, claimed in ((path, "0" * 64), (other, digest), (alias, digest), (path.name, digest)):
+            with self.assertRaises(ValueError):
+                self.config.select_reviewed(target, claimed)
+        alias.unlink()
+        alias.hardlink_to(path)
+        with self.assertRaises(ValueError):
+            self.config.select_reviewed(path, digest)
+        alias.unlink()
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.config.select_reviewed(path, digest)
+        path.chmod(0o600)
+        for change in (dict(node="5" * 64), dict(ingress=[]), dict(revision=42)):
+            args = self.slot("policy-1.json", self.successor(**change))
+            with self.assertRaises(ValueError):
+                self.config.select_reviewed(*args, restore=True)
+        with mock.patch.object(self.config, "persist", side_effect=OSError), self.assertRaises(ValueError):
+            self.config.select_reviewed(path, digest)
+        self.assertTrue(self.config.blocked)
+        self.assertEqual(self.config.pin, self.raw)
+        self.assertFalse(self.config.marker.exists())
+        self.config.select_reviewed(path, digest)
+        self.reply.read.return_value = raw
+        for drift in (path, self.policy, self.root / "authority.json"):
+            self.assertTrue(self.config.refresh())
+            saved = drift.read_bytes()
+            drift.write_bytes(saved + b"\n")
+            before = self.connect.call_count
+            with self.assertRaises(ValueError):
+                self.config.assignment()
+            self.assertFalse(self.config.refresh())
+            self.assertEqual(self.connect.call_count, before)
+            drift.write_bytes(saved)
+
+    def test_expired_reviewed_pin_can_only_be_restored_for_review(self):
+        expired = self.successor(expiresUnix=2)
+        args = self.slot("policy-0.json", expired)
+        with self.assertRaises(ValueError):
+            self.config.select_reviewed(*args)
+        self.config.select_reviewed(*args, restore=True)
+        self.assertFalse(self.config.marker.exists())
+        self.assertFalse(self.config.refresh())
+        self.connect.assert_not_called()
+        raw = self.successor(revision=44)
+        self.reply.read.side_effect = [raw, self.delivery(raw)]
+        self.assertEqual(self.config.candidate()[0], raw)
+        self.assertTrue(self.config.blocked)
+        self.assertEqual(self.config.pin, expired)
+
     def test_endpoint_is_https_origin_only(self):
         for value in ("http://control", "https://user@control", "https://control/other",
                       "https://control:0", "https://control?", "https://control#frag", "https://control\\host"):

@@ -4,14 +4,16 @@ import hashlib
 from html import escape
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import ssl
+import stat
 import time
 from urllib.parse import urlsplit
 
-from source_console_agent import (absolute, decode, identifier, integer, observation_data,
-                                  private, read, receiver_window, require)
+from source_console_agent import (absolute, assignment_metadata, binary, decode, identifier,
+                                  integer, observation_data, private, read, receiver_window, require)
 
 
 PRIVATE = Path("/private")
@@ -33,6 +35,22 @@ def schedule_document(value):
     return value
 
 
+def bounded_body(reply, limit):
+    require(reply.status == 200 and reply.getheader("Content-Type") == "application/json"
+            and reply.getheader("Content-Encoding") is None)
+    length = reply.length
+    declared = reply.getheader("Content-Length")
+    transfer = reply.getheader("Transfer-Encoding")
+    require(transfer is None or transfer == "chunked" and declared is None and length is None)
+    if declared is not None:
+        require(re.fullmatch("[1-9][0-9]{0,6}", declared) and int(declared) == length)
+    if length is not None:
+        integer(length, 1, limit)
+    raw = reply.read(limit + 1)
+    require(0 < len(raw) <= limit and (length is None or length == len(raw)))
+    return raw
+
+
 def origin(value):
     require(value.isascii() and all(32 < ord(c) < 127 for c in value))
     url = urlsplit(value)
@@ -47,7 +65,8 @@ class PinnedControl:
         self.host, self.port = origin(endpoint)
         self.marker = directory / "control-status.json"
         self.persist = persist
-        self.pin = read(absolute(POLICY), LIMIT)
+        self.policy_path = absolute(POLICY)
+        self.pin = self._original = read(self.policy_path, LIMIT)
         policy = decode(self.pin)
         self.authority = read(absolute(PRIVATE / "authority.json"), 16 << 10)
         grant = decode(self.authority)
@@ -76,6 +95,93 @@ class PinnedControl:
                 and local["caFile"] == str(PRIVATE / "ca.crt")
                 and bootstrap["profile"]["copyTargets"] == [self.receiver])
 
+    def _slot(self, path):
+        root = self.marker.parent
+        require(str(path) in (str(root / "policy-0.json"), str(root / "policy-1.json")))
+        info = absolute(root).lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o700)
+        return read(absolute(path), LIMIT)
+
+    def _local_pin(self):
+        require(read(absolute(POLICY), LIMIT) == self._original
+                and read(absolute(PRIVATE / "authority.json"), 16 << 10) == self.authority)
+        active = self._original if self.policy_path == POLICY else self._slot(self.policy_path)
+        require(active == self.pin)
+
+    def _successor(self, raw):
+        policy, grant = decode(raw), decode(self.authority)
+        require(policy["format"] in ("outpost-control-1", "outpost-control-2")
+                and policy["node"] == self.receiver and policy["ingress"] == [grant]
+                and len(policy["domains"]) == 1)
+        binary(policy["signature"], 64)
+        # A Go RawMessage preserves the grant bytes. JSON equality alone also
+        # accepts different encodings and even true in place of the integer 1.
+        parts = re.split(rb'"ingress"\s*:\s*\[\s*', raw, maxsplit=2)
+        require(len(parts) == 2 and parts[1].startswith(self.authority))
+        revision = integer(policy["revision"], self.revision + 1, (1 << 53) - 1)
+        start, end = receiver_window(policy, grant)
+        return revision, start, end
+
+    def interlock(self):
+        self.blocked = True
+        self.persist(self.marker, {"blocked": True})
+
+    def select_reviewed(self, path, digest, restore=False) -> None:
+        """Select only a slot already approved by the local schedule transaction."""
+        try:
+            require(type(restore) is bool and (not restore or self.policy_path == POLICY or self.blocked))
+            self._local_pin()
+            raw = self._slot(path)
+            require(hashlib.sha256(raw).hexdigest() == identifier(digest))
+            revision, start, end = self._successor(raw)
+            if not restore:
+                require(start <= time.time() < end)
+                self.interlock()
+            self.pin, self.policy_path = raw, Path(path)
+            self.revision, self.start, self.end = revision, start, end
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            raise ValueError("invalid reviewed receiver policy") from None
+
+    def _schedule_path(self, grant):
+        tenant = identifier(grant["tenant"])
+        domain = identifier(grant["trust"]["domain"])
+        return f"/api/v1/tenants/{tenant}/nodes/{self.receiver}/domains/{domain}/source-schedule"
+
+    def candidate(self) -> tuple[bytes, str]:
+        """Read a proposed policy and paused order. Go verifies both signatures and the service pin."""
+        try:
+            self._local_pin()
+            grant = decode(self.authority)
+            require(integer(grant["notBefore"]) <= time.time() < integer(grant["expiresUnix"]))
+            path = self._schedule_path(grant)
+            client = http.client.HTTPSConnection(self.host, self.port, context=self.tls, timeout=3)
+            try:
+                client.request("GET", "/v1/config/" + self.receiver, headers={"Accept": "application/json"})
+                with client.getresponse() as reply:
+                    raw = bounded_body(reply, LIMIT)
+                _, start, end = self._successor(raw)
+                self._local_pin()
+                require(start <= time.time() < end)
+                client.request("GET", path + "/assignment", headers={"Accept": "application/json"})
+                with client.getresponse() as reply:
+                    envelope = decode(bounded_body(reply, 16 << 10))
+            finally:
+                client.close()
+            require(set(envelope) == {"format", "document"}
+                    and envelope["format"] == "outpost-source-assignment-delivery-1")
+            document = schedule_document(envelope["document"])
+            claimed = decode(base64.b64decode(document, validate=True))
+            order, _ = assignment_metadata(document, claimed["service"], hashlib.sha256(raw).hexdigest())
+            self._local_pin()
+            require(order["enabled"] is False and order["node"] == self.receiver
+                    and order["domain"] == grant["trust"]["domain"]
+                    and all(order[key] == grant[key] for key in ("tenant", "source", "profile"))
+                    and start <= order["issuedUnix"] <= time.time() < order["expiresUnix"] <= end)
+            return raw, document
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, http.client.HTTPException):
+            raise ValueError("invalid receiver policy candidate") from None
+
     def _pull(self):
         client = http.client.HTTPSConnection(self.host, self.port, context=self.tls, timeout=3)
         try:
@@ -102,13 +208,10 @@ class PinnedControl:
     def _schedule_pin(self):
         # A local read failure must never be treated as a network outage.
         try:
-            require(not self.blocked and read(absolute(POLICY), LIMIT) == self.pin
-                    and read(absolute(PRIVATE / "authority.json"), 16 << 10) == self.authority)
-            grant = decode(self.authority)
-            tenant = identifier(grant["tenant"])
-            domain = identifier(grant["trust"]["domain"])
+            require(not self.blocked)
+            self._local_pin()
             require(self.start <= time.time() < self.end)
-            return f"/api/v1/tenants/{tenant}/nodes/{self.receiver}/domains/{domain}/source-schedule"
+            return self._schedule_path(decode(self.authority))
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             raise ValueError("invalid source schedule policy") from None
 
@@ -126,19 +229,7 @@ class PinnedControl:
                         raise ObservationUnsupported()
                     if reply.status in (502, 503, 504):
                         return None
-                    require(reply.status == 200 and reply.getheader("Content-Type") == "application/json"
-                            and reply.getheader("Content-Encoding") is None)
-                    length = reply.length
-                    declared = reply.getheader("Content-Length")
-                    transfer = reply.getheader("Transfer-Encoding")
-                    require(transfer is None or transfer == "chunked" and declared is None and length is None)
-                    if declared is not None:
-                        require(re.fullmatch("[1-9][0-9]{0,4}", declared) and int(declared) == length)
-                    if length is not None:
-                        integer(length, 1, limit)
-                    raw = reply.read(limit + 1)
-                    require(0 < len(raw) <= limit and (length is None or length == len(raw)))
-                    return decode(raw)
+                    return decode(bounded_body(reply, limit))
             finally:
                 client.close()
         except (ssl.SSLError, ValueError, RecursionError):
@@ -193,12 +284,12 @@ class PinnedControl:
 
     def refresh(self):
         try:
-            require(read(absolute(POLICY), LIMIT) == self.pin
-                    and read(absolute(PRIVATE / "authority.json"), 16 << 10) == self.authority)
+            self._local_pin()
             require(self.start <= time.time() < self.end)
             self.status = self._pull()
+            self._local_pin()
             require(self.start <= time.time() < self.end)
-        except (ValueError, OSError):
+        except (ValueError, OSError, RuntimeError):
             self.status = "invalid"
         # A known disagreement survives restart. An outage cannot clear it.
         blocked = self.blocked if self.status == "offline" else self.status != "match"

@@ -36,6 +36,23 @@ func TestCLISourceObservationRequiresPrivateInputsOnly(t *testing.T) {
 	}
 }
 
+func TestCLISourcePolicyReviewRequiresPrivateInputsOnly(t *testing.T) {
+	dir := teststore.Root(t)
+	input := filepath.Join(dir, "request")
+	missing := filepath.Join(dir, "missing")
+	for _, name := range []string{"source-schedule-policy-preview", "source-schedule-policy-apply"} {
+		checkAssignmentFlags(t, name)
+		for _, body := range []string{`{}`, `{"format":"outpost-source-policy-review-input-1","approval":null}`, `{"format":"outpost-source-assignment-input-1","document":"e30="}`} {
+			if err := os.WriteFile(input, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := run(t.Context(), []string{name, "--bootstrap", missing, "--input", input}); !errors.Is(err, errUsage) {
+				t.Fatal("invalid review reached runtime", err)
+			}
+		}
+	}
+}
+
 func checkAssignmentFlags(t *testing.T, command string) {
 	t.Helper()
 	for _, args := range [][]string{

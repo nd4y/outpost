@@ -57,6 +57,161 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-17", "REQ-19"],
+    "internal/sourceagent/policy_review_linux_test.go",
+    "TestSourcePolicyReviewPreservesHistoryAndReplaysDurableReceipt",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "internal/sourceagent/policy_review_linux_test.go",
+    "TestSourcePolicyReviewRejectsChangedPolicyAndScope",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "internal/sourceagent/policy_review_linux_test.go",
+    "TestSourcePolicyReviewRechecksFilesOrderAndApproval",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "internal/sourceagent/policy_review_linux_test.go",
+    "TestSourcePolicyReviewRequiresPausedCurrentSchedule",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "internal/sourceagent/policy_review_linux_test.go",
+    "TestSourcePolicyReviewBlocksBusyAndUnreconciledCapture",
+  ],
+  [
+    ["REQ-45", "REQ-48"],
+    "internal/sourceagent/policy_review_linux_test.go",
+    "TestSourcePolicyReviewInputStrictFields",
+  ],
+  [
+    ["REQ-45", "REQ-48"],
+    "cmd/outpost/assignment_linux_test.go",
+    "TestCLISourcePolicyReviewRequiresPrivateInputsOnly",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_control.py",
+    "test_candidate_reads_paused_successor_without_unblocking_or_ack",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_control.py",
+    "test_candidate_rejects_replaced_grant_wrong_scope_and_non_successor",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "scripts/test_source_control.py",
+    "test_candidate_transport_is_bounded_and_fails_closed",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_control.py",
+    "test_candidate_rechecks_local_files_and_expiry_during_download",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_control.py",
+    "test_select_reviewed_requires_match_before_offline_restart",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_control.py",
+    "test_reviewed_policy_is_private_pinned_and_rechecked",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_control.py",
+    "test_expired_reviewed_pin_can_only_be_restored_for_review",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_policy_review_private_input_and_paused_apply_replay",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_policy_review_refuses_wrong_binding_or_unpaused_order_before_preview",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_schedule_agent.py",
+    "test_policy_review_rechecks_preview_fields_files_and_status",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_policy_apply_checks_receipt_and_durable_readback",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_rotates_two_slots_and_never_arms_capture",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_rejects_replaced_proposal_unknown_fields_and_stale_consent",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_needs_a_settled_checkpoint_and_exact_signed_pause",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_interrupted_slot_preserves_prior_unacknowledged_receipt",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_interruption_before_commit_requires_fresh_review",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_lost_reply_recovers_once_without_fetching_an_order",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_expired_lost_reply_cannot_replay_or_arm",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_spare_and_installed_slots_fail_closed_on_drift",
+  ],
+  [
+    ["REQ-17", "REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_policy_change_unrelated_schedule_cannot_finish_local_transaction",
+  ],
+  [
+    ["REQ-17", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_policy_review_requires_separate_confirmation_on_hold",
+  ],
+  [
+    ["REQ-17", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_policy_apply_shows_only_reviewed_fields_and_submits_approval",
+  ],
+  [
+    ["REQ-17", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_policy_pending_hides_release_review_and_apply",
+  ],
+  [
+    ["REQ-17", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_policy_review_rejects_stale_context_and_invalid_preview",
+  ],
+  [
     ["REQ-17", "REQ-37", "REQ-38", "REQ-40"],
     "internal/management/source_schedule_pairs_linux_test.go",
     "TestSourceScheduleHTTPIndependentPairs",

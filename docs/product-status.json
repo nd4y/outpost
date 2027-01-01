@@ -1936,7 +1936,9 @@
         "internal/management/source_observation_linux.go",
         "internal/sourceorder/observation.go",
         "internal/sourceagent/observation_linux.go",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "internal/sourceagent/policy_review_linux.go",
+        "scripts/source_console_agent.py"
       ],
       "checks": [
         {
@@ -2106,10 +2108,122 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "source schedule dispatch isolates two receivers sharing one source profile"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewPreservesHistoryAndReplaysDurableReceipt"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewRejectsChangedPolicyAndScope"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewRechecksFilesOrderAndApproval"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewRequiresPausedCurrentSchedule"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewBlocksBusyAndUnreconciledCapture"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_reads_paused_successor_without_unblocking_or_ack"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_rejects_replaced_grant_wrong_scope_and_non_successor"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_rechecks_local_files_and_expiry_during_download"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_select_reviewed_requires_match_before_offline_restart"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_reviewed_policy_is_private_pinned_and_rechecked"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_expired_reviewed_pin_can_only_be_restored_for_review"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_review_private_input_and_paused_apply_replay"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_review_refuses_wrong_binding_or_unpaused_order_before_preview"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_review_rechecks_preview_fields_files_and_status"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_apply_checks_receipt_and_durable_readback"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_rotates_two_slots_and_never_arms_capture"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_rejects_replaced_proposal_unknown_fields_and_stale_consent"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_needs_a_settled_checkpoint_and_exact_signed_pause"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_interrupted_slot_preserves_prior_unacknowledged_receipt"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_interruption_before_commit_requires_fresh_review"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_lost_reply_recovers_once_without_fetching_an_order"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_expired_lost_reply_cannot_replay_or_arm"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_spare_and_installed_slots_fail_closed_on_drift"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_unrelated_schedule_cannot_finish_local_transaction"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_review_requires_separate_confirmation_on_hold"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_apply_shows_only_reviewed_fields_and_submits_approval"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_pending_hides_release_review_and_apply"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_review_rejects_stale_context_and_invalid_preview"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "A signed source observation can show a subsequent local hold, failure or last completed sequence without revising the installation receipt. A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. One control plane can schedule independent direct source and receiver pairs with separate scopes. One source process still owns one profile. Service rotation and reviewed migration after a policy change need separate coverage. Installation, long-outage and complete process-level acceptance."
+      "remaining": "A signed source observation can show a subsequent local hold, failure or last completed sequence without revising the installation receipt. A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. One control plane can schedule independent direct source and receiver pairs with separate scopes. One source process still owns one profile. A paused direct profile can adopt a higher signed policy with the same authority after local review. Changing service keys, grants or targets remains a separate provisioning task. Installation, long-outage and complete process-level acceptance."
     },
     {
       "id": "REQ-18",
@@ -2136,7 +2250,8 @@
         "cmd/outpost/peer_recovery_linux.go",
         "scripts/peer_recovery_console.py",
         "internal/generation/recovery_linux.go",
-        "internal/worker/state_linux.go"
+        "internal/worker/state_linux.go",
+        "internal/sourceagent/policy_review_linux.go"
       ],
       "checks": [
         {
@@ -2406,6 +2521,26 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_observation_stops_before_put_after_console_close"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewRequiresPausedCurrentSchedule"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_reads_paused_successor_without_unblocking_or_ack"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_select_reviewed_requires_match_before_offline_restart"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_expired_reviewed_pin_can_only_be_restored_for_review"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_expired_lost_reply_cannot_replay_or_arm"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2441,7 +2576,8 @@
         "internal/management/ui/journal.js",
         "internal/control/cache_linux.go",
         "internal/worker/recovery_linux.go",
-        "internal/recovery/executor_linux.go"
+        "internal/recovery/executor_linux.go",
+        "internal/sourceagent/policy_review_linux.go"
       ],
       "checks": [
         {
@@ -3811,6 +3947,42 @@
         {
           "path": "internal/worker/restore_control_linux_test.go",
           "name": "TestWorkerRestoreControlRejectsContradictorySignedState"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewPreservesHistoryAndReplaysDurableReceipt"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewBlocksBusyAndUnreconciledCapture"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_review_private_input_and_paused_apply_replay"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_apply_checks_receipt_and_durable_readback"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_rotates_two_slots_and_never_arms_capture"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_needs_a_settled_checkpoint_and_exact_signed_pause"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_interrupted_slot_preserves_prior_unacknowledged_receipt"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_interruption_before_commit_requires_fresh_review"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_lost_reply_recovers_once_without_fetching_an_order"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -8307,6 +8479,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "source schedule dispatch isolates two receivers sharing one source profile"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_transport_is_bounded_and_fails_closed"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -11463,7 +11639,8 @@
         "internal/management/source_observation_linux.go",
         "internal/sourceorder/observation.go",
         "internal/management/external_history_linux.go",
-        "internal/worker/reporting_linux.go"
+        "internal/worker/reporting_linux.go",
+        "internal/sourceagent/policy_review_linux.go"
       ],
       "checks": [
         {
@@ -12121,6 +12298,58 @@
         {
           "path": "internal/worker/external_history_upgrade_linux_test.go",
           "name": "TestWorkerExternalHistoryReportUpgradeActualCLI"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewRejectsChangedPolicyAndScope"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewRechecksFilesOrderAndApproval"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewInputStrictFields"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourcePolicyReviewRequiresPrivateInputsOnly"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_rejects_replaced_grant_wrong_scope_and_non_successor"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_transport_is_bounded_and_fails_closed"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_candidate_rechecks_local_files_and_expiry_during_download"
+        },
+        {
+          "path": "scripts/test_source_control.py",
+          "name": "test_reviewed_policy_is_private_pinned_and_rechecked"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_review_refuses_wrong_binding_or_unpaused_order_before_preview"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_policy_review_rechecks_preview_fields_files_and_status"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_rejects_replaced_proposal_unknown_fields_and_stale_consent"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_spare_and_installed_slots_fail_closed_on_drift"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_policy_change_unrelated_schedule_cannot_finish_local_transaction"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -13605,6 +13834,14 @@
         {
           "path": "internal/diskbudget/batch_linux_test.go",
           "name": "TestReserveBatchInvalidCompletionConservativelyCharged"
+        },
+        {
+          "path": "internal/sourceagent/policy_review_linux_test.go",
+          "name": "TestSourcePolicyReviewInputStrictFields"
+        },
+        {
+          "path": "cmd/outpost/assignment_linux_test.go",
+          "name": "TestCLISourcePolicyReviewRequiresPrivateInputsOnly"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -14378,6 +14615,22 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "source schedule dispatch isolates two receivers sharing one source profile"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_review_requires_separate_confirmation_on_hold"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_apply_shows_only_reviewed_fields_and_submits_approval"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_pending_hides_release_review_and_apply"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_policy_review_rejects_stale_context_and_invalid_preview"
         }
       ],
       "acceptance": ["AT-31"],

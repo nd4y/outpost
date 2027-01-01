@@ -316,6 +316,8 @@ class Console:
         expected = {"action", "confirm", "lang", "token"}
         if action == "configure":
             expected.add("profile")
+        elif action == "schedule-apply-policy":
+            expected.add("approval")
         elif action in ("schedule-create", "schedule-enable", "schedule-delegate"):
             expected.add("intervalMinutes")
             if action == "schedule-enable" and "startNow" in fields:
@@ -328,7 +330,8 @@ class Console:
             require(phase == "RUNNING" and action == "pause-capture")
             return self.manual.pause()
         if action in ("schedule-create", "schedule-enable", "schedule-pause",
-                      "schedule-delegate", "schedule-hold", "schedule-release"):
+                      "schedule-delegate", "schedule-hold", "schedule-release",
+                      "schedule-review-policy", "schedule-apply-policy"):
             require(self.scheduler is not None)
             return self.scheduler.act(fields)
         require(not self.scheduler or not self.scheduler.owned)
@@ -523,6 +526,8 @@ def application(args):
             if isinstance(app, Console):
                 for path in app.paths.values():
                     app.control.bind(read(path))
+                if app.scheduler and app.scheduler.delegated:
+                    app.scheduler.dispatch.restore_policy()
         except Exception:
             app.lock.close()
             raise
@@ -602,7 +607,7 @@ class Request(BaseHTTPRequestHandler):
                 self.server.app = app.submit(fields)
             else:
                 app.act(fields)
-        except (ValueError, KeyError, TypeError, RuntimeError):
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError):
             return self.reply(409, "Check the current source plan and reload.")
         return self.reply(303, location="/?lang=" + fields["lang"])
 

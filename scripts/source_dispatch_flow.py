@@ -68,7 +68,36 @@ def run(binary, revision, profile, endpoint, service, step):
                 return None
 
             app.control.acknowledge = drop_reply
-        poll()
+        if step >= 8:
+            check(app.control.revision == 2 and app.control.policy_path != source_control.POLICY
+                  and clock.agent.policy_file == app.control.policy_path, "reviewed policy lost on restart")
+        if step == 7:
+            # The original mount still holds revision 1. The updated policy
+            # and order must be reviewed together, even on the same endpoint.
+            check(clock.view()["hold"] and not app.control.refresh() and app.control.status == "changed",
+                  "unexpected policy or missing local hold")
+            poll()
+            before = clock.agent.schedule_status()
+            app.act(dict(action="schedule-review-policy", token=app.token(), lang="en", confirm="yes"))
+            review = clock.dispatch.view()["policyReview"]
+            check(review["previousRevision"] == 1 and review["configurationRevision"] == 2
+                  and review["previousDigest"] == before["config"]["assignmentPolicy"] and review["revision"] == 5,
+                  "preview identified the wrong policy or order")
+            check(clock.agent.schedule_status() == before and app.control.revision == 1
+                  and clock.view()["hold"] and not clock.record["dispatch"]["receipt"],
+                  "preview changed the installed schedule or pinned policy")
+            app.act(dict(action="schedule-apply-policy", token=app.token(), lang="en", confirm="yes",
+                         approval=review["approval"]))
+            check(app.control.revision == 2 and app.control.blocked and clock.record["dispatch"]["receipt"]
+                  and clock.record["policy"] == review["configurationDigest"]
+                  and not clock.job and not clock.record["inFlight"], "expected a paused, unconfirmed installation")
+            # Leave before polling. The next process must deliver this receipt
+            # with the reviewed pin and no implicit assignment fetch.
+        else:
+            if step == 8:
+                check(clock.view()["hold"] and clock.record["dispatch"]["receipt"]
+                      and not clock.view()["acknowledged"], "missing durable receipt under hold")
+            poll()
         if step == 2:
             check(clock.view()["acknowledged"] and not clock.record["dispatch"]["receipt"], "receipt replay")
             ready = wait_delivery("CURRENT", False)
@@ -76,33 +105,43 @@ def run(binary, revision, profile, endpoint, service, step):
             check(clock.view()["observationUnix"] == 0, "old delivery carried into emergency hold")
             poll()
             wait_delivery("CURRENT", True, ready)
-        if step in (3, 4):
-            # Revision 2 has superseded the installed order. No fetch or
+        if step in (3, 4, 9):
+            # A newer order has superseded the installation. No fetch or
             # implicit acknowledgement is allowed while the hold is in force.
             wait_delivery("FAILED", True)
-        if step == 4:
+            check(not clock.view()["enabled"] and clock.view()["assignmentRevision"] == (5 if step == 9 else 1),
+                  "incoming order bypassed the local hold")
+        if step in (4, 9):
             submit(server, "schedule-release")
             poll()
-        if step in (5, 6):
+        if step == 8:
+            check(not clock.record["dispatch"]["receipt"] and not app.control.blocked,
+                  "held receipt not delivered after restart")
+            wait_delivery("CURRENT", True)
+        if step in (5, 6, 10):
             wait_delivery("CURRENT", False)
         if step == 5:
             poll()
         status = clock.view()
-        if step in (1, 4):
+        if step in (1, 4, 7, 9):
             check(status["observationState"] == "NONE" and status["observationUnix"] == 0,
                   "unexpected observation without current consent")
-        check(status["delegated"] and not status["blocked"] and status["hold"] == (step in (2, 3)),
+        check(status["delegated"] and not status["blocked"] and status["hold"] == (step in (2, 3, 7, 8)),
               "delegated mode and local hold")
-        check(status["revision"] == (2, 3, 3, 3, 4, 5)[step - 1], "unexpected local revision")
-        check(status["assignmentRevision"] == (1, 1, 1, 1, 3, 4)[step - 1], "unexpected assignment")
+        check(status["revision"] == (2, 3, 3, 3, 4, 5, 6, 6, 6, 7)[step - 1], "unexpected local revision")
+        check(status["assignmentRevision"] == (1, 1, 1, 1, 3, 4, 5, 5, 5, 7)[step - 1], "unexpected assignment")
         check(status["attempts"] == 0 and not app.state["history"], "installation is not a backup")
-        check(status["acknowledged"] == (step in (5, 6)), "incorrect receipt state")
+        check(status["acknowledged"] == (step in (5, 6, 8, 10)), "incorrect receipt state")
         if step == 1:
             check(clock.record["dispatch"]["receipt"] and status["offline"], "receipt not retained")
-        if step in (1, 5):
+        if step in (1, 5, 10):
             check(status["phase"] == "READY" and status["nextUnix"] > time.time(), "first interval")
         else:
             check(status["phase"] == "PAUSED", "local or remote pause")
+        if step == 6:
+            submit(server, "schedule-hold")
+            check(clock.view()["hold"] and not clock.view()["enabled"] and clock.view()["revision"] == 5,
+                  "local hold did not preserve the installed pause")
     finally:
         app.lock.close()
 

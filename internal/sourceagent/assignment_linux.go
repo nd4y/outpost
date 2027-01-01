@@ -258,55 +258,61 @@ func (c *ScheduleControl) ReviewAssignment(ctx context.Context, in AssignmentInp
 func (c *ScheduleControl) ApplyAssignment(ctx context.Context, in AssignmentInput) (AssignmentResult, error) {
 	var result AssignmentResult
 	a := c.agent
+	err := c.withAssignment(ctx, in, func(s scheduleState, order sourceorder.Order, digest string, now int64, key ed25519.PrivateKey) error {
+		return a.installAssignment(ctx, in, s, order, digest, now, key, &result)
+	})
+	return result, err
+}
+
+// Installation is shared with the separately approved paused policy transition.
+// Callers hold the source control lock and have verified the signed order.
+func (a *Agent) installAssignment(ctx context.Context, in AssignmentInput, s scheduleState, order sourceorder.Order, digest string, now int64, key ed25519.PrivateKey, result *AssignmentResult) error {
 	raw, err := json.Marshal(in.Expected)
 	if err != nil {
-		return result, err
+		return err
 	}
 	previous := storage.Hash(raw)
-	err = c.withAssignment(ctx, in, func(s scheduleState, order sourceorder.Order, digest string, now int64, key ed25519.PrivateKey) error {
-		current := s.Config
-		replay := current.AssignmentDigest == digest
-		if replay {
-			if current.Enabled != order.Enabled || current != in.Expected && s.AssignmentPrevious != previous {
-				return ingress.ErrConflict
-			}
-		} else {
-			next := assignmentSchedule(order, digest, current.Revision+1, now)
-			if !next.valid() {
-				return ErrInvalid
-			}
-			s.AssignmentPrevious = previous
-			s.AssignmentOperation = order.OperationID
-			s.configure(next, now)
+	current := s.Config
+	replay := current.AssignmentDigest == digest
+	if replay {
+		if current.Enabled != order.Enabled || current != in.Expected && s.AssignmentPrevious != previous {
+			return ingress.ErrConflict
 		}
-		receipt, err := sourceorder.SignReceipt(sourceorder.Receipt{
-			Tenant: order.Tenant, Node: order.Node, Domain: order.Domain, Source: order.Source, Profile: order.Profile,
-			OperationID: order.OperationID, Revision: order.Revision, OrderDigest: digest,
-			LocalRevision: s.Config.Revision, AppliedUnix: s.Config.AssignmentAppliedUnix,
-		}, key)
+	} else {
+		next := assignmentSchedule(order, digest, current.Revision+1, now)
+		if !next.valid() {
+			return ErrInvalid
+		}
+		s.AssignmentPrevious = previous
+		s.AssignmentOperation = order.OperationID
+		s.configure(next, now)
+	}
+	receipt, err := sourceorder.SignReceipt(sourceorder.Receipt{
+		Tenant: order.Tenant, Node: order.Node, Domain: order.Domain, Source: order.Source, Profile: order.Profile,
+		OperationID: order.OperationID, Revision: order.Revision, OrderDigest: digest,
+		LocalRevision: s.Config.Revision, AppliedUnix: s.Config.AssignmentAppliedUnix,
+	}, key)
+	if err != nil {
+		return err
+	}
+	if !replay {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if time.Now().Unix() >= order.ExpiresUnix {
+			return ingress.ErrDenied
+		}
+		if err := a.saveSchedule(s); err != nil {
+			return err
+		}
+		if err := a.point("source-assignment-durable"); err != nil {
+			return err
+		}
+		s, err = a.loadSchedule()
 		if err != nil {
 			return err
 		}
-		if !replay {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if time.Now().Unix() >= order.ExpiresUnix {
-				return ingress.ErrDenied
-			}
-			if err := a.saveSchedule(s); err != nil {
-				return err
-			}
-			if err := a.point("source-assignment-durable"); err != nil {
-				return err
-			}
-			s, err = a.loadSchedule()
-			if err != nil {
-				return err
-			}
-		}
-		result = AssignmentResult{Format: AssignmentResultFormat, Status: s.ScheduleStatus, Receipt: receipt}
-		return nil
-	})
-	return result, err
+	}
+	*result = AssignmentResult{Format: AssignmentResultFormat, Status: s.ScheduleStatus, Receipt: receipt}
+	return nil
 }

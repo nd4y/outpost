@@ -165,8 +165,8 @@ def absent(path):
     raise ValueError("unexpected source state")
 
 
-def _install_checkpoint(directory, export, destination):
-    # Go has synced the export. A single rename keeps nlink == 1 even if
+def install_private(directory, export, destination, *, exists_ok=False):
+    # The caller has synced the export. A single rename keeps nlink == 1 even if
     # interrupted immediately after publication. Unsupported systems fail closed.
     rename = ctypes.CDLL(None, use_errno=True).renameat2
     rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
@@ -178,8 +178,8 @@ def _install_checkpoint(directory, export, destination):
         target = os.fsencode(destination.relative_to(directory))
         if rename(fd, source, fd, target, rename_noreplace) != 0:
             error = ctypes.get_errno()
-            if error != errno.EEXIST:
-                raise OSError(error, "checkpoint installation failed")
+            if error != errno.EEXIST or not exists_ok:
+                raise OSError(error, "private file installation failed")
         # Also cover a retry after publication but before the directory sync.
         os.fsync(fd)
     finally:
@@ -231,6 +231,16 @@ def assignment_metadata(document, service, policy):
     binary(value["publicKey"], 32)
     binary(value["signature"], 64)
     return value, hashlib.sha256(raw).hexdigest()
+
+
+def bound_assignment(grant, document, service, policy, minimum_minutes):
+    order, digest = assignment_metadata(document, service, policy)
+    require(order["tenant"] == grant["tenant"] and order["source"] == grant["source"]
+            and order["profile"] == grant["profile"] and order["node"] == grant["ingress"]
+            and order["domain"] == grant["trust"]["domain"]
+            and order["intervalMinutes"] >= integer(minimum_minutes, 15, 525600)
+            and order["issuedUnix"] <= time.time() < order["expiresUnix"])
+    return order, digest
 
 
 def check_assignment(config, order, digest):
@@ -417,6 +427,7 @@ class Agent:
         self._binding = None
         self.exclusions = ()
         self.schedule_owned = False
+        self.policy_file: Path | None = None
 
     def _scope(self):
         executable = absolute(self.op).stat()
@@ -709,18 +720,16 @@ class Agent:
             self._schedule_state(grant)
         return self._schedule_input("source-schedule-set", config, grant, config)
 
+    def _policy_path(self):
+        from source_control import POLICY
+        return absolute(POLICY if self.policy_file is None else self.policy_file)
+
     def _assignment_input(self, document, expected, service, minimum_minutes):
-        # The receiver policy path comes exclusively from the local deployment.
-        from source_control import POLICY, LIMIT
+        from source_control import LIMIT
         grant, _ = self._schedule_scope()
-        path = absolute(POLICY)
+        path = self._policy_path()
         policy = hashlib.sha256(read(path, LIMIT)).hexdigest()
-        order, digest = assignment_metadata(document, service, policy)
-        require(order["tenant"] == grant["tenant"] and order["source"] == grant["source"]
-                and order["profile"] == grant["profile"] and order["node"] == grant["ingress"]
-                and order["domain"] == grant["trust"]["domain"]
-                and order["intervalMinutes"] >= integer(minimum_minutes, 15, 525600)
-                and order["issuedUnix"] <= time.time() < order["expiresUnix"])
+        order, digest = bound_assignment(grant, document, service, policy, minimum_minutes)
         request = dict(format="outpost-source-assignment-input-1", service=service,
                        configurationFile=str(path), minimumMinutes=minimum_minutes,
                        document=document, expected=validate_schedule_config(expected))
@@ -756,11 +765,84 @@ class Agent:
                 and hashlib.sha256(read(path, LIMIT)).hexdigest() == order["configurationDigest"])
         return current, reply["receipt"]
 
+    def _policy_change(self, path, document, expected, service, minimum_minutes, approval=None):
+        from source_control import LIMIT
+        grant, schedule = self._schedule_scope()
+        previous = self._policy_path()
+        require(isinstance(path, Path) and absolute(path) != previous)
+        old_raw, new_raw = read(previous, LIMIT), read(path, LIMIT)
+        old, new = decode(old_raw), decode(new_raw)
+        old_digest = hashlib.sha256(old_raw).hexdigest()
+        new_digest = hashlib.sha256(new_raw).hexdigest()
+        require(old["node"] == new["node"] == grant["ingress"] and old["ingress"] == new["ingress"] == [grant]
+                and len(old["domains"]) == len(new["domains"]) == 1)
+        old_revision = integer(old["revision"])
+        new_revision = integer(new["revision"], old_revision + 1, (1 << 53) - 1)
+        order, digest = bound_assignment(grant, document, service, new_digest, minimum_minutes)
+        expected = validate_schedule_config(expected).copy()
+        old_start, old_end = receiver_window(old, grant)
+        start, end = receiver_window(new, grant)
+        require(not expected["enabled"] and not order["enabled"] and expected["revision"] < (1 << 53) - 1
+                and expected["assignmentPolicy"] == old_digest and expected["assignmentService"] == service
+                and old_start <= expected["assignmentAppliedUnix"] and expected["assignmentUntilUnix"] <= old_end
+                and old["notBefore"] <= new["notBefore"]
+                and expected["intervalSeconds"] >= minimum_minutes * 60
+                and expected["assignmentRevision"] < order["revision"]
+                and start <= order["issuedUnix"] and order["expiresUnix"] <= end)
+        request = dict(format="outpost-source-policy-review-input-1", service=service,
+                       previousFile=str(previous), configurationFile=str(path), minimumMinutes=minimum_minutes,
+                       document=document, expected=expected)
+        before = self._schedule_status(grant, schedule)
+        require(before is not None and before["phase"] == "PAUSED" and "operation" not in before)
+        replay = before["config"] != expected
+        if replay:
+            # Recovery after a lost apply reply still submits the original expected schedule.
+            require(approval is not None and before["config"]["revision"] == expected["revision"] + 1)
+            check_assignment(before["config"], order, digest)
+        command = "source-schedule-policy-preview"
+        if approval is not None:
+            command = "source-schedule-policy-apply"
+            request["approval"] = approval
+        reply = self._schedule_command(command, request)
+        current = self._schedule_status(*self._schedule_scope())
+        require(current is not None and self._policy_path() == previous
+                and read(previous, LIMIT) == old_raw and read(absolute(path), LIMIT) == new_raw
+                and order["issuedUnix"] <= time.time() < order["expiresUnix"])
+        if approval is None:
+            for field in ("previousRevision", "configurationRevision", "revision", "expiresUnix"):
+                integer(reply[field])
+            require(before == current and reply == dict(
+                format="outpost-source-policy-review-1", previousDigest=old_digest, configurationDigest=new_digest,
+                previousRevision=old_revision, configurationRevision=new_revision, orderDigest=digest,
+                operationId=order["operationId"], revision=order["revision"], expiresUnix=order["expiresUnix"],
+                approval=identifier(reply["approval"])))
+            return reply
+        require(set(reply) == {"format", "status", "receipt"}
+                and reply["format"] == "outpost-source-assignment-result-1")
+        result = schedule_result(reply["status"], grant["profile"])
+        applied = result["config"]
+        check_assignment(applied, order, digest)
+        check_installation(reply["receipt"], applied, order)
+        require(current == result and (not replay or current == before)
+                and applied["revision"] == expected["revision"] + 1
+                and result["updatedUnix"] >= max(before["updatedUnix"], applied["assignmentAppliedUnix"])
+                and all(result.get(k) == before.get(k) for k in (
+                    "operation", "passID", "attempts", "lastSequence", "lastGeneration", "lastCompletedUnix")))
+        return current, reply["receipt"]
+
+    @guarded
+    def review_policy(self, path: Path, document, expected, service, minimum_minutes) -> dict:
+        return self._policy_change(path, document, expected, service, minimum_minutes)
+
+    @guarded
+    def apply_policy(self, path: Path, document, expected, service, minimum_minutes, approval) -> tuple[dict, str]:
+        return self._policy_change(path, document, expected, service, minimum_minutes, identifier(approval))
+
     @guarded
     def observe_assignment(self, expected, service, minimum_minutes, hold, blocked):
-        from source_control import POLICY, LIMIT
+        from source_control import LIMIT
         grant, _ = self._schedule_scope()
-        path = absolute(POLICY)
+        path = self._policy_path()
         config = validate_schedule_config(expected).copy()
         require(type(hold) is bool and type(blocked) is bool and not (hold and config["enabled"])
                 and config["assignmentService"] == identifier(service)
@@ -780,7 +862,8 @@ class Agent:
                 and value["updatedUnix"] >= config["assignmentAppliedUnix"] and value["observedUnix"] >= start
                 and time.time() < config["assignmentUntilUnix"])
         self._schedule_scope()
-        require(hashlib.sha256(read(path, LIMIT)).hexdigest() == config["assignmentPolicy"])
+        require(self._policy_path() == path
+                and hashlib.sha256(read(path, LIMIT)).hexdigest() == config["assignmentPolicy"])
         return reply["document"]
 
     def _schedule_state(self, grant):
@@ -816,7 +899,7 @@ class Agent:
             else:
                 self._scope()
             if advanced:
-                _install_checkpoint(self.checkpoints, export, destination)
+                install_private(self.checkpoints, export, destination, exists_ok=True)
             require(read(destination, 65536) == raw)
         return verified
 

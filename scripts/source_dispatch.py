@@ -4,17 +4,90 @@ This module never signs an order or writes the source scheduler. The Go control
 lock authenticates the assignment and commits it with the local schedule.
 """
 import copy
+import hashlib
+import hmac
+import os
+from pathlib import Path
+import tempfile
 import threading
 import time
 
 from source_console_agent import (assignment_metadata, check_assignment, check_installation,
-                                  identifier, integer, require)
-from source_control import ObservationUnsupported
+                                  absolute, identifier, install_private, integer, read, require)
+from source_control import LIMIT, ObservationUnsupported
 
 
 def initial(service, minimum):
     return dict(service=identifier(service), minimumMinutes=integer(minimum, 15, 525600),
                 hold=False, blocked=False, floor=0, transaction=None, receipt=None, acknowledged=False)
+
+
+def _change(record, state, current):
+    if "policyChange" not in record:
+        return False
+    change = record["policyChange"]
+    require(type(change) is dict and set(change) == {"active", "installed", "spare", "pending"}
+            and current and "assignmentDigest" in current)
+    active, pending = change["active"], change["pending"]
+    if active is not None:
+        integer(active, 0, 1)
+        identifier(change["installed"])
+    else:
+        require(change["installed"] is None)
+    if change["spare"] is not None:
+        require(identifier(change["spare"]) != record["policy"])
+    if pending is not None:
+        require(type(pending) is dict and set(pending) == {"document", "digest", "approval"}
+                and state["hold"] and state["blocked"]
+                and not current["enabled"] and record["inFlight"] is None
+                and record["desired"] is None and state["transaction"] is None)
+        identifier(pending["approval"])
+        digest = identifier(pending["digest"])
+        require(digest != record["policy"])
+        order, _ = assignment_metadata(pending["document"], state["service"], digest)
+        require(not order["enabled"] and order["intervalMinutes"] >= state["minimumMinutes"]
+                and order["revision"] > max(current["assignmentRevision"], state["floor"]))
+    return (active is not None and not current["enabled"] and record["desired"] is None
+            and state["transaction"] is None
+            and change["installed"] == current["assignmentDigest"]
+            and current["assignmentRevision"] > state["floor"])
+
+
+def _file_digest(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    return hashlib.sha256(read(absolute(path), LIMIT)).hexdigest()
+
+
+def _sync(directory):
+    fd = os.open(directory, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _place(path, raw, expected, digest):
+    """Place exact signed bytes. Never adopt an unowned file at the spare slot."""
+    require(_file_digest(path) == expected)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        staged = Path(f.name)
+        try:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+            require(_file_digest(staged) == digest and _file_digest(path) == expected)
+            if expected is None:
+                # The destination must still be absent at publication.
+                install_private(path.parent, staged, path)
+            else:
+                os.replace(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
+    _sync(path.parent)
+    require(_file_digest(path) == digest)
 
 
 def validate(record, authority):
@@ -38,11 +111,12 @@ def validate(record, authority):
         require(desired is None and current is not None and not state["acknowledged"] and not state["receipt"])
         value, _ = assignment_metadata(state["transaction"], authority, record["policy"])
         require(value["revision"] > max(state["floor"], current.get("assignmentRevision", 0)))
+    held_pause = _change(record, state, current)
     if state["receipt"] is not None:
-        require(not state["acknowledged"] and not state["hold"])
+        require(not state["acknowledged"] and (not state["hold"] or held_pause))
         check_installation(state["receipt"], current)
     if state["acknowledged"]:
-        require(not state["hold"] and "assignmentDigest" in current
+        require((not state["hold"] or held_pause) and "assignmentDigest" in current
                 and current["assignmentRevision"] > state["floor"])
 
 
@@ -102,6 +176,7 @@ class Dispatch:
         self.clock = clock
         self.offline = False
         self.observation = None
+        self.proposal = None
         self.observation_at = self.observation_after = 0.0
         self.observation_unix = 0
         self.observation_state = "NONE"
@@ -122,6 +197,150 @@ class Dispatch:
         updated = dict(self.state, **changes)
         if schedule or updated != self.state:
             self.clock._save(dispatch=updated, **(schedule or {}))
+
+    @property
+    def _change(self):
+        return self.clock.record.get("policyChange", dict(active=None, installed=None, spare=None, pending=None))
+
+    def _slot(self, active):
+        return self.clock.app.dir / ("policy-%d.json" % integer(active, 0, 1))
+
+    def restore_policy(self):
+        """Restore only the slot referenced by the durable console plan."""
+        active = self._change["active"]
+        if active is not None:
+            path, digest = self._slot(active), self.clock.record["policy"]
+            if self.control.policy_path != path:
+                self.control.select_reviewed(path, digest, restore=True)
+            require(self.clock._policy() == digest == _file_digest(path))
+            self.clock.agent.policy_file = path
+
+    def _available(self):
+        clock, config, state = self.clock, self.current, self.state
+        return bool(state["hold"] and not state["transaction"] and config and not config["enabled"]
+                    and config.get("assignmentDigest") and not clock.record["desired"]
+                    and not clock.record["inFlight"] and clock.job is None and not self._change["pending"]
+                    and not (clock.head and clock.head["operation"])
+                    and not (clock.head and clock.head["sequence"] != clock.app.state["sequence"]))
+
+    def _checkpoint(self, status):
+        require(status["phase"] == "PAUSED" and not status.get("operation")
+                and not self.clock._observe(status) and not self.clock.head["operation"]
+                and self.clock.head["phase"] in ("IDLE", "COMPLETE"))
+
+    def _candidate(self):
+        require(self._available())
+        self.restore_policy()
+        self._checkpoint(self.clock._apply())
+        require(self.clock._policy() == self.clock.record["policy"] and self._available())
+        state, old = self.state, self.current
+        raw, document = self.control.candidate()
+        digest = hashlib.sha256(raw).hexdigest()
+        order, order_digest = assignment_metadata(document, state["service"], digest)
+        require(not order["enabled"] and order["revision"] > max(state["floor"], old["assignmentRevision"])
+                and digest != self.clock.record["policy"] and 0 < len(raw) <= LIMIT)
+        # Preview is volatile. No pin, assignment or approval survives it.
+        with tempfile.NamedTemporaryFile(dir=self.clock.app.dir) as f:
+            f.write(raw)
+            f.flush()
+            review = self.clock.agent.review_policy(Path(f.name), document, old, state["service"],
+                                                    state["minimumMinutes"])
+        require(review["previousDigest"] == self.clock.record["policy"] and review["configurationDigest"] == digest
+                and review["orderDigest"] == order_digest and review["revision"] == order["revision"]
+                and review["expiresUnix"] == order["expiresUnix"] and time.time() < review["expiresUnix"])
+        identifier(review["approval"])
+        return review, raw, document
+
+    def preview_policy(self):
+        self.proposal = None
+        review, _, _ = self._candidate()
+        self.proposal = (self.clock.app.token(), review)
+
+    def apply_policy(self, approval):
+        proposal, self.proposal = self.proposal, None
+        require(proposal is not None and proposal[0] == self.clock.app.token()
+                and hmac.compare_digest(identifier(approval), proposal[1]["approval"]))
+        review, raw, document = self._candidate()
+        require(review == proposal[1] and proposal[0] == self.clock.app.token())
+        change = self._change
+        path = self._slot(int(change["active"] == 0))
+        digest = review["configurationDigest"]
+        require(_file_digest(path) == change["spare"])
+        pending = dict(digest=digest, document=document, approval=approval)
+        # An interrupted attempt must not lose the prior installation receipt.
+        self._save(schedule=dict(policyChange=dict(change, pending=pending)), blocked=True)
+        if change["spare"] != digest:
+            _place(path, raw, change["spare"], digest)
+        self._commit_policy()
+
+    def _commit_policy(self, *, status=None):
+        """Only a live approval may initiate a change. Recovery needs an exact installed successor."""
+        state, change = self.state, self._change
+        pending = change["pending"]
+        slot = int(change["active"] == 0)
+        path, digest = self._slot(slot), pending["digest"]
+        require(state["hold"] and state["blocked"] and self.clock._policy() == self.clock.record["policy"]
+                and _file_digest(path) == digest)
+        order, order_digest = assignment_metadata(pending["document"], state["service"], digest)
+        receipt = None
+        if status is None or time.time() < order["expiresUnix"]:
+            status, receipt = self.clock.agent.apply_policy(path, pending["document"], self.current,
+                state["service"], state["minimumMinutes"], pending["approval"])
+        config = status["config"]
+        require(not config["enabled"] and config["revision"] == self.current["revision"] + 1)
+        check_assignment(config, order, order_digest)
+        self._checkpoint(status)
+        if receipt is not None:
+            check_installation(receipt, config, order)
+        # If interrupted, the signed scheduler record is the deciding fact.
+        # Seal offline admission before swapping the console's durable pointer.
+        self.control.interlock()
+        spare = self.clock.record["policy"] if change["active"] is not None else None
+        updated = dict(active=slot, installed=order_digest, spare=spare, pending=None)
+        self._save(schedule=dict(policyChange=updated, policy=digest, current=config), receipt=receipt,
+                   acknowledged=False, blocked=False)
+        self.clock.status = status
+        self.restore_policy()
+
+    def _recover_policy(self):
+        self.restore_policy()
+        change = self._change
+        pending = change["pending"]
+        if pending is None:
+            return
+        require(self.state["hold"] and self.clock.job is None)
+        status = self.clock.agent.schedule_status()
+        config = status["config"]
+        self._checkpoint(status)
+        if config == self.current:
+            # The signed schedule never advanced. Discard local consent and
+            # require a fresh preview even if the spare file was written.
+            actual = _file_digest(self._slot(int(change["active"] == 0)))
+            require(actual in (change["spare"], pending["digest"]))
+            self._save(schedule=dict(policyChange=dict(change, spare=actual, pending=None)), blocked=True)
+            return
+        require(config["revision"] == self.current["revision"] + 1)
+        check_assignment(config, *assignment_metadata(pending["document"], self.state["service"], pending["digest"]))
+        self._commit_policy(status=status)
+
+    def _held_receipt(self):
+        # Only the paused successor installed by a reviewed policy change can
+        # have a pending receipt during a hold. Never GET another order here.
+        if self.state["receipt"]:
+            if time.time() >= self.current["assignmentUntilUnix"]:
+                self._save(receipt=None, blocked=True)
+                return
+            try:
+                require(self.control.refresh())
+                self.offline = self.control.status == "offline"
+                if not self.offline:
+                    require(self.control.status == "match")
+                    self._acknowledge()
+                    if self.state["acknowledged"]:
+                        self._save(blocked=False)
+            except Exception:
+                self._save(blocked=True)
+                raise
 
     def _read(self):
         require(self.control.refresh())
@@ -202,7 +421,9 @@ class Dispatch:
         self._pause()
 
     def release(self):
-        require(self.state["hold"])
+        self.proposal = None
+        require(self.state["hold"] and self._change["pending"] is None)
+        self.restore_policy()
         self.clock._match()
         self._recover()
         self._pause()
@@ -222,14 +443,20 @@ class Dispatch:
             floor = verified
         # An order issued during a hold must never be treated as consent to
         # restart. Only a higher, newly verified revision may enable capture.
-        self._save(hold=False, floor=floor, blocked=False)
+        if self.state["receipt"] and floor == current:
+            self._held_receipt()
+            require(not self.state["receipt"])
+        self._save(hold=False, floor=floor, blocked=False, receipt=None, acknowledged=False)
         self.offline = False
 
     def poll(self):
         self.clock._match()
+        self._recover_policy()
         self._recover()
         if self.state["hold"]:
-            return self._pause()
+            status = self._pause()
+            self._held_receipt()
+            return status
         status = self.clock._apply()
         try:
             document = self._read()
@@ -298,7 +525,7 @@ class Dispatch:
             state, config = self.state, self.current
             if (not config or not config.get("assignmentRevision") or self.clock.record["desired"]
                     or not config["assignmentAppliedUnix"] <= time.time() < config["assignmentUntilUnix"]
-                    or state["transaction"] or state["receipt"] or not self.clock.status
+                    or state["transaction"] or state["receipt"] or self._change["pending"] or not self.clock.status
                     or self.clock.status["config"] != config or state["floor"] > config["assignmentRevision"]
                     or not (state["acknowledged"] or not config["enabled"]
                             and (state["hold"] or state["floor"] == config["assignmentRevision"]))
@@ -331,7 +558,13 @@ class Dispatch:
         current = self.current or {}
         state = self.state
         delivery, stamp = self._delivery()
+        available = self._available()
+        extra = {}
+        if available and self.proposal and self.proposal[0] == self.clock.app.token():
+            if time.time() < self.proposal[1]["expiresUnix"]:
+                extra["policyReview"] = self.proposal[1].copy()
         return dict(delegated=True, minimumMinutes=state["minimumMinutes"], hold=state["hold"],
+                    policyReviewAvailable=available, policyPending=self._change["pending"] is not None, **extra,
                     observationState=delivery, observationUnix=stamp,
                     assignmentRevision=current.get("assignmentRevision", 0),
                     assignmentUntilUnix=current.get("assignmentUntilUnix", 0),

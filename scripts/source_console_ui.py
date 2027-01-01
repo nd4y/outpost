@@ -349,6 +349,69 @@ def _delegation_status(schedule, stats, tr):
     return f'{warning}<p>{meaning}</p>'
 
 
+def _policy_change_form(schedule, token, lang, tr):
+    review = schedule.get("policyReview")
+    details = approval = ""
+    if review is None:
+        action = "schedule-review-policy"
+        title = tr("Проверка новой политики", "Review the new policy")
+        detail = tr("Источник запросит из центра политику и приостановленное назначение для проверки. "
+                    "На этом шаге они не устанавливаются.",
+                    "The source will request the policy and a paused assignment from the service for review. "
+                    "This step does not install them.")
+        confirm = tr("Подтверждаю запрос политики для проверки.", "I confirm requesting the policy for review.")
+        submit = tr("Проверить новую политику", "Check new policy")
+    else:
+        fingerprints = ("previousDigest", "configurationDigest", "approval")
+        revisions = ("previousRevision", "configurationRevision", "revision")
+        if not (type(review) is dict and review.get("format") == "outpost-source-policy-review-1"
+                and all(type(review.get(k)) is str and re.fullmatch("[0-9a-f]{64}", review[k]) for k in fingerprints)
+                and all(type(review.get(k)) is int and 0 < review[k] < (1 << 53) for k in revisions)
+                and review["previousRevision"] < review["configurationRevision"]
+                and review["previousDigest"] != review["configurationDigest"]
+                and review["revision"] > schedule["assignmentRevision"]
+                and type(review.get("expiresUnix")) is int and 0 < review["expiresUnix"] <= 253402300799):
+            warning = tr("Не удалось проверить сведения о смене политики. Обновите страницу.",
+                         "The policy review could not be verified. Refresh the page.")
+            return f'<p class="notice" role="alert">{warning}</p>'
+        action = "schedule-apply-policy"
+        title = tr("Смена политики", "Change policy")
+        detail = tr("Перед установкой сверьте обе редакции и отпечатки с владельцем.",
+                    "Check both revisions and fingerprints with the owner before installation.")
+        confirm = tr("Подтверждаю установку этой политики и приостановленного назначения.",
+                     "I confirm installing this policy and the paused assignment.")
+        submit = tr("Применить новую политику", "Apply new policy")
+        rows = [
+            (tr("Текущая редакция политики", "Current policy revision"), _text(review["previousRevision"])),
+            (tr("Текущий отпечаток SHA-256", "Current SHA-256 fingerprint"),
+             f'<code>{_text(review["previousDigest"])}</code>'),
+            (tr("Новая редакция политики", "New policy revision"), _text(review["configurationRevision"])),
+            (tr("Новый отпечаток SHA-256", "New SHA-256 fingerprint"),
+             f'<code>{_text(review["configurationDigest"])}</code>'),
+            (tr("Редакция приостановленного назначения", "Paused assignment revision"), _text(review["revision"])),
+            (tr("Новое назначение действует до", "New assignment expires"), _schedule_time(review["expiresUnix"], tr)),
+        ]
+        details = "<dl>" + "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in rows) + "</dl>"
+        approval = f'<input type="hidden" name="approval" value="{_text(review["approval"])}">'
+    effect = tr("Расписание останется приостановленным. Изменить приёмник или права доступа здесь нельзя.",
+                "The schedule will remain paused. You cannot change the receiver or access rights here.")
+    return f"""
+  <form method="post" action="/action" aria-labelledby="schedule-policy" autocomplete="off">
+    <h3 id="schedule-policy">{title}</h3>
+    <input type="hidden" name="token" value="{_text(token)}">
+    <input type="hidden" name="lang" value="{_text(lang)}">
+    <input type="hidden" name="action" value="{action}">
+    {approval}
+    {details}
+    <p id="schedule-policy-effect">{detail} {effect}</p>
+    <label class="confirm">
+      <input type="checkbox" name="confirm" value="yes" aria-describedby="schedule-policy-effect" required>
+      {confirm}
+    </label>
+    <button type="submit" data-schedule-policy>{submit}</button>
+  </form>"""
+
+
 def _schedule_card(schedule, token, lang, tr):
     labels = {
         "ABSENT": tr("Не создано", "Not created"),
@@ -390,7 +453,11 @@ def _schedule_card(schedule, token, lang, tr):
         stats.append((tr("Код ошибки", "Error code"), f'<code>{_text(schedule["errorCode"])}</code>'))
     info = _delegation_status(schedule, stats, tr) if delegated else ""
     rows = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in stats)
-    if delegated:
+    if held and schedule.get("policyPending"):
+        detail = tr("Источник сверяет результат смены политики. Обновите страницу перед продолжением.",
+                    "The source is checking the policy change. Refresh the page before continuing.")
+        controls = f'<p class="notice" role="status">{detail}</p>'
+    elif delegated:
         controls = _schedule_form(schedule, token, lang, tr)
     elif phase == "BLOCKED":
         text = tr("Сверьте расписание и состояние источника перед продолжением.",
@@ -407,6 +474,9 @@ def _schedule_card(schedule, token, lang, tr):
             remote = _schedule_form(schedule, token, lang, tr, delegate=True)
             controls = f'<div class="grid choices"><div><h3>{local}</h3>{controls}</div>{remote}</div>'
     content = f'<div class="grid"><dl>{rows}</dl>{controls}</div>' if rows else controls
+    if (held and schedule.get("policyReviewAvailable") is True and not schedule.get("policyPending")
+            and schedule["phase"] in ("PAUSED", "BLOCKED") and not schedule["enabled"] and not schedule["pending"]):
+        content += _policy_change_form(schedule, token, lang, tr)
     return f"""
   <section class="schedule" aria-labelledby="schedule">
     <div class="title">
