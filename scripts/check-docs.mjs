@@ -146,6 +146,16 @@ assert(
     "grep -q 'SOURCE_PREPARED_SCHEDULE_PASS stalled=true restart=true captures=2 restores=2'",
   ),
 );
+assert(consoleWorkflow.includes("export OUTPOST_DISPATCH_ADOPT_FLOW=1"));
+assert(consoleWorkflow.includes("-run '^TestSourceTransferPausedScheduleToManagement$'"));
+assert(
+  consoleWorkflow.includes("grep -q '^--- PASS: TestSourceTransferPausedScheduleToManagement '"),
+);
+assert(
+  consoleWorkflow.includes(
+    "grep -q 'SOURCE_SCHEDULE_ADOPT_PASS priorCapture=true oldOrderFenced=true newerOrderAcknowledged=true restores=1'",
+  ),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -181,6 +191,36 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-17", "REQ-18", "REQ-37", "REQ-48"],
+    "internal/sourceagent/dispatch_adopt_process_linux_test.go",
+    "TestSourceTransferPausedScheduleToManagement",
+  ],
+  [
+    ["REQ-17", "REQ-18"],
+    "scripts/test_source_schedule_adoption.py",
+    "test_existing_history_survives_transfer_release_and_first_new_order",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "scripts/test_source_schedule_adoption.py",
+    "test_floor_rollback_or_same_revision_fork_stays_held",
+  ],
+  [
+    ["REQ-18", "REQ-37"],
+    "scripts/test_source_schedule_adoption.py",
+    "test_still_local_after_crash_before_commit_and_held_after_lost_reply",
+  ],
+  [
+    ["REQ-17", "REQ-48"],
+    "scripts/test_source_schedule_adoption_ui.py",
+    "test_adoption_is_a_separate_confirmed_choice_with_read_only_terms",
+  ],
+  [
+    ["REQ-37", "REQ-48"],
+    "scripts/test_source_schedule_adoption_ui.py",
+    "test_adoption_requires_an_explicit_offer_and_an_eligible_local_schedule",
+  ],
   [
     ["REQ-02", "REQ-17", "REQ-19", "REQ-49"],
     "internal/sourceagent/prepared_schedule_process_linux_test.go",
@@ -5479,6 +5519,8 @@ for (const item of product.requirements) {
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",
         "scripts/test_external_recovery_view.py",
+        "scripts/test_source_schedule_adoption.py",
+        "scripts/test_source_schedule_adoption_ui.py",
         "scripts/test_source_prepared_schedule_agent.py",
         "scripts/test_source_prepared_schedule_console.py",
         "scripts/test_source_prepared_schedule_ui.py",
@@ -5495,6 +5537,10 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_source_schedule_adoption.py":
+          /^class ScheduleAdoptionTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_schedule_adoption_ui.py":
+          /^class ScheduleAdoptionUITests\(unittest\.TestCase\):/u,
         "scripts/test_source_prepared_schedule_agent.py":
           /^class PreparedScheduleAgentTests\(unittest\.TestCase\):/u,
         "scripts/test_source_prepared_schedule_console.py":
@@ -5574,6 +5620,8 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_schedule_adoption.py",
+        "scripts/test_source_schedule_adoption_ui.py",
         "scripts/test_source_prepared_schedule_agent.py",
         "scripts/test_source_prepared_schedule_console.py",
         "scripts/test_source_prepared_schedule_ui.py",

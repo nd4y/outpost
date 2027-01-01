@@ -433,6 +433,40 @@ def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=
   </form>"""
 
 
+def _schedule_adoption_form(schedule, token, lang, tr):
+    title = tr("Передать управление центру", "Transfer control to the management service")
+    service = tr("Сверьте идентификатор с сервисом, которому хотите передать расписание этого профиля.",
+                 "Match this ID to the management service you want to use for this profile.")
+    minutes = _text(schedule["intervalMinutes"])
+    effect = tr(f"История копирования и лимит времени на одну попытку сохранятся. "
+                f"Текущий интервал ({minutes} мин.) станет минимумом для центра. "
+                "Передача установит локальную блокировку и отключит включение расписания на источнике. "
+                "Чтобы возобновить копирование, сначала снимите локальную блокировку, "
+                "затем включите расписание новой редакцией в центре.",
+                f"Backup history and the time limit per attempt will be preserved. "
+                f"The current interval ({minutes} min) becomes the service's minimum. "
+                "Transfer places a local hold and disables enabling the schedule from this source. "
+                "To resume backups, release the local hold first, then enable the schedule "
+                "through a new revision from the management service.")
+    confirm = tr("Подтверждаю передачу расписания указанному сервису.",
+                 "I confirm transferring the schedule to this management service.")
+    return f"""
+  <form method="post" action="/action" aria-labelledby="schedule-adopt" autocomplete="off">
+    <h3 id="schedule-adopt">{title}</h3>
+    <p id="schedule-adopt-service">{service} <code class="generation">{_text(schedule["authority"])}</code></p>
+    <p id="schedule-adopt-effect">{effect}</p>
+    <input type="hidden" name="token" value="{_text(token)}">
+    <input type="hidden" name="lang" value="{lang}">
+    <input type="hidden" name="action" value="schedule-adopt">
+    <label class="confirm" for="schedule-adopt-confirm">
+      <input type="checkbox" id="schedule-adopt-confirm" name="confirm" value="yes"
+             aria-describedby="schedule-adopt-service schedule-adopt-effect" required>
+      {confirm}
+    </label>
+    <button type="submit">{title}</button>
+  </form>"""
+
+
 def _delegated(schedule):
     return bool(schedule.get("authority") and schedule.get("delegated"))
 
@@ -484,6 +518,13 @@ def _delegation_status(schedule, stats, tr):
         (tr("Назначение действует до", "Assignment expires"), _schedule_time(schedule["assignmentUntilUnix"], tr)),
         (tr("Квитанция установки", "Installation receipt"), receipt),
     ])
+    adopted_revision = schedule.get("adoptedRevision")
+    adopted_floor = schedule.get("adoptedFloor")
+    if type(adopted_revision) is int and adopted_revision >= 1:
+        stats.append((tr("Локальная редакция до передачи", "Local revision before transfer"), _text(adopted_revision)))
+        if type(adopted_floor) is int and adopted_floor >= 0:
+            floor = _text(adopted_floor) if adopted_floor else tr("Пока нет", "None yet")
+            stats.append((tr("Последняя редакция центра при передаче", "Last service revision seen at transfer"), floor))
     _observation_status(schedule, stats, tr)
     notes = []
     if schedule["offline"]:
@@ -626,7 +667,15 @@ def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False, prepared=
             local = tr("Локальное расписание", "Local schedule")
             remote = _schedule_form(schedule, token, lang, tr, delegate=True, attempt_choice=attempt_choice)
             controls = f'<div class="grid choices"><div><h3>{local}</h3>{controls}</div>{remote}</div>'
-    content = f'<div class="grid"><dl>{rows}</dl>{controls}</div>' if rows else controls
+    authority = schedule.get("authority")
+    if (phase == "PAUSED" and schedule.get("adoptionAvailable") is True
+            and not any(schedule.get(k) for k in ("pending", "reconciling", "enabled", "delegated", "errorCode"))
+            and type(authority) is str and re.fullmatch("[0-9a-f]{64}", authority)):
+        local = tr("Локальное расписание", "Local schedule")
+        adoption = _schedule_adoption_form(schedule, token, lang, tr)
+        content = f'<dl>{rows}</dl><div class="grid choices"><div><h3>{local}</h3>{controls}</div>{adoption}</div>'
+    else:
+        content = f'<div class="grid"><dl>{rows}</dl>{controls}</div>' if rows else controls
     if phase == "RUNNING" and "progress" in schedule:
         progress = schedule["progress"]
         content += _capture_measurements(progress if type(progress) is dict else {}, tr, scheduled=True)

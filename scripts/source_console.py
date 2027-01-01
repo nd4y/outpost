@@ -692,7 +692,7 @@ class Console:
             return self.manual.pause()
         attempt_seconds = self._attempt_seconds(fields)
         if action in ("schedule-create", "schedule-enable", "schedule-pause",
-                      "schedule-delegate", "schedule-hold", "schedule-release",
+                      "schedule-delegate", "schedule-adopt", "schedule-hold", "schedule-release",
                       "schedule-review-policy", "schedule-apply-policy"):
             require(self.scheduler is not None)
             return self.scheduler.act(fields, attempt_seconds=attempt_seconds)

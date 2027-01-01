@@ -2785,6 +2785,22 @@
         {
           "path": "scripts/test_source_prepared_schedule_console.py",
           "name": "test_restart_rejects_a_changed_policy_before_resume_or_history_adoption"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_adopt_process_linux_test.go",
+          "name": "TestSourceTransferPausedScheduleToManagement"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption.py",
+          "name": "test_existing_history_survives_transfer_release_and_first_new_order"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption.py",
+          "name": "test_floor_rollback_or_same_revision_fork_stays_held"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption_ui.py",
+          "name": "test_adoption_is_a_separate_confirmed_choice_with_read_only_terms"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -3337,10 +3353,22 @@
         {
           "path": "internal/worker/planning_linux_test.go",
           "name": "TestAutonomousExternalPlanningWithSeparateOperationWindow"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_adopt_process_linux_test.go",
+          "name": "TestSourceTransferPausedScheduleToManagement"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption.py",
+          "name": "test_existing_history_survives_transfer_release_and_first_new_order"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption.py",
+          "name": "test_still_local_after_crash_before_commit_and_held_after_lost_reply"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "A real assigned schedule can capture after control is disconnected and the process restarts in a valid window. A single isolated interval does not establish a multi-month outage. A local web-scheduled attempt carries the earlier signed receiver cutoff to both scheduler leases and the actual transfer. Long offline recovery still requires separate acceptance. The selected single-receiver source can inspect an expired original grant locally after restart. A local diagnostic neither extends authority nor confirms current remote copies. A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
+      "remaining": "A stopped local schedule can move to central control while preserving its checkpoint, history and attempt limit. Consent and release review existing orders without installing them. A new signed revision is required to start. A real assigned schedule can capture after control is disconnected and the process restarts in a valid window. A single isolated interval does not establish a multi-month outage. A local web-scheduled attempt carries the earlier signed receiver cutoff to both scheduler leases and the actual transfer. Long offline recovery still requires separate acceptance. The selected single-receiver source can inspect an expired original grant locally after restart. A local diagnostic neither extends authority nor confirms current remote copies. A signed per-domain offline deadline now limits peer, ingress, upload, audit and command work. Two-domain worker reopen and receiver renewal use isolated fixtures. Longer outages, an installed process restart with distinct domain windows and full profile evidence remain separate. Installation, long-outage and complete process-level acceptance. The current/previous source-renewal CLI case directly checks a higher signed revision, refusal of old authority and legacy state readers, unchanged installation anchor and retained generation identity; see docs/source-renewal-cli-evidence.json. Its metadata migration scope does not establish data-key rotation or whole-profile expiry recovery."
     },
     {
       "id": "REQ-19",
@@ -10504,6 +10532,22 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owners and operators check remaining pinned copies without authorizing retirement"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_adopt_process_linux_test.go",
+          "name": "TestSourceTransferPausedScheduleToManagement"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption.py",
+          "name": "test_floor_rollback_or_same_revision_fork_stays_held"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption.py",
+          "name": "test_still_local_after_crash_before_commit_and_held_after_lost_reply"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption_ui.py",
+          "name": "test_adoption_requires_an_explicit_offer_and_an_eligible_local_schedule"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -15206,7 +15250,10 @@
         "scripts/recovery_child.py",
         "scripts/peer_recovery_console.py",
         "scripts/management_socket.py",
-        "scripts/check-downloaded-install.py"
+        "scripts/check-downloaded-install.py",
+        "scripts/source_console.py",
+        "scripts/source_console_schedule.py",
+        "scripts/source_console_ui.py"
       ],
       "checks": [
         {
@@ -16632,6 +16679,18 @@
         {
           "path": "scripts/check-downloaded-install.py",
           "name": "test_downloaded_candidate_roles"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_adopt_process_linux_test.go",
+          "name": "TestSourceTransferPausedScheduleToManagement"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption_ui.py",
+          "name": "test_adoption_is_a_separate_confirmed_choice_with_read_only_terms"
+        },
+        {
+          "path": "scripts/test_source_schedule_adoption_ui.py",
+          "name": "test_adoption_requires_an_explicit_offer_and_an_eligible_local_schedule"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

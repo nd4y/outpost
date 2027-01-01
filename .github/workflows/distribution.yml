@@ -82,6 +82,10 @@ jobs:
           python3 -B -O scripts/test_source_prepared_schedule_console.py
           python3 -B scripts/test_source_prepared_schedule_ui.py
           python3 -B -O scripts/test_source_prepared_schedule_ui.py
+          python3 -B scripts/test_source_schedule_adoption.py
+          python3 -B -O scripts/test_source_schedule_adoption.py
+          python3 -B scripts/test_source_schedule_adoption_ui.py
+          python3 -B -O scripts/test_source_schedule_adoption_ui.py
           python3 -B scripts/test_source_manual_ui.py
           python3 -B -O scripts/test_source_manual_ui.py
           python3 -B scripts/test_source_schedule_agent.py
@@ -435,6 +439,13 @@ jobs:
           cat "$RUNNER_TEMP/prepared-schedule.log"
           grep -q '^--- PASS: TestSourcePreparedScheduleRestoresAfterStall ' "$RUNNER_TEMP/prepared-schedule.log"
           grep -q 'SOURCE_PREPARED_SCHEDULE_PASS stalled=true restart=true captures=2 restores=2' "$RUNNER_TEMP/prepared-schedule.log"
+
+          export OUTPOST_DISPATCH_ADOPT_FLOW=1
+          go test -count=1 -timeout=600s -run '^TestSourceTransferPausedScheduleToManagement$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/schedule-adoption.log" || { cat "$RUNNER_TEMP/schedule-adoption.log"; exit 1; }
+          cat "$RUNNER_TEMP/schedule-adoption.log"
+          grep -q '^--- PASS: TestSourceTransferPausedScheduleToManagement ' "$RUNNER_TEMP/schedule-adoption.log"
+          grep -q 'SOURCE_SCHEDULE_ADOPT_PASS priorCapture=true oldOrderFenced=true newerOrderAcknowledged=true restores=1' "$RUNNER_TEMP/schedule-adoption.log"
 
           export OUTPOST_SCHEDULE_RENEWAL_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleRenewalRestoresBothGenerations$' -v ./internal/sourceagent \

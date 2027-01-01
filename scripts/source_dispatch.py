@@ -13,7 +13,8 @@ import threading
 import time
 
 from source_console_agent import (assignment_metadata, check_assignment, check_installation,
-                                  absolute, identifier, install_private, integer, read, require)
+                                  absolute, identifier, install_private, integer, read, require,
+                                  validate_schedule_config)
 from source_control import LIMIT, ObservationUnsupported
 
 
@@ -96,12 +97,33 @@ def _place(path, raw, expected, digest):
 
 def validate(record, authority):
     state = record["dispatch"]
-    require(type(state) is dict and set(state) - {"refused"} == set(initial(authority, state["minimumMinutes"]))
+    require(type(state) is dict and set(state) - {"refused", "adoption"} == set(initial(authority, state["minimumMinutes"]))
             and state["service"] == authority)
     for name in ("hold", "blocked", "acknowledged"):
         require(type(state[name]) is bool)
     integer(state["floor"], 0, (1 << 53) - 1)
     current, desired = record["current"], record["desired"]
+    if "adoption" in state:
+        adopted = state["adoption"]
+        require(type(adopted) is dict and set(adopted) == {
+            "local", "floor", "orderDigest", "sequence", "generation"})
+        original = validate_schedule_config(adopted["local"])
+        require(current is not None and not original["enabled"] and "assignmentDigest" not in original
+                and original["intervalSeconds"] == state["minimumMinutes"] * 60
+                and original["attemptSeconds"] == current["attemptSeconds"])
+        if integer(adopted["floor"], 0, state["floor"]):
+            identifier(adopted["orderDigest"])
+        else:
+            require(adopted["orderDigest"] == "")
+        if integer(adopted["sequence"], 0, (1 << 53) - 1):
+            identifier(adopted["generation"])
+        else:
+            require(adopted["generation"] == "")
+        if "assignmentDigest" in current:
+            require(current["revision"] > original["revision"]
+                    and current["assignmentRevision"] > adopted["floor"])
+        else:
+            require(current == original and desired is None)
     if "refused" in state:
         fence = state["refused"]
         require(type(fence) is dict and set(fence) == {"revision", "orderDigest"} and current
@@ -117,7 +139,7 @@ def validate(record, authority):
                 and current["intervalSeconds"] >= state["minimumMinutes"] * 60)
         require(current["assignmentRevision"] > state["floor"] or not current["enabled"] or state["hold"])
     elif current:
-        require(not current["enabled"] and current["revision"] == 1)
+        require(not current["enabled"] and (current["revision"] == 1 or "adoption" in state))
     if state["transaction"] is not None:
         require(desired is None and current is not None and not state["acknowledged"] and not state["receipt"])
         value, _ = assignment_metadata(state["transaction"], authority, record["policy"])
@@ -367,6 +389,52 @@ class Dispatch:
         require(self.control.status == "match")
         return self.control.assignment()
 
+    def can_adopt(self):
+        clock = self.clock
+        if (not clock.owned or clock.delegated or clock.job is not None or clock.error
+                or not clock.status or not clock.head or not self.control):
+            return False
+        state, record, status, head = clock.app.state, clock.record, clock.status, clock.head
+        current = record["current"]
+        return bool(current and not current["enabled"] and "assignmentDigest" not in current
+                    and not {"renewal", "renewalPending", "policyChange"} & set(record)
+                    and not record["desired"] and not record["inFlight"]
+                    and record["policy"] == clock._policy() and clock.agent.schedule_owned
+                    and status["config"] == current and status["phase"] == "PAUSED"
+                    and not status.get("operation") and not status.get("errorCode")
+                    and not head["operation"] and head["phase"] == ("COMPLETE" if state["sequence"] else "IDLE")
+                    and state["sequence"] == status["lastSequence"] == head["sequence"]
+                    and state["generation"] == status.get("lastGeneration", "") == head["generation"])
+
+    def adopt(self):
+        """Transfer this console's paused plan without writing to the agent."""
+        clock = self.clock
+        require(self.can_adopt())
+        token = clock.app.token()
+        snapshot = copy.deepcopy(clock.status)
+        require(clock._apply() == snapshot and not clock._observe(snapshot) and self.can_adopt())
+        current = snapshot["config"]
+        service = clock.app.schedule_authority
+        minimum = current["intervalSeconds"] // 60
+        dispatch = initial(service, minimum)
+        document = self._read()
+        require(type(document) is str)
+        floor, digest = 0, ""
+        if document:
+            order, digest = assignment_metadata(document, service, clock.record["policy"])
+            require(order["intervalMinutes"] >= minimum and order["issuedUnix"] <= time.time() < order["expiresUnix"])
+            floor = integer(clock.agent.review_assignment(document, current, service, minimum), 1, (1 << 53) - 1)
+            require(floor == order["revision"])
+        # Review can wait on remote I/O. Detect a changed scheduler, head,
+        # policy, or console transaction again before the only durable write.
+        require(clock._apply() == snapshot and not clock._observe(snapshot) and self.can_adopt()
+                and clock.app.token() == token)
+        adopted = dict(local=current, floor=floor, orderDigest=digest, sequence=clock.head["sequence"],
+                       generation=clock.head["generation"])
+        dispatch.update(hold=True, floor=floor, adoption=adopted)
+        validate(dict(clock.record, dispatch=dispatch), service)
+        clock._save(dispatch=dispatch)
+
     def _metadata(self, document):
         return assignment_metadata(document, self.state["service"], self.clock.record["policy"])
 
@@ -455,6 +523,9 @@ class Dispatch:
         if document:
             order, digest = self._metadata(document)
             require(order["revision"] >= floor)
+            adopted = self.state.get("adoption")
+            if adopted and order["revision"] == adopted["floor"]:
+                require(digest == adopted["orderDigest"])
             if order["revision"] == current:
                 require(digest == self.current["assignmentDigest"])
             verified = self.clock.agent.review_assignment(
@@ -601,6 +672,9 @@ class Dispatch:
         delivery, stamp = self._delivery()
         available = self._available()
         extra = {}
+        if "adoption" in state:
+            extra.update(adoptedRevision=state["adoption"]["local"]["revision"],
+                         adoptedFloor=state["adoption"]["floor"])
         if available and self.proposal and self.proposal[0] == self.clock.app.token():
             if time.time() < self.proposal[1]["expiresUnix"]:
                 extra["policyReview"] = self.proposal[1].copy()

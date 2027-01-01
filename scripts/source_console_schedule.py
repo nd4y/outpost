@@ -15,7 +15,7 @@ from source_console_agent import PROGRESS_PHASES, identifier, integer, require, 
 
 FORMAT = "outpost-console-schedule-1"
 ACTIONS = ("schedule-create", "schedule-enable", "schedule-pause",
-           "schedule-delegate", "schedule-hold", "schedule-release",
+           "schedule-delegate", "schedule-adopt", "schedule-hold", "schedule-release",
            "schedule-review-policy", "schedule-apply-policy")
 
 
@@ -69,6 +69,10 @@ def owner(state, allowed, authority=None):
     if "dispatch" in record:
         from source_dispatch import validate
         validate(record, authority)
+        adopted = record["dispatch"].get("adoption")
+        if adopted:
+            require(adopted["sequence"] < sequence or adopted["sequence"] == sequence
+                    and adopted["generation"] == state["generation"])
     else:
         require(all("assignmentDigest" not in v for v in (current, desired) if v))
     return record["selected"]
@@ -262,6 +266,11 @@ class ConsoleSchedule:
     def act(self, fields, *, attempt_seconds=600):
         action = fields["action"]
         require(action in ACTIONS)
+        if action == "schedule-adopt":
+            require(self.dispatch is not None and not self.delegated)
+            self.dispatch.adopt()
+            self.check_at = 0.0
+            return
         if action in ("schedule-hold", "schedule-release", "schedule-review-policy", "schedule-apply-policy"):
             require(self.delegated and self.dispatch is not None)
             self.check_at = 0.0
@@ -321,6 +330,8 @@ class ConsoleSchedule:
             extra["authority"] = self.app.schedule_authority
             if self.delegated:
                 extra.update(self.dispatch.view())
+            elif self.dispatch.can_adopt():
+                extra["adoptionAvailable"] = True
         return dict(phase=phase, enabled=config.get("enabled", False), revision=config.get("revision", 0),
                     intervalMinutes=config.get("intervalSeconds", 86400) // 60,
                     attemptMinutes=config.get("attemptSeconds", 600) // 60,

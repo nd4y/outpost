@@ -10,12 +10,12 @@ import source_control
 from source_schedule_flow import check, request, submit
 
 
-def run(binary, revision, profile, endpoint, service, step, *, refusal=False):
+def open_fixture(binary, revision, profile, endpoint, service, fresh):
     base = Path(profile).parent
     source_control.PRIVATE = base
     source_control.POLICY = base / "receiver-policy.json"
     path = base / "console.json"
-    if step == 1:
+    if fresh:
         directory = base / "console"
         directory.mkdir(mode=0o700)
         console.persist(path, dict(format="outpost-source-console-1", port=18765, directory=str(directory),
@@ -23,7 +23,11 @@ def run(binary, revision, profile, endpoint, service, step, *, refusal=False):
                                        dict(id="documents", label="Documents", target="Trusted", bootstrap=profile)]))
     opts = SimpleNamespace(config=path, upgrade_from=None, directory=None, op=None, revision=None, port=None,
                            schedule_console=True, schedule_authority=service, control_endpoint=endpoint)
-    app = console.application(opts)
+    return console.application(opts)
+
+
+def run(binary, revision, profile, endpoint, service, step, *, refusal=False):
+    app = open_fixture(binary, revision, profile, endpoint, service, step == 1)
     server = SimpleNamespace(app=app)
     clock = app.scheduler
     deadline = time.monotonic() + 75  # Within the parent process's 90-second limit.
@@ -184,7 +188,95 @@ def run(binary, revision, profile, endpoint, service, step, *, refusal=False):
         app.lock.close()
 
 
+def run_adoption(binary, revision, profile, endpoint, service, step):
+    check(step in (1, 2, 3), "unknown adoption step")
+    app = open_fixture(binary, revision, profile, endpoint, service, step == 1)
+    server = SimpleNamespace(app=app)
+    clock = app.scheduler
+    deadline = time.monotonic() + 85
+
+    def poll():
+        # Drive one normal service iteration without waiting for the poll timer.
+        clock.check_at = 0
+        console.Server.service_actions(server)
+        check(not clock.error, "adoption scheduler failed")
+
+    def check_head():
+        state = app.state
+        check(clock.job is None and not clock.record["inFlight"] and clock.view()["attempts"] == 1,
+              "transition admitted an extra capture")
+        check(state["phase"] == "COMPLETE" and state["sequence"] == 1 and len(state["history"]) == 1
+              and state["history"][0]["generation"] == state["generation"], "accepted history changed")
+        check(clock.view()["attemptMinutes"] == 25, "configured attempt limit changed")
+
+    def check_held(hold):
+        status = clock.view()
+        check(status["delegated"] and status["hold"] == hold and not status["blocked"]
+              and status["phase"] == "PAUSED" and not status["enabled"] and status["assignmentRevision"] == 0
+              and status["minimumMinutes"] == 15 and not status["acknowledged"]
+              and clock.record["dispatch"]["floor"] == 1, "old assignment crossed the adoption fence")
+        check_head()
+
+    try:
+        if step == 1:
+            submit(server, "configure", profile="documents")
+            submit(server, "schedule-create", intervalMinutes="15", attemptMinutes="25")
+            submit(server, "schedule-enable", intervalMinutes="15", startNow="yes")
+            poll()
+            job = clock.job
+            check(job is not None, "local pass did not start")
+            job.join(max(0, deadline - time.monotonic()))
+            check(not job.is_alive(), "local pass did not finish")
+            poll()
+            check_head()
+
+            check(clock.view()["enabled"] and clock.owned and not clock.delegated,
+                  "expected the existing enabled local schedule")
+            old = clock.agent.schedule_status()
+            request(server, dict(action="schedule-adopt", token=app.token(), lang="en", confirm="yes"),
+                    post_status=409)
+            check(clock.agent.schedule_status() == old and not clock.delegated, "adopt accepted an enabled schedule")
+            submit(server, "schedule-pause")
+            paused = clock.agent.schedule_status()
+            history = app.state["history"].copy()
+            check(paused["phase"] == "PAUSED" and not paused["config"]["enabled"], "local pause failed")
+            check(service in request(server), "missing pinned service review")
+            submit(server, "schedule-adopt")
+            poll()
+            check_held(True)
+            check(clock.agent.schedule_status() == paused and app.state["history"] == history,
+                  "adoption changed the exact paused schedule or history")
+        elif step == 2:
+            poll()
+            check_held(True)
+            submit(server, "schedule-release")
+            poll()
+            check_held(False)
+        else:
+            poll()
+            check_head()
+            status = clock.view()
+            check(status["delegated"] and not status["hold"] and not status["blocked"]
+                  and status["enabled"] and status["phase"] == "READY" and status["assignmentRevision"] == 2
+                  and status["acknowledged"] and status["nextUnix"] > time.time()
+                  and clock.record["dispatch"]["floor"] == 1, "new assignment was not durably applied")
+            while time.monotonic() < deadline:
+                clock.dispatch.observe()
+                if clock.view()["observationState"] == "CURRENT":
+                    return
+                check(clock.view()["observationState"] in ("NONE", "SENDING"),
+                      "new assignment observation failed")
+                time.sleep(0.05)
+            raise RuntimeError("new assignment observation timed out")
+    finally:
+        app.lock.close()
+
+
 if __name__ == "__main__":
-    check(sys.argv[7:] in ([], ["refusal"]), "unknown dispatch flow")
-    run(*sys.argv[1:6], int(sys.argv[6]), refusal=bool(sys.argv[7:]))
+    mode = sys.argv[7:]
+    check(mode in ([], ["refusal"], ["adopt"]), "unknown dispatch flow")
+    if mode == ["adopt"]:
+        run_adoption(*sys.argv[1:6], int(sys.argv[6]))
+    else:
+        run(*sys.argv[1:6], int(sys.argv[6]), refusal=mode == ["refusal"])
     print("ok")
