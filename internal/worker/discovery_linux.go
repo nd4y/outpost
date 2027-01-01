@@ -375,16 +375,21 @@ func (w *Worker) admitDiscovered(ctx context.Context, v *view, rule control.Repl
 	for _, item := range entries {
 		jobs = append(jobs, rule.Job(d.Trust, item.Generation))
 	}
-	if rule.Repair {
-		if e := w.admitDerived(ctx, v, jobs); e != nil {
-			return e
-		}
-		jobs = nil
-		needs, e := w.repairNeeds(ctx, v, rule)
-		if e != nil {
-			return e
-		}
-		healthy := map[string]uint64{}
+	if !rule.Repair {
+		return w.admitDerived(ctx, v, jobs)
+	}
+
+	// Reserve part of the existing attempt for durable admission. A stalled
+	// repair-needs endpoint must not prevent ordinary inventory replication.
+	probe := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		probe, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/4))
+		defer cancel()
+	}
+	needs, probeErr := w.repairNeeds(probe, v, rule)
+	if probeErr == nil {
+		healthy := make(map[string]uint64, len(entries))
 		for _, item := range entries {
 			healthy[item.Generation] = item.Sequence
 		}
@@ -394,7 +399,79 @@ func (w *Worker) admitDiscovered(ctx context.Context, v *view, rule control.Repl
 			}
 		}
 	}
-	return w.admitDerived(ctx, v, jobs)
+	if err := w.admitRepairRoute(ctx, v, jobs); err != nil {
+		return err
+	}
+	return probeErr
+}
+
+// Check the entire route under the journal lock before committing any part
+// of it. Repair tokens identify independent work. Ordinary inventory keeps
+// its all-or-nothing admission, even when only some repairs fit.
+func (w *Worker) admitRepairRoute(ctx context.Context, v *view, jobs []control.Job) error {
+	var full bool
+	err := w.state.WithLock(ctx, func() error {
+		s, err := w.load()
+		if err != nil {
+			return err
+		}
+		if s.Revision != v.cfg.Revision || controlRevision(s.Controls) != controlRevision(v.controls) {
+			return ErrDenied
+		}
+		var repairs, ordinary []control.Job
+		for _, j := range jobs {
+			if !v.cfg.DomainActive(j.Domain, time.Now()) {
+				return control.ErrInactive
+			}
+			if !v.autonomy.Permits(j) || j.Executor != w.node || s.Controls.paused(j.Domain, "") {
+				return ErrDenied
+			}
+			old, exists := s.Jobs[j.Operation]
+			if s.Rejected[j.Operation] != "" || exists && old.Binding != binding(j) {
+				return peer.ErrConflict
+			}
+			if exists {
+				// Only configuration admission can reinstate withdrawn work.
+				if old.Phase == "WITHDRAWN" {
+					return ErrDenied
+				}
+				continue
+			}
+			if j.Repair != "" {
+				repairs = append(repairs, j)
+			} else {
+				ordinary = append(ordinary, j)
+			}
+		}
+		free := MaxJobs - len(s.Jobs)
+		full = len(repairs)+len(ordinary) > free
+		selected := repairs[:min(free, len(repairs))]
+		if !full {
+			selected = append(selected, ordinary...)
+		}
+		if len(selected) == 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		now := time.Now()
+		if !v.cfg.DomainActive(selected[0].Domain, now) {
+			return control.ErrInactive
+		}
+		for _, j := range selected {
+			s.Jobs[j.Operation] = JobState{Job: j, Binding: binding(j), Phase: "QUEUED", UpdatedUnix: now.Unix()}
+		}
+		s.UpdatedUnix = now.Unix()
+		return w.save(s)
+	})
+	if err != nil {
+		return err
+	}
+	if full {
+		return ErrCapacity
+	}
+	return nil
 }
 func (w *Worker) admitDerived(ctx context.Context, v *view, jobs []control.Job) error {
 	s, e := w.Status(ctx)

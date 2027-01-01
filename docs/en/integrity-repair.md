@@ -36,6 +36,10 @@ For pull, the receiver compares its local repair needs with the source's healthy
 
 Discovery creates a separate immutable repair job bound to the rule, generation and token. Prior transfer jobs and their receipts remain unchanged. Both ends require explicit repair permission, and every incoming transfer must match the derived operation. Configuration expiry, withdrawal, pause and volume admission continue to apply. A push repair performs fresh readback; a pull repair verifies the local closure. A repaired object is not evidence that the underlying medium is healthy.
 
+With `repair: true` the worker checks the receiver's needs before it reserves queue space. A need must match both the generation and sequence in the donor's current healthy inventory. Only new jobs consume slots. If the batch would exceed 4096 journal entries, the worker can store the matching repairs that fit and reports a capacity error for the remaining work. Ordinary new transfers are admitted together. A conflicting binding or obsolete authorization stops the write. Existing confirmations, pauses and in-progress attempts stay in place.
+
+The needs request uses at most three quarters of the time remaining in the discovery attempt. If the request fails, the worker still tries to queue ordinary copies before the deadline and reports the failure. Check discovery again after connectivity returns. A queued repair still has to run and pass verification. A full journal has no free slot, even if some jobs are complete.
+
 ## Unreadable catalogs
 
 An unreadable or missing catalog isolates its generation, without hiding healthy history. Opening a replica performs no diagnosis writes: the first admitted operation persists the damage in `outpost-replica-state-5` or later. A recorded conflict or retired sequence stays in state 6. The original sequence fence and retention pins survive. Garbage collection refuses to infer dependencies from missing metadata and stops until catalog repair. Existing state4 remains readable; state5 must not be downgraded.

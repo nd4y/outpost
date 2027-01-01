@@ -6120,6 +6120,14 @@
         {
           "path": "internal/peer/journal_pages_linux_test.go",
           "name": "TestPeerJournalSecondSplitAndPermanentCapacity"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueStalledProbeAdmitsOrdinaryThenResumes"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -7512,7 +7520,8 @@
         "internal/recoverybundle",
         "internal/worker",
         "internal/storage",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/worker/discovery_linux.go"
       ],
       "checks": [
         {
@@ -7646,10 +7655,22 @@
         {
           "path": "internal/worker/shared_recheck_linux_test.go",
           "name": "TestScheduledScrubRechecksSharedRepairWithoutOldDonor"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueStalledProbeAdmitsOrdinaryThenResumes"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueConflictAndWithdrawalLeaveBatchIntact"
         }
       ],
       "acceptance": ["AT-13"],
-      "remaining": "Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
+      "remaining": "On an authorized route, a verified need can use remaining journal capacity before a full ordinary history batch. A saturated journal still has no space for a new repair. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
     },
     {
       "id": "REQ-36",
@@ -11877,7 +11898,8 @@
         "scripts/source_console.py",
         "scripts/source_console_agent.py",
         "internal/sourceagent/assignment_linux.go",
-        "scripts/source_console_ui.py"
+        "scripts/source_console_ui.py",
+        "internal/worker/discovery_linux.go"
       ],
       "checks": [
         {
@@ -12583,6 +12605,10 @@
         {
           "path": "scripts/test_source_enrollment_limits.py",
           "name": "test_legacy_setup_keeps_original_limits"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

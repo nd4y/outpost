@@ -135,6 +135,21 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-26", "REQ-35", "REQ-44"],
+    "internal/worker/repair_queue_linux_test.go",
+    "TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart",
+  ],
+  [
+    ["REQ-26", "REQ-35"],
+    "internal/worker/repair_queue_linux_test.go",
+    "TestRepairQueueStalledProbeAdmitsOrdinaryThenResumes",
+  ],
+  [
+    ["REQ-35"],
+    "internal/worker/repair_queue_linux_test.go",
+    "TestRepairQueueConflictAndWithdrawalLeaveBatchIntact",
+  ],
+  [
     ["REQ-17", "REQ-18", "REQ-19", "REQ-45"],
     "internal/sourceagent/assigned_offline_process_linux_test.go",
     "TestSourceAssignedOfflineConsoleProcessRestoresBothGenerations",
