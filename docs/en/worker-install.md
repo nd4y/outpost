@@ -356,6 +356,12 @@ test -s "$OUTPOST_PRIVATE/worker.json"
 
 Require the same plan and identities with `initialized=true` and `started=false`. The worker now has an epoch 1 volume binding and cached policy. A separate authorized start must mount the private directory read-only and confirm `ACTIVE` with the expected node and configuration revision. This procedure does not register a node centrally.
 
+### Changing policy on a running holder
+
+A separate `config-apply` process may finish while the worker still has the preceding policy in memory. Before accepting a new peer request, ingress operation, inventory query, observation or report collection, the holder checks the signed revision and signature against the local policy cache under the same lock as acceptance. No connection to the control plane is needed for this check.
+
+The check finishes before the worker accesses the network or stored objects for the request. A newer policy prevents admission through the older view even if the new start time is in the future. While the worker refreshes, the caller can see HTTP 503. Once the new view is active, only requests it authorizes can proceed. A request admitted before the change remains subject to cancellation and its existing deadline. This does not recall data already sent or prove that an offline peer received the policy.
+
 ## Start and check one worker
 
 Proceed **only with separate approval** for the worker and its private Docker bridge. Use a fresh shell in the verified extraction, the enrollment UID/GID and Docker Compose v2 with `COMPOSE_DISABLE_ENV_FILE` support. Restore the reviewed values of `OUTPOST_IMAGE`, `OUTPOST_DATA`, `OUTPOST_PRIVATE`, `DATA_FSID`, `REVISION` and `NODE_ID`. Match both directories and the mount to the enrollment receipt. Use the same trusted local socket as enrollment. Adjust the socket line below if needed. Stop if anything differs or another worker uses this volume.

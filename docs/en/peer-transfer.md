@@ -9,6 +9,8 @@ When an older retirement record cannot establish a sequence, an incoming histori
 
 A verified newer catalog uses HTTP 422 with exactly one `Outpost-Catalog-Status: UPGRADE_REQUIRED` header. The sender checks that marker only on a catalog operation. An ordinary HTTP 422 or ambiguous marker remains a protocol error. PUSH verifies the requested digest before inspecting the signed envelope. PULL verifies the digest before interpreting a successful response body. Neither path produces a new completion receipt or automatically retries the blocked worker job. See the [upgrade procedure](distribution.md).
 
+A running holder rechecks its last accepted policy for every incoming request. An open TLS session or an existing transfer lease does not authorize another catalog or inventory read after withdrawal. See [policy changes on a running holder](worker-install.md).
+
 ## Local worker bandwidth
 
 Set `peerReceiveBodyBytesPerSecond` and `peerSendBodyBytesPerSecond` in the worker's private `outpost-bootstrap-2` configuration. Each accepts an integer from 1048576 to 1073741824 bytes per second. Zero or omission leaves that direction unlimited by this feature. A configured peer or ingress rate below 1 MiB/s is unsupported. Reopen the worker with the updated bootstrap to change a rate.

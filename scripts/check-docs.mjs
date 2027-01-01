@@ -198,6 +198,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-16", "REQ-18", "REQ-21"],
+    "internal/worker/accepted_view_peer_linux_test.go",
+    "TestPeerAdmissionUsesDurablePolicyBeforeViewRefresh",
+  ],
+  [
+    ["REQ-16", "REQ-18"],
+    "internal/worker/accepted_view_ingress_linux_test.go",
+    "TestIngressAdmissionRejectsStaleActiveView",
+  ],
+  [
     ["REQ-34", "REQ-36", "REQ-46"],
     "internal/recovery/preset_append_restore_linux_test.go",
     "TestAppendPresetsRestoresNewDomainAndRetainsHistoricalReceipt",

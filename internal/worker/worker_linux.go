@@ -74,6 +74,7 @@ type view struct {
 	peerHeads             sync.Map // peerLane -> last advertised current operation in this view
 	metadata              chan struct{}
 	domains               map[string]*domainState
+	policyAdmissions      map[string]func(context.Context, func(context.Context) error) error
 	controls              *Controls
 	requestGates          map[string]*storage.RequestGate
 	nextScrubScan         time.Time
@@ -419,6 +420,15 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 	v.autonomy, compileError = c.CompileAutonomy()
 	if compileError != nil {
 		return nil, compileError
+	}
+	// A second process can accept a new policy while this view is still
+	// serving. A digest hit saves decoding the same signed cache for each
+	// request. The guard reads and checks durable state even on a hit.
+	v.policyAdmissions = make(map[string]func(context.Context, func(context.Context) error) error, len(c.Domains))
+	for _, domain := range c.Domains {
+		v.policyAdmissions[domain.Trust.Domain] = w.cache.DomainAdmission(domain.Trust.Domain, func(current control.Config) bool {
+			return current.Revision == c.Revision && bytes.Equal(current.Signature, c.Signature)
+		})
 	}
 	v.requestGates = make(map[string]*storage.RequestGate, len(c.Targets))
 	for _, target := range c.Targets {

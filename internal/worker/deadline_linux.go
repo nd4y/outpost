@@ -38,6 +38,17 @@ func (b *requestBody) Read(p []byte) (int, error) {
 }
 
 // A canceled context does not interrupt a server body read or response write.
+// Admit only a new request for this exact signed view. The admission point
+// is serialized with config-apply, never with the network or object I/O.
+// In-flight requests retain the existing view cancellation and deadline.
+func (v *view) admitRequest(ctx context.Context, domain string) error {
+	check := v.policyAdmissions[domain]
+	if check == nil {
+		return control.ErrInactive
+	}
+	return check(ctx, func(context.Context) error { return v.ctx.Err() })
+}
+
 // Bound the connection deadlines and join cancellation before normal reset.
 func (w *Worker) requestContext(out http.ResponseWriter, r *http.Request, v *view, domain string) (context.Context, func(), error) {
 	deadline := time.Now().Add(time.Duration(v.cfg.Limits.AttemptMillis) * time.Millisecond)
@@ -90,6 +101,10 @@ func (w *Worker) requestContext(out http.ResponseWriter, r *http.Request, v *vie
 				_ = rc.SetReadDeadline(time.Now())
 			}
 		}
+	}
+	if err := v.admitRequest(ctx, domain); err != nil {
+		cleanup()
+		return nil, nil, err
 	}
 	return ctx, cleanup, nil
 }

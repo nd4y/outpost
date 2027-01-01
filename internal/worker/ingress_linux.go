@@ -69,5 +69,10 @@ func (w *Worker) serveIngress(out http.ResponseWriter, r *http.Request, domain s
 	stop := context.AfterFunc(v.ctx, cancel)
 	defer stop()
 	defer cancel()
+	if err := v.admitRequest(ctx, domain); err != nil {
+		out.Header().Set("Retry-After", "1")
+		http.Error(out, "inactive", http.StatusServiceUnavailable)
+		return
+	}
 	d.ingress.ServeHTTP(out, r.WithContext(ctx))
 }

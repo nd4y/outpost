@@ -1994,7 +1994,10 @@
         "internal/observation",
         "cmd/outpost",
         "internal/management",
-        "internal/management/config_retained_volume_linux.go"
+        "internal/management/config_retained_volume_linux.go",
+        "internal/worker/worker_linux.go",
+        "internal/worker/deadline_linux.go",
+        "internal/worker/ingress_linux.go"
       ],
       "checks": [
         {
@@ -2260,10 +2263,18 @@
         {
           "path": "internal/worker/receipt_recovery_linux_test.go",
           "name": "TestWorkerReceiptRecoveryWithExtendedPublicationLease"
+        },
+        {
+          "path": "internal/worker/accepted_view_peer_linux_test.go",
+          "name": "TestPeerAdmissionUsesDurablePolicyBeforeViewRefresh"
+        },
+        {
+          "path": "internal/worker/accepted_view_ingress_linux_test.go",
+          "name": "TestIngressAdmissionRejectsStaleActiveView"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
-      "remaining": "Verify the selected operational policy and recipient changes on the admitted topology. The signed route preview identifies changed permissions. A trusted sender report and all matching catalogs can establish retained encrypted volume on one authorized peer route. Larger and incomplete inventories, other routes, future generations and actual transfer bytes require separate evidence."
+      "remaining": "The running holder checks its persisted policy again before admitting new inbound data requests. An accepted future revision also fences admission through the old view. This does not prove that an offline peer received the withdrawal. Verify the selected operational policy and recipient changes on the admitted topology. The signed route preview identifies changed permissions. A trusted sender report and all matching catalogs can establish retained encrypted volume on one authorized peer route. Larger and incomplete inventories, other routes, future generations and actual transfer bytes require separate evidence."
     },
     {
       "id": "REQ-17",
@@ -3003,7 +3014,9 @@
         "internal/sourceagent/manual_renewal_linux.go",
         "internal/sourceagent/schedule_renewal_linux.go",
         "internal/control/cache_admission_linux.go",
-        "internal/worker/upload_admission_linux.go"
+        "internal/worker/upload_admission_linux.go",
+        "internal/worker/worker_linux.go",
+        "internal/worker/ingress_linux.go"
       ],
       "checks": [
         {
@@ -3557,6 +3570,14 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_start_on_admission_transaction_recovers_only_with_local_consent"
+        },
+        {
+          "path": "internal/worker/accepted_view_peer_linux_test.go",
+          "name": "TestPeerAdmissionUsesDurablePolicyBeforeViewRefresh"
+        },
+        {
+          "path": "internal/worker/accepted_view_ingress_linux_test.go",
+          "name": "TestIngressAdmissionRejectsStaleActiveView"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -5784,6 +5805,10 @@
         {
           "path": "internal/management/source_schedule_linux_test.go",
           "name": "TestSourceSchedulePendingEnrollmentAndWriterFenceBlockAccess"
+        },
+        {
+          "path": "internal/worker/accepted_view_peer_linux_test.go",
+          "name": "TestPeerAdmissionUsesDurablePolicyBeforeViewRefresh"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18", "AT-20", "AT-21"],

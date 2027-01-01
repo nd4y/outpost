@@ -78,6 +78,8 @@ The [preparation step](docs/en/worker-install.md#prepare-the-worker-image-and-di
 
 Use the web console to [pause or resume one restore](docs/en/trusted-recovery.md#pause-one-restore) without suspending backup of its domain. The [command contract](docs/en/management-api.md#pause-one-restore) binds each action to the original request and signed observation. Check reader compatibility before enabling it.
 
+Once a holder accepts a new policy, the [running worker](docs/en/worker-install.md) checks it before admitting another inbound transfer, even on an existing connection.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.
