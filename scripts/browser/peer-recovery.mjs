@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
-import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,16 +13,20 @@ import AxeBuilder from "@axe-core/playwright";
 async function journey(browser, lang) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "op-view-"));
   const socketPath = path.join(root, "web", "management.sock");
-  const server = http.createServer((req, res) => {
-    const upstream = http.request(
-      { socketPath, path: req.url, method: req.method, headers: req.headers },
-      (reply) => {
-        res.writeHead(reply.statusCode, reply.headers);
-        reply.pipe(res);
-      },
-    );
-    upstream.on("error", () => res.destroy());
-    req.pipe(upstream);
+  // Forward untouched HTTP bytes like a private port tunnel. An idle browser
+  // preconnection must not occupy the console's single Unix socket handler.
+  const sockets = new Set();
+  const server = net.createServer((client) => {
+    sockets.add(client);
+    client.on("error", () => client.destroy());
+    client.once("close", () => sockets.delete(client));
+    client.once("readable", () => {
+      if (!client.readableLength || client.destroyed) return;
+      const upstream = net.createConnection(socketPath);
+      upstream.on("error", () => client.destroy());
+      client.once("close", () => upstream.destroy());
+      client.pipe(upstream).pipe(client);
+    });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -163,7 +167,7 @@ async function journey(browser, lang) {
     await context?.close();
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await exited;
-    server.closeAllConnections();
+    for (const socket of sockets) socket.destroy();
     server.close();
     await fs.rm(root, { recursive: true, force: true });
   }
