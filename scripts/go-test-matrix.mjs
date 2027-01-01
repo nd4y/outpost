@@ -353,6 +353,54 @@ function mixedFileMeasurement(output, run) {
   };
 }
 
+// Allocation totals describe the tracked files only. This interval instead
+// covers the entire filesystem, including unrelated activity and delayed
+// cleanup. Zero and negative differences remain valid observations.
+const spaceFields = [
+  "blockBytes",
+  "blocks",
+  "beforeUnixMS",
+  "beforeFreeBlocks",
+  "beforeAvailableBlocks",
+  "beforeFreeInodes",
+  "afterUnixMS",
+  "afterFreeBlocks",
+  "afterAvailableBlocks",
+  "afterFreeInodes",
+  "freeDeltaBytes",
+  "availableDeltaBytes",
+  "freeDeltaInodes",
+];
+const spaceLine = new RegExp(
+  "^[ \\t]*(?:operational_profile_linux_test\\.go:[1-9]\\d*: )?OUTPOST_OPERATIONAL_SPACE_B " +
+    spaceFields
+      .map((name) => name + "=(0|" + (name.includes("Delta") ? "-?" : "") + "[1-9]\\d{0,15})")
+      .join(" ") +
+    "(?:\\r?\\n)?$",
+);
+function operationalSpaceMeasurement(line) {
+  const match = spaceLine.exec(line);
+  assert(match, "malformed operational space measurement");
+  const v = Object.fromEntries(spaceFields.map((key, i) => [key, Number(match[i + 1])]));
+  assert(
+    Object.values(v).every(Number.isSafeInteger) &&
+      v.blockBytes > 0 &&
+      v.blocks > 0 &&
+      Number.isSafeInteger(v.blocks * v.blockBytes) &&
+      v.beforeUnixMS > 0 &&
+      v.afterUnixMS >= v.beforeUnixMS &&
+      v.beforeAvailableBlocks <= v.beforeFreeBlocks &&
+      v.beforeFreeBlocks <= v.blocks &&
+      v.afterAvailableBlocks <= v.afterFreeBlocks &&
+      v.afterFreeBlocks <= v.blocks &&
+      v.freeDeltaBytes === (v.afterFreeBlocks - v.beforeFreeBlocks) * v.blockBytes &&
+      v.availableDeltaBytes === (v.afterAvailableBlocks - v.beforeAvailableBlocks) * v.blockBytes &&
+      v.freeDeltaInodes === v.afterFreeInodes - v.beforeFreeInodes,
+    "inconsistent operational space measurement",
+  );
+  return v;
+}
+
 // Only the emitting top-level test may advance its own sequence. Both lineages
 // use the same markers, even when Go interleaves their package events.
 function operationalRuns() {
@@ -370,7 +418,10 @@ function operationalRuns() {
     if (mixed && run?.active && lineage.afterPull(line, run.followers.length)) return;
     assert(!line.includes("OUTPOST_MIXED_RECOVERY_POINT"), "unexpected mixed recovery point");
     if (/AT30_ADMISSION|OPERATIONAL_CAPTURE_RETRY|OUTPOST_MIXED_(?:CAPTURE|RESTORE)/.test(line)) {
-      assert(mixed && run?.active && !run.application, "unexpected operational mixed evidence");
+      assert(
+        mixed && run?.active && !run.application && !run.spaceB,
+        "unexpected operational mixed evidence",
+      );
       lineage.observe(line, run.followers.length);
     } else if (line.includes("OPERATIONAL_FOLLOWER_PASS")) {
       assert(
@@ -379,6 +430,12 @@ function operationalRuns() {
       );
       if (mixed) lineage.beforePull(run.followers.length);
       run.followers.push(operationalFollower(line, run.followers.length + 1));
+    } else if (line.includes("OUTPOST_OPERATIONAL_SPACE_B")) {
+      assert(
+        run?.active && run.followers.length === 2 && !run.application && !run.spaceB,
+        "unexpected operational space measurement",
+      );
+      run.spaceB = operationalSpaceMeasurement(line);
     } else if (line.includes("OUTPOST_OPERATIONAL_SQLITE")) {
       assert(run?.active && !run.application, "unexpected operational SQLite measurement");
       run.application = operationalMeasurement(line, run.followers);
@@ -412,6 +469,7 @@ function operationalRuns() {
       if (name === mixedTest) {
         assert(file, "missing operational mixed file");
         report.operationalMixed = {
+          spaceB: run.spaceB,
           application,
           cost,
           kit,
@@ -420,11 +478,13 @@ function operationalRuns() {
           ...lineage.collect(run),
         };
       } else {
+        report.operationalSpaceB = run.spaceB;
         report.operationalSQLite = application;
         report.operationalCost = cost;
         report.operationalKit = kit;
         report.operationalVolumes = volumes;
       }
+      assert(run.spaceB, "missing operational space measurement");
     }
   }
   return { accept, collect };

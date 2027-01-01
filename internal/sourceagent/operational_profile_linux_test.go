@@ -202,7 +202,11 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 	x.stopB()
 	bStore, expectedRemoval := measureOperationalHistory(t, x, 1, first.generation, second.generation)
 	kit := exportOperationalKit(t, ctx, x, first, bStore)
-	removed, maintenanceTime := retireOperationalBase(t, ctx, x, volumes.holders[1], maintenance, first.generation, second.generation, expectedRemoval)
+	removed, maintenanceTime, space := retireOperationalBase(t, ctx, x, volumes.holders[1], maintenance, first.generation, second.generation, expectedRemoval)
+	delta, ok := operationalSpaceDifference(space.before, space.after)
+	if !ok {
+		t.Fatal("inconsistent B filesystem counters or observation time")
+	}
 	isolated := restoreOperationalSQLite(t, ctx, x, 2, first, "offline-c-before-pull")
 	if x.traffic.snapshot().transfers[x.ids[2]] != 0 {
 		t.Fatal("holder C received data while stopped")
@@ -232,6 +236,11 @@ func exerciseOperationalHistory(t *testing.T, run operationalRun) {
 	if reopened != 4 || finalChecks != 4 {
 		t.Fatal("incomplete SQLite volume checks")
 	}
+	t.Logf("OUTPOST_OPERATIONAL_SPACE_B blockBytes=%d blocks=%d beforeUnixMS=%d beforeFreeBlocks=%d beforeAvailableBlocks=%d beforeFreeInodes=%d afterUnixMS=%d afterFreeBlocks=%d afterAvailableBlocks=%d afterFreeInodes=%d freeDeltaBytes=%d availableDeltaBytes=%d freeDeltaInodes=%d",
+		space.before.disk.Bsize, space.before.disk.Blocks,
+		space.before.unixMS, space.before.disk.Bfree, space.before.disk.Bavail, space.before.disk.Ffree,
+		space.after.unixMS, space.after.disk.Bfree, space.after.disk.Bavail, space.after.disk.Ffree,
+		delta.freeBytes, delta.availableBytes, delta.freeInodes)
 	t.Logf("OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=%d sourceReopens=1 removedObjectsB=%d followerBytes=%d restores=6 rowsPerRestore=512 baseBytes=%d nextBytes=%d exportNS=%d baseNS=%d nextNS=%d firstPullNS=%d maintenanceNS=%d isolatedRestoreNS=%d catchUpNS=%d finalRestoresNS=%d",
 		refused.Load(), removed, transfer, first.size, second.size, (first.exportTime + second.exportTime).Nanoseconds(), baseTime.Nanoseconds(), patchTime.Nanoseconds(), initialPull.Nanoseconds(), maintenanceTime.Nanoseconds(), isolated.Nanoseconds(), catchup.Nanoseconds(), recoveryTime.Nanoseconds())
 	recordOperationalCosts(t, process.finish(t), baseTraffic, patchTraffic, aStore, bStore, cStore, refused.Load(), removed)

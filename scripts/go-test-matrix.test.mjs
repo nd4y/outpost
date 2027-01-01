@@ -733,6 +733,30 @@ const firstPull =
   "    operational_profile_linux_test.go:104: OPERATIONAL_FOLLOWER_PASS expected=1 firstAttemptObservedNS=100 completeObservedNS=210\n";
 const nextPull =
   "OPERATIONAL_FOLLOWER_PASS expected=2 firstAttemptObservedNS=300 completeObservedNS=300\n";
+const mixedFields = (fields) =>
+  Object.entries(fields)
+    .map(([field, value]) => field + "=" + value)
+    .join(" ") + "\n";
+const spaceB = {
+  blockBytes: 4096,
+  blocks: 1342177280,
+  beforeUnixMS: 1800000018100,
+  beforeFreeBlocks: 70000000,
+  beforeAvailableBlocks: 50000000,
+  beforeFreeInodes: 500000,
+  afterUnixMS: 1800000018900,
+  afterFreeBlocks: 70000002,
+  afterAvailableBlocks: 49999997,
+  afterFreeInodes: 499999,
+  freeDeltaBytes: 8192,
+  availableDeltaBytes: -12288,
+  freeDeltaInodes: -1,
+};
+const spaceLine = (fields, prefix = true) =>
+  (prefix ? "    operational_profile_linux_test.go:123: " : "") +
+  "OUTPOST_OPERATIONAL_SPACE_B " +
+  mixedFields(fields);
+const spaceRow = spaceLine(spaceB);
 const operationalRow =
   "    operational_profile_linux_test.go:124: OUTPOST_OPERATIONAL_SQLITE captures=2 holders=3 refusedPuts=1 sourceReopens=1 removedObjectsB=2 followerBytes=32768 restores=6 rowsPerRestore=512 baseBytes=712704 nextBytes=712704 exportNS=250 baseNS=338 nextNS=1530 firstPullNS=210 maintenanceNS=47 isolatedRestoreNS=60 catchUpNS=300 finalRestoresNS=787\n";
 const costRow =
@@ -741,9 +765,136 @@ const kitRow =
   "    operational_profile_linux_test.go:166: OUTPOST_SQLITE_KIT exportNS=211 restoreNS=113 objects=3 logicalBytes=194 allocatedBytes=12288 rows=512 restores=1\n";
 const volumeRow =
   "    operational_profile_linux_test.go:182: OUTPOST_SQLITE_VOLUMES registered=4 filesystems=1 reopened=4 finalChecks=4 sourceCapacity=157286400 sourceReserve=31457280 holderCapacity=314572800 holderReserve=62914560\n";
-const operationalLines = [firstPull, nextPull, operationalRow, costRow, kitRow, volumeRow];
+const operationalLines = [
+  firstPull,
+  nextPull,
+  spaceRow,
+  operationalRow,
+  costRow,
+  kitRow,
+  volumeRow,
+];
 const emitted = operatingEvents(operationalLines);
 const joined = await operatingReport(emitted);
+assert.deepEqual(joined.operationalSpaceB, spaceB);
+assert(!Object.hasOwn(dbProof, "operationalSpaceB"));
+const spaceReport = (line) => operatingReport(operatingEvents(operationalLines.with(2, line)));
+const unchangedSpace = {
+  ...spaceB,
+  beforeFreeBlocks: 0,
+  beforeAvailableBlocks: 0,
+  beforeFreeInodes: 0,
+  afterUnixMS: spaceB.beforeUnixMS,
+  afterFreeBlocks: 0,
+  afterAvailableBlocks: 0,
+  afterFreeInodes: 0,
+  freeDeltaBytes: 0,
+  availableDeltaBytes: 0,
+  freeDeltaInodes: 0,
+};
+const safeSpace = {
+  ...unchangedSpace,
+  blockBytes: 1,
+  blocks: Number.MAX_SAFE_INTEGER,
+  beforeFreeBlocks: Number.MAX_SAFE_INTEGER,
+  beforeAvailableBlocks: Number.MAX_SAFE_INTEGER,
+  afterFreeInodes: Number.MAX_SAFE_INTEGER,
+  freeDeltaBytes: -Number.MAX_SAFE_INTEGER,
+  availableDeltaBytes: -Number.MAX_SAFE_INTEGER,
+  freeDeltaInodes: Number.MAX_SAFE_INTEGER,
+};
+for (const sample of [unchangedSpace, safeSpace])
+  assert.deepEqual((await spaceReport(spaceLine(sample, false))).operationalSpaceB, sample);
+
+const rejectSpace = (report) =>
+  assert.rejects(report, (error) => {
+    assert.match(error.message, /operational space/);
+    assert.doesNotMatch(error.message, /missing operational space measurement/);
+    return true;
+  });
+for (const field of Object.keys(spaceB)) {
+  const missing = { ...spaceB };
+  delete missing[field];
+  await rejectSpace(spaceReport(spaceLine(missing)));
+  for (const bad of ["00", "+0", "-0", "0.0", "0e0", Number.MAX_SAFE_INTEGER + 1])
+    await rejectSpace(spaceReport(spaceLine({ ...unchangedSpace, [field]: bad })));
+}
+for (const patch of [
+  { blockBytes: 0 },
+  { blocks: 0 },
+  { blocks: 2 ** 41 },
+  { beforeUnixMS: 0 },
+  { afterUnixMS: spaceB.beforeUnixMS - 1 },
+  { beforeFreeInodes: -1 },
+  { afterFreeInodes: -1 },
+  { freeDeltaBytes: -8192 },
+  { availableDeltaBytes: 12288 },
+  { freeDeltaInodes: 1 },
+  { freeDeltaBytes: 2 },
+  { availableDeltaBytes: -3 },
+  { freeDeltaInodes: "-01" },
+  { freeDeltaBytes: "08192" },
+  { availableDeltaBytes: "-9007199254740992" },
+])
+  await rejectSpace(spaceReport(spaceLine({ ...spaceB, ...patch })));
+// Keep all differences exact so inconsistent counters cannot be rejected only
+// because changing a single sample would also invalidate the arithmetic.
+for (const [prefix, sign] of [
+  ["before", -1],
+  ["after", 1],
+]) {
+  const excessAvailable = {
+    ...unchangedSpace,
+    [prefix + "AvailableBlocks"]: 1,
+    availableDeltaBytes: sign * spaceB.blockBytes,
+  };
+  const excessFree = {
+    ...unchangedSpace,
+    blocks: 1,
+    [prefix + "FreeBlocks"]: 2,
+    freeDeltaBytes: sign * 2 * spaceB.blockBytes,
+  };
+  await rejectSpace(spaceReport(spaceLine(excessAvailable)));
+  await rejectSpace(spaceReport(spaceLine(excessFree)));
+}
+for (const wrong of [
+  spaceRow.replace("operational_profile", "operational_scale"),
+  spaceRow.replace("blockBytes=4096 blocks=1342177280", "blocks=1342177280 blockBytes=4096"),
+  spaceRow.replace("blocks=", "blocks=1342177280 blocks="),
+  spaceRow.replace(" blockBytes=", "  blockBytes="),
+  spaceRow.trimEnd() + " extra=1\n",
+]) {
+  assert.notEqual(wrong, spaceRow);
+  await rejectSpace(spaceReport(wrong));
+}
+const withoutSpace = operationalLines.toSpliced(2, 1);
+await assert.rejects(
+  operatingReport(operatingEvents(withoutSpace)),
+  /missing operational space measurement/,
+);
+await assert.rejects(
+  operatingReport(operatingEvents(withoutSpace.slice(0, -1))),
+  /missing operational volumes measurement/,
+);
+for (const lines of [
+  withoutSpace.toSpliced(0, 0, spaceRow),
+  withoutSpace.toSpliced(1, 0, spaceRow),
+  withoutSpace.toSpliced(3, 0, spaceRow),
+  operationalLines.toSpliced(2, 0, spaceRow),
+])
+  await rejectSpace(operatingReport(operatingEvents(lines)));
+for (const stream of [
+  emitted.with(4, emitted[4].replace(operating.Test, operating.Test + "/child")),
+  emitted.toSpliced(
+    4,
+    1,
+    JSON.stringify({ ...operating, Action: "pause" }),
+    emitted[4],
+    JSON.stringify({ ...operating, Action: "cont" }),
+  ),
+  [...emitted.slice(0, -1), emitted[4], emitted.at(-1)],
+])
+  await rejectSpace(operatingReport(stream));
 assert.equal(joined.operationalSQLite.removedObjectsB, 2);
 assert.equal(joined.operationalSQLite.restores, 6);
 assert.equal(joined.operationalCost.processMaxRSSKiB, 1214);
@@ -841,20 +992,22 @@ for (const wrong of [
 ]) {
   assert.notEqual(wrong, kitRow);
   await assert.rejects(
-    operatingReport(operatingEvents([...operationalLines.slice(0, 4), wrong, volumeRow])),
+    operatingReport(operatingEvents([...operationalLines.slice(0, -2), wrong, volumeRow])),
     /operational kit/,
   );
 }
 for (const wrong of [
-  operationalLines.slice(0, 4),
+  operationalLines.slice(0, -2),
   [...operationalLines, kitRow],
-  [firstPull, nextPull, operationalRow, kitRow, costRow],
+  [firstPull, nextPull, spaceRow, operationalRow, kitRow, costRow],
 ])
   await assert.rejects(operatingReport(operatingEvents(wrong)), /operational/);
 await assert.rejects(
   operatingReport(
-    emitted.map((item, i) =>
-      i === 6 ? item.replace(operating.Test, operating.Test + "/child") : item,
+    emitted.map((item) =>
+      item.includes("OUTPOST_SQLITE_KIT")
+        ? item.replace(operating.Test, operating.Test + "/child")
+        : item,
     ),
   ),
   /operational kit/,
@@ -862,7 +1015,7 @@ await assert.rejects(
 
 const noShared = await operatingReport(
   operatingEvents([
-    ...operationalLines.slice(0, 3),
+    ...operationalLines.slice(0, -3),
     costRow
       .replace("sharedObjects=1", "sharedObjects=0")
       .replace("sharedBytes=29", "sharedBytes=0"),
@@ -891,13 +1044,13 @@ for (const wrong of [
   costRow.trimEnd() + " extra=1\n",
 ])
   await assert.rejects(
-    operatingReport(operatingEvents([...operationalLines.slice(0, 3), wrong, kitRow, volumeRow])),
+    operatingReport(operatingEvents([...operationalLines.slice(0, -3), wrong, kitRow, volumeRow])),
     /operational/,
   );
 for (const wrong of [
-  operationalLines.slice(0, 3),
+  operationalLines.slice(0, -3),
   [...operationalLines, costRow],
-  [firstPull, nextPull, costRow, operationalRow],
+  [firstPull, nextPull, spaceRow, costRow, operationalRow],
 ])
   await assert.rejects(operatingReport(operatingEvents(wrong)), /operational/);
 assert.equal(joined.fullAcceptance, false);
@@ -915,13 +1068,14 @@ for (const lines of [
   [firstPull, firstPull, operationalRow],
   [...operationalLines, operationalRow],
   [...operationalLines, nextPull],
-  [firstPull.replace("=100 ", "=211 "), nextPull, operationalRow],
+  [firstPull.replace("=100 ", "=211 "), nextPull, spaceRow, operationalRow],
   [
     firstPull.replace("=100 ", "=60000000001 ").replace("=210", "=60000000002"),
     nextPull,
+    spaceRow,
     operationalRow.replace("NS=210", "NS=60000000002"),
   ],
-  [firstPull.replace("profile_linux_test", "wrong_linux_test"), nextPull, operationalRow],
+  [firstPull.replace("profile_linux_test", "wrong_linux_test"), nextPull, spaceRow, operationalRow],
 ])
   await assert.rejects(operatingReport(operatingEvents(lines)), /operational/);
 for (const [field, bad] of [
@@ -947,21 +1101,21 @@ for (const [field, bad] of [
   const badRow = operationalRow.replace(new RegExp(" " + field + "=\\d+"), " " + field + "=" + bad);
   assert.notEqual(badRow, operationalRow);
   await assert.rejects(
-    operatingReport(operatingEvents([firstPull, nextPull, badRow, costRow, kitRow, volumeRow])),
+    operatingReport(operatingEvents(operationalLines.with(3, badRow))),
     /operational/,
   );
 }
 for (const stream of [
   operatingEvents(operationalLines, "skip"),
   emitted.map((e) => e.replace(operating.Package, p + "peer")),
-  emitted.map((e, i) => (i === 4 ? e.replace(operating.Test, operating.Test + "/child") : e)),
+  emitted.map((e, i) => (i === 5 ? e.replace(operating.Test, operating.Test + "/child") : e)),
   [emitted[0], emitted[2], emitted[1], ...emitted.slice(3)],
   [
-    ...emitted.slice(0, 4),
+    ...emitted.slice(0, 5),
     JSON.stringify({ ...operating, Action: "pause" }),
-    emitted[4],
+    emitted[5],
     JSON.stringify({ ...operating, Action: "cont" }),
-    ...emitted.slice(5),
+    ...emitted.slice(6),
   ],
 ])
   await assert.rejects(operatingReport(stream), /operational/);
@@ -992,10 +1146,6 @@ const mixedFile = {
   baseSHA256: "ab19".repeat(16),
   nextSHA256: "ab19".repeat(15) + "ab18",
 };
-const mixedFields = (fields) =>
-  Object.entries(fields)
-    .map(([field, value]) => field + "=" + value)
-    .join(" ") + "\n";
 const fileLine = (fields) =>
   "    operational_profile_linux_test.go:210: OUTPOST_MIXED_FILE " + mixedFields(fields);
 const mixedFileRow = fileLine(mixedFile);
@@ -1087,9 +1237,19 @@ const mixedCostRow = costRow
     "sharedBytes=8388608 addedBytes=8388608 oldOnlyBytes=8388608",
   );
 const mixedKitRow = kitRow.replace("logicalBytes=194", "logicalBytes=4096");
+const mixedSpaceB = {
+  ...spaceB,
+  afterFreeBlocks: spaceB.beforeFreeBlocks - 2,
+  afterAvailableBlocks: spaceB.beforeAvailableBlocks + 1,
+  afterFreeInodes: spaceB.beforeFreeInodes + 3,
+  freeDeltaBytes: -8192,
+  availableDeltaBytes: 4096,
+  freeDeltaInodes: 3,
+};
 const mixedRows = [
   firstPull.replace("completeObservedNS=210", "completeObservedNS=215"),
   nextPull,
+  spaceLine(mixedSpaceB, false),
   operationalRow.replace("firstPullNS=210", "firstPullNS=215"),
   mixedCostRow,
   mixedKitRow,
@@ -1108,7 +1268,16 @@ const recoveryPoints = {
 const mixedLines = mixedTranscript(mixedRows, shortLineage);
 const mixedStream = mixedEvents(mixedLines);
 const mixedProof = await mixedReport(mixedStream);
+const mixedSpaceIndex = mixedLines.indexOf(mixedRows[2]);
+assert(mixedSpaceIndex > mixedLines.indexOf(nextPull));
+await assert.rejects(
+  mixedReport(mixedEvents(mixedLines.toSpliced(mixedSpaceIndex, 1))),
+  /missing operational space measurement/,
+);
+const wrongMixedSpace = spaceLine({ ...mixedSpaceB, freeDeltaBytes: 0 });
+await rejectSpace(mixedReport(mixedEvents(mixedLines.with(mixedSpaceIndex, wrongMixedSpace))));
 const sqliteFields = [
+  "operationalSpaceB",
   "operationalSQLite",
   "operationalCost",
   "operationalKit",
@@ -1117,6 +1286,7 @@ const sqliteFields = [
 for (const field of sqliteFields) assert(!Object.hasOwn(mixedProof, field));
 assert(!Object.hasOwn(joined, "operationalMixed"));
 assert.deepEqual(mixedProof.operationalMixed, {
+  spaceB: mixedSpaceB,
   application: {
     ...joined.operationalSQLite,
     firstPullNS: 215,
@@ -1253,9 +1423,10 @@ for (const bytes of [128 * 1024 ** 2, 100 * gib]) {
   const admission = mixedAdmission(bytes);
   const pilot = bytes === 128 * 1024 ** 2;
   const lineage = mixedLineage(file, pilot ? "3.40.1.1" : "3.40.1", pilot ? [0, 2] : [2, 1]);
-  const rows = mixedRows.with(3, cost).with(5, scaledVolumes).with(6, fileLine(file));
+  const rows = mixedRows.with(-4, cost).with(-2, scaledVolumes).with(-1, fileLine(file));
   const lines = [admissionLine(admission, pilot), ...mixedTranscript(rows, lineage)];
   const { operationalMixed } = await mixedReport(mixedEvents(lines));
+  assert.deepEqual(operationalMixed.spaceB, mixedSpaceB);
   assert.deepEqual(operationalMixed.file, file);
   assert.deepEqual(operationalMixed.lineage, lineage);
   assert.deepEqual(operationalMixed.recoveryPoints, recoveryPoints);

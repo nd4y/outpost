@@ -53,6 +53,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-44", "REQ-53"],
+    "internal/sourceagent/operational_space_linux_test.go",
+    "TestOperationalSpaceDifference",
+  ],
+  [
+    ["REQ-44", "REQ-53"],
+    "internal/sourceagent/operational_space_linux_test.go",
+    "TestOperationalSpaceHeldDescriptor",
+  ],
+  [
     ["REQ-03", "REQ-06", "REQ-14"],
     "internal/sourceagent/console_process_linux_test.go",
     "TestSourceConsoleExclusionProcessRestoresBothGenerations",

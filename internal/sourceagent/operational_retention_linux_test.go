@@ -59,7 +59,7 @@ func TestOperationalRetirementWindow(t *testing.T) {
 
 // The caller has stopped B after both acknowledgements. Never release pins or
 // initialize an absent replica to make this fixture eligible for retirement.
-func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixture, holder operationalVolume, maintenance ed25519.PrivateKey, baseID, latestID string, expectedRemoval []string) (int, time.Duration) {
+func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixture, holder operationalVolume, maintenance ed25519.PrivateKey, baseID, latestID string, expectedRemoval []string) (int, time.Duration, operationalSpaceWindow) {
 	t.Helper()
 	trust := x.f.grant.Trust
 	key, ok := x.f.replicaCertificate.PrivateKey.(ed25519.PrivateKey)
@@ -68,6 +68,15 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		t.Fatal("invalid B maintenance fixture")
 	}
 	admit := func() error { return holder.checkHandle(ctx) }
+	if holder.held == nil || holder.binding.Scope != x.ids[1] || holder.dir != x.dirs[1] || admit() != nil {
+		t.Fatal("B space observation requires the original binding")
+	}
+	held, err := holder.held.Open(".")
+	if err != nil {
+		t.Fatal("cannot retain B runtime descriptor")
+	}
+	defer func() { must(t, held.Close()) }()
+	var space operationalSpaceWindow
 	path := filepath.Join(worker.DomainDirectory("", trust), "replica")
 	visit := func(check func(*generation.Replica, *os.Root)) {
 		t.Helper()
@@ -104,7 +113,7 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 	var elapsed time.Duration
 	var after generation.Status
 	var receipt generation.MaintenanceReceipt
-	visit(func(r *generation.Replica, _ *os.Root) {
+	visit(func(r *generation.Replica, root *os.Root) {
 		before := inspect(r, history)
 		now := time.Now()
 		p := generation.Permit{
@@ -127,6 +136,8 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		}
 		raw, err := generation.SignPermit(p, maintenance)
 		must(t, err)
+		space.before, err = holder.sampleSpace(ctx, held, root)
+		must(t, err)
 		start := time.Now()
 		removed, err = r.MaintainOnNode(ctx, raw, x.ids[1], admit)
 		elapsed = time.Since(start)
@@ -142,6 +153,8 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		}
 	})
 	visit(func(r *generation.Replica, root *os.Root) {
+		space.after, err = holder.sampleSpace(ctx, held, root)
+		must(t, err)
 		got, err := r.MaintenanceResult(ctx, receipt.Operation)
 		must(t, err)
 		if got != receipt || !reflect.DeepEqual(after, inspect(r, history[1:])) {
@@ -168,5 +181,5 @@ func retireOperationalBase(t *testing.T, ctx context.Context, x *asymmetricFixtu
 		absent("objects", expectedRemoval)
 		must(t, admit())
 	})
-	return removed, elapsed
+	return removed, elapsed, space
 }

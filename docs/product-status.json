@@ -10427,6 +10427,14 @@
         {
           "path": "internal/generation/batch_linux_test.go",
           "name": "TestVerificationCacheOwnershipAndBounds"
+        },
+        {
+          "path": "internal/sourceagent/operational_space_linux_test.go",
+          "name": "TestOperationalSpaceDifference"
+        },
+        {
+          "path": "internal/sourceagent/operational_space_linux_test.go",
+          "name": "TestOperationalSpaceHeldDescriptor"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -13822,6 +13830,14 @@
         {
           "path": "internal/sourceagent/operational_follower_linux_test.go",
           "name": "TestFollowerCompletionWaitsForLeaseRelease"
+        },
+        {
+          "path": "internal/sourceagent/operational_space_linux_test.go",
+          "name": "TestOperationalSpaceDifference"
+        },
+        {
+          "path": "internal/sourceagent/operational_space_linux_test.go",
+          "name": "TestOperationalSpaceHeldDescriptor"
         }
       ],
       "acceptance": ["AT-02", "AT-14", "AT-22", "AT-25", "AT-29", "AT-30"],
