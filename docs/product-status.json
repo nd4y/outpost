@@ -3273,7 +3273,9 @@
         "internal/sourceagent/manual_renewal_linux.go",
         "internal/sourceagent/schedule_renewal_linux.go",
         "internal/control/cache_admission_linux.go",
-        "internal/worker/upload_admission_linux.go"
+        "internal/worker/upload_admission_linux.go",
+        "internal/peer/transfer_progress_linux.go",
+        "internal/worker/peer_progress_report_linux.go"
       ],
       "checks": [
         {
@@ -5027,6 +5029,26 @@
         {
           "path": "internal/worker/receipt_recovery_linux_test.go",
           "name": "TestWorkerReceiptRecoveryWithExtendedPublicationLease"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressResumesOnlyMissingBytes"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressCountsRetriedObjectsOnce"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressExcludesRepair"
+        },
+        {
+          "path": "internal/worker/peer_progress_report_linux_test.go",
+          "name": "TestWorkerSignedPeerProgressTracksOnlyRunningTransfer"
+        },
+        {
+          "path": "internal/worker/peer_progress_report_linux_test.go",
+          "name": "TestWorkerPeerProgressRequiresCurrentAttemptAndControls"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -13834,7 +13856,9 @@
         "internal/management/registry_linux.go",
         "internal/management/ui/index.html",
         "internal/management/retention_coverage_linux.go",
-        "internal/management/domain_policy_linux.go"
+        "internal/management/domain_policy_linux.go",
+        "internal/peer/transfer_progress_linux.go",
+        "internal/worker/peer_progress_report_linux.go"
       ],
       "checks": [
         {
@@ -14812,6 +14836,30 @@
         {
           "path": "internal/management/retention_witness_linux_test.go",
           "name": "TestManagementRetentionWitnessRechecksAfterReads"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressResumesOnlyMissingBytes"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressCountsRetriedObjectsOnce"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressExcludesRepair"
+        },
+        {
+          "path": "internal/worker/peer_progress_report_linux_test.go",
+          "name": "TestWorkerSignedPeerProgressTracksOnlyRunningTransfer"
+        },
+        {
+          "path": "internal/worker/peer_progress_report_linux_test.go",
+          "name": "TestWorkerPeerProgressRequiresCurrentAttemptAndControls"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "peer byte counts describe the current attempt without claiming publication"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -16482,7 +16530,9 @@
         "scripts/recovery_child.py",
         "scripts/peer_recovery_console.py",
         "scripts/external_recovery_console.py",
-        "cmd/outpost/restore_control_linux.go"
+        "cmd/outpost/restore_control_linux.go",
+        "internal/peer/transfer_progress_linux.go",
+        "internal/worker/peer_progress_report_linux.go"
       ],
       "checks": [
         {
@@ -17688,10 +17738,34 @@
         {
           "path": "scripts/browser/command-reserve.mjs",
           "name": "journey"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressResumesOnlyMissingBytes"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressCountsRetriedObjectsOnce"
+        },
+        {
+          "path": "internal/peer/transfer_progress_linux_test.go",
+          "name": "TestPeerTransferProgressExcludesRepair"
+        },
+        {
+          "path": "internal/worker/peer_progress_report_linux_test.go",
+          "name": "TestWorkerSignedPeerProgressTracksOnlyRunningTransfer"
+        },
+        {
+          "path": "internal/worker/peer_progress_report_linux_test.go",
+          "name": "TestWorkerPeerProgressRequiresCurrentAttemptAndControls"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "peer byte counts describe the current attempt without claiming publication"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "Selected private restores can pause before the next block and continue within the same process, subject to the original deadline. Restarting a stopped read still requires a new selection. Private recovery panels can request a stop and show confirmed blocks in the selected version. After an audited cancellation the next confirmed read restarts at the beginning. Partial-output continuation and full manual accessibility acceptance are separate. Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "Running push and pull attempts can report confirmed missing bytes through the executing worker. An independent snapshot process has no live byte counters. Selected private restores can pause before the next block and continue within the same process, subject to the original deadline. Restarting a stopped read still requires a new selection. Private recovery panels can request a stop and show confirmed blocks in the selected version. After an audited cancellation the next confirmed read restarts at the beginning. Partial-output continuation and full manual accessibility acceptance are separate. Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

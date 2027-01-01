@@ -32,6 +32,8 @@ Each [scheduled source pass](docs/en/source-scheduling.md) observes the local po
 
 The optional [assigned backup exercise](docs/en/source-scheduling.md) runs through two actual 15-minute intervals. It takes the control service offline, restarts the source and restores both versions from the receiver.
 
+[Transfer progress](docs/en/peer-transfer.md) shows how many of the missing bytes the receiver has confirmed in the current PUSH or PULL attempt. After a retry, the remaining work can be smaller. Check publication separately before counting a replica.
+
 When regular report requests are busy, the [private management console](docs/en/management-ui.md) reserves capacity to refresh the operator session and submit a command. An admission receipt is the first step. Check that the worker has applied the pause.
 
 A worker [checks its upload authority](docs/en/upload-queue.md) just before a write, including a retry or the final publication marker. After a pause or a policy change it leaves the durable queue available for a newly authorized attempt.

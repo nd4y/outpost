@@ -100,6 +100,7 @@ type Worker struct {
 	fetcher      *control.Fetcher
 	resolve      func(context.Context, storage.Profile) (*storage.Backend, error)
 	peerBodies   peer.BodyBudgets
+	peerProgress peerProgressBook
 
 	enableRestoreControl        bool
 	enablePeerCapacityReport    bool
@@ -999,6 +1000,8 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job, attempt ui
 		}
 		defer client.Close()
 		if j.Repair == "" {
+			stopProgress := w.trackPeerProgress(ctx, v, j, attempt, client)
+			defer stopProgress()
 			if j.Kind == "push" {
 				client.ObservePushedObject = peerObjectBodyObserver(v, d.Trust, w.node, j.Peer)
 			} else {

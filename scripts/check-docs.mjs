@@ -171,6 +171,36 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-19", "REQ-45", "REQ-49"],
+    "internal/peer/transfer_progress_linux_test.go",
+    "TestPeerTransferProgressResumesOnlyMissingBytes",
+  ],
+  [
+    ["REQ-19", "REQ-45", "REQ-49"],
+    "internal/peer/transfer_progress_linux_test.go",
+    "TestPeerTransferProgressCountsRetriedObjectsOnce",
+  ],
+  [
+    ["REQ-19", "REQ-45", "REQ-49"],
+    "internal/peer/transfer_progress_linux_test.go",
+    "TestPeerTransferProgressExcludesRepair",
+  ],
+  [
+    ["REQ-19", "REQ-45", "REQ-49"],
+    "internal/worker/peer_progress_report_linux_test.go",
+    "TestWorkerSignedPeerProgressTracksOnlyRunningTransfer",
+  ],
+  [
+    ["REQ-19", "REQ-45", "REQ-49"],
+    "internal/worker/peer_progress_report_linux_test.go",
+    "TestWorkerPeerProgressRequiresCurrentAttemptAndControls",
+  ],
+  [
+    ["REQ-45", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "peer byte counts describe the current attempt without claiming publication",
+  ],
+  [
     ["REQ-48"],
     "scripts/test_management_reserve.py",
     "test_only_exact_command_and_session_bypass_three_busy_reads",

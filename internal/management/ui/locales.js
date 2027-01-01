@@ -427,6 +427,7 @@ export const words = {
     restoreElapsedHelp:
       "For a verified restore, worker time runs from the worker’s acceptance of the command to its completion. Timestamps have one-second resolution. A value of 0 s means both events fell in the same second. Full system recovery time is measured separately.",
     uploadProgress: "Parts confirmed by this worker",
+    peerProgress: "Confirmed in this attempt. Publication is checked separately.",
     TARGET_CREDENTIALS_MISSING: "No credentials configured for this target on this worker",
     TARGET_AUTH: "Check access to the target",
     TARGET_CAPACITY: "Check the target quota and object size limit",
@@ -1006,6 +1007,7 @@ export const words = {
     restoreElapsedHelp:
       "Для проверенного восстановления время выполнения считают от принятия команды исполнителем до её завершения. Шаг меток времени - 1 с. Значение 0 с означает, что оба события произошли в одну секунду. Время восстановления всей системы измеряют отдельно.",
     uploadProgress: "Части, подтверждённые этим воркером",
+    peerProgress: "Подтверждено за эту попытку. Публикация проверяется отдельно.",
     TARGET_CREDENTIALS_MISSING: "На этом воркере не заданы реквизиты для цели",
     TARGET_AUTH: "Проверьте доступ к цели",
     TARGET_CAPACITY: "Проверьте квоту цели и ограничение размера объекта",

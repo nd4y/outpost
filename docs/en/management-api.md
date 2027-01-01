@@ -272,6 +272,10 @@ Seven process-kill boundaries cover enrollment, reports and configuration; three
 
 Current admission bounds are 128 enrolled nodes, 128 retained domain fences, 2048 ordinary audited operations plus a bounded reserve of 32 pauses, 256 generations and 4096 jobs per report, and 8 MiB per signed report. Configuration retains its 32 MiB limit. Command pages contain at most 32 envelopes and 5 MiB of signed payload, keeping the encoded response below 8 MiB. Large configuration/report requests and command requests have separate slots. Preview capacity remains unknown without a matching volume estimate. Audit export/retention, larger inventories and journal-loss recovery remain open.
 
+## Progress for a running peer job
+
+The executing worker may include `completedBytes` and `totalBytes` in a signed `PEER` job observation. They refer to the current attempt's initial missing set. Both are null when no object is missing, for repair jobs or when a separate process has no live measurement. Zero confirmed bytes with a positive total is a valid observation. The worker checks the accepted configuration, operation binding, attempt and controls before attaching a measurement. A previously signed observation retains its original age. Use the job and generation state to check publication.
+
 ## Durable worker reports
 
 Queued transfers receive `updatedUnix` at admission, including work found by peer discovery. Withdrawal and reinstatement update this time. Reading the queue or seeing the same policy again preserves it. For older jobs without an attempt, receipt or timestamp, the worker uses the last saved queue observation. Use a transfer receipt to confirm delivery.

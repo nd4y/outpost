@@ -87,6 +87,10 @@ On the current queue page, find a peer transfer blocked for space. The details b
 
 An unknown amount can mean that the worker has no matching measurement or that reporting is disabled. A stale report describes an earlier attempt. Check the receiver again before retrying. Do not remove backups on the strength of a historical value.
 
+## Read a transfer counter
+
+In the job table a running peer transfer shows the confirmed ciphertext bytes and the bytes missing when this attempt began. For example, 7 / 32 means 7 bytes confirmed out of 32. A new attempt can start at 0 / 25 because the receiver kept the first 7 bytes. A full count still leaves publication and verification to check. A missing measurement appears as unknown. Check the report age and the matching generation before using a number from an earlier observation.
+
 ## Why a transfer between nodes stopped
 
 Check the report age and job phase in the queue. For a transfer between nodes the last column keeps the worker's error code and explains the next step.

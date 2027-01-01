@@ -135,6 +135,12 @@ A [dedicated recovery reader](owner-recovery-package.md#read-one-version-from-a-
 
 The holder serializes lease mutations through a bounded set of locks. GET requires `TRANSFERRING`. For a known exact binding DELETE also removes the matching generation pin after interruption between the pin and journal writes, including a repeated POST on a previously released binding. An unknown binding never acknowledges release.
 
+## Progress in one transfer attempt
+
+For a regular PUSH the worker validates the receiver's missing object list against the signed catalog, then counts an object after the matching `HASH_VERIFIED_DURABLE` reply. For a regular PULL the worker checks the local missing list against the same dependency set and counts a successful durable local put. Each initially missing object contributes its ciphertext length at most once, even when a request is retried or another writer has since supplied the object.
+
+Metadata, catalog submission, later verification reads and repair passes do not add to these counters. Retries within an attempt keep its denominator. On a new attempt the worker checks the missing set again, so bytes already present may leave the plan. The execution process keeps only a live counter. Restart still uses the durable job and replica journals. Wire messages and receipts are unchanged.
+
 ## Retry, durability and resource limits
 
 For ordinary PUSH and PULL, the receiving worker checks the signed catalog and

@@ -25,6 +25,11 @@ type Client struct {
 	ObservePushedObject func(PushedObjectBodyObservation)
 	// ObservePulledObject follows the same nonblocking callback contract.
 	ObservePulledObject func(PulledObjectBodyObservation)
+	// ObserveTransferProgress reports durable object bytes for one ordinary
+	// Push or Pull attempt. Set before use and return promptly. Calls are
+	// serialized within the attempt. An empty missing set emits no sample.
+	// Reaching the planned total does not establish generation completion.
+	ObserveTransferProgress func(confirmed, planned int64)
 	// ObjectTraffic is an optional attempt meter. Assign before use.
 	ObjectTraffic *ObjectTrafficMeter
 
@@ -474,6 +479,7 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 			}
 			seen[ref.ID] = true
 		}
+		confirm := c.transferProgress(refs, missing, push)
 		err = parallel(ctx, missing, c.limits.Concurrency, func(ctx context.Context, ref generation.Object) error {
 			b, e := local.ReadObject(ctx, id, ref)
 			if e != nil {
@@ -489,6 +495,9 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 			}
 			if e = decode(r.data, &ack, 1024); e != nil || ack.Object != ref.ID || ack.State != "HASH_VERIFIED_DURABLE" {
 				return ErrProtocol
+			}
+			if confirm != nil {
+				confirm(ref.Bytes)
 			}
 			if c.ObservePushedObject != nil && r.objectBody.ElapsedNanos > 0 && r.objectBody.TransportReadBodyBytes == ref.Bytes {
 				r.objectBody.AcknowledgedBodyBytes = ref.Bytes
@@ -547,6 +556,7 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 		if e != nil {
 			return result, e
 		}
+		confirm := c.transferProgress(refs, missing, push)
 		err = parallel(ctx, missing, c.limits.Concurrency, func(ctx context.Context, ref generation.Object) error {
 			reply, e := c.getObjectResponse(ctx, operation, id, kind, ref)
 			if e != nil {
@@ -557,6 +567,9 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 				return local.RepairPutFor(ctx, id, ref.ID, c.repair, reply.data)
 			}
 			present, e := local.PutWithPresence(ctx, id, ref.ID, reply.data)
+			if e == nil && confirm != nil {
+				confirm(ref.Bytes)
+			}
 			if e == nil && c.ObservePulledObject != nil && reply.pulledBody.ReceivedBodyBytes > 0 &&
 				ctx.Err() == nil && c.authorized(false) == nil {
 				if present {

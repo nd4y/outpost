@@ -7610,10 +7610,10 @@
             "type": ["integer", "null"],
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Null means unknown. For a running external upload, this is the unique ciphertext part bytes confirmed in this worker's exact durable plan journal."
+            "description": "Null means unknown. For a running external upload, this is the unique ciphertext part bytes confirmed in this worker's exact durable plan journal. For a running PEER job, count the initially missing ciphertext bytes confirmed durable in this attempt. A full count does not establish publication."
           },
           "totalBytes": {
-            "description": "For a running external upload, all unique ciphertext part bytes in the signed target plan. This total is shared by the plan's workers.",
+            "description": "For a running external upload, all unique ciphertext part bytes in the signed target plan. This total is shared by the plan's workers. For a running PEER job, total the unique missing object bytes at the start of this attempt. A new attempt can have a smaller denominator.",
             "type": ["integer", "null"],
             "minimum": 0
           },

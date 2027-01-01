@@ -283,6 +283,7 @@ func (w *Worker) managementSnapshot(ctx context.Context, enrollment []byte, doma
 		active, expire := domainContext(ctx, cfg, domain)
 		w.observeUploadProgress(active, cfg, d, status, out.Jobs)
 		w.observePeerCapacity(active, cfg, domain, status, out)
+		w.observePeerProgress(active, status, out.Jobs)
 		expire()
 	}
 	out.PeerDiscoveryState, out.PeerDiscovery = w.peerDiscoverySnapshot(ctx, cfg, d)

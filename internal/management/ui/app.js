@@ -2826,6 +2826,18 @@ function commandProgress(c, report, restoreHelp) {
   return tr("unknown");
 }
 
+function jobProgress(j) {
+  const valid = Number.isSafeInteger(j.completedBytes) && Number.isSafeInteger(j.totalBytes);
+  if (j.kind === "PEER" && j.phase === "RUNNING") {
+    if (!valid || j.completedBytes < 0 || j.totalBytes <= 0 || j.completedBytes > j.totalBytes)
+      return tr("unknown");
+    return `${j.completedBytes} / ${j.totalBytes} ${tr("bytes")} · ${tr("peerProgress")}`;
+  }
+  return `${text(j.completedBytes)} / ${text(j.totalBytes)} ${tr("bytes")}${
+    j.kind === "UPLOAD" && valid ? ` · ${tr("uploadProgress")}` : ""
+  }`;
+}
+
 function renderReport() {
   renderReportPull();
   renderDiscovery();
@@ -2931,13 +2943,7 @@ function renderReport() {
       label(j.kind),
       j.generation,
       label(j.phase),
-      `${text(j.completedBytes)} / ${text(j.totalBytes)} ${tr("bytes")}${
-        j.kind === "UPLOAD" &&
-        Number.isSafeInteger(j.completedBytes) &&
-        Number.isSafeInteger(j.totalBytes)
-          ? ` · ${tr("uploadProgress")}`
-          : ""
-      }`,
+      jobProgress(j),
       date(j.updatedUnix),
       jobError(j, r),
     ]),

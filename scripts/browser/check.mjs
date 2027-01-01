@@ -3920,15 +3920,22 @@ try {
       assert(await field("config-preview").isHidden());
       assert(await field("apply-config").isDisabled());
       await field("peer-catalog").setInputFiles([...m.catalogs].reverse());
-      const accepted = view.waitForResponse((r) => r.url() === requestURL);
-      await submit.press("Enter");
-      const reply = await accepted;
-      assert(reply.ok());
-      const sent = reply.request().postDataJSON();
-      assert.deepEqual(sent.route, m.route);
-      assert.deepEqual(sent.catalogs, [...packed].reverse());
-      assert(!("catalogs" in sent.mutation));
-      assert.equal((await reply.json()).preview.candidateDigest, m.candidateDigest);
+      // Keep the exact no-store preview before the application consumes it.
+      // Do not fetch the signed catalogs again to satisfy the assertion.
+      const reply = await readReply(
+        view,
+        requestURL,
+        "POST",
+        200,
+        () => submit.press("Enter"),
+        (request) => {
+          const sent = request.postDataJSON();
+          assert.deepEqual(sent.route, m.route);
+          assert.deepEqual(sent.catalogs, [...packed].reverse());
+          assert(!("catalogs" in sent.mutation));
+        },
+      );
+      assert.equal(reply.preview.candidateDigest, m.candidateDigest);
       const row = field("retained-volume");
       await contains(view, "#config-changes", "Retained history on this route");
       const values = await row.locator("dd").allTextContents();
@@ -5271,6 +5278,95 @@ try {
       await contains(page, "#generations", meta.generation);
     }
     await checkCommandProgress(page, meta);
+  });
+  await test("peer byte counts describe the current attempt without claiming publication", async () => {
+    const isolated = await context("operator", { viewport: { width: 320, height: 800 } });
+    try {
+      const view = await isolated.newPage();
+      observePage(view);
+      const principal = await readStartupSession(view, meta.url);
+      assert.deepEqual(principal.roles, ["operator"]);
+      assert.deepEqual(principal.scopes, [{ tenant: meta.tenant, domain: meta.domain }]);
+      const url = domainURL + "/report";
+      const report = await readReply(view, url, "GET", 200, async () => {
+        await view.locator("#node").selectOption(meta.node);
+        await contains(view, "#policy-state", "ACTIVE");
+        await contains(view, "#report-state", "STALE");
+        assert.equal(await view.locator("#domain").inputValue(), meta.domain);
+      });
+      // PUSH and PULL both arrive as PEER. Retain the report's operation IDs
+      // and the independent external observations for its two upload jobs.
+      const measured = [0, 7, 32];
+      const invalid = [
+        [null, null],
+        [null, 32],
+        [7, null],
+        [undefined, 32],
+        [7, undefined],
+        [0, 0],
+        [-1, 32],
+        [33, 32],
+        [1.5, 32],
+        [7, 32.5],
+        ["7", 32],
+        [7, "32"],
+        [7, Number.MAX_SAFE_INTEGER + 1],
+      ];
+      const peers = report.jobs.filter((job) => job.kind === "PEER");
+      const upload = report.jobs.find((job) => job.kind === "UPLOAD" && job.phase === "BLOCKED");
+      const complete = peers[measured.length + invalid.length];
+      report.sequence++;
+      report.documentDigest = "c".repeat(64);
+      report.state = "CURRENT";
+      report.observedUnix = Math.floor(Date.now() / 1000);
+      const setProgress = (job, completedBytes, totalBytes, phase = "RUNNING") => {
+        delete job.errorCode;
+        Object.assign(job, { phase, completedBytes, totalBytes, updatedUnix: report.observedUnix });
+      };
+      measured.forEach((value, i) => setProgress(peers[i], value, 32));
+      invalid.forEach(([done, total], i) => setProgress(peers[measured.length + i], done, total));
+      setProgress(complete, 32, 32, "COMPLETE");
+      setProgress(upload, 7, 32);
+      await view.route(url, (route) => route.fulfill({ json: report }), { times: 1 });
+      await Promise.all([view.waitForRequest(url), view.locator("#refresh").press("Enter")]);
+      await contains(view, "#report-state", "Current when retrieved");
+      await contains(view, "#notice", "View loaded");
+      for (const ru of [false, true]) {
+        if (ru) await view.locator("#language").selectOption("ru");
+        const note = ru
+          ? "Подтверждено за эту попытку. Публикация проверяется отдельно."
+          : "Confirmed in this attempt. Publication is checked separately.";
+        const bytes = ru ? "Байты" : "Bytes";
+        const unknown = ru ? "Неизвестно" : "Unknown";
+        const rows = await view.locator("#jobs tbody tr").evaluateAll((items) =>
+          items.map(({ cells }) => ({
+            id: cells[0].textContent,
+            progress: cells[4].innerText,
+            fits: cells[4].clientWidth > 0 && cells[4].scrollWidth <= cells[4].clientWidth,
+          })),
+        );
+        const progress = (job) => {
+          const row = rows.find((item) => item.id === job.operationId);
+          assert(row?.fits);
+          return row.progress;
+        };
+        measured.forEach((done, i) => {
+          const value = progress(peers[i]);
+          assert(value.startsWith(`${done} / 32 ${bytes}`));
+          assert(value.includes(note));
+        });
+        invalid.forEach((_, i) => {
+          const value = progress(peers[measured.length + i]);
+          assert([unknown, `${unknown} / ${unknown} ${bytes}`].includes(value), value);
+        });
+        assert(!progress(complete).includes(note));
+        const parts = ru ? "Части, подтверждённые этим воркером" : "Parts confirmed by this worker";
+        assert.equal(progress(upload), `7 / 32 ${bytes} · ${parts}`);
+        assert.equal(rows.filter((row) => row.progress.includes(note)).length, measured.length);
+      }
+    } finally {
+      await isolated.close();
+    }
   });
   await test("scope change clears previous report and missing is not empty coverage", async () => {
     // Read a clone of the exact response used by this page. Do not fetch
