@@ -40,101 +40,158 @@ func InspectExpired(ctx context.Context, b Bootstrap) (ExpiredStatus, error) {
 }
 
 func inspectExpiredAt(ctx context.Context, b Bootstrap, now time.Time) (ExpiredStatus, error) {
-	var zero ExpiredStatus
+	var out ExpiredStatus
+	err := withDirectSource(ctx, b, unix.LOCK_SH, func(a *Agent) error {
+		if now.Unix() < a.anchor.ExpiresUnix {
+			return ingress.ErrDenied
+		}
+		s, err := a.directHead(false)
+		if err != nil {
+			return err
+		}
+		if err := a.checkDirectBindings(ctx); err != nil {
+			return err
+		}
+		action := "RENEW_AUTHORITY"
+		switch s.Phase {
+		case "PREPARING":
+			action = "RETIRE_UNSTARTED"
+		case "ACTIVE":
+			action = "RECONCILE_RECEIVER"
+		}
+		out = ExpiredStatus{Format: "outpost-source-expired-status-1", Profile: b.Profile.ID, AuthorityDigest: storage.Hash(a.authority),
+			ExpiresUnix: a.anchor.ExpiresUnix, Phase: s.Phase, Sequence: s.Sequence, Generation: s.Generation, Action: action}
+		return nil
+	})
+	return out, err
+}
+
+// withDirectSource checks a single direct receiver and takes the existing
+// execution lease without creating a runtime or reconciling its budget.
+func withDirectSource(ctx context.Context, b Bootstrap, mode int, fn func(*Agent) error) error {
 	p, local := b.Profile, b.Local
 	if b.Format != Format || p.Consistency != "best-effort" || p.MinimumCopies != 1 || len(p.CopyTargets) != 1 ||
 		p.ReleasePolicy != "" || b.Prepared != nil || b.ActiveFailover || b.Standby || b.Companion != nil ||
 		b.Reserve != nil || b.JournalCopy != nil || b.ObservationFile != "" || local.VolumeAuthority != "" ||
 		local.ControlIdentity != "" || local.StorageCAFile != "" || len(local.ExternalRequestBudgets)+len(local.ExternalLinkBudgets) != 0 ||
 		local.EnableRestoreControl || local.EnablePeerCapacityReport || local.EnableExternalHistoryReport {
-		return zero, ErrUnsupported
+		return ErrUnsupported
 	}
 	u, err := url.Parse(b.Endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil || b.Endpoint != "https://"+u.Host ||
 		b.Tree.Format != capture.TreeFormat || !storage.ID(b.Tree.Origin) || b.Limits.Validate() != nil ||
 		p.MaxSourceBytes < 1 || p.MaxSourceBytes > 1<<60 || p.Selection.EntryLimit < 1 || p.Selection.EntryLimit > source.MaxEntries {
-		return zero, ErrInvalid
+		return ErrInvalid
 	}
 	a, err := bindAgent(b, local.Directory, nil)
 	if err != nil {
-		return zero, err
+		return err
 	}
 	defer a.Close()
-	if now.Unix() < a.anchor.ExpiresUnix {
-		return zero, ingress.ErrDenied
-	}
 	if p.CopyTargets[0] != a.anchor.Ingress || len(p.Selection.Domains) != 1 || !p.Selection.Domains[a.anchor.Trust.Domain] ||
 		policy.ValidateRules(p.Selection.Rules, p.Selection.Domains) != nil ||
 		!bytes.Equal(a.writer, ed25519.NewKeyFromSeed(a.writer.Seed())) {
-		return zero, ErrInvalid
+		return ErrInvalid
 	}
+	a.root, err = local.Volume.Open(ctx, local.Directory, false)
+	if err != nil {
+		return err
+	}
+
+	lock, err := directLock(a.root, "lease/.lock", mode, false)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	a.store, err = statefile.OpenAt(a.root, "state", maxState, false)
+	if err != nil {
+		return err
+	}
+	raw, err := worker.ReadPrivate(b.AuthorityFile, ingress.MaxDocument)
+	if err != nil || !bytes.Equal(raw, a.authority) {
+		return ErrAuthorityChanged
+	}
+	if err = a.guard(ctx); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	return fn(a)
+}
+
+// Recheck certificate validity and the enrolled source root even when a
+// previously approved application waited for capacity admission.
+func (a *Agent) checkDirectBindings(ctx context.Context) error {
 	chain := x509.NewCertPool()
 	for _, raw := range a.cert.Certificate[1:] {
 		cert, err := x509.ParseCertificate(raw)
 		if err != nil {
-			return zero, ErrInvalid
+			return ErrInvalid
 		}
 		chain.AddCert(cert)
 	}
 	leaf, err := x509.ParseCertificate(a.cert.Certificate[0])
 	if err != nil {
-		return zero, ErrInvalid
+		return ErrInvalid
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: a.roots, Intermediates: chain, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return zero, ErrInvalid
+		return ErrInvalid
 	}
-	a.root, err = local.Volume.Open(ctx, local.Directory, false)
+	tree, err := localfs.OpenRoot(a.b.Tree.Path)
 	if err != nil {
-		return zero, err
-	}
-	tree, err := localfs.OpenRoot(b.Tree.Path)
-	if err != nil {
-		return zero, err
+		return err
 	}
 	defer tree.Close()
 	observed, err := volume.InspectRoot(ctx, tree)
-	want := b.Tree.Observed
+	want := a.b.Tree.Observed
 	if err != nil || observed.Filesystem != want.Filesystem || observed.FSID != want.FSID || observed.RootInode != want.RootInode ||
 		localfs.Disjoint(ctx, tree, a.root) != nil {
-		return zero, ErrInvalid
+		return ErrInvalid
 	}
+	if err := a.guard(ctx); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
 
-	// WithLock can create a missing lock file. Take a nonblocking shared
-	// lock on the existing execution lease instead, including across renewals.
-	lock, err := localfs.OpenFile(a.root, "lease/.lock", os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
-	if err != nil {
-		return zero, err
+// The execution lease must already exist. Only an approved application may
+// create the separate state lock, shared with ConfigureSchedule.
+func directLock(root *os.Root, name string, mode int, create bool) (*os.File, error) {
+	flags := os.O_RDONLY
+	if create {
+		flags = os.O_RDWR | os.O_CREATE
 	}
-	defer lock.Close()
+	lock, err := localfs.OpenFile(root, name, flags|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
 	info, err := lock.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return zero, ErrInvalid
+		lock.Close()
+		return nil, ErrInvalid
 	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
-		return zero, err
+	if err := unix.Flock(int(lock.Fd()), mode|unix.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, err
 	}
-	a.store, err = statefile.OpenAt(a.root, "state", maxState, false)
+	return lock, nil
+}
+
+func (a *Agent) directHead(adopt bool) (state, error) {
+	var zero state
+	s, err := a.loadScope(adopt)
 	if err != nil {
 		return zero, err
 	}
-	s, err := a.load()
-	if err != nil {
-		return zero, err
-	}
-	if s.Format != Format {
+	if !adopt && s.Format != Format {
 		return zero, ErrAuthorityChanged
 	}
 	if len(s.WriterFence) != 0 {
 		return zero, ErrWriterFenced
 	}
-	var action string
 	switch s.Phase {
-	case "IDLE", "COMPLETE":
-		action = "RENEW_AUTHORITY"
-	case "PREPARING":
-		action = "RETIRE_UNSTARTED"
-	case "ACTIVE":
-		action = "RECONCILE_RECEIVER"
+	case "IDLE", "COMPLETE", "PREPARING", "ACTIVE":
 	default:
 		return zero, ErrInvalid
 	}
@@ -148,18 +205,10 @@ func inspectExpiredAt(ctx context.Context, b Bootstrap, now time.Time) (ExpiredS
 		}
 		if s.Phase == "COMPLETE" {
 			intent, err := a.stateIntent(s)
-			if err != nil || !ingress.VerifyReceipt(c.Receipt, intent, a.authority, s.Intent, local.Owner) {
+			if err != nil || !ingress.VerifyReceipt(c.Receipt, intent, a.intentAuthority(s), s.Intent, a.b.Local.Owner) {
 				return zero, ErrInvalid
 			}
 		}
 	}
-	raw, err := worker.ReadPrivate(b.AuthorityFile, ingress.MaxDocument)
-	if err != nil || !bytes.Equal(raw, a.authority) {
-		return zero, ErrAuthorityChanged
-	}
-	if err = a.guard(ctx); err != nil {
-		return zero, err
-	}
-	return ExpiredStatus{Format: "outpost-source-expired-status-1", Profile: p.ID, AuthorityDigest: storage.Hash(raw),
-		ExpiresUnix: a.anchor.ExpiresUnix, Phase: s.Phase, Sequence: s.Sequence, Generation: s.Generation, Action: action}, nil
+	return s, nil
 }

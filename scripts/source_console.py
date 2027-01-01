@@ -148,13 +148,17 @@ class ManualCapture:
 
 class Console:
     expired = None
+    renewal = None
+    renewed = None
     manual = None
     control = None
     scheduler = None
 
     schedule_authority = None
 
-    def __init__(self, path, *, enrollment=None, scheduling=False, schedule_authority=None):
+    def __init__(self, path, *, enrollment=None, scheduling=False, schedule_authority=None, renewal_input=None):
+        require(renewal_input is None or not scheduling and schedule_authority is None)
+        self.renewal_input = renewal_input
         require(schedule_authority is None or scheduling and re.fullmatch("[0-9a-f]{64}", schedule_authority))
         self.schedule_authority = schedule_authority
         self.scheduling = scheduling
@@ -184,6 +188,9 @@ class Console:
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.path = self.dir / "state.json"
         saved = read(self.path) if self.path.is_symlink() or self.path.exists() else None
+        if self.renewal_input is not None:
+            require(saved is not None and "schedulePlan" not in saved and len(conf["profiles"]) == 1)
+            self._manual_only()
         owned = None
         if saved is not None and "schedulePlan" in saved:
             from source_console_schedule import owner
@@ -212,8 +219,17 @@ class Console:
                 agent.schedule_owned = True
             self.agents[name] = agent
             try:
-                limit = agent.validate()
+                if self.renewal_input is None:
+                    limit = agent.validate()
+                else:
+                    require(saved.get("selected") == name)
+                    limit, review = agent.renewal_review(self.renewal_input)
+                    if review["applied"] is True:
+                        self.renewed = self._installed(review)
+                    else:
+                        self.renewal = review.copy()
             except ExpiredGrant:
+                require(self.renewal_input is None)
                 # A diagnostic is only for an existing, selected source. Never
                 # convert a failed enrollment or another invalid profile into it.
                 require(saved is not None and saved.get("selected") == name
@@ -230,6 +246,16 @@ class Console:
         if self.revision != conf["revision"]:
             # All profiles share one executable. The adapter also checks the envelope revision.
             require(next(iter(self.agents.values()))._call("version")["revision"] == self.revision)
+        if self.renewal_input is not None:
+            require(saved["plan"] == self.plan)
+            self.state = saved
+            if self.renewal is not None:
+                self._review_head(self.renewal)
+                return
+            if "manualOperation" not in saved:
+                self._review_head(review)
+            else:
+                require(saved["phase"] in ("RUNNING", "FAILED", "BLOCKED"))
         if self.expired is not None:
             require(saved["plan"] == self.plan)
             last, generation = saved["sequence"], saved["generation"]
@@ -263,8 +289,65 @@ class Console:
                               sequence=0, generation="", history=[], message="")
             self.save()
 
+    def _manual_only(self):
+        require(not self.scheduling and self.control is None and self.scheduler is None)
+        # The command line alone cannot detach an existing control installation.
+        for marker in (self.dir / "control-status.json", self.dir / "policy-0.json",
+                       self.dir / "policy-1.json", Path("/policy.json")):
+            try:
+                marker.lstat()
+            except FileNotFoundError:
+                continue
+            raise ValueError("control-bound source")
+
+    @staticmethod
+    def _installed(review):
+        require(review["applied"] is True and "approval" not in review
+                and review["currentDigest"] == review["candidateDigest"]
+                and review["currentRevision"] == review["candidateRevision"]
+                and review["currentExpiresUnix"] == review["candidateExpiresUnix"])
+        return dict(revision=review["currentRevision"], expiresUnix=review["currentExpiresUnix"])
+
+    def _review_head(self, review):
+        self._manual_only()
+        seq = self.state["sequence"]
+        require(type(seq) is int and seq >= 0 and "manualOperation" not in self.state
+                and self.state["phase"] == ("COMPLETE" if seq else "READY")
+                and review["phase"] == ("COMPLETE" if seq else "IDLE")
+                and seq == review["sequence"] and review.get("generation", "") == self.state["generation"]
+                and read(self.path) == self.state)
+
+    def _pending_review(self):
+        require(self.manual is None and self.expired is None and self.renewed is None)
+        selected = self.state["selected"]
+        self._review_head(self.renewal)
+        agent = self.agents[selected]
+        limit, current = agent.renewal_review(self.renewal_input)
+        require(current == self.renewal and current["applied"] is False
+                and limit == self.profiles[0]["limitBytes"])
+        return agent
+
+    def _apply_renewal(self, fields):
+        require(set(fields) == {"action", "token", "approval", "lang", "receiverReady"}
+                and fields["action"] == "renewal-apply" and fields["receiverReady"] == "yes"
+                and fields["lang"] in ("ru", "en") and hmac.compare_digest(self.token(), fields["token"])
+                and hmac.compare_digest(self.renewal["approval"], fields["approval"]))
+        agent = self._pending_review()
+        result = agent.renewal_apply(fields["approval"])
+        self._review_head(result)
+        require(all(result[name] == self.renewal[name] for name in
+                    ("anchorDigest", "profile", "candidateDigest", "candidateRevision",
+                     "candidateNotBefore", "candidateExpiresUnix")))
+        installed = self._installed(result)
+        head = agent.status()
+        self._review_head(head)
+        # The CLI owns durable authority. A lost reply is recovered from the
+        # exact signed successor upon reopening, without a second apply.
+        self.key = secrets.token_bytes(32)
+        self.renewed, self.renewal = installed, None
+
     def save(self, **values):
-        require(self.expired is None)
+        require(self.expired is None and self.renewal is None)
         state = dict(self.state, **values, nonce=secrets.token_hex(16))
         if state["phase"] in ("COMPLETE", "READY"):
             state.pop("manualOperation", None)
@@ -275,6 +358,10 @@ class Console:
         return hmac.digest(self.key, self.state["nonce"].encode(), "sha256").hex()
 
     def view(self):
+        if self.renewal is not None:
+            self._pending_review()
+            return dict(selected=self.state["selected"], profiles=self.profiles, revision=self.revision,
+                        renewal=self.renewal.copy())
         if self.expired is not None:
             selected = self.state["selected"]
             _, snapshot = self.agents[selected].expired_status()
@@ -284,6 +371,8 @@ class Console:
         view = dict(self.state, profiles=self.profiles, revision=self.revision)
         view.pop("schedulePlan", None)
         view.pop("manualOperation", None)
+        if self.renewed is not None:
+            view["renewed"] = self.renewed.copy()
         if self.state["phase"] == "BLOCKED" and "manualOperation" in self.state:
             view["canRecheck"] = True
         if self.manual is not None:
@@ -363,6 +452,10 @@ class Console:
 
     def act(self, fields):
         require(self.expired is None)
+        if self.renewal is not None:
+            return self._apply_renewal(fields)
+        if self.renewed is not None and fields.get("action") != "pause-capture":
+            self._manual_only()
         action = fields.get("action")
         expected = {"action", "confirm", "lang", "token"}
         if action == "configure":
@@ -590,9 +683,13 @@ def application(args):
 
 
 def local_application(args):
+    renewal = getattr(args, "renewal_input", None)
+    if renewal is not None:
+        require(not getattr(args, "schedule_console", False) and getattr(args, "control_endpoint", None) is None)
+        private(renewal)
     if args.config:
         require(args.upgrade_from is None and not any((args.directory, args.op, args.revision, args.port)))
-        return Console(args.config, **schedule_options(args))
+        return Console(args.config, renewal_input=renewal, **schedule_options(args))
     require(args.directory and args.op and args.revision and args.port and 1024 <= args.port <= 65535)
     require(re.fullmatch("[0-9a-f]{40}", args.revision) and args.op.resolve() == args.op)
     private(args.directory, True)
@@ -600,8 +697,8 @@ def local_application(args):
     path = args.directory / "enrollment"
     if path.exists() or path.is_symlink():
         saved = private(path, True) / "console.json"
-        return Console(saved, enrollment=args, **schedule_options(args))
-    require(args.upgrade_from is None)
+        return Console(saved, enrollment=args, renewal_input=renewal, **schedule_options(args))
+    require(args.upgrade_from is None and renewal is None)
     return Enrollment(args)
 
 
@@ -634,9 +731,9 @@ class Request(BaseHTTPRequestHandler):
             return self.reply(404)
         page = render_setup if isinstance(app, Enrollment) else render
         lang = "en" if self.path.endswith("=en") else "ru"
-        if isinstance(app, Console) and app.expired is not None:
+        if isinstance(app, Console) and (app.expired is not None or app.renewal is not None):
             try:
-                return self.reply(200, page(app.view(), "", lang))
+                return self.reply(200, page(app.view(), "" if app.expired is not None else app.token(), lang))
             except (OSError, RuntimeError, TypeError, KeyError, ValueError):
                 return self.reply(409, "Local source status unavailable." if lang == "en"
                                   else "Состояние локального источника недоступно.")
@@ -675,7 +772,7 @@ class Request(BaseHTTPRequestHandler):
 
 class Server(socketserver.UnixStreamServer):
     def service_actions(self):
-        if isinstance(self.app, Console) and self.app.expired is None:
+        if isinstance(self.app, Console) and self.app.expired is None and self.app.renewal is None:
             if self.app.manual is not None:
                 self.app.finish_manual()
             elif self.app.scheduler:
@@ -696,6 +793,8 @@ def main():
     parser.add_argument("--upgrade-from", metavar="COMMIT",
                         help="use --revision for this run with an existing enrollment pinned to COMMIT")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--renewal-input", type=Path, metavar="SIGNED_AUTHORITY",
+                        help="review a pre-signed successor for an installed manual source, or reopen it")
     parser.add_argument("--schedule-console", action="store_true",
                         help="offer the private schedule editor for a control-bound source")
     parser.add_argument("--schedule-authority", metavar="SERVICE_SPKI_SHA256",

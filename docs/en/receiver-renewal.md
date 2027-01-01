@@ -26,6 +26,19 @@ outpost source-renew --bootstrap /private/source.json --input /private/new-autho
 
 The source's two-copy observation permission has its own renewal rules in [source-agent.md](source-agent.md). These commands neither restart a service nor fetch signing keys. Use a new output file for each signing operation. A first receiver renewal may use the source's unchanged original authority file as `--trust`; subsequent renewals must use the actual previously accepted grant.
 
+## Confirm a manual source renewal in the private console
+
+This option covers step 4 for one installed, manually operated direct source and one receiver. The source must have no schedule, pinned control policy or unfinished operation. Use the existing maintenance procedure for other installations. An expired original grant can still be reviewed while the source identity, client certificate and volume are valid.
+
+1. Complete steps 1 to 3 separately. Verify that the receiver accepted the exact successor. Keep the signing key offline. Do not overwrite the original `authorityFile`.
+2. Place the new signed grant outside the source tree and runtime in a separate private file. The owner, source, receiver, trust, permissions and limits must be unchanged. The revision and expiry must increase. The proposed grant must be valid now.
+3. Restart the private console with its existing arguments and add `--renewal-input /private/new-authority.json`. Open the source panel. Compare the receiver, current and proposed revisions, UTC validity, fingerprint and last generation with the approved change.
+4. Only after verifying the receiver, select the confirmation box and apply. The console checks the signed journal and proposal again under lock and reads back the result. It cannot change the receiver. A new backup requires a separate action.
+
+On later restarts supply the same signed successor. If the reply was lost, reopen with the same files before taking another action. An installed match shows the current revision without applying it again. A new proposal needs a fresh review. Keep earlier checkpoint files. Their receiver receipts can predate the new grant.
+
+For diagnostics, `source-renewal-preview --bootstrap FILE --input SIGNED_AUTHORITY` returns the local review or an exact installed match. `source-renewal-apply --bootstrap FILE --input SIGNED_AUTHORITY --sha256 APPROVAL` accepts only the digest of the reviewed transition. A changed journal or proposal invalidates the approval. Both commands require private files and do not contact the receiver.
+
 ## Persistence and refusal
 
 The command shares the worker execution lease and rejects a running worker. It holds the current configuration lock across the bounded local metadata transition, rechecks validity after lock waits and writes, and uses the enrolled volume and existing capacity ledger. It opens only existing replica and ingress directories. Changed disk limits, pending reservations, insufficient capacity, missing history or failed volume identity stop admission. The local operation has a 30-second context bound; a kernel filesystem call that does not return is outside that guarantee.

@@ -1940,7 +1940,8 @@
         "internal/sourceagent/policy_review_linux.go",
         "scripts/source_console_agent.py",
         "internal/sourceagent/schedule_pass_linux.go",
-        "internal/sourceagent/expired_status_linux.go"
+        "internal/sourceagent/expired_status_linux.go",
+        "internal/sourceagent/manual_renewal_linux.go"
       ],
       "checks": [
         {
@@ -2318,10 +2319,82 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
+        },
+        {
+          "path": "cmd/outpost/manual_renewal_linux_test.go",
+          "name": "TestCLISourceManualRenewalRequiresExactAgreement"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalBindsJournalAndPreservesCapture"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalRejectsChangedInputsAndBusySource"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalExtendsExpiredAnchor"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_process_linux_test.go",
+          "name": "TestSourceConsoleManualRenewalRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_exact_consent_rechecks_preview_and_readback_without_capture"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_rejects_wrong_authority_scope_files_or_nonmanual_profile_before_preview"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_renewal_rejects_unbound_or_malformed_reviews"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_consent_rejects_candidate_or_current_revision_change_and_expiry"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_lost_apply_reply_reopens_exact_v2_without_second_write"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_readback_and_active_profile_reject_substitution"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_retained_checkpoint_predates_renewal_but_new_generation_cannot"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_applied_pending_resume_uses_renewed_deadline_and_checks_revision"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_explicit_renewal_rotates_session_without_starting_capture"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_missing_stale_or_extra_confirmations_never_apply"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_lost_confirmation_reply_reopens_without_applying_twice"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_renewal_requires_unchanged_saved_profile_and_settled_head"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_review_excludes_controlled_installations_even_without_endpoint"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
-      "remaining": "A signed source observation can show a subsequent local hold, failure or last completed sequence without revising the installation receipt. A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. One control plane can schedule independent direct source and receiver pairs with separate scopes. One source process still owns one profile. A paused direct profile can adopt a higher signed policy with the same authority after local review. Changing service keys, grants or targets remains a separate provisioning task. Installation, long-outage and complete process-level acceptance."
+      "remaining": "A single direct manual source can confirm a separately signed successor and reopen its renewed journal. Receiver maintenance remains separate. Managed schedules and multiple receivers are outside this console operation. A signed source observation can show a subsequent local hold, failure or last completed sequence without revising the installation receipt. A pinned service can issue a schedule to one explicitly opted-in direct source, and the source returns a signed installation receipt. One control plane can schedule independent direct source and receiver pairs with separate scopes. One source process still owns one profile. A paused direct profile can adopt a higher signed policy with the same authority after local review. Changing service keys, grants or targets remains a separate provisioning task. Installation, long-outage and complete process-level acceptance."
     },
     {
       "id": "REQ-18",
@@ -2352,7 +2425,8 @@
         "internal/sourceagent/policy_review_linux.go",
         "internal/sourceagent/schedule_pass_linux.go",
         "scripts/source_console_agent.py",
-        "internal/sourceagent/expired_status_linux.go"
+        "internal/sourceagent/expired_status_linux.go",
+        "internal/sourceagent/manual_renewal_linux.go"
       ],
       "checks": [
         {
@@ -2706,6 +2780,42 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalBindsJournalAndPreservesCapture"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalRejectsChangedInputsAndBusySource"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalExtendsExpiredAnchor"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_process_linux_test.go",
+          "name": "TestSourceConsoleManualRenewalRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_explicit_renewal_rotates_session_without_starting_capture"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_missing_stale_or_extra_confirmations_never_apply"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_lost_confirmation_reply_reopens_without_applying_twice"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_renewal_requires_unchanged_saved_profile_and_settled_head"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_review_excludes_controlled_installations_even_without_endpoint"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2743,7 +2853,8 @@
         "internal/worker/recovery_linux.go",
         "internal/recovery/executor_linux.go",
         "internal/sourceagent/policy_review_linux.go",
-        "internal/sourceagent/expired_status_linux.go"
+        "internal/sourceagent/expired_status_linux.go",
+        "internal/sourceagent/manual_renewal_linux.go"
       ],
       "checks": [
         {
@@ -4285,6 +4396,74 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalBindsJournalAndPreservesCapture"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalRejectsChangedInputsAndBusySource"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_linux_test.go",
+          "name": "TestManualRenewalExtendsExpiredAnchor"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_process_linux_test.go",
+          "name": "TestSourceConsoleManualRenewalRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_exact_consent_rechecks_preview_and_readback_without_capture"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_rejects_wrong_authority_scope_files_or_nonmanual_profile_before_preview"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_renewal_rejects_unbound_or_malformed_reviews"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_consent_rejects_candidate_or_current_revision_change_and_expiry"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_lost_apply_reply_reopens_exact_v2_without_second_write"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_readback_and_active_profile_reject_substitution"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_retained_checkpoint_predates_renewal_but_new_generation_cannot"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_applied_pending_resume_uses_renewed_deadline_and_checks_revision"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_explicit_renewal_rotates_session_without_starting_capture"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_missing_stale_or_extra_confirmations_never_apply"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_lost_confirmation_reply_reopens_without_applying_twice"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_renewal_requires_unchanged_saved_profile_and_settled_head"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_review_excludes_controlled_installations_even_without_endpoint"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -8853,6 +9032,26 @@
         {
           "path": "scripts/test_source_console.py",
           "name": "test_expired_diagnostic_cannot_initialize_or_mask_a_different_failure"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_review_requires_explicit_receiver_confirmation"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_renewal_preserves_full_grant_time_range"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_completed_source_uses_current_grant_and_ignores_stale_controls"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_unverified_or_conflicting_proposal_has_no_actions"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_installed_notice_keeps_ordinary_manual_controls"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -12826,6 +13025,42 @@
         {
           "path": "scripts/test_source_expired_agent.py",
           "name": "test_expired_status_rechecks_profile_grant_journal_and_time_after_cli"
+        },
+        {
+          "path": "cmd/outpost/manual_renewal_linux_test.go",
+          "name": "TestCLISourceManualRenewalRequiresExactAgreement"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_exact_consent_rechecks_preview_and_readback_without_capture"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_rejects_wrong_authority_scope_files_or_nonmanual_profile_before_preview"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_renewal_rejects_unbound_or_malformed_reviews"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_consent_rejects_candidate_or_current_revision_change_and_expiry"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_lost_apply_reply_reopens_exact_v2_without_second_write"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_readback_and_active_profile_reject_substitution"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_retained_checkpoint_predates_renewal_but_new_generation_cannot"
+        },
+        {
+          "path": "scripts/test_source_renewal_agent.py",
+          "name": "test_applied_pending_resume_uses_renewed_deadline_and_checks_revision"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -15175,6 +15410,50 @@
         {
           "path": "scripts/test_source_expired_ui.py",
           "name": "test_invalid_expired_status_never_reopens_capture"
+        },
+        {
+          "path": "internal/sourceagent/manual_renewal_process_linux_test.go",
+          "name": "TestSourceConsoleManualRenewalRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_explicit_renewal_rotates_session_without_starting_capture"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_missing_stale_or_extra_confirmations_never_apply"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_lost_confirmation_reply_reopens_without_applying_twice"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_renewal_requires_unchanged_saved_profile_and_settled_head"
+        },
+        {
+          "path": "scripts/test_source_renewal_console.py",
+          "name": "test_review_excludes_controlled_installations_even_without_endpoint"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_review_requires_explicit_receiver_confirmation"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_renewal_preserves_full_grant_time_range"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_completed_source_uses_current_grant_and_ignores_stale_controls"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_unverified_or_conflicting_proposal_has_no_actions"
+        },
+        {
+          "path": "scripts/test_source_renewal_ui.py",
+          "name": "test_installed_notice_keeps_ordinary_manual_controls"
         }
       ],
       "acceptance": ["AT-31"],

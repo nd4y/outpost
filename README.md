@@ -286,6 +286,8 @@ The local source console shows [progress for the current scheduled attempt](docs
 
 When a previously installed direct source grant expires, reopen the [private console](docs/en/worker-install.md#expired-source-grant) to inspect the last local checkpoint and find the next recovery step.
 
+For a manual direct source, [review an owner-signed renewal](docs/en/receiver-renewal.md) in the private console after servicing the receiver. Keep the original installation files and the new signed grant.
+
 For an installed direct schedule, you can [review a newer policy on the paused source](docs/en/source-scheduling.md#renew-a-policy-under-local-hold). The operator confirms the exact policy and paused order. Starting new backups requires a separate release and a later order.
 
 The owner can [assign a schedule](docs/en/source-scheduling.md#scheduling-from-the-management-service) to each independent source and receiver pair. Use a separate locally approved profile, source process and private state for each pair. The source pulls a signed order and returns an installation receipt. A local hold survives new orders and restarts. An incomplete schedule response leaves a read error visible and the assignment form disabled. A delayed reply cannot change the schedule shown for another domain. The [management API](docs/en/management-api.md#source-schedule-assignment) and console distinguish schedule installation from backup and recovery.

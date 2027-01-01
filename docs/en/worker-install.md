@@ -559,6 +559,8 @@ After a restart the private console can show a read-only diagnostic for the sele
 
 The diagnostic does not contact the receiver, renew permissions or prove that a remote copy still exists. Reopen normally after recovery.
 
+For a previously selected manual source, see [renewal through the private console](receiver-renewal.md) after separate receiver maintenance. Reopen with the same signed successor to read the installed revision.
+
 ### Restore without a running source
 
 Stop the test worker as above. Make a separate read-only copy of `catalogs` and `objects` from `$OUTPOST_DATA/worker/domains/<domain>/<repository>/<epoch>/replica` into `REPLICA`. On an isolated recovery host set `op` to the absolute path of the verified native `outpost` binary, `RECOVERY` pointing to the read-only recovery key, `TRUST` to the saved `trust.json`, `GENERATION` from the checkpoint and a new absolute `RESTORED` directory path. Set `ORIGINAL` to the reference copy.

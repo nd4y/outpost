@@ -93,6 +93,12 @@ assert(consoleWorkflow.includes("-run '^TestSourceConsoleExpiredRestartIsLocalOn
 assert(
   consoleWorkflow.includes("grep -q '^--- PASS: TestSourceConsoleExpiredRestartIsLocalOnly '"),
 );
+assert(consoleWorkflow.includes("-run '^TestSourceConsoleManualRenewalRestoresBothGenerations$'"));
+assert(
+  consoleWorkflow.includes(
+    "grep -q '^--- PASS: TestSourceConsoleManualRenewalRestoresBothGenerations '",
+  ),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -107,6 +113,121 @@ assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProce
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-17", "REQ-45"],
+    "cmd/outpost/manual_renewal_linux_test.go",
+    "TestCLISourceManualRenewalRequiresExactAgreement",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/manual_renewal_linux_test.go",
+    "TestManualRenewalBindsJournalAndPreservesCapture",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/manual_renewal_linux_test.go",
+    "TestManualRenewalRejectsChangedInputsAndBusySource",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19"],
+    "internal/sourceagent/manual_renewal_linux_test.go",
+    "TestManualRenewalExtendsExpiredAnchor",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-49"],
+    "internal/sourceagent/manual_renewal_process_linux_test.go",
+    "TestSourceConsoleManualRenewalRestoresBothGenerations",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_exact_consent_rechecks_preview_and_readback_without_capture",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_rejects_wrong_authority_scope_files_or_nonmanual_profile_before_preview",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_renewal_rejects_unbound_or_malformed_reviews",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_consent_rejects_candidate_or_current_revision_change_and_expiry",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_lost_apply_reply_reopens_exact_v2_without_second_write",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_readback_and_active_profile_reject_substitution",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_retained_checkpoint_predates_renewal_but_new_generation_cannot",
+  ],
+  [
+    ["REQ-17", "REQ-19", "REQ-45"],
+    "scripts/test_source_renewal_agent.py",
+    "test_applied_pending_resume_uses_renewed_deadline_and_checks_revision",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_explicit_renewal_rotates_session_without_starting_capture",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_missing_stale_or_extra_confirmations_never_apply",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_lost_confirmation_reply_reopens_without_applying_twice",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_renewal_requires_unchanged_saved_profile_and_settled_head",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-49"],
+    "scripts/test_source_renewal_console.py",
+    "test_review_excludes_controlled_installations_even_without_endpoint",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_review_requires_explicit_receiver_confirmation",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_renewal_preserves_full_grant_time_range",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_completed_source_uses_current_grant_and_ignores_stale_controls",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_unverified_or_conflicting_proposal_has_no_actions",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_renewal_ui.py",
+    "test_installed_notice_keeps_ordinary_manual_controls",
+  ],
   [
     ["REQ-17", "REQ-45"],
     "cmd/outpost/expired_status_linux_test.go",
@@ -3918,6 +4039,9 @@ for (const item of product.requirements) {
         "scripts/test_source_schedule_ui.py",
         "scripts/test_source_expired_agent.py",
         "scripts/test_source_expired_ui.py",
+        "scripts/test_source_renewal_agent.py",
+        "scripts/test_source_renewal_console.py",
+        "scripts/test_source_renewal_ui.py",
         "scripts/test_report_setup.py",
         "scripts/test_management_socket.py",
         "scripts/test_peer_recovery_console.py",
@@ -3925,6 +4049,11 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_source_renewal_agent.py":
+          /^class SourceRenewalAgentTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_renewal_console.py":
+          /^class SourceRenewalConsoleTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_renewal_ui.py": /^class SourceRenewalUITests\(unittest\.TestCase\):/u,
         "scripts/test_source_expired_agent.py":
           /^class SourceExpiredAgentTests\(unittest\.TestCase\):/u,
         "scripts/test_source_expired_ui.py": /^class SourceExpiredUITests\(unittest\.TestCase\):/u,
@@ -3975,6 +4104,9 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_renewal_agent.py",
+        "scripts/test_source_renewal_console.py",
+        "scripts/test_source_renewal_ui.py",
         "scripts/test_source_expired_agent.py",
         "scripts/test_source_expired_ui.py",
         "scripts/test_peer_recovery_console.py",

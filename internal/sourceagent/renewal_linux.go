@@ -238,75 +238,98 @@ func (a *Agent) RenewReceivers(ctx context.Context, authority, companion, reserv
 		return out, ErrInvalid
 	}
 	e = a.lease.WithLock(ctx, func() error {
-		if e := a.guard(ctx); e != nil {
-			return e
-		}
-		// Admission may have waited for another capture process. Validate the
-		// current validity window again under the execution lease, not only
-		// before that potentially long wait.
-		if _, e := ingress.VerifyAuthority(authority, a.b.Local.Owner, time.Now()); e != nil {
-			return e
-		}
-		if a.b.Profile.MinimumCopies == 2 && a.b.Reserve == nil {
-			g, e := observation.VerifyGrant(observed, a.b.Local.Owner)
-			now := time.Now().Unix()
-			if e != nil || now < g.NotBefore || now >= g.ExpiresUnix {
-				return observation.ErrDenied
-			}
-		}
-		s, e := a.load()
-		if e != nil {
-			return e
-		}
-		if len(s.WriterFence) != 0 {
-			return ErrWriterFenced
-		}
-		same := bytes.Equal(authority, a.authority) && bytes.Equal(observed, a.observation) && bytes.Equal(companion, a.companionAuthority) && bytes.Equal(reserve, a.reserveAuthority)
-		if next.Revision < a.grant.Revision || next.Revision == a.grant.Revision && !same {
-			return ingress.ErrConflict
-		}
-		if s.Format == renewedFormat && same {
-			out = Renewal{renewedFormat, a.b.Profile.ID, next.Revision, s.Sequence, s.Generation, s.LegacyDigest, true}
-			return nil
-		}
-		if next.Revision <= a.grant.Revision || s.Phase != "IDLE" && s.Phase != "COMPLETE" && s.Phase != "ABANDONED" {
-			return ingress.ErrConflict
-		}
-		if s.Format == Format {
-			raw, e := a.store.Read("agent.json")
-			if e != nil {
-				return e
-			}
-			s.LegacyDigest = storage.Hash(raw)
-			name := "agent-v1-" + s.LegacyDigest + ".json"
-			previous, e := a.store.Read(name)
-			if errors.Is(e, os.ErrNotExist) {
-				e = a.store.Write(name, raw)
-			} else if e == nil && !bytes.Equal(previous, raw) {
-				e = ErrInvalid
-			}
-			if e != nil {
-				return e
-			}
-			if e = a.point("source-renewal-checkpoint-durable"); e != nil {
-				return e
-			}
-			if len(s.Intent) > 0 {
-				s.IntentAuthority = bytes.Clone(a.authority)
-				s.IntentCompanionAuthority = bytes.Clone(a.companionAuthority)
-				s.IntentReserveAuthority = bytes.Clone(a.reserveAuthority)
-			}
-		}
-		s.Format = renewedFormat
-		s.Authority = bytes.Clone(authority)
-		s.CompanionAuthority = bytes.Clone(companion)
-		s.ReserveAuthority = bytes.Clone(reserve)
-		s.Observation = bytes.Clone(observed)
-		if e = a.save(s); e != nil {
-			return e
-		}
-		out = Renewal{renewedFormat, a.b.Profile.ID, next.Revision, s.Sequence, s.Generation, s.LegacyDigest, true}
-		return a.point("source-renewal-committed")
+		var err error
+		out, err = a.renewLocked(ctx, authority, companion, reserve, observed, nil)
+		return err
 	})
 	return out, e
+}
+
+// renewLocked is shared by the runtime and a reviewed manual renewal.
+// Callers hold the execution lease and have verified the receiver set and scope.
+func (a *Agent) renewLocked(ctx context.Context, authority, companion, reserve, observed, expectedSignature []byte) (Renewal, error) {
+	var out Renewal
+	if e := a.guard(ctx); e != nil {
+		return out, e
+	}
+	// Admission may have waited for another capture process. Validate the
+	// current validity window again under the execution lease, not only
+	// before that potentially long wait.
+	next, e := ingress.VerifyAuthority(authority, a.b.Local.Owner, time.Now())
+	if e != nil {
+		return out, e
+	}
+	if a.b.Profile.MinimumCopies == 2 && a.b.Reserve == nil {
+		g, e := observation.VerifyGrant(observed, a.b.Local.Owner)
+		now := time.Now().Unix()
+		if e != nil || now < g.NotBefore || now >= g.ExpiresUnix {
+			return out, observation.ErrDenied
+		}
+	}
+	s, e := a.load()
+	if e != nil {
+		return out, e
+	}
+	if len(s.WriterFence) != 0 {
+		return out, ErrWriterFenced
+	}
+	if expectedSignature != nil && !bytes.Equal(s.Signature, expectedSignature) {
+		return out, ingress.ErrConflict
+	}
+	same := bytes.Equal(authority, a.authority) && bytes.Equal(observed, a.observation) && bytes.Equal(companion, a.companionAuthority) && bytes.Equal(reserve, a.reserveAuthority)
+	if next.Revision < a.grant.Revision || next.Revision == a.grant.Revision && !same {
+		return out, ingress.ErrConflict
+	}
+	if s.Format == renewedFormat && same {
+		out = Renewal{renewedFormat, a.b.Profile.ID, next.Revision, s.Sequence, s.Generation, s.LegacyDigest, true}
+		return out, nil
+	}
+	if next.Revision <= a.grant.Revision || s.Phase != "IDLE" && s.Phase != "COMPLETE" && s.Phase != "ABANDONED" {
+		return out, ingress.ErrConflict
+	}
+	if s.Format == Format {
+		raw, e := a.store.Read("agent.json")
+		if e != nil {
+			return out, e
+		}
+		s.LegacyDigest = storage.Hash(raw)
+		name := "agent-v1-" + s.LegacyDigest + ".json"
+		previous, e := a.store.Read(name)
+		if errors.Is(e, os.ErrNotExist) {
+			e = a.store.Write(name, raw)
+		} else if e == nil && !bytes.Equal(previous, raw) {
+			e = ErrInvalid
+		}
+		if e != nil {
+			return out, e
+		}
+		if e = a.point("source-renewal-checkpoint-durable"); e != nil {
+			return out, e
+		}
+		if len(s.Intent) > 0 {
+			s.IntentAuthority = bytes.Clone(a.authority)
+			s.IntentCompanionAuthority = bytes.Clone(a.companionAuthority)
+			s.IntentReserveAuthority = bytes.Clone(a.reserveAuthority)
+		}
+	}
+	// Persisting the migration checkpoint may have taken the remainder of
+	// the candidate window. Never activate a reviewed grant after that wait.
+	if expectedSignature != nil {
+		if e := ctx.Err(); e != nil {
+			return out, e
+		}
+		if _, e := ingress.VerifyAuthority(authority, a.b.Local.Owner, time.Now()); e != nil {
+			return out, e
+		}
+	}
+	s.Format = renewedFormat
+	s.Authority = bytes.Clone(authority)
+	s.CompanionAuthority = bytes.Clone(companion)
+	s.ReserveAuthority = bytes.Clone(reserve)
+	s.Observation = bytes.Clone(observed)
+	if e = a.save(s); e != nil {
+		return out, e
+	}
+	out = Renewal{renewedFormat, a.b.Profile.ID, next.Revision, s.Sequence, s.Generation, s.LegacyDigest, true}
+	return out, a.point("source-renewal-committed")
 }

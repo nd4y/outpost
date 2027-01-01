@@ -699,6 +699,108 @@ def _expired_page(view, lang, tr):
     return _page(view, lang, tr, title, body)
 
 
+def _renewal_time(seconds, tr):
+    # A signed grant can outlive datetime's calendar range. Preserve the exact instant.
+    rendered = _schedule_time(seconds, tr)
+    if rendered == tr("Неизвестно", "Unknown"):
+        return tr(f"Время Unix в секундах (UTC) {seconds}", f"Unix time in seconds (UTC) {seconds}")
+    return rendered
+
+
+def _renewal_page(view, token, lang, tr):
+    """Keep the review separate from every capture, schedule and setup control."""
+    review = view["renewal"]
+    matches = [p for p in view["profiles"] if p["id"] == view["selected"]]
+    if type(review) is not dict:
+        review = {}
+    phase = review.get("phase")
+    sequence = review.get("sequence")
+    now = datetime.now(timezone.utc).timestamp()
+
+    def digest(value):
+        return type(value) is str and re.fullmatch("[0-9a-f]{64}", value)
+
+    if not ("expiredStatus" not in view and view["selected"] and len(matches) == 1 and digest(token)
+            and review.get("format") == "outpost-source-renewal-review-1" and review.get("applied") is False
+            and all(digest(review.get(k)) for k in ("profile", "anchorDigest", "currentDigest",
+                                                    "candidateDigest", "approval"))
+            and review["candidateDigest"] not in (review["anchorDigest"], review["currentDigest"])
+            and type(sequence) is int and 0 <= sequence < (1 << 64)
+            and ((phase == "IDLE" and sequence == 0 and "generation" not in review)
+                 or (phase == "COMPLETE" and sequence > 0 and digest(review.get("generation"))))
+            and type(review.get("currentRevision")) is int and type(review.get("candidateRevision")) is int
+            and 0 < review["currentRevision"] < review["candidateRevision"] < (1 << 64)
+            and all(type(review.get(k)) is int for k in ("currentExpiresUnix", "candidateNotBefore",
+                                                        "candidateExpiresUnix"))
+            and 0 < review["currentExpiresUnix"] < review["candidateExpiresUnix"] <= (1 << 40)
+            and 0 < review["candidateNotBefore"] <= now < review["candidateExpiresUnix"]):
+        title = tr("Продление недоступно", "Renewal unavailable")
+        notice = tr("Не удалось проверить предложение. Сверьте профиль и разрешение с владельцем.",
+                    "The proposal could not be verified. Check the profile and authorization with the owner.")
+        return _page(view, lang, tr, title, f'<h1>{title}</h1><p id="renewal-unavailable" role="alert">{notice}</p>')
+
+    profile, = matches
+    title = tr("Продление разрешения источника", "Renew source authorization")
+    rows = [
+        (tr("Профиль", "Profile"), f'<bdi>{_text(profile["label"])}</bdi>'),
+        (tr("Приёмник", "Receiver"), f'<bdi>{_text(profile["target"])}</bdi>'),
+        (tr("Прежняя редакция", "Previous revision"), str(review["currentRevision"])),
+        (tr("Конец прежнего срока", "Previous expiry"), _renewal_time(review["currentExpiresUnix"], tr)),
+        (tr("Предложенная редакция", "Proposed revision"), str(review["candidateRevision"])),
+        (tr("Начало нового срока", "Proposed start"), _renewal_time(review["candidateNotBefore"], tr)),
+        (tr("Конец нового срока", "Proposed expiry"), _renewal_time(review["candidateExpiresUnix"], tr)),
+        (tr("SHA-256 подписанного предложения", "Signed proposal SHA-256"),
+         f'<code id="renewal-digest">{_text(review["candidateDigest"])}</code>'),
+        (tr("Последний номер в журнале источника", "Last sequence in the source journal"), str(sequence)),
+    ]
+    if sequence:
+        rows.append((tr("Последнее завершённое поколение", "Last completed generation"),
+                     f'<code>{_text(review["generation"])}</code>'))
+    details = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in rows)
+    scope = tr("Новое разрешение позволит продолжить ручное копирование для этого профиля и приёмника. "
+               "Сохранение меняет только разрешение на источнике. Права и лимиты останутся прежними. "
+               "Копирование автоматически не начнётся.",
+               "The new authorization allows manual backups for this profile and receiver. "
+               "Saving changes only the authorization on the source. Permissions and limits stay the same. "
+               "No backup will start automatically.")
+    check = tr("Сначала владелец должен установить это разрешение на приёмнике. "
+               "Сверьте с ним отпечаток подписанного предложения. Панель не подключается к приёмнику.",
+               "The owner must install this authorization on the receiver first. "
+               "Check the signed proposal fingerprint with the owner. This page does not contact the receiver.")
+    confirm = tr("Подтверждаю, что владелец уже установил это разрешение на указанном приёмнике.",
+                 "I confirm that the owner has already installed this authorization on the listed receiver.")
+    body = f"""
+  <div class="heading"><h1 id="renewal-title">{title}</h1></div>
+  <section id="renewal-review" aria-labelledby="renewal-title" data-phase="{phase}">
+    <p id="renewal-scope">{scope}</p>
+    <dl>{details}</dl>
+    <p id="renewal-check" class="notice">{check}</p>
+    <form id="renewal-form" method="post" action="/action" aria-labelledby="renewal-title" autocomplete="off">
+      <input type="hidden" name="token" value="{_text(token)}">
+      <input type="hidden" name="action" value="renewal-apply">
+      <input type="hidden" name="approval" value="{_text(review["approval"])}">
+      <input type="hidden" name="lang" value="{lang}">
+      <label class="confirm" for="receiver-ready">
+        <input type="checkbox" id="receiver-ready" name="receiverReady" value="yes"
+               aria-describedby="renewal-check renewal-scope" required>
+        {confirm}
+      </label>
+      <button id="renewal-apply" type="submit">{tr("Сохранить на источнике", "Save on source")}</button>
+    </form>
+  </section>"""
+    return _page(view, lang, tr, title, body)
+
+
+def _renewed_notice(info, tr):
+    if not (type(info) is dict and type(info.get("revision")) is int and 0 < info["revision"] < (1 << 64)
+            and type(info.get("expiresUnix")) is int and 0 < info["expiresUnix"] <= (1 << 40)):
+        return ""
+    revision = info["revision"]
+    message = tr(f"На источнике установлено разрешение редакции {revision}. Срок истекает",
+                 f"Authorization revision {revision} is installed on the source. It expires on")
+    return f'<p id="renewed-source" role="status">{message} {_renewal_time(info["expiresUnix"], tr)}</p>'
+
+
 def render(view, token, lang) -> str:
     """Render a snapshot. Only an explicit, confirmed POST requests a change."""
     lang = "ru" if lang == "ru" else "en"
@@ -706,6 +808,8 @@ def render(view, token, lang) -> str:
     def tr(ru, en):
         return ru if lang == "ru" else en
 
+    if "renewal" in view:
+        return _renewal_page(view, token, lang, tr)
     if "expiredStatus" in view:
         return _expired_page(view, lang, tr)
 
@@ -808,6 +912,7 @@ def render(view, token, lang) -> str:
         <h2 id="source">{tr("Локальный источник", "Local source")}</h2>
         <span class="{badge}" role="status">{phases.get(phase, tr("Неизвестно", "Unknown"))}</span>
       </div>
+      {_renewed_notice(view.get("renewed"), tr)}
       {notice}
       <p>{status}</p>
       {generation}

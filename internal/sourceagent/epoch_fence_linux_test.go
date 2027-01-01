@@ -96,6 +96,11 @@ func TestWriterFencePreservesOldCheckpointAndBlocksNewCaptureAfterRestart(t *tes
 	if got, err := inspectExpiredAt(ctx, old.b, time.Unix(old.grant.ExpiresUnix, 0)); !errors.Is(err, ErrWriterFenced) || got != (ExpiredStatus{}) {
 		t.Fatal("fenced source exposed an expired-authority action")
 	}
+	candidate := filepath.Join(t.TempDir(), "renewal.json")
+	must(t, os.WriteFile(candidate, renewedAuthority(t, old, 2), 0600))
+	if got, err := PreviewManualRenewal(ctx, old.b, candidate); !errors.Is(err, ErrWriterFenced) || got != (ManualRenewal{}) {
+		t.Fatal("fenced source issued renewal consent")
+	}
 	repeated, e := old.a.FenceWriter(ctx, signed)
 	must(t, e)
 	if repeated != receipt {

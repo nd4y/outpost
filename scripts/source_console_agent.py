@@ -486,6 +486,65 @@ def _check_grant_fields(grant, local, profile):
         require(rules == selection_rules(domain, [item.get("prefix") for item in rules[1:]]))
 
 
+def _renewal_candidate(raw, anchor):
+    candidate = decode(raw)
+    changing = {"revision", "notBefore", "expiresUnix", "signature"}
+    fixed = {"format", "profile", "tenant", "source", "ingress", "maxBytes", "maxObjects", "trust"}
+    require(set(candidate) == set(anchor) == changing | fixed
+            and set(candidate["trust"]) == {"domain", "repository", "epoch", "writer", "maintenance"})
+    # Match ingress.SameAuthorityScope without accepting True as the integer 1.
+    def scope(grant):
+        return json.dumps({key: grant[key] for key in fixed}, sort_keys=True, allow_nan=False)
+
+    require(scope(candidate) == scope(anchor))
+    integer(candidate["revision"], anchor["revision"] + 1)
+    start = integer(candidate["notBefore"])
+    require(start <= time.time() < integer(candidate["expiresUnix"], start + 1, 1 << 40))
+    binary(candidate["signature"], 64)
+    return candidate
+
+
+def _check_renewal(result, anchor, anchor_digest, candidate, digest):
+    fields = {"format", "profile", "anchorDigest", "currentDigest", "currentRevision", "currentExpiresUnix",
+              "candidateDigest", "candidateRevision", "candidateNotBefore", "candidateExpiresUnix",
+              "phase", "sequence", "applied"}
+    require(result["format"] == "outpost-source-renewal-review-1" and result["profile"] == anchor["profile"]
+            and result["anchorDigest"] == anchor_digest and result["candidateDigest"] == digest
+            and integer(result["candidateRevision"]) == candidate["revision"]
+            and integer(result["candidateNotBefore"]) == candidate["notBefore"]
+            and integer(result["candidateExpiresUnix"]) == candidate["expiresUnix"]
+            and type(result["applied"]) is bool)
+    current = identifier(result["currentDigest"])
+    revision = integer(result["currentRevision"], anchor["revision"], candidate["revision"])
+    end = integer(result["currentExpiresUnix"], 1, 1 << 40)
+    if revision == anchor["revision"]:
+        require(current == anchor_digest and end == anchor["expiresUnix"])
+    else:
+        require(current != anchor_digest)
+    sequence = integer(result["sequence"], 0)
+    if sequence:
+        fields.add("generation")
+        identifier(result["generation"])
+    if result["phase"] in ("PREPARING", "ACTIVE"):
+        require(result["applied"] and sequence < (1 << 64) - 1)
+    else:
+        require(result["phase"] == ("COMPLETE" if sequence else "IDLE"))
+    if result["applied"]:
+        require(current == digest and revision == candidate["revision"] and end == candidate["expiresUnix"])
+    else:
+        fields.add("approval")
+        identifier(result["approval"])
+        require(current != digest and revision < candidate["revision"] and end < candidate["expiresUnix"])
+    require(set(result) == fields)
+
+
+def _applied_review(proposal):
+    result = dict(proposal, applied=True, currentDigest=proposal["candidateDigest"],
+                  currentRevision=proposal["candidateRevision"], currentExpiresUnix=proposal["candidateExpiresUnix"])
+    del result["approval"]
+    return result
+
+
 class Agent:
     def __init__(self, op: Path, profile: Path, checkpoints: Path):
         self.op, self.profile, self.checkpoints = op, profile, checkpoints
@@ -494,8 +553,16 @@ class Agent:
         self.exclusions = ()
         self.schedule_owned = False
         self.policy_file: Path | None = None
+        self._renewal_pin = None
+        self._proposal = None
+        self._apply_attempted = False
+        self._renewed_head = None
 
     def _scope(self):
+        if self._renewal_pin is not None:
+            require(self._renewed_head is not None)
+            limit, _, _, candidate, _ = self._renewal_material(self._renewal_pin[0])
+            return candidate, limit
         grant, limit, _ = self._profile_scope()
         now = int(time.time())
         require(grant["notBefore"] <= now)
@@ -503,7 +570,7 @@ class Agent:
             raise ExpiredGrant
         return grant, limit
 
-    def _profile_scope(self):
+    def _profile_scope(self, candidate_path=None):
         executable = absolute(self.op).stat()
         require(stat.S_ISREG(executable.st_mode) and os.access(self.op, os.X_OK)
                 and not executable.st_mode & 0o022)
@@ -547,6 +614,9 @@ class Agent:
         require(not self.checkpoints.is_relative_to(source) and not runtime.is_relative_to(source))
         files = (self.profile, grant_path, absolute(config["dataKeyFile"]), absolute(config["writerKeyFile"]),
                  absolute(local["privateKeyFile"]), absolute(local["certificateFile"]), absolute(local["caFile"]))
+        if candidate_path is not None:
+            require(candidate_path not in files and not candidate_path.is_relative_to(source)
+                    and not candidate_path.is_relative_to(runtime))
         for path in files:
             require(not path.is_relative_to(source))
             private(path, 1 << 20)
@@ -561,21 +631,26 @@ class Agent:
         self._binding = binding
         self.exclusions = tuple(rule["prefix"] for rule in profile["selection"]["rules"][1:])
         self._runtime = runtime
+        self._anchor_not_before = grant["notBefore"]
         return grant, limit, digest.hex()
 
     @guarded
     def validate(self) -> int:
         return self._scope()[1]
 
-    def _expired_scope(self):
-        grant, limit, digest = self._profile_scope()
-        require(int(time.time()) >= grant["expiresUnix"] and re.fullmatch("[0-9a-f]{40}", self.revision))
+    def _installed_entry(self):
         # A fresh setup has no journal. Go authenticates the existing signed state.
         directory = absolute(self._runtime / "state")
         info = directory.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
                 and stat.S_IMODE(info.st_mode) == 0o700)
-        entry = private(directory / "agent.json", 2 << 20)
+        return private(directory / "agent.json", 2 << 20)
+
+    def _expired_scope(self):
+        require(self._renewal_pin is None)
+        grant, limit, digest = self._profile_scope()
+        require(int(time.time()) >= grant["expiresUnix"] and re.fullmatch("[0-9a-f]{40}", self.revision))
+        entry = self._installed_entry()
         return (limit, grant["profile"], digest, grant["expiresUnix"], self.revision,
                 entry.st_dev, entry.st_ino, entry.st_ctime_ns, entry.st_size)
 
@@ -602,6 +677,63 @@ class Agent:
             require(sequence < (1 << 64) - 1)
         return limit, result
 
+    def _renewal_material(self, path):
+        require(self.schedule_owned is False and self.policy_file is None
+                and re.fullmatch("[0-9a-f]{40}", self.revision) and isinstance(path, Path))
+        path = absolute(path)
+        anchor, limit, anchor_digest = self._profile_scope(path)
+        self._installed_entry()
+        raw = read(path, 16 << 10)
+        digest = hashlib.sha256(raw).hexdigest()
+        candidate = _renewal_candidate(raw, anchor)
+        pin = (path, digest, self.revision, self.op, self.profile, self.checkpoints)
+        require(self._renewal_pin is None or pin == self._renewal_pin)
+        self._renewal_pin = pin
+        return limit, anchor, anchor_digest, candidate, digest
+
+    def _renewal_request(self, path, approval=None):
+        before = self._renewal_material(path)
+        if approval is None:
+            reply = self._call("source-renewal-preview", "--input", str(path))
+        else:
+            reply = self._call("source-renewal-apply", "--input", str(path), "--sha256", approval)
+        require(before == self._renewal_material(path))
+        _check_renewal(reply, *before[1:])
+        return before[0], reply
+
+    @guarded
+    def renewal_review(self, path: Path) -> tuple[int, dict]:
+        limit, result = self._renewal_request(path)
+        if result["applied"]:
+            if self._renewed_head is None:
+                if self._proposal is not None:
+                    require(result == _applied_review(self._proposal))
+                self._renewed_head = (result["sequence"], result.get("generation", ""))
+        else:
+            require(not self._apply_attempted and self._renewed_head is None
+                    and (self._proposal is None or self._proposal == result))
+            self._proposal = result.copy()
+        return limit, result
+
+    @guarded
+    def renewal_apply(self, approval: str) -> dict:
+        # Consume this confirmation even if the acknowledgement is lost. A
+        # subsequent read can recover the committed state without another write.
+        proposal = self._proposal
+        require(not self._apply_attempted and self._renewed_head is None
+                and proposal is not None and identifier(approval) == proposal["approval"])
+        path = self._renewal_pin[0]
+        _, current = self._renewal_request(path)
+        require(current == proposal)
+        expected = _applied_review(proposal)
+        self._apply_attempted = True
+        _, committed = self._renewal_request(path, approval)
+        require(committed == expected)
+        _, result = self._renewal_request(path)
+        require(result == expected)
+        self._renewed_head = (result["sequence"], result.get("generation", ""))
+        return result
+
     def _call(self, command, *args, progress=None, pass_timeout=660):
         options = () if command in ("version", "help") else ("--bootstrap", self.profile, *args)
         argv = [self.op, command, *options]
@@ -622,11 +754,14 @@ class Agent:
             require(command == "source-run" and not args and self.schedule_owned is False)
             raw = observed_run(argv, progress)
         else:
+            if command == "source-run" and self._renewed_head is not None:
+                timeout = min(timeout, self._scope()[0]["expiresUnix"] - time.time())
+                require(timeout > 0)
             raw = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  env={}, check=True, timeout=timeout).stdout
         require(len(raw) <= 1 << 20)
         envelope = decode(raw)
-        if command == "source-expired-status":
+        if command in ("source-expired-status", "source-renewal-preview", "source-renewal-apply"):
             require(set(envelope) == {"format", "revision", "result"})
         require(envelope["format"] == "outpost-cli-1" and isinstance(envelope["result"], dict)
                 and (self.revision is None or envelope["revision"] == self.revision))
@@ -642,13 +777,19 @@ class Agent:
                 and help_info["sourceProgress"] == "outpost-source-progress-1")
 
     def _status(self, grant, command="source-status", *args, progress=None):
-        self._scope()
+        require(self._scope()[0] == grant)
         if command == "source-status":
             args = ("--primary-ingress-readback",)
         result = self._call(command, *args) if progress is None else self._call(command, *args, progress=progress)
-        require(result["format"] == "outpost-source-agent-1" and result["profile"] == grant["profile"]
-                and "writerFence" not in result and not result.get("supersededReceivers"))
-        if self.schedule_owned:
+        require(result["profile"] == grant["profile"] and "writerFence" not in result
+                and not result.get("supersededReceivers"))
+        if self._renewed_head is None:
+            require(result["format"] == "outpost-source-agent-1" and "authorityRevision" not in result)
+        else:
+            require(self._scope()[0] == grant and result["format"] == "outpost-source-agent-2"
+                    and integer(result["authorityRevision"]) == grant["revision"]
+                    and "supersededReceivers" not in result)
+        if self.schedule_owned or self._renewed_head is not None:
             require(not ({"receivers", "pendingReclaims", "prepared"} & set(result)))
         seq = integer(result["sequence"], 0)
         generation = result.get("generation", "")
@@ -656,6 +797,9 @@ class Agent:
             identifier(generation)
         else:
             require(generation == "")
+        if self._renewed_head is not None:
+            prior, original = self._renewed_head
+            require((seq == prior and generation == original) or (seq > prior and generation != original))
         phase = result["phase"]
         require(phase in ("IDLE", "PREPARING", "ACTIVE", "COMPLETE", "ABANDONED"))
         if phase == "IDLE":
@@ -680,7 +824,7 @@ class Agent:
 
     @guarded
     def initialize(self):
-        require(self.schedule_owned is False)
+        require(self.schedule_owned is False and self._renewal_pin is None)
         grant, _ = self._scope()
         require(not any(self.checkpoints.iterdir()))
         if self.revision is not None:
@@ -692,11 +836,16 @@ class Agent:
         grant, _ = self._scope()
         state = self._status(grant)
         if state["sequence"]:
-            self._checkpoint(grant, state)
+            self._existing_checkpoint(grant, state)
         return dict(phase=state["phase"], sequence=state["sequence"], generation=state.get("generation", ""),
                     resumable=self._resumable(state))
 
-    def _checkpoint(self, grant, state, raw=None):
+    def _existing_checkpoint(self, grant, state):
+        if self._renewed_head is not None:
+            return self._verified_checkpoint(grant, state, False)
+        return self._checkpoint(grant, state)
+
+    def _checkpoint(self, grant, state, raw=None, *, retained=False):
         # The Go agent verifies the writer signature over the canonical
         # checkpoint on every head load, including source-checkpoint. Compare
         # the private export to that authenticated head and its readback.
@@ -709,7 +858,12 @@ class Agent:
                 and cp["generation"] == generation and cp["view"] == identifier(cp["operation"]))
         binary(cp["signature"], 64)
         receipt = cp["receipt"]
-        verified = integer(receipt["verifiedAt"], grant["notBefore"], int(time.time()))
+        # A retained checkpoint can predate renewal. Only the exact signed
+        # head reopened by Go is eligible, never a newly advanced capture.
+        earliest = grant["notBefore"]
+        if retained and self._renewed_head == (sequence, generation):
+            earliest = self._anchor_not_before
+        verified = integer(receipt["verifiedAt"], earliest, int(time.time()))
         require(receipt["operation"] == cp["operation"] and receipt["generation"] == generation
                 and receipt["ingress"] == grant["ingress"] and receipt["domain"] == trust["domain"]
                 and receipt["tenant"] == grant["tenant"])
@@ -736,7 +890,7 @@ class Agent:
         output = self.checkpoints / f"{previous + 1}.json"
         absent(output)
         if previous:
-            self._checkpoint(grant, head)
+            self._existing_checkpoint(grant, head)
         if resume:
             pending = head
         else:
@@ -1031,7 +1185,7 @@ class Agent:
             latest = self._status(grant, "source-checkpoint", "--output", export)
             require(all(latest[k] == state[k] for k in ("sequence", "generation", "operation", "phase")))
             raw = read(export, 65536)
-            verified = self._checkpoint(grant, state, raw)
+            verified = self._checkpoint(grant, state, raw, retained=not advanced)
             if self.schedule_owned:
                 self._schedule_scope()
             else:
