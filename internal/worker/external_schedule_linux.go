@@ -141,11 +141,11 @@ func (w *Worker) ScheduledExternalAuditStatus(ctx context.Context, operation str
 }
 
 type externalAuditCandidate struct {
-	job      control.Job
-	interval int64
-	record   ExternalAuditStatus
-	new      bool
-	latest   bool
+	job        control.Job
+	interval   int64
+	record     ExternalAuditStatus
+	new        bool
+	repairable bool
 }
 
 func recentRecordedComplete(entries []generation.RecordedGeneration, limit int) []string {
@@ -197,7 +197,7 @@ func (w *Worker) scheduleExternalAudit(v *view, status Status, running map[strin
 			continue
 		}
 		active, expire := domainContext(v.ctx, v.cfg, d.Trust.Domain)
-		entries, err := local.replica.Recorded(active)
+		entries, conflict, err := local.replica.RecordedWithConflict(active)
 		expire()
 		if err != nil {
 			continue
@@ -212,7 +212,7 @@ func (w *Worker) scheduleExternalAudit(v *view, status Status, running map[strin
 				break
 			}
 			j := copy.Job
-			latest := j.Generation == recent[0]
+			repairable := repairInWindow(d, recent, conflict, j.Generation)
 			if v.requestGates[j.Target] == nil || running["external-audit/"+j.Operation] || v.paused(j.Domain, j.Operation) || status.Controls.paused(j.Domain, j.Operation) {
 				continue
 			}
@@ -235,14 +235,14 @@ func (w *Worker) scheduleExternalAudit(v *view, status Status, running map[strin
 				continue
 			}
 			if record.FinishedUnix > 0 && now.Unix()-record.FinishedUnix < interval {
-				if latest && record.Repair != nil && record.FinishedUnix <= now.Unix() {
+				if repairable && record.Repair != nil && record.FinishedUnix <= now.Unix() {
 					w.admitExternalRepair(v, status, j, *record.Repair)
 				}
 				continue
 			}
 			if selected == nil || record.FinishedUnix < selected.record.FinishedUnix ||
 				(record.FinishedUnix == selected.record.FinishedUnix && j.Operation < selected.job.Operation) {
-				selected = &externalAuditCandidate{job: j, interval: interval, record: record, new: initialize, latest: latest}
+				selected = &externalAuditCandidate{job: j, interval: interval, record: record, new: initialize, repairable: repairable}
 			}
 		}
 	}
@@ -279,19 +279,24 @@ func (w *Worker) admitExternalRepair(v *view, status Status, original control.Jo
 	if !ok || v.paused(job.Domain, job.Operation) || status.Controls.paused(job.Domain, job.Operation) {
 		return
 	}
-	for _, item := range status.Jobs {
-		old := item.Job
-		if old.Operation != job.Operation && old.MissingRepair != nil && old.MissingRepair.Part == repair.Part &&
-			old.Generation == job.Generation && old.Delegation == job.Delegation && item.Phase != "COMPLETE" && item.Phase != "WITHDRAWN" {
-			return // keep one unresolved operation per exact part and delegation
-		}
+	if supersededExternalRepair(status, job) {
+		return
 	}
 	if _, exists := status.Jobs[job.Operation]; !exists && w.point("external-repair-before-admission") != nil {
 		return
 	}
 	ctx, expire := domainContext(v.ctx, v.cfg, job.Domain)
 	defer expire()
-	_ = w.admitDerived(ctx, v, []control.Job{job})
+	old, exists := status.Jobs[job.Operation]
+	if exists && old.Phase != "WITHDRAWN" {
+		return
+	}
+	if ready, err := v.repairReady(ctx, job); err != nil || !ready {
+		return
+	}
+	if err := w.withCurrentRepair(ctx, v, job, func(active context.Context) error { return w.admitDerived(active, v, []control.Job{job}) }); err == nil {
+		_ = w.point("external-repair-after-admission")
+	}
 }
 
 func (w *Worker) writeScheduledAudit(ctx context.Context, store *statefile.Store, record ExternalAuditStatus) error {
@@ -368,10 +373,12 @@ func (w *Worker) runScheduledExternalAudit(v *view, store *statefile.Store, sele
 	case storage.Missing(err):
 		record.State = "MISSING"
 		var absent *storage.MissingPart
-		if selected.latest && record.Ready && errors.As(err, &absent) {
+		if selected.repairable && record.Ready && errors.As(err, &absent) {
 			repair := upload.MissingRepair{Part: absent.Part.ID, ObservedUnix: record.FinishedUnix}
-			if _, allowed := w.externalRepairJob(v, selected.job, repair); allowed {
-				record.Repair = &repair
+			if job, allowed := w.externalRepairJob(v, selected.job, repair); allowed {
+				if ready, checkErr := v.repairReady(ctx, job); checkErr == nil && ready {
+					record.Repair = &repair
+				}
 			}
 		}
 	case errors.Is(err, storage.ErrIntegrity), errors.Is(err, storage.ErrConflict):

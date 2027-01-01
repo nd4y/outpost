@@ -336,13 +336,15 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 }
 
 type externalHistoryRun struct {
-	firstOp, nextOp          string
-	cfg                      control.Config
-	target                   *teststore.Server
-	writes                   map[string]int
-	stop                     func()
-	armed                    *atomic.Bool
-	auditRead, auditCanceled <-chan struct{}
+	firstOp, nextOp            string
+	next, nextVersion, oldPart string
+	putAttempts                *atomic.Int64
+	cfg                        control.Config
+	target                     *teststore.Server
+	writes                     map[string]int
+	stop                       func()
+	armed                      *atomic.Bool
+	auditRead, auditCanceled   <-chan struct{}
 }
 
 // Upload two genuine generations, lose a part used only by the older one,
@@ -360,6 +362,7 @@ func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHist
 	f.domain.Placement.Edges = nil
 	f.domain.Placement.AllowedClasses = append(f.domain.Placement.AllowedClasses, "external")
 	var oldPart string
+	var putAttempts atomic.Int64
 	var armed atomic.Bool
 	auditRead, auditCanceled := make(chan struct{}), make(chan struct{})
 	const maxObjectBytes = 1 << 20
@@ -368,6 +371,9 @@ func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHist
 		Namespace: storage.Hash([]byte(f.domain.Trust.Domain + "/" + f.domain.Trust.Repository)),
 		Logins:    map[string]teststore.Login{w.node: {Secret: "isolated-history-secret"}},
 		Before: func(_ http.ResponseWriter, r *http.Request, _, key string, _ []byte) bool {
+			if r.Method == http.MethodPut {
+				putAttempts.Add(1)
+			}
 			if r.Method != http.MethodGet || !armed.Load() || key != oldPart || !armed.CompareAndSwap(true, false) {
 				return false
 			}
@@ -457,6 +463,7 @@ func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHist
 		return err == nil && historic.State == "MISSING" && historic.Repair == nil
 	})
 	return externalHistoryRun{
+		next: next, nextVersion: version.Version, oldPart: oldPart, putAttempts: &putAttempts,
 		firstOp: firstOp, nextOp: nextOp, cfg: cfg, target: target, writes: writes, stop: stop,
 		armed: &armed, auditRead: auditRead, auditCanceled: auditCanceled,
 	}

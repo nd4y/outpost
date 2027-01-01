@@ -566,7 +566,7 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 			local.ingress.Fault = w.Fault
 		}
 	}
-	if e := w.admit(ctx, c); e != nil {
+	if e := w.admitView(ctx, v); e != nil {
 		return fail(e)
 	}
 	if e := w.resetDiscovery(ctx, v); e != nil {
@@ -1029,6 +1029,7 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job, attempt ui
 		return nil, ErrDenied
 	}
 	automatic := j.Delegation != ""
+	repairJob := j // retain the delegated identity without the derived plan bytes
 	if automatic {
 		raw, e := w.planUpload(ctx, v, j, local.replica)
 		if e != nil {
@@ -1076,6 +1077,13 @@ func (w *Worker) attempt(ctx context.Context, v *view, j control.Job, attempt ui
 	}
 	if j.MissingRepair == nil {
 		queue.Readback = upload.ReadbackOptions{MaxAgeSeconds: d.CloudReadbackMaxAgeSeconds, Store: w.state}
+	} else {
+		// Queue.Run can perform another round without returning to beginJob.
+		// Leave the queue's claim and transfer timeouts intact.
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		queue.BeforeRepairWrite = w.repairWriteGuard(v, repairJob, stop)
 	}
 	if e = queue.Enqueue(ctx, local.replica, j.Plan); e != nil {
 		return nil, e

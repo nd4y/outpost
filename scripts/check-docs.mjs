@@ -135,6 +135,81 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-29", "REQ-35"],
+    "internal/control/external_repair_window_linux_test.go",
+    "TestExternalRepairWindowSignedBounds",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/control/external_repair_window_linux_test.go",
+    "TestExternalRepairWindowLegacyEncodingAndTamper",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/control/external_repair_window_linux_test.go",
+    "TestExternalRepairWindowRequiresIndependentDelegation",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/worker/external_history_repair_linux_test.go",
+    "TestWorkerHistoricalMissingRepairAfterNewGeneration",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/worker/external_history_withdraw_linux_test.go",
+    "TestWorkerHistoricalRepairWithdrawnBeforeReplay",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/worker/external_repair_race_linux_test.go",
+    "TestWorkerExternalRepairStaleViewStopsAdmissionAndStart",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/worker/external_repair_race_linux_test.go",
+    "TestWorkerExternalRepairUnknownWindowPreservesQueue",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/worker/external_repair_race_linux_test.go",
+    "TestWorkerExternalRepairSupersededObservation",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/upload/repair_write_guard_linux_test.go",
+    "TestQueueRepairWriteGuardAtEachRemoteWrite",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/storage/write_check_test.go",
+    "TestWriteCheckCancellationAfterConditionalGet",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/storage/write_check_test.go",
+    "TestWriteCheckRechecksAfterTemporaryFailure",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/storage/write_check_test.go",
+    "TestWriteCheckNestedDenialPreservesReads",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/storage/write_check_test.go",
+    "TestWriteCheckWebDAVMoveReusesStageAfterDenial",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/upload/repair_yield_linux_test.go",
+    "TestQueueMissingRepairYieldsForAnotherPart",
+  ],
+  [
+    ["REQ-29", "REQ-35"],
+    "internal/worker/external_multi_repair_linux_test.go",
+    "TestWorkerHistoricalRepairsShareSingleSlot",
+  ],
+  [
     ["REQ-38", "REQ-43", "REQ-45"],
     "internal/management/enrollment_review_linux_test.go",
     "TestManagementEnrollmentReviewHTTPSRenewAndRevoke",

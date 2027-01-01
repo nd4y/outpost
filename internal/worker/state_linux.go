@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nd4y/outpost/internal/control"
@@ -170,6 +171,9 @@ func (s Status) observedJob(j JobState) JobState {
 }
 
 func (w *Worker) admit(ctx context.Context, c control.Config) error {
+	return w.admitWithWindows(ctx, c, nil)
+}
+func (w *Worker) admitWithWindows(ctx context.Context, c control.Config, windows map[string][]string) error {
 	autonomy, e := c.CompileAutonomy()
 	if e != nil {
 		return e
@@ -200,7 +204,9 @@ func (w *Worker) admit(ctx context.Context, c control.Config) error {
 			s.Jobs[j.Operation] = old
 		}
 		for op, j := range s.Jobs {
-			if autonomy.Permits(j.Job) && j.Binding == binding(j.Job) {
+			window, known := windows[j.Job.Domain]
+			retained := j.Job.MissingRepair == nil || (known && slices.Contains(window, j.Job.Generation)) || (!known && j.Phase != "WITHDRAWN")
+			if retained && autonomy.Permits(j.Job) && j.Binding == binding(j.Job) {
 				current[op] = true
 				if j.Phase == "RUNNING" || j.Phase == "WITHDRAWN" {
 					j.requeue(now)

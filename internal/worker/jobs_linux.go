@@ -24,26 +24,58 @@ type result struct {
 // Recheck the domain under the journal lock. Waiting for another writer may
 // consume the remaining window even if the scheduler selected an active job.
 func (w *Worker) beginJob(v *view, j control.Job) (uint64, error) {
+	withdraw := false
+	if j.MissingRepair != nil {
+		// A later publication may move the generation out of the signed
+		// repair window without a policy revision. Check every attempt.
+		ready, err := v.repairReady(v.ctx, j)
+		if err != nil {
+			return 0, control.ErrInactive
+		}
+		withdraw = !ready
+	}
 	var attempt uint64
-	err := w.update(v.ctx, func(s *Status) error {
-		if controlRevision(s.Controls) != controlRevision(v.controls) {
-			v.cancel()
-			return context.Canceled
-		}
-		now := time.Now()
-		if !v.cfg.DomainActive(j.Domain, now) {
-			return control.ErrInactive
-		}
-		state := s.Jobs[j.Operation]
-		state.Phase = "RUNNING"
-		state.Attempts++
-		attempt = state.Attempts
-		state.UpdatedUnix = now.Unix()
-		s.Jobs[j.Operation] = state
-		return nil
-	})
+	begin := func(ctx context.Context) error {
+		return w.update(ctx, func(s *Status) error {
+			if controlRevision(s.Controls) != controlRevision(v.controls) {
+				v.cancel()
+				return context.Canceled
+			}
+			now := time.Now()
+			if !v.cfg.DomainActive(j.Domain, now) {
+				return control.ErrInactive
+			}
+			state := s.Jobs[j.Operation]
+			if withdraw {
+				if state.Binding != binding(j) || (state.Phase != "QUEUED" && state.Phase != "RETRY_WAIT") {
+					return ErrDenied
+				}
+				state.Phase = "WITHDRAWN"
+				state.ErrorCode = "POLICY_WITHDRAWN"
+				state.NextMillis = 0
+				state.UpdatedUnix = now.Unix()
+				s.Jobs[j.Operation] = state
+				return nil
+			}
+			state.Phase = "RUNNING"
+			state.Attempts++
+			attempt = state.Attempts
+			state.UpdatedUnix = now.Unix()
+			s.Jobs[j.Operation] = state
+			return nil
+		})
+	}
+	var err error
+	if j.MissingRepair != nil {
+		err = w.withCurrentRepair(v.ctx, v, j, begin)
+	} else {
+		err = begin(v.ctx)
+	}
 	if err != nil {
 		return 0, err
+	}
+	if withdraw {
+		return 0, control.ErrInactive
 	}
 	return attempt, nil
 }

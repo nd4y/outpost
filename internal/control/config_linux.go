@@ -69,10 +69,32 @@ type Domain struct {
 	ExternalAuditIntervalSeconds int64             `json:"externalAuditIntervalSeconds,omitempty"`
 	ExternalAuditGenerations     int               `json:"externalAuditGenerations,omitempty"`
 	ExternalRepairMissing        bool              `json:"externalRepairMissing,omitempty"`
+	ExternalRepairGenerations    int               `json:"externalRepairGenerations,omitempty"`
 	Trust                        generation.Trust  `json:"trust"`
 	Planner                      ed25519.PublicKey `json:"planner"`
 	Placement                    policy.Placement  `json:"placement"`
 }
+
+func (d Domain) validExternalAudit() bool {
+	if d.ExternalAuditIntervalSeconds == 0 {
+		return d.ExternalAuditGenerations == 0 && !d.ExternalRepairMissing && d.ExternalRepairGenerations == 0
+	}
+	return d.ExternalAuditIntervalSeconds >= 2 && d.ExternalAuditIntervalSeconds <= 30*24*3600 &&
+		d.ExternalAuditGenerations >= 0 && d.ExternalAuditGenerations <= 16 &&
+		d.ExternalRepairGenerations >= 0 && d.ExternalRepairGenerations <= max(1, d.ExternalAuditGenerations) &&
+		(d.ExternalRepairGenerations == 0 || d.ExternalRepairMissing)
+}
+
+// ExternalRepairWindow bounds repair to the newest audited generations.
+// Older policies allow only the newest one. The upload delegation must
+// independently authorize repair of missing parts.
+func (d Domain) ExternalRepairWindow() int {
+	if !d.ExternalRepairMissing || !d.validExternalAudit() {
+		return 0
+	}
+	return max(1, d.ExternalRepairGenerations)
+}
+
 type Target struct {
 	ID      string          `json:"id"`
 	Profile storage.Profile `json:"profile"`
@@ -255,11 +277,7 @@ func (c Config) validate(owner ed25519.PublicKey) error {
 		if d.ScrubIntervalSeconds < 0 || d.ScrubIntervalSeconds > 30*24*3600 {
 			return ErrDenied
 		}
-		if d.ExternalAuditIntervalSeconds != 0 && (d.ExternalAuditIntervalSeconds < 2 || d.ExternalAuditIntervalSeconds > 30*24*3600) {
-			return ErrDenied
-		}
-		if d.ExternalAuditGenerations < 0 || d.ExternalAuditGenerations > 16 ||
-			(d.ExternalRepairMissing || d.ExternalAuditGenerations != 0) && d.ExternalAuditIntervalSeconds == 0 {
+		if !d.validExternalAudit() {
 			return ErrDenied
 		}
 		if d.PeerReadbackMaxAgeSeconds < 0 || d.PeerReadbackMaxAgeSeconds > readback.MaxAgeSeconds || d.CloudReadbackMaxAgeSeconds < 0 || d.CloudReadbackMaxAgeSeconds > readback.MaxAgeSeconds {

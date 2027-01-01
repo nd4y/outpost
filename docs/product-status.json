@@ -6568,7 +6568,21 @@
       "id": "REQ-29",
       "workstream": "external",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/storage", "internal/upload", "internal/worker"],
+      "implementation": [
+        "internal/storage",
+        "internal/upload",
+        "internal/worker",
+        "internal/control/config_linux.go",
+        "internal/worker/external_schedule_linux.go",
+        "internal/worker/jobs_linux.go",
+        "internal/worker/state_linux.go",
+        "internal/worker/worker_linux.go",
+        "internal/worker/external_repair_window_linux.go",
+        "internal/upload/journal_linux.go",
+        "internal/upload/missing_repair_linux.go",
+        "internal/upload/queue_linux.go",
+        "internal/storage/http.go"
+      ],
       "checks": [
         {
           "path": "internal/upload/queue_handoff_linux_test.go",
@@ -6717,6 +6731,66 @@
         {
           "path": "internal/upload/scale_history_linux_test.go",
           "name": "TestExternalScaleHistory"
+        },
+        {
+          "path": "internal/control/external_repair_window_linux_test.go",
+          "name": "TestExternalRepairWindowSignedBounds"
+        },
+        {
+          "path": "internal/control/external_repair_window_linux_test.go",
+          "name": "TestExternalRepairWindowLegacyEncodingAndTamper"
+        },
+        {
+          "path": "internal/control/external_repair_window_linux_test.go",
+          "name": "TestExternalRepairWindowRequiresIndependentDelegation"
+        },
+        {
+          "path": "internal/worker/external_history_repair_linux_test.go",
+          "name": "TestWorkerHistoricalMissingRepairAfterNewGeneration"
+        },
+        {
+          "path": "internal/worker/external_history_withdraw_linux_test.go",
+          "name": "TestWorkerHistoricalRepairWithdrawnBeforeReplay"
+        },
+        {
+          "path": "internal/worker/external_repair_race_linux_test.go",
+          "name": "TestWorkerExternalRepairStaleViewStopsAdmissionAndStart"
+        },
+        {
+          "path": "internal/worker/external_repair_race_linux_test.go",
+          "name": "TestWorkerExternalRepairUnknownWindowPreservesQueue"
+        },
+        {
+          "path": "internal/worker/external_repair_race_linux_test.go",
+          "name": "TestWorkerExternalRepairSupersededObservation"
+        },
+        {
+          "path": "internal/upload/repair_write_guard_linux_test.go",
+          "name": "TestQueueRepairWriteGuardAtEachRemoteWrite"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckCancellationAfterConditionalGet"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckRechecksAfterTemporaryFailure"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckNestedDenialPreservesReads"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckWebDAVMoveReusesStageAfterDenial"
+        },
+        {
+          "path": "internal/upload/repair_yield_linux_test.go",
+          "name": "TestQueueMissingRepairYieldsForAnotherPart"
+        },
+        {
+          "path": "internal/worker/external_multi_repair_linux_test.go",
+          "name": "TestWorkerHistoricalRepairsShareSingleSlot"
         }
       ],
       "acceptance": ["AT-14", "AT-15"],
@@ -7544,7 +7618,17 @@
         "internal/worker",
         "internal/storage",
         "cmd/outpost",
-        "internal/worker/discovery_linux.go"
+        "internal/worker/discovery_linux.go",
+        "internal/control/config_linux.go",
+        "internal/worker/external_schedule_linux.go",
+        "internal/worker/jobs_linux.go",
+        "internal/worker/state_linux.go",
+        "internal/worker/worker_linux.go",
+        "internal/worker/external_repair_window_linux.go",
+        "internal/upload/journal_linux.go",
+        "internal/upload/missing_repair_linux.go",
+        "internal/upload/queue_linux.go",
+        "internal/storage/http.go"
       ],
       "checks": [
         {
@@ -7698,10 +7782,70 @@
         {
           "path": "internal/worker/repair_linux_test.go",
           "name": "TestCatalogRepairWithSeparateOperationWindow"
+        },
+        {
+          "path": "internal/control/external_repair_window_linux_test.go",
+          "name": "TestExternalRepairWindowSignedBounds"
+        },
+        {
+          "path": "internal/control/external_repair_window_linux_test.go",
+          "name": "TestExternalRepairWindowLegacyEncodingAndTamper"
+        },
+        {
+          "path": "internal/control/external_repair_window_linux_test.go",
+          "name": "TestExternalRepairWindowRequiresIndependentDelegation"
+        },
+        {
+          "path": "internal/worker/external_history_repair_linux_test.go",
+          "name": "TestWorkerHistoricalMissingRepairAfterNewGeneration"
+        },
+        {
+          "path": "internal/worker/external_history_withdraw_linux_test.go",
+          "name": "TestWorkerHistoricalRepairWithdrawnBeforeReplay"
+        },
+        {
+          "path": "internal/worker/external_repair_race_linux_test.go",
+          "name": "TestWorkerExternalRepairStaleViewStopsAdmissionAndStart"
+        },
+        {
+          "path": "internal/worker/external_repair_race_linux_test.go",
+          "name": "TestWorkerExternalRepairUnknownWindowPreservesQueue"
+        },
+        {
+          "path": "internal/worker/external_repair_race_linux_test.go",
+          "name": "TestWorkerExternalRepairSupersededObservation"
+        },
+        {
+          "path": "internal/upload/repair_write_guard_linux_test.go",
+          "name": "TestQueueRepairWriteGuardAtEachRemoteWrite"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckCancellationAfterConditionalGet"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckRechecksAfterTemporaryFailure"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckNestedDenialPreservesReads"
+        },
+        {
+          "path": "internal/storage/write_check_test.go",
+          "name": "TestWriteCheckWebDAVMoveReusesStageAfterDenial"
+        },
+        {
+          "path": "internal/upload/repair_yield_linux_test.go",
+          "name": "TestQueueMissingRepairYieldsForAnotherPart"
+        },
+        {
+          "path": "internal/worker/external_multi_repair_linux_test.go",
+          "name": "TestWorkerHistoricalRepairsShareSingleSlot"
         }
       ],
       "acceptance": ["AT-13"],
-      "remaining": "On an authorized route, a verified need can use remaining journal capacity before a full ordinary history batch. A saturated journal still has no space for a new repair. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
+      "remaining": "Missing external parts can be repaired within an explicitly signed retained-generation window. The owner and planner must both permit repair. Corrupt external content, missing descriptors and lost publication markers need separate handling. On an authorized route, a verified need can use remaining journal capacity before a full ordinary history batch. A saturated journal still has no space for a new repair. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
     },
     {
       "id": "REQ-36",

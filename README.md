@@ -30,6 +30,8 @@ Each [scheduled source pass](docs/en/source-scheduling.md) observes the local po
 
 The optional [assigned backup exercise](docs/en/source-scheduling.md) runs through two actual 15-minute intervals. It takes the control service offline, restarts the source and restores both versions from the receiver.
 
+The owner can authorize [repair of missing external parts](docs/en/external-upload.md) for a bounded set of retained generations. The latest complete generation remains the default when repair is enabled. Older copies require explicit coverage in both the audit and repair windows.
+
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.
 
 The [asymmetric transfer check](docs/en/asymmetric-source.md) counts only successful primary object writes for that capture. Each must finish before the catalog becomes durable. Later replication to the slower holder is measured separately.

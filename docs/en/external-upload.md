@@ -206,7 +206,7 @@ Initialize once. The second command resumes the exact same window with its durab
 
 The owner can set `externalAuditIntervalSeconds` from 2 to 2592000 in a signed domain policy. Omit the field or set it to zero to disable scheduling. The worker checks the latest locally recorded complete generation and each admitted target for which it has a complete upload receipt. Audits use available worker slots after ordinary jobs and share the existing target request and link limits.
 
-Set `externalAuditGenerations` from 1 to 16 to verify that many of the newest locally retained complete generations. The default is one. Older generations in this window receive read-only verification. Narrowing the window retains earlier observations; the local status command still accepts a retained upload operation. Management reports and automatic repair use the newest generation.
+Set `externalAuditGenerations` from 1 to 16 to verify that many of the newest locally retained complete generations. The default is one. Older generations receive read-only verification by default. Narrowing the window retains earlier observations. The local status command still accepts a retained upload operation. [Reporting older results](management-api.md) and repairing older copies each require separate approval.
 
 A scheduled audit starts under a specific signed policy revision. Its final observation is committed only while that revision and the operation's controls still authorize the audit. A response that arrives after policy replacement leaves the earlier observation available, including when the response says a part is missing.
 
@@ -219,6 +219,12 @@ outpost worker-external-audit-status --bootstrap /private/worker.json --operatio
 The status command reads local evidence only. A successful audit whose oldest supporting read has aged beyond the interval is reported as `STALE`. A missing or invalid dependency changes the scheduled observation without modifying the original upload receipt.
 
 ### Enable repair of missing parts
+
+The signed domain field `externalRepairGenerations` limits repair to the newest locally retained complete generations. With repair enabled, zero or omission selects only the latest. An explicit count from 1 to 16 requires `externalRepairMissing` and cannot exceed the audit window. For example, audit four generations and repair the newest two by setting `externalAuditGenerations` to 4 and `externalRepairGenerations` to 2. Upgrade policy readers and workers before signing the new field. To return to the default, omit the field in a newer signed revision.
+
+The worker checks for conflicts and rechecks the authorized window on admission, on restart, before launch and before each outgoing repair PUT or MOVE. A saved observation does not extend permission. An unavailable inventory defers the decision and preserves prior blocks and retry deadlines. A confirmed withdrawal changes the job to `WITHDRAWN`. A policy change can cancel an attempt while an already sent request still needs readback.
+
+When a full read after repair finds a different missing part, a single-job queue saves the retry deadline and yields its slot. A separate observation authorizes the next repair. The first job can finish only after a fresh full read succeeds. Preserve the original receipts and verify independent recovery from each affected generation.
 
 Set `externalRepairMissing` in the signed domain policy and `allowMissingRepair` in the exact active planner delegation. Both flags must be true, and the schedule must be active. The worker persists a confirmed missing part before admitting a separate repair operation. Restart can replay the same observation within the schedule interval. Use `worker-external-audit-status` to see the observation and `worker-status` to track the repair job.
 

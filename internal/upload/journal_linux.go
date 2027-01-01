@@ -61,7 +61,9 @@ type Journal struct {
 	CheckWrite     func(context.Context, string, int) error
 	Readback       ReadbackOptions
 	Guard          func(context.Context) error
-	Fault          func(string) error
+	// BeforeRepairWrite is called outside state edits, only for missing-part repairs.
+	BeforeRepairWrite func(context.Context) error
+	Fault             func(string) error
 }
 
 func regular(root *os.Root, name string, max int) ([]byte, error) {

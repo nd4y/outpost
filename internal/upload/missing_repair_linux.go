@@ -12,6 +12,8 @@ import (
 	"github.com/nd4y/outpost/internal/storage"
 )
 
+var errRepairNeedsAudit = errors.New("another missing part requires a separate audit")
+
 // repairMissingPart never republishes the catalog or writes a second payload.
 // The original marker and exact catalog must still be readable.
 func (j *Journal) repairMissingPart(ctx context.Context, source *generation.Replica, b *storage.Backend, key ed25519.PrivateKey) error {
@@ -26,12 +28,20 @@ func (j *Journal) repairMissingPart(ctx context.Context, source *generation.Repl
 		if task.Part.ID != j.plan.MissingRepair.Part {
 			continue
 		}
-		if err = j.restorePart(ctx, source, b, key, task); err != nil {
+		// Scope this guard to the repair. Conditional creation, probes and
+		// MOVE each issue multiple requests, including their own retries.
+		guarded := storage.WithWriteCheck(ctx, j.BeforeRepairWrite)
+		if err = j.restorePart(guarded, source, b, key, task); err != nil {
 			return err
 		}
 		err = j.verifyComplete(ctx, b, nil)
 		if storage.Missing(err) {
-			// Another scheduled observation can authorize a different missing part.
+			// Only a separate observation can authorize another part. A
+			// missing descriptor or a delayed read of this part is not one.
+			var other *storage.MissingPart
+			if errors.As(err, &other) && other.Part.ID != task.Part.ID {
+				return errors.Join(storage.ErrUnavailable, errRepairNeedsAudit, err)
+			}
 			return errors.Join(storage.ErrUnavailable, err)
 		}
 		return err

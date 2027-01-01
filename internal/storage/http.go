@@ -112,6 +112,27 @@ type Backend struct {
 	bodyBudget  *HTTPBodyBudget
 }
 
+type writeCheckKey struct{}
+
+// WithWriteCheck adds a last authorization check to each outgoing PUT or
+// MOVE, after any conditional read and request throttling, including on
+// retries. Callers must not use the same backend from inside the check.
+func WithWriteCheck(ctx context.Context, check func(context.Context) error) context.Context {
+	if check == nil {
+		return ctx
+	}
+	if previous, ok := ctx.Value(writeCheckKey{}).(func(context.Context) error); ok {
+		next := check
+		check = func(c context.Context) error {
+			if err := previous(c); err != nil {
+				return err
+			}
+			return next(c)
+		}
+	}
+	return context.WithValue(ctx, writeCheckKey{}, check)
+}
+
 // RequestGate shares request admission without sharing credentials or
 // transports. The optional exact profile binding distinguishes target gates.
 type RequestGate struct {
@@ -429,6 +450,16 @@ func (b *Backend) requestWith(ctx context.Context, method, key string, payload [
 			req.SetBasicAuth(b.credentials.Access, b.credentials.Secret)
 		}
 		b.bodyBudget.PaceRequest(req)
+		if method == http.MethodPut || method == "MOVE" {
+			if check, ok := ctx.Value(writeCheckKey{}).(func(context.Context) error); ok {
+				if err := check(ctx); err != nil {
+					return nil, 0, err
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, 0, err
+				}
+			}
+		}
 		traffic.begin(req)
 		res, e := b.client.Do(req)
 		delay := time.Duration(attempt+1) * 50 * time.Millisecond

@@ -74,9 +74,11 @@ type Queue struct {
 	Fault func(string) error
 	Admit statefile.Admission
 	// CheckWrite checks the same allowance as Admit without reserving or writing.
-	CheckWrite         func(context.Context, string, int) error
-	Readback           ReadbackOptions
-	Guard              func(context.Context) error
+	CheckWrite func(context.Context, string, int) error
+	Readback   ReadbackOptions
+	Guard      func(context.Context) error
+	// BeforeRepairWrite rechecks authority before a repair probe, claim and payload write.
+	BeforeRepairWrite  func(context.Context) error
 	ObserveHTTPAttempt func(context.Context, HTTPAttempt)
 }
 
@@ -382,6 +384,7 @@ func (q *Queue) journal(job QueueJob, resumeAdmission bool) (*Journal, error) {
 	if e == nil {
 		j.Readback = q.Readback
 		j.Guard = q.Guard
+		j.BeforeRepairWrite = q.BeforeRepairWrite
 		j.Fault = q.Fault
 	}
 	if e == nil && q.Admit != nil {
@@ -517,6 +520,8 @@ func (q *Queue) recoverRunning(ctx context.Context) error {
 
 // Run drains admitted work. Transient failures retry without control-plane access;
 // permanent failures/expiry remain visible and pinned. ErrBlocked is never success.
+// A single-job queue yields ErrUnavailable to its scheduler after persisting
+// a retry that needs an independently authorized repair of another part.
 // Resolver must honor its context and supplies fresh credentials out of band.
 func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve BackendResolver, key ed25519.PrivateKey) error {
 	if !queueSource(q, source) || resolve == nil || len(key) != ed25519.PrivateKeySize || Identity(key.Public().(ed25519.PublicKey)) != q.worker {
@@ -545,6 +550,7 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 	finish := func(r queueResult) error {
 		saveCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
 		defer stop()
+		yield := false
 		err := q.edit(saveCtx, func(s *QueueState) error {
 			j := s.Jobs[r.op]
 			p, _ := Verify(j.Plan, q.authority)
@@ -569,10 +575,20 @@ func (q *Queue) Run(ctx context.Context, source *generation.Replica, resolve Bac
 					j.Phase = "EXPIRED"
 					j.ErrorCode = "EXPIRED"
 				}
+				// A worker runs one queue per operation. Holding its only
+				// slot here can prevent the next audit and repair forever.
+				// Never interrupt other operations in a shared queue.
+				yield = q.limits.MaxJobs == 1 && j.Phase == "RETRY_WAIT" && errors.Is(r.err, errRepairNeedsAudit)
 			}
 			s.Jobs[r.op] = j
 			return nil
 		})
+		if err == nil && yield {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return r.err
+		}
 		if err == nil && r.err == nil {
 			return q.checkpoint("job-complete")
 		}
