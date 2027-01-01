@@ -191,6 +191,43 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [["REQ-43"], "cmd/outpost/issuance_linux_test.go", "TestIssuanceResumesOnlyAnExactPrivateStage"],
+  [["REQ-43"], "cmd/outpost/issuance_linux_test.go", "TestIssuanceConcurrentSignersPublishOnce"],
+  [
+    ["REQ-43"],
+    "cmd/outpost/issuance_linux_test.go",
+    "TestIssuanceUnconfirmedOutcomeRequiresVerifiedReconciliation",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/issuance_linux_test.go",
+    "TestIssuanceRefusesAmbiguousDestinationAndMissingJournal",
+  ],
+  [
+    ["REQ-43", "REQ-19"],
+    "cmd/outpost/issuance_process_linux_test.go",
+    "TestIssuanceProcessCrashRecovery",
+  ],
+  [
+    ["REQ-43", "REQ-19"],
+    "cmd/outpost/issuance_cli_linux_test.go",
+    "TestCLIOwnerIssuanceAndVerification",
+  ],
+  [
+    ["REQ-19", "REQ-43"],
+    "cmd/outpost/issuance_process_linux_test.go",
+    "TestIssuanceCrashDuringStaging",
+  ],
+  [
+    ["REQ-43", "REQ-19"],
+    "cmd/outpost/issuance_reconcile_linux_test.go",
+    "TestCLIIssuanceReconcileAfterExpiry",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/issuance_reconcile_linux_test.go",
+    "TestCLIIssuanceReconcileRejectsUnboundEvidence",
+  ],
   [
     ["REQ-17", "REQ-18", "REQ-37", "REQ-48"],
     "internal/sourceagent/dispatch_adopt_process_linux_test.go",

@@ -416,6 +416,8 @@ WebDAV targets without conditional `PUT` can use the explicit MOVE profile. Work
 
 `restore-external` restores a selected file version, directory or generation directly from an S3-compatible or WebDAV copy with read-only credentials and the owner kit. It verifies the selected checkpoint and publishes the output atomically. [Independent external recovery](docs/en/external-upload.md#independent-external-recovery).
 
+[Verify an issuance receipt](docs/en/worker-install.md#verify-an-issuance-receipt) before handing a signed policy or grant to a node. Keep the private issuer journal with the signing station. Each receipt binds the signer, purpose, operation and exact document digest.
+
 [Local restore audit](docs/en/owner-recovery-package.md#record-an-offline-restore) records who ran a recovery and why, what was requested and how it ended. Both `outpost` and `outpost-kit` accept `--audit-dir`, `--operation` and `--reason` together for restores. An interrupted attempt keeps its ID. Check the destination before retrying.
 
 The [archive recovery check](docs/en/archive-recovery.md#native-cli-restart-check) is selected in native CI for both amd64 and arm64. It uses a separate current CLI process to reconcile a lost retrieval reply; actual archive-class admission remains separate.

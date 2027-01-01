@@ -3408,7 +3408,9 @@
         "internal/control/cache_admission_linux.go",
         "internal/worker/upload_admission_linux.go",
         "internal/peer/transfer_progress_linux.go",
-        "internal/worker/peer_progress_report_linux.go"
+        "internal/worker/peer_progress_report_linux.go",
+        "cmd/outpost/issuance_linux.go",
+        "cmd/outpost/issuance_reconcile_linux.go"
       ],
       "checks": [
         {
@@ -5214,6 +5216,22 @@
         {
           "path": "scripts/test_source_prepared_schedule_console.py",
           "name": "test_manual_restart_cannot_take_over_a_prepared_schedule"
+        },
+        {
+          "path": "cmd/outpost/issuance_process_linux_test.go",
+          "name": "TestIssuanceProcessCrashRecovery"
+        },
+        {
+          "path": "cmd/outpost/issuance_cli_linux_test.go",
+          "name": "TestCLIOwnerIssuanceAndVerification"
+        },
+        {
+          "path": "cmd/outpost/issuance_process_linux_test.go",
+          "name": "TestIssuanceCrashDuringStaging"
+        },
+        {
+          "path": "cmd/outpost/issuance_reconcile_linux_test.go",
+          "name": "TestCLIIssuanceReconcileAfterExpiry"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -12677,7 +12695,9 @@
         "scripts/external_recovery_console.py",
         "internal/management/enrollment_review_linux.go",
         "internal/management/registry_linux.go",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "cmd/outpost/issuance_linux.go",
+        "cmd/outpost/issuance_reconcile_linux.go"
       ],
       "checks": [
         {
@@ -13127,10 +13147,46 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner rechecks abandoned and superseded enrollment requests without resubmitting"
+        },
+        {
+          "path": "cmd/outpost/issuance_linux_test.go",
+          "name": "TestIssuanceResumesOnlyAnExactPrivateStage"
+        },
+        {
+          "path": "cmd/outpost/issuance_linux_test.go",
+          "name": "TestIssuanceConcurrentSignersPublishOnce"
+        },
+        {
+          "path": "cmd/outpost/issuance_linux_test.go",
+          "name": "TestIssuanceUnconfirmedOutcomeRequiresVerifiedReconciliation"
+        },
+        {
+          "path": "cmd/outpost/issuance_linux_test.go",
+          "name": "TestIssuanceRefusesAmbiguousDestinationAndMissingJournal"
+        },
+        {
+          "path": "cmd/outpost/issuance_process_linux_test.go",
+          "name": "TestIssuanceProcessCrashRecovery"
+        },
+        {
+          "path": "cmd/outpost/issuance_cli_linux_test.go",
+          "name": "TestCLIOwnerIssuanceAndVerification"
+        },
+        {
+          "path": "cmd/outpost/issuance_process_linux_test.go",
+          "name": "TestIssuanceCrashDuringStaging"
+        },
+        {
+          "path": "cmd/outpost/issuance_reconcile_linux_test.go",
+          "name": "TestCLIIssuanceReconcileAfterExpiry"
+        },
+        {
+          "path": "cmd/outpost/issuance_reconcile_linux_test.go",
+          "name": "TestCLIIssuanceReconcileRejectsUnboundEvidence"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "Owner CLI issuance has private signed receipts, exact-output recovery and offline verification. Separate deployment, retention, recovery-key handling and attribution of subsequent publication remain to be verified. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-44",

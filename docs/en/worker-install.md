@@ -214,6 +214,36 @@ PY
 
 Require `PREPARED`, the same operation as in `epoch-request.json`, `actor` equal to `OWNER_SCOPE`, `reason=initial` and epoch 1. Securely retain `recovery.json` and `trust.json` for independent recovery. The recovery key can decrypt the data. Keep `maintenance-key.json` offline. Never distribute the epoch directory as a unit.
 
+### Verify an issuance receipt
+
+Keep the output directory on the signing station, owned by the operator and writable only by that account. Prefer mode `0700`. Use a local filesystem with durable sync and `RENAME_NOREPLACE`. Signing creates a private `.outpost-issuance` directory in that directory. Retain the journal separately from any document you send to a node. Never send the parent directory. Budget one small receipt per distinct operation and enough temporary space for an additional complete document during signing.
+
+After signing, select the receipt by its `digest` (SHA-256 of the precise output bytes), `command` and the independently trusted signer. For the ingress grant below use this command.
+
+```sh
+"$op" issuance-verify --key "$OWNER_ROOT/owner/public.json" \
+  --input "$OWNER_ROOT/authority.json" \
+  --receipt "$OWNER_ROOT/.outpost-issuance/$OPERATION.json"
+```
+
+Set `OPERATION` to the 64 lowercase hexadecimal characters of the matching filename. The public key file contains only `publicKey`. Keep all three input files private. A valid `outpost-issuance-1` receipt gives the signer key fingerprint (`actor`), command, fixed purpose (`reason`), opaque operation, digest, admission time and outcome confirmation time in Unix seconds. It contains no paths, grant data or private keys. The command checks that document and signature locally. It cannot certify current validity, installation, recipient consent or a complete history after loss of the journal.
+
+- `ADMITTED` records authorization before publication. Treat an interruption or `AUDIT_UNCONFIRMED` as unresolved. Keep the original request, key, output path, journal and any `.outpost-pending-` file. On a private volume rerun the same reviewed command only if issuing that exact document remains authorized. If the output is missing, the signer can still publish it.
+- `ISSUED` confirms a newly published file. `RECONCILED` confirms matching bytes already present after interruption, preserving the original admission time. Its confirmation time describes the later readback.
+- A different document, non-private stage or conflicting file cannot complete a pending receipt. Stop and inspect the private inputs and storage. Never delete an uncertain record to force issuance. A completed operation remains consumed even if the file is later moved. For a separately authorized replacement select a new output path and retain the prior record.
+
+When the original private file already exists at its admitted path, the signing operator can confirm it without issuing anything, even after the document expires.
+
+```sh
+"$op" issuance-reconcile --key "$OWNER_ROOT/owner/private.json" \
+  --input "$OWNER_ROOT/authority.json" \
+  --receipt "$OWNER_ROOT/.outpost-issuance/$OPERATION.json"
+```
+
+Use the original signer, an absolute clean path and the matching receipt in the same journal. The command refuses missing output, aliases, changed bytes, foreign receipts and an outstanding deterministic stage. A matching final receipt is returned unchanged. Reconciliation never renews authority. If writing the initial private copy was interrupted, an isolated `.outpost-write-` file may remain. Keep it private for inspection. A later authorized signing attempt uses a new temporary name. It never adopts or replaces that incomplete copy.
+
+This journal covers the offline signing commands for configuration, command authority, management enrollment, source ingress, observations, upload delegation, maintenance, retention protection, upload abandonment, source fencing, settlement, retirement of an unstarted source and source receipt recovery. Earlier documents remain readable but acquire no retroactive evidence. Preserve the journal and reconcile pending operations with this CLI before rollback.
+
 ### Authorize one direct transfer
 
 Obtain distinct source and receiver identities (`SOURCE_ID`, `NODE_ID`) from the SHA-256 of each leaf certificate’s DER SubjectPublicKeyInfo, in lowercase hex. Use the approved tenant and profile IDs (`TENANT_ID`, `PROFILE_ID`, 64 lowercase hex characters each). Preserve the domain and repository from `trust.json`. Set `START_UNIX` and `END_UNIX` to an approved validity window in Unix seconds covering the exercise. Set `ENDPOINT` to the reachable HTTPS origin of the receiver without a path or trailing slash. Check the certificate name. Plan the route separately.

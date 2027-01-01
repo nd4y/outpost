@@ -2,6 +2,8 @@
 
 [Русский](../ru/release-notes.md)
 
+- Offline policy, enrollment and grant signing now requires a writable output directory owned by the operator without group or public write access. Reserve space for the [private issuance journal](worker-install.md#verify-an-issuance-receipt) and one staged document. Grant bytes and command responses keep their previous formats. An older signer cannot finish a pending audit. Keep the matching executable until you reconcile it.
+
 - Candidate v3 binds nine private console modules and the native CLI to one manifest. Verify the archive before staging. The existing worker image and backup formats are unchanged.
 
 - Save an exact file version with `export-replica-kit` or `export-external-kit`. The owner can verify and restore the encrypted kit offline with the recovery key.
