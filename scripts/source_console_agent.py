@@ -236,6 +236,39 @@ def receiver_window(policy, grant):
     return start, end
 
 
+def validate_exclusions(paths):
+    """Validate literal source-relative prefixes without rewriting file names."""
+    require(type(paths) is list and len(paths) <= 32)
+    for path in paths:
+        require(type(path) is str and 0 < len(path) <= 1024 and path.isprintable()
+                and len(path.encode("utf-8")) <= 1024 and not any(c in path for c in "\\*?[]"))
+        for segment in path.split("/"):
+            require(segment not in ("", ".", "..") and segment == segment.strip()
+                    and not re.match(r"[A-Za-z]:", segment))
+    require(len("\n".join(paths).encode("utf-8")) <= 4096)
+    ordered = sorted(paths)
+    # A sibling such as "a-b" can sort between "a" and "a/b".
+    for i, path in enumerate(ordered):
+        require(not any(path == parent or path.startswith(parent + "/") for parent in ordered[:i]))
+    return ordered
+
+
+def parse_exclusions(text):
+    """Accept textarea CRLF or LF and at most one optional final newline."""
+    require(type(text) is str and len(text) <= 4096 + 33)
+    if not text:
+        return []
+    lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")
+    return validate_exclusions(lines)
+
+
+def selection_rules(domain, paths):
+    require(type(domain) is str)
+    rules = [dict(prefix=".", domain=identifier(domain))]
+    rules.extend(dict(prefix=path, deny=True) for path in validate_exclusions(paths))
+    return rules
+
+
 def check_grant(grant, local, profile):
     # This profile carries an ingress identity, not a node class. The operator
     # verifies its trusted placement in the separately signed worker policy.
@@ -257,10 +290,16 @@ def check_grant(grant, local, profile):
     integer(selection["entryLimit"], 1, 32768)
     require(set(selection) <= {"rules", "domains", "entryLimit", "labels"} and not selection.get("labels"))
     require(list(selection["domains"]) == [domain] and selection["domains"][domain] is True)
-    rule, = selection["rules"]
+    rules = selection["rules"]
+    require(type(rules) is list and 1 <= len(rules) <= 33 and all(type(item) is dict for item in rules))
+    rule = rules[0]
     require(set(rule) <= {"prefix", "domain", "priority", "deny", "labels"}
-            and rule["prefix"] == "." and rule["domain"] == domain and rule.get("deny", False) is False
+            and rule.get("prefix") == "." and rule.get("domain") == domain and rule.get("deny", False) is False
             and not rule.get("labels") and rule.get("priority", 0) == 0)
+    # Keep the older root-only encoding. Extra rules may only narrow its scope.
+    if len(rules) > 1:
+        require(all(item.get("deny") is True for item in rules[1:]))
+        require(rules == selection_rules(domain, [item.get("prefix") for item in rules[1:]]))
 
 
 class Agent:
@@ -268,6 +307,7 @@ class Agent:
         self.op, self.profile, self.checkpoints = op, profile, checkpoints
         self.revision = None
         self._binding = None
+        self.exclusions = ()
         self.schedule_owned = False
 
     def _scope(self):
@@ -325,6 +365,7 @@ class Agent:
                    directory.st_ino, executable.st_dev, executable.st_ino, executable.st_ctime_ns)
         require(self._binding is None or self._binding == binding)
         self._binding = binding
+        self.exclusions = tuple(rule["prefix"] for rule in profile["selection"]["rules"][1:])
         self._runtime = runtime
         return grant, limit
 

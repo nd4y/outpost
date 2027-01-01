@@ -265,6 +265,10 @@
         {
           "path": "internal/sourceagent/operational_profile_linux_test.go",
           "name": "TestOperationalPreparedSQLiteHistoryAcrossOutageAndMaintenance"
+        },
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleExclusionProcessRestoresBothGenerations"
         }
       ],
       "acceptance": ["AT-02", "AT-23"],
@@ -785,6 +789,14 @@
         {
           "path": "internal/worker/placement_recording_linux_test.go",
           "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
+        },
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleExclusionProcessRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_selected_profile_exclusions_stay_out_of_links_and_history"
         }
       ],
       "acceptance": ["AT-01", "AT-05", "AT-06", "AT-26"],
@@ -1385,7 +1397,9 @@
         "internal/recoverybundle",
         "internal/ingress",
         "internal/observation",
-        "internal/policy"
+        "internal/policy",
+        "scripts/source_console.py",
+        "scripts/source_console_agent.py"
       ],
       "checks": [
         {
@@ -1403,6 +1417,30 @@
         {
           "path": "internal/worker/placement_recording_linux_test.go",
           "name": "TestWorkerRecordsOnlyPermittedPeerAndCloudPlacement"
+        },
+        {
+          "path": "internal/sourceagent/console_process_linux_test.go",
+          "name": "TestSourceConsoleExclusionProcessRestoresBothGenerations"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_grant_rejects_noncanonical_or_broader_rules"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_exclusions_leave_receiver_and_domain_checks_in_force"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_agent_binds_exclusions_to_the_reviewed_profile"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_rejects_malformed_encoding_and_accepts_bounded_utf8"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_empty_choice_keeps_the_legacy_root_only_profile"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
@@ -1513,6 +1551,18 @@
         {
           "path": "internal/worker/report_discovery_linux_test.go",
           "name": "TestWorkerPeerDiscoveryScopedRulesAndLegacyReport"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_grant_rejects_noncanonical_or_broader_rules"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_exclusions_leave_receiver_and_domain_checks_in_force"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_review_loses_authority_and_never_uses_an_old_confirmation"
         }
       ],
       "acceptance": ["AT-06", "AT-07", "AT-08", "AT-19", "AT-27"],
@@ -7486,6 +7536,26 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner exports a Go selection and reconciles a real signed hold after response loss"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_preview_edit_and_publish_only_confirmed_rules"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_review_loses_authority_and_never_uses_an_old_confirmation"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_empty_choice_keeps_the_legacy_root_only_profile"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_selected_profile_exclusions_stay_out_of_links_and_history"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_review_posts_only_edit_or_explicit_apply"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -12869,6 +12939,18 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "peer discovery explains empty queues without certifying a copy"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_preview_edit_and_publish_only_confirmed_rules"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_rejects_malformed_encoding_and_accepts_bounded_utf8"
+        },
+        {
+          "path": "scripts/test_source_exclusions.py",
+          "name": "test_setup_review_posts_only_edit_or_explicit_apply"
         }
       ],
       "acceptance": ["AT-31"],

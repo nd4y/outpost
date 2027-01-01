@@ -19,6 +19,8 @@ import source_console as console
 
 
 class FakeAgent:
+    exclusions = ()
+
     def __init__(self):
         self.revision = None
         self.calls = []
@@ -153,13 +155,13 @@ class SourceConsoleTests(unittest.TestCase):
                     maxMiB=64, revision="a" * 40, expires="2035-01-01T00:00:00+00:00")
         fake = SimpleNamespace(view=lambda: view, token=lambda: "c" * 64)
         fields = dict(lang="ru", token=fake.token(), tree=view["tree"], receiver=view["receiver"],
-                      label="Документы", targetLabel="Копия", limit="64", confirm="yes")
+                      label="Документы", targetLabel="Копия", limit="64", exclusions="", confirm="yes")
         return fake, fields
 
     def test_setup_accepts_only_the_reviewed_source_and_receiver(self):
         fake, fields = self.enrollment_form()
         form = console.Enrollment.form
-        self.assertEqual(form(fake, fields), ("Документы", "Копия", 64))
+        self.assertEqual(form(fake, fields), ("Документы", "Копия", 64, []))
         for name in fields:
             with self.subTest(missing=name), self.assertRaises(ValueError):
                 form(fake, {k: v for k, v in fields.items() if k != name})
@@ -172,7 +174,7 @@ class SourceConsoleTests(unittest.TestCase):
         fake, fields = self.enrollment_form()
         form = console.Enrollment.form
         small = dict(fields, lang="en", label="A", targetLabel="B" * 80, limit="1")
-        self.assertEqual(form(fake, small), ("A", "B" * 80, 1))
+        self.assertEqual(form(fake, small), ("A", "B" * 80, 1, []))
         for value in ("", "0", "01", "65", "+1", " 1", "1.0", "１", 1):
             with self.subTest(limit=value), self.assertRaises(ValueError):
                 form(fake, dict(fields, limit=value))

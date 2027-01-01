@@ -256,6 +256,8 @@ The [bounded maintenance-plan receipt](docs/maintenance-plan-evidence.json) cove
 
 The owner can [assign a schedule](docs/en/source-scheduling.md#scheduling-from-the-management-service) to one locally approved direct profile. The source pulls a signed order and returns an installation receipt. A local hold survives new orders and restarts. An incomplete schedule response leaves a read error visible and the assignment form disabled. A delayed reply cannot change the schedule shown for another domain. The [management API](docs/en/management-api.md#source-schedule-assignment) and console distinguish schedule installation from backup and recovery.
 
+In the source wizard, [exclude files and folders](docs/en/worker-install.md#exclude-local-files-and-folders) from a new profile and review the exact paths before activation.
+
 The private source agent supports a [durable interval schedule](docs/en/source-scheduling.md) with pause, restart and unchanged pending-operation recovery. For a direct receiver, the source console can create a paused schedule, start immediately on confirmation and reconcile an interrupted run. Explicit source-authority renewal preserves that history and migrates the signed journal without expanding scope. Initial installation publishes only a complete runtime, keeps interrupted candidates and bounds retries. Full product acceptance remains open.
 
 The [emergency pause reserve](docs/en/management-api.md#emergency-pause-at-the-history-limit) keeps 32 additional history entries available to `pause` when the regular journal is full. Check the actual worker receipt and use the local stop procedure if the worker is unreachable.

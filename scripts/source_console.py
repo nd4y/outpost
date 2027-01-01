@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from source_console_agent import Agent, receiver_window
+from source_console_agent import Agent, parse_exclusions, receiver_window, selection_rules
 from source_console_ui import render, render_setup
 
 
@@ -126,8 +126,9 @@ class Console:
             if name == owned:
                 agent.schedule_owned = True
             self.agents[name] = agent
+            limit = agent.validate()
             self.profiles.append(dict(id=name, label=item["label"], target=item["target"],
-                                      limitBytes=agent.validate()))
+                                      limitBytes=limit, exclusions=agent.exclusions))
             digest.update(hashlib.sha256(profile.read_bytes()).digest())
         digest.update(json.dumps(conf["profiles"], sort_keys=True).encode())
         self.plan = digest.hexdigest()
@@ -235,7 +236,7 @@ class Console:
 
 
 class Enrollment:
-    """Offer one authenticated installation inventory. No path comes from a form."""
+    """The root and destination come from the installation. Only relative denials can be added."""
     control = None
 
     def __init__(self, args):
@@ -245,6 +246,7 @@ class Enrollment:
         self.dest = self.dir / "enrollment"
         self.host = "127.0.0.1:" + str(args.port)
         self.secret = secrets.token_hex(32)
+        self.review = self.editing = None
         self.lock = (self.dir / "console.lock").open("a")
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.inputs = self.inventory()
@@ -283,11 +285,12 @@ class Enrollment:
 
     def view(self):
         return dict(tree=self.inputs[1]["path"], receiver=self.inputs[2]["ingress"], target=self.endpoint,
-                    maxMiB=self.limit, revision=self.args.revision,
+                    maxMiB=self.limit, revision=self.args.revision, review=self.review, editing=self.editing,
                     expires=datetime.datetime.fromtimestamp(self.expiry, datetime.timezone.utc).isoformat())
 
     def form(self, fields):
-        require(set(fields) == {"token", "tree", "receiver", "label", "targetLabel", "limit", "confirm", "lang"})
+        require(set(fields) == {"token", "tree", "receiver", "label", "targetLabel",
+                                "limit", "confirm", "lang", "exclusions"})
         require(all(type(v) is str for v in fields.values()))
         require(fields["token"].isascii() and hmac.compare_digest(self.token(), fields["token"]))
         require(fields["lang"] in ("ru", "en") and fields["confirm"] == "yes")
@@ -297,15 +300,37 @@ class Enrollment:
         for k in ("label", "targetLabel"):
             value = fields[k]
             require(value.isprintable() and value.strip() == value and 1 <= len(value) <= 80)
-        return fields["label"], fields["targetLabel"], int(fields["limit"])
+        return fields["label"], fields["targetLabel"], int(fields["limit"]), parse_exclusions(fields["exclusions"])
 
-    def submit(self, fields):
-        label, target, mib = self.form(fields)
-        if self.control and not self.control.refresh():
-            self.secret = secrets.token_hex(32)
-            return self
+    def unchanged(self):
         require(self.inventory() == self.inputs and self.start <= time.time() < self.expiry)
         require(not self.dest.exists() and not self.dest.is_symlink())
+
+    def submit(self, fields):
+        if self.review is None:
+            label, target, mib, exclusions = self.form(fields)
+            self.unchanged()
+            self.review = dict(label=label, targetLabel=target, limit=mib, exclusions=exclusions)
+            self.editing = None
+            self.secret = secrets.token_hex(32)
+            return self
+        # The second form carries only an intent and a single-use token. Never
+        # reconstruct paths, receiver or limits from hidden confirmation fields.
+        require(all(type(v) is str for v in fields.values()))
+        require(fields["token"].isascii() and hmac.compare_digest(self.token(), fields["token"]))
+        require(fields["lang"] in ("ru", "en"))
+        keys = {"token", "lang", "action"}
+        if fields["action"] == "edit":
+            require(set(fields) == keys)
+            self.editing, self.review = self.review, None
+            self.secret = secrets.token_hex(32)
+            return self
+        require(fields["action"] == "apply" and set(fields) == keys | {"confirm"} and fields["confirm"] == "yes")
+        self.secret = secrets.token_hex(32)
+        if self.control and not self.control.refresh():
+            return self
+        self.unchanged()
+        label, target, mib = self.review["label"], self.review["targetLabel"], self.review["limit"]
         volume, tree, grant, _, public = self.inputs
         domain = grant["trust"]["domain"]
         base = self.args.enroll
@@ -313,13 +338,16 @@ class Enrollment:
                      node=grant["source"], ownerPublicKey=public["publicKey"], credentialFiles={},
                      certificateFile=str(base / "source.crt"), privateKeyFile=str(base / "source.key"),
                      caFile=str(base / "ca.crt"))
-        selection = dict(rules=[dict(prefix=".", domain=domain)], domains={domain: True}, entryLimit=128)
+        selection = dict(rules=selection_rules(domain, self.review["exclusions"]),
+                         domains={domain: True}, entryLimit=128)
         profile = dict(id=grant["profile"], origin=tree["origin"], consistency="best-effort", selection=selection,
                        maxSourceBytes=mib << 20, minimumCopies=1, copyTargets=[grant["ingress"]])
         boot = dict(format="outpost-source-agent-1", local=local, profile=profile, tree=tree,
                     dataKeyFile=str(base / "data-owner.json"), writerKeyFile=str(base / "writer-key.json"),
                     authorityFile=str(base / "authority.json"), endpoint=self.endpoint,
                     limits=dict(capacity=256 << 20, reserve=54 << 20, spool=64 << 20, telemetry=1 << 20))
+        if self.control:
+            self.control.bind(boot)
         name = "source-" + grant["profile"][:32]
         offer = dict(id=name, label=label, target=target, bootstrap=str(self.dest / "source.json"))
         config = dict(format="outpost-source-console-1", op=str(self.args.op), directory=str(self.dir),
@@ -432,10 +460,15 @@ class Request(BaseHTTPRequestHandler):
             require(self.headers.get_all("Origin") == ["http://" + app.host])
             require(self.headers.get_all("Content-Type") == ["application/x-www-form-urlencoded"])
             require("Transfer-Encoding" not in self.headers and len(self.headers.get_all("Content-Length", [])) == 1)
+            require(re.fullmatch("[1-9][0-9]{0,4}", self.headers["Content-Length"]))
             size = int(self.headers["Content-Length"])
-            require(0 < size <= 1024)
-            fields = unique(parse_qsl(self.rfile.read(size).decode("ascii"), strict_parsing=True,
-                                      keep_blank_values=True, max_num_fields=8))
+            require(size <= (32768 if setup else 1024))
+            raw = self.rfile.read(size)
+            # Decoding with replacement could silently turn a denial into a
+            # different path. Bound the encoded request before decoding it.
+            require(len(raw) == size and not re.search(rb"%(?![0-9A-Fa-f]{2})", raw))
+            fields = unique(parse_qsl(raw.decode("ascii"), strict_parsing=True, errors="strict",
+                                      keep_blank_values=True, max_num_fields=9 if setup else 8))
             if setup:
                 self.server.app = app.submit(fields)
             else:

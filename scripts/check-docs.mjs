@@ -53,6 +53,56 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-03", "REQ-06", "REQ-14"],
+    "internal/sourceagent/console_process_linux_test.go",
+    "TestSourceConsoleExclusionProcessRestoresBothGenerations",
+  ],
+  [
+    ["REQ-14", "REQ-15"],
+    "scripts/test_source_exclusions.py",
+    "test_grant_rejects_noncanonical_or_broader_rules",
+  ],
+  [
+    ["REQ-14", "REQ-15"],
+    "scripts/test_source_exclusions.py",
+    "test_exclusions_leave_receiver_and_domain_checks_in_force",
+  ],
+  [
+    ["REQ-14"],
+    "scripts/test_source_exclusions.py",
+    "test_agent_binds_exclusions_to_the_reviewed_profile",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_exclusions.py",
+    "test_setup_preview_edit_and_publish_only_confirmed_rules",
+  ],
+  [
+    ["REQ-15", "REQ-37"],
+    "scripts/test_source_exclusions.py",
+    "test_setup_review_loses_authority_and_never_uses_an_old_confirmation",
+  ],
+  [
+    ["REQ-14", "REQ-49"],
+    "scripts/test_source_exclusions.py",
+    "test_setup_rejects_malformed_encoding_and_accepts_bounded_utf8",
+  ],
+  [
+    ["REQ-14", "REQ-37"],
+    "scripts/test_source_exclusions.py",
+    "test_empty_choice_keeps_the_legacy_root_only_profile",
+  ],
+  [
+    ["REQ-06", "REQ-37"],
+    "scripts/test_source_exclusions.py",
+    "test_selected_profile_exclusions_stay_out_of_links_and_history",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "scripts/test_source_exclusions.py",
+    "test_setup_review_posts_only_edit_or_explicit_apply",
+  ],
+  [
     ["REQ-31", "REQ-32"],
     "internal/management/retention_step_build_linux_test.go",
     "TestBuildRetentionStepExactRequests",
@@ -2443,6 +2493,7 @@ for (const item of product.requirements) {
         "scripts/test_source_console.py",
         "scripts/test_source_control.py",
         "scripts/test_source_dispatch.py",
+        "scripts/test_source_exclusions.py",
         "scripts/test_source_schedule_agent.py",
         "scripts/test_source_schedule_console.py",
         "scripts/test_source_schedule_ui.py",
@@ -2462,6 +2513,7 @@ for (const item of product.requirements) {
         "scripts/test_source_console.py": /^class SourceConsoleTests\(unittest\.TestCase\):/u,
         "scripts/test_source_control.py": /^class SourceControlTests\(unittest\.TestCase\):/u,
         "scripts/test_source_dispatch.py": /^class SourceDispatchTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_exclusions.py": /^class SourceExclusionTests\(unittest\.TestCase\):/u,
         "scripts/test_source_schedule_agent.py":
           /^class SourceScheduleAgentTests\(unittest\.TestCase\):/u,
         "scripts/test_source_schedule_console.py":
@@ -2493,6 +2545,7 @@ for (const item of product.requirements) {
       const requiredFlags = [
         "scripts/test_source_dispatch.py",
         "scripts/test_source_control.py",
+        "scripts/test_source_exclusions.py",
         "scripts/test_downloaded_install.py",
         "scripts/test_vm_evidence.py",
         "scripts/test_source_schedule_agent.py",

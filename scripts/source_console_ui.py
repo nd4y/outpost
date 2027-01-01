@@ -50,6 +50,13 @@ section > * + *, form > * + * { margin-top: 1rem }
 label { display: block; font-weight: 600 }
 select, button, .field { border-radius: .5rem; font: inherit; max-width: 100%; padding: .65rem .8rem }
 select, .field { display: block; width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--muted); margin-top: .4rem }
+textarea.field { resize: vertical; font-family: ui-monospace, monospace }
+#exclusions-help { font-size: .95rem; margin-top: .4rem }
+#exclusions-help p + p { margin-top: .4rem }
+.paths { margin: 0; padding-inline-start: 1.15rem }
+.paths li { display: list-item; padding: .3rem 0 }
+.paths code, .review bdi, .generation { white-space: pre-wrap }
+.edit button { background: var(--paper); color: var(--accent); border-color: var(--accent) }
 .confirm { display: flex; align-items: flex-start; gap: .75rem; font-weight: 450; padding: .6rem 0; cursor: pointer }
 input[type="checkbox"] { flex: none; width: 1.25rem; height: 1.25rem; margin: .15rem 0 0; accent-color: var(--accent) }
 button { background: var(--accent); color: var(--on-accent); font-weight: 700; border: 1px solid transparent; cursor: pointer }
@@ -86,6 +93,21 @@ def _text(value):
 
 def _limit(profile, tr):
     return f"{_text(profile['limitBytes'])} {tr('Б', 'B')}"
+
+
+def _exclusions(paths, tr):
+    if not paths:
+        return tr("Нет. Включено всё дерево источника.", "None. The entire source tree is included.")
+    items = "".join(f"<li><bdi><code>{_text(path)}</code></bdi></li>" for path in paths)
+    return f'<ul class="paths">{items}</ul>'
+
+
+def _exclusion_effect(tr):
+    return tr("Каталог исключается из копии вместе со всем содержимым. Если исключить одну жёсткую ссылку, "
+              "файл не попадёт в копию ни под одним именем. При сканировании действует лимит в 128 записей, "
+              "включая исключённые.",
+              "Excluding a directory omits all its contents from the backup. Excluding one hard link omits the file under "
+              "all its names. The scan limit is 128 entries, including excluded entries.")
 
 
 def _controls(view, token, lang, tr):
@@ -423,6 +445,7 @@ def render(view, token, lang) -> str:
             (tr("Профиль", "Profile"), _text(profile["label"])),
             (tr("Приёмник", "Receiver"), _text(profile["target"])),
             (tr("Лимит", "Limit"), _limit(profile, tr)),
+            (tr("Исключения", "Exclusions"), _exclusions(profile.get("exclusions"), tr)),
         ])
     settings.extend([
         (tr("Запуск", "Trigger"), tr("По расписанию", "Scheduled") if scheduled else tr("Вручную", "Manual")),
@@ -475,48 +498,10 @@ def render_setup(view, token, lang) -> str:
     def tr(ru, en):
         return ru if lang == "ru" else en
 
-    title = tr("Первичная настройка", "Initial setup")
     tree = _text(view["tree"])
     receiver = _text(view["receiver"])
     target = _text(view["target"])
-    maximum = _text(view["maxMiB"])
-    default = _text(min(64, view["maxMiB"]))
-    body = f"""
-  <div class="heading">
-    <h1>{title}</h1>
-    <span class="badge">{tr("Ручной запуск", "Manual backup")}</span>
-  </div>
-  <div class="grid">
-    <section aria-labelledby="job">
-      <h2 id="job">{tr("Задание резервного копирования", "Backup job")}</h2>
-      <p>{tr("Выберите разрешённые источник и приёмник. Все поля обязательны.",
-             "Choose the approved source and receiver. All fields are required.")}</p>
-      <form method="post" action="/setup" autocomplete="off">
-        <input type="hidden" name="token" value="{_text(token)}">
-        <input type="hidden" name="lang" value="{lang}">
-        <label for="label">{tr("Имя задания", "Job name")}</label>
-        <input class="field" id="label" name="label" type="text" maxlength="80" required>
-        <label for="tree">{tr("Путь источника", "Source path")}</label>
-        <select id="tree" name="tree" required>
-          <option value="">{tr("Выберите источник", "Choose a source")}</option>
-          <option value="{tree}">{tree}</option>
-        </select>
-        <label for="receiver">{tr("Доверенный приёмник", "Trusted receiver")}</label>
-        <select id="receiver" name="receiver" required aria-describedby="receiver-id">
-          <option value="">{tr("Выберите приёмник", "Choose a receiver")}</option>
-          <option value="{receiver}">{target}</option>
-        </select>
-        <label for="targetLabel">{tr("Имя приёмника", "Receiver name")}</label>
-        <input class="field" id="targetLabel" name="targetLabel" type="text" maxlength="80" required>
-        <label for="limit">{tr("Лимит, МиБ", "Limit in MiB")} (1 - {maximum})</label>
-        <input class="field" id="limit" name="limit" type="number" min="1" max="{maximum}" step="1" value="{default}" required>
-        <label class="confirm"><input type="checkbox" name="confirm" value="yes" required>
-          {tr("Подтверждаю создание профиля и записи доступа для выбранного приёмника.",
-              "I confirm creating a profile and an access grant for this receiver.")}
-        </label>
-        <button type="submit">{tr("Создать профиль", "Create profile")}</button>
-      </form>
-    </section>
+    access = f"""
     <section aria-labelledby="access">
       <h2 id="access">{tr("Параметры доступа", "Access details")}</h2>
       <p>{tr("Источник доступен только для чтения.", "The source is read-only.")}
@@ -525,10 +510,112 @@ def render_setup(view, token, lang) -> str:
       <p id="receiver-id">{tr("Идентификатор приёмника", "Receiver ID")}<code class="generation">{receiver}</code></p>
       <p>{tr("Доступ до", "Access expires")} <bdi>{_text(view["expires"])}</bdi></p>
       <h2>{tr("После создания профиля", "After creating the profile")}</h2>
-      <p>{tr("На следующем экране выберите профиль и активируйте его. Копирование начнётся только после отдельного запуска.",
-             "Select and activate the profile on the next screen. Copying starts only when you start a backup separately.")}</p>
+      <p>{tr("Выберите профиль и активируйте его. Затем запустите копирование отдельно.",
+             "Select and activate the profile. Then start the backup separately.")}</p>
       <p>{tr("Расписание и облачные хранилища не используются.", "No schedule or cloud storage is used.")}</p>
+    </section>"""
+    hidden = f"""
+        <input type="hidden" name="token" value="{_text(token)}">
+        <input type="hidden" name="lang" value="{lang}">"""
+    review = view.get("review")
+    if review is not None:
+        title = tr("Проверка параметров", "Review settings")
+        body = f"""
+  <div class="heading">
+    <h1>{title}</h1>
+    <span class="badge">{tr("Профиль ещё не создан", "Profile not yet created")}</span>
+  </div>
+  <div class="grid review">
+    <section aria-labelledby="job">
+      <h2 id="job">{tr("Задание резервного копирования", "Backup job")}</h2>
+      <dl>
+        <div><dt>{tr("Имя задания", "Job name")}</dt><dd><bdi>{_text(review["label"])}</bdi></dd></div>
+        <div><dt>{tr("Имя приёмника", "Receiver name")}</dt><dd><bdi>{_text(review["targetLabel"])}</bdi></dd></div>
+        <div><dt>{tr("Лимит", "Limit")}</dt><dd>{_text(review["limit"])} {tr("МиБ", "MiB")}</dd></div>
+        <div><dt>{tr("Исключения", "Exclusions")}</dt><dd>{_exclusions(review["exclusions"], tr)}</dd></div>
+      </dl>
+      <p>{_exclusion_effect(tr)}</p>
+      <p>{tr("Проверьте написание и регистр. Мастер не ищет пути на диске. Правила действуют и для будущих файлов.",
+             "Check the spelling and case. The wizard does not search the disk. Rules apply to future files too.")}</p>
     </section>
+    {access}
+  </div>
+  <section class="history" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">{tr("Подтверждение", "Confirmation")}</h2>
+    <p id="setup-effect">{tr("Создание профиля не запускает копирование.",
+                             "Creating the profile does not start a backup.")}</p>
+    <form method="post" action="/setup" autocomplete="off" class="edit">
+      {hidden}
+      <input type="hidden" name="action" value="edit">
+      <button type="submit">{tr("Изменить параметры", "Edit settings")}</button>
+    </form>
+    <form method="post" action="/setup" autocomplete="off">
+      {hidden}
+      <input type="hidden" name="action" value="apply">
+      <label class="confirm"><input type="checkbox" name="confirm" value="yes" required aria-describedby="setup-effect">
+        {tr("Параметры и исключения верны. Создать профиль с уже выданным разрешением для выбранного приёмника.",
+            "I reviewed the settings and exclusions. Create the profile with the existing grant for this receiver.")}
+      </label>
+      <button type="submit">{tr("Создать профиль", "Create profile")}</button>
+    </form>
+  </section>"""
+        return _page(view, lang, tr, title, body)
+
+    title = tr("Первичная настройка", "Initial setup")
+    editing = view.get("editing") or {}
+    selected = " selected" if editing else ""
+    maximum = _text(view["maxMiB"])
+    default = _text(editing.get("limit", min(64, view["maxMiB"])))
+    exclusions = _text("\n".join(editing.get("exclusions", [])))
+    body = f"""
+  <div class="heading">
+    <h1>{title}</h1>
+    <span class="badge">{tr("Ручной запуск", "Manual backup")}</span>
+  </div>
+  <div class="grid">
+    <section aria-labelledby="job">
+      <h2 id="job">{tr("Задание резервного копирования", "Backup job")}</h2>
+      <p>{tr("Выберите разрешённые источник и приёмник. Перед созданием профиля вы сможете проверить параметры.",
+             "Choose the approved source and receiver. You can review the settings before creating the profile.")}</p>
+      <form method="post" action="/setup" autocomplete="off">
+        {hidden}
+        <label for="label">{tr("Имя задания", "Job name")}</label>
+        <input class="field" id="label" name="label" type="text" maxlength="80" value="{_text(editing.get('label', ''))}" required>
+        <label for="tree">{tr("Путь источника", "Source path")}</label>
+        <select id="tree" name="tree" required>
+          <option value="">{tr("Выберите источник", "Choose a source")}</option>
+          <option value="{tree}"{selected}>{tree}</option>
+        </select>
+        <label for="exclusions">{tr("Исключения (необязательно)", "Exclusions (optional)")}</label>
+        <textarea class="field" id="exclusions" name="exclusions" rows="5" aria-describedby="exclusions-help"
+                  spellcheck="false" autocapitalize="off" autocorrect="off" wrap="soft">{exclusions}</textarea>
+        <div id="exclusions-help">
+          <p>{tr("Укажите по одному точному пути относительно выбранного источника в каждой строке. "
+                 "Разделяйте части пути знаком /. Регистр важен. Шаблоны не поддерживаются. "
+                 "Оставьте поле пустым, чтобы включить всё дерево источника.",
+                 "Enter one exact path per line, relative to the selected source. Separate path components with /. "
+                 "Paths are case-sensitive. Wildcards are not supported. Leave this blank to include the entire source tree.")}</p>
+          <p>{tr("До 32 правил. Каждый путь занимает до 1024 байт UTF-8. Общий лимит с переводами строк - 4096 байт.",
+                 "Use up to 32 rules. Each path can use up to 1024 UTF-8 bytes. The total limit is 4096 bytes including line breaks.")}</p>
+          <p>{_exclusion_effect(tr)}</p>
+        </div>
+        <label for="receiver">{tr("Доверенный приёмник", "Trusted receiver")}</label>
+        <select id="receiver" name="receiver" required aria-describedby="receiver-id">
+          <option value="">{tr("Выберите приёмник", "Choose a receiver")}</option>
+          <option value="{receiver}"{selected}>{target}</option>
+        </select>
+        <label for="targetLabel">{tr("Имя приёмника", "Receiver name")}</label>
+        <input class="field" id="targetLabel" name="targetLabel" type="text" maxlength="80" value="{_text(editing.get('targetLabel', ''))}" required>
+        <label for="limit">{tr("Лимит, МиБ", "Limit in MiB")} (1 - {maximum})</label>
+        <input class="field" id="limit" name="limit" type="number" min="1" max="{maximum}" step="1" value="{default}" required>
+        <label class="confirm"><input type="checkbox" name="confirm" value="yes" required>
+          {tr("Подтверждаю выбор источника и приёмника для проверки.",
+              "I confirm the selected source and receiver for review.")}
+        </label>
+        <button type="submit">{tr("Проверить параметры", "Review settings")}</button>
+      </form>
+    </section>
+    {access}
   </div>"""
     return _page(view, lang, tr, title, body)
 

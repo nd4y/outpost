@@ -22,6 +22,7 @@ def digest(seq):
 
 
 class Agent:
+    exclusions = ()
     schedule_owned = False
 
     def __init__(self):

@@ -479,6 +479,14 @@ A successful empty attribute list is valid even when the filesystem initially re
 
 Before transfer, check the address, receiver identity, domain and grant validity against the approved policy. Stop on any mismatch. Confirmation creates `source.json` and `console.json` together in one atomic step under `/console/enrollment`. Select and activate the saved profile separately. Restarting with the same command reopens it.
 
+#### Exclude local files and folders
+
+In the first-run wizard you can leave **Exclusions** empty to include the whole mounted tree. To keep particular entries out of this profile, enter one literal path per line. For example, `work/cache` excludes that directory and its descendants. It does not match `work/cache-old`. Excluding one hard link excludes the same file through its other names in the scan.
+
+Use `/` relative to the selected root. Check spelling and case, including on the review screen. The wizard does not scan for matches. A rule can cover future files. Avoid wildcards, absolute paths, empty components, `.`, `..`, leading or trailing spaces in a component, repeated entries and overlapping directory rules. The list allows 32 paths, up to 1024 UTF-8 bytes per path and 4096 bytes in total including LF separators. The 128-entry scan limit includes excluded entries.
+
+Review the paths, receiver, expiry and size. **Edit settings** returns to the form. Confirmation uses the selection held by the console. It rejects stale forms and changed installation inputs. Creating a profile starts no transfer. The local profile stores these paths privately. The receiver and the domain stay fixed. A rule limits future captures under this profile and does not erase older generations or change another profile. Existing enrolled roots keep their original selection.
+
 #### Existing profile
 
 If you prepared `source.json` manually, use `--config` instead. Keep both configuration files private to the operator (`0600`). In `/absolute/console.json`, set `op` to the verified executable and `revision` to its full commit.
