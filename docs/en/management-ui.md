@@ -53,6 +53,8 @@ Under **Copies**, an owner can [request a receiver report or change its schedule
 
 ## Loading the console in several tabs
 
+The two-tab check records a single successful request for the initial node list in each tab. It reads a copy of that same response to the end and verifies that the expected node appears in the list and the selector. A duplicate request, an HTTP error or a truncated response fails the check. A late browser transport event for a response already verified in full does not trigger a retry.
+
 A browser requests several scripts together. When all ordinary request slots are in use, up to 12 requests for the embedded interface can wait within the original timeout. Only configured users with an interface role can wait, and only for exact GET routes without a query string or a body. The limit on active requests stays the same. Ordinary API calls still return HTTP 429 immediately when busy. Submitting or delivering a command uses separate capacity.
 
 If the page stops loading, wait for the busy period to end, then reload it. After an interrupted operation, inspect the original receipt before submitting anything else. The console reads plan status and step receipts in sequence because both share the same large-response slot. If their registry revisions differ, refresh the plan.

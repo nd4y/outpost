@@ -54,6 +54,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 const requiredFlows = [
   [
     ["REQ-37", "REQ-48"],
+    "scripts/browser/check.mjs",
+    "startup checks bind one complete node list to each tab",
+  ],
+  [
+    ["REQ-37", "REQ-48"],
     "internal/management/ui_admission_linux_test.go",
     "TestManagementUIParallelModuleAdmission",
   ],

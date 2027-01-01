@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -1272,9 +1273,18 @@ async function readReply(view, url, method, status, action, checkPost) {
 // A failed module can prevent the first session read. Retain bounded categories
 // and HTTP statuses only, even when the browser error includes private content.
 let startupFailure = "";
-function observeStartup(view) {
+function observeStartup(view, listURL = "") {
+  let first = "",
+    calls = 0,
+    requestSeen,
+    responseSeen,
+    complete = false;
+  function fail(code) {
+    first ||= code;
+    startupFailure ||= code;
+  }
   function mark(request, code) {
-    if (startupFailure || request.method() !== "GET") return;
+    if (request.method() !== "GET") return;
     const path = new URL(request.url()).pathname;
     const kind =
       path === "/"
@@ -1286,15 +1296,40 @@ function observeStartup(view) {
             : path.endsWith("/nodes")
               ? "nodes"
               : "";
-    if (kind) startupFailure = kind + "-" + code;
+    if (kind) fail(kind + "-" + code);
   }
-  view.on("requestfailed", (request) => mark(request, "transport"));
+  view.on("request", (request) => {
+    if (request.method() === "GET" && request.url() === listURL) {
+      calls++;
+      requestSeen = request;
+    }
+  });
+  view.on("requestfailed", (request) => {
+    // This event alone cannot establish whether the page consumed a no-store
+    // stream. Only this one response has a second, in-page check to EOF.
+    if (request === responseSeen) return;
+    mark(request, "transport");
+  });
   view.on("response", (response) => {
+    if (response.request() === requestSeen && response.status() === 200) responseSeen = requestSeen;
     if (response.status() >= 400) mark(response.request(), response.status());
   });
-  view.on("pageerror", () => {
-    startupFailure ||= "page-error";
-  });
+  view.on("pageerror", () => fail("page-error"));
+  return {
+    async confirm(read, node) {
+      const body = await read();
+      assert.equal(body?.format, "outpost-management-nodes-1");
+      assert(
+        Array.isArray(body.items) && body.items.filter((item) => item?.node === node).length === 1,
+      );
+      complete = true;
+    },
+    check() {
+      assert.equal(first, "");
+      assert.equal(calls, 1);
+      assert(responseSeen && responseSeen === requestSeen && complete);
+    },
+  };
 }
 
 let activeCase = "fixture";
@@ -4581,15 +4616,70 @@ try {
     await contains(view, "#receipt-result", "ADMITTED");
     await limited.close();
   });
+  await test("startup checks bind one complete node list to each tab", async () => {
+    const url = tenantURL + "/nodes?limit=32";
+    const req = () => ({ method: () => "GET", url: () => url });
+    const observation = (status = 200) => {
+      const view = new EventEmitter();
+      const record = observeStartup(view, url);
+      const request = req();
+      view.emit("request", request);
+      view.emit("response", { request: () => request, status: () => status });
+      view.emit("requestfailed", request);
+      return { view, record };
+    };
+    const full = async () => ({
+      format: "outpost-management-nodes-1",
+      items: [{ node: meta.node }],
+    });
+    const { record } = observation();
+    await record.confirm(full, meta.node);
+    record.check();
+    const partial = observation().record;
+    await assert.rejects(
+      partial.confirm(async () => {
+        throw new Error("truncated");
+      }, meta.node),
+    );
+    await assert.rejects(partial.confirm(full, meta.otherDomain));
+    assert.throws(() => partial.check());
+    const duplicate = observation();
+    await duplicate.record.confirm(full, meta.node);
+    duplicate.view.emit("request", req());
+    assert.throws(() => duplicate.record.check());
+    const busy = observation(429).record;
+    await busy.confirm(full, meta.node);
+    assert.throws(() => busy.check());
+    const other = observation();
+    await other.record.confirm(full, meta.node);
+    other.view.emit("requestfailed", req());
+    assert.throws(() => other.record.check());
+    record.check();
+  });
   await test("two tabs load authenticated modules in parallel within the request limit", async () => {
     const shared = await context("viewer");
     try {
       const tabs = [await shared.newPage(), await shared.newPage()];
+      const url = tenantURL + "/nodes?limit=32";
+      const records = [];
       for (const view of tabs) {
         observePage(view);
-        observeStartup(view);
+        const record = observeStartup(view, url);
+        records.push(record);
+        await view.addInitScript(captureReply, { url, method: "GET", status: 200, startup: true });
         await view.goto(meta.url);
         await view.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
+        await record.confirm(
+          () =>
+            sessionDeadline(
+              view.evaluate(() => {
+                const probe = window.outpostStartupReply;
+                delete window.outpostStartupReply;
+                return probe.read();
+              }),
+            ),
+          meta.node,
+        );
       }
       const reads = await Promise.all(
         tabs.map((view) =>
@@ -4617,6 +4707,7 @@ try {
         for (const entry of row)
           assert.deepEqual(entry, [200, "text/javascript; charset=utf-8", "no-store", true]);
       }
+      for (const record of records) record.check();
       assert.equal(startupFailure, "");
     } finally {
       await shared.close();

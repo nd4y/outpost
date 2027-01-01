@@ -262,7 +262,7 @@ The [emergency pause reserve](docs/en/management-api.md#emergency-pause-at-the-h
 
 Owners can [inspect retention plans](docs/en/management-ui.md#review-a-retention-plan-and-its-signed-steps), review an externally signed step and check its original receipt after losing a response. The interface keeps signing keys off the page.
 
-[Opening the console in several tabs](docs/en/management-ui.md#loading-the-console-in-several-tabs) shares the existing request limit while allowing a short wait for scripts to load.
+[Opening the console in several tabs](docs/en/management-ui.md#loading-the-console-in-several-tabs) shares the existing request limit while allowing a short wait for scripts to load. The browser check verifies the complete node list separately in each tab.
 
 [Peer discovery](docs/en/management-ui.md#before-a-transfer-enters-the-queue) shows which peer the worker checked, when it last saved the result and why a transfer may have no queued job. Upgrade readers before enabling [version 7](docs/en/management-api.md#discovery-before-a-transfer-is-queued) on a worker. Use Python with assertions enabled to verify a downloaded candidate. Compare `managementReportRead` with the [declared formats](docs/en/release-notes.md#formats-this-candidate-can-read) and check the queue, registry and snapshots before rolling back.
 

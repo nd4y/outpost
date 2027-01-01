@@ -7429,6 +7429,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "two tabs load authenticated modules in parallel within the request limit"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "startup checks bind one complete node list to each tab"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -12239,6 +12243,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "two tabs load authenticated modules in parallel within the request limit"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "startup checks bind one complete node list to each tab"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
