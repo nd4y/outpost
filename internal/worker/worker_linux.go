@@ -694,6 +694,15 @@ func (w *Worker) Run(ctx context.Context) (result error) {
 	}()
 
 	e = w.lease.WithLock(ctx, func() (runErr error) {
+		// A reader can claim this directory while Run waits for the lease.
+		// Recheck before fetching policy, reconciling work or opening replicas.
+		current, err := w.Status(ctx)
+		if err != nil {
+			return err
+		}
+		if current.Controls != nil && current.Controls.PeerRecoveryOnly {
+			return ErrDenied
+		}
 		// A reopened process must install existing quota admission before its
 		// first control reconciliation, including the deferred quiescence write.
 		// Reconciliation belongs to this exclusive execution owner, never a

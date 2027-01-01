@@ -14,7 +14,7 @@ type recoveryAudit struct {
 }
 
 func directRestore(name string) bool {
-	return name == "restore-kit" || name == "restore-replica" || name == "restore-external"
+	return name == "restore-kit" || name == "restore-replica" || name == "restore-external" || name == "restore-peer" || name == "list-peer"
 }
 
 func (a *recoveryAudit) configure(name, operation, generation, version, input string) error {
@@ -24,6 +24,8 @@ func (a *recoveryAudit) configure(name, operation, generation, version, input st
 	target, scope := generation, "WHOLE"
 	if name == "restore-kit" {
 		target, scope = version, "KIT"
+	} else if name == "list-peer" {
+		scope = "METADATA"
 	} else if version != "" || input != "" {
 		scope = "SELECTED"
 	}

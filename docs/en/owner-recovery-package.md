@@ -154,6 +154,54 @@ Keep the recovery key separately from the kit. With the saved version ID and tru
   --key "$key" --version "$VERSION_ID" --output /restore/from-kit
 ```
 
+## Read one version from a holder
+
+Use a separate trusted machine when the owner knows the checkpoint but the original source and management service are unavailable. One authorized holder must still be reachable. For recovery without a network, use the materialized replica or file kit above.
+
+Prepare a fresh reader volume, bootstrap and mTLS identity, a current owner-signed trusted enrollment, the signed reader policy and a **decryption-only** owner file. Keep all private files outside the worker directory. Install no listener, control client or storage credentials. The policy must contain one domain and one explicit PULL of the chosen generation. Both nodes must be named holders with the permitted direction. The holder must authorize the matching operation and revision. Autonomous replication, extra jobs, repair, upload, ingress and management grants do not qualify. Check the tenant, repository and epoch independently.
+
+The private `request.json` is a local selection. It grants no permissions. The following shape is illustrative. Encode compact JSON in this field order, replace every placeholder with the corresponding lowercase 64-digit hexadecimal ID or digest, and replace `{}` with the complete original signed enrollment object. Hash the exact signed policy bytes accepted by `config-apply`. Keep the request private (0600, at most 128 KiB). Supply the pinned checkpoint separately.
+
+```json
+{
+  "format": "outpost-peer-recovery/v1",
+  "tenant": "<tenant>",
+  "domain": "<domain>",
+  "peer": "<holder>",
+  "operationId": "<signed-pull-id>",
+  "generation": "<checkpoint>",
+  "policySHA256": "<signed-config-sha256>",
+  "enrollment": {}
+}
+```
+
+Initialize once on a new volume. **Do not run the scheduler** with this bootstrap. The first valid read admission sets `peerRecoveryOnly` in signed local controls before contacting the holder, even if it is offline. The reader then rejects `worker-run` and controls rollback. Keep its state for pending releases. To change roles, provision a separate installation. Ordinary worker records retain their encoding.
+
+Prepare separate private directories for the view and audit (0700). Choose a different fresh 64-digit lowercase hexadecimal audit ID for each command, distinct from the signed PULL ID. Select `VERSION` from the private report only after the listing succeeds and its hold is released.
+
+```sh
+outpost worker-init --bootstrap /owner/reader.json
+outpost config-apply --bootstrap /owner/reader.json --input /owner/reader-policy.json
+outpost list-peer --bootstrap /owner/reader.json --input /owner/request.json \
+  --generation "$CHECKPOINT" --key /owner/decrypt.json \
+  --output /owner/view/versions.json --audit-dir /owner/audit \
+  --operation "$LIST_AUDIT" --reason RECOVERY_DRILL
+
+outpost restore-peer --bootstrap /owner/reader.json --input /owner/request.json \
+  --generation "$CHECKPOINT" --key /owner/decrypt.json --version "$VERSION" \
+  --output /restore/new-selection --audit-dir /owner/audit \
+  --operation "$RESTORE_AUDIT" --reason RECOVERY_DRILL
+```
+
+The listing reads signed catalog and encrypted descriptors, without file payloads. Only the private 0600 list includes names and hard links. Check all names before restoring one exact version to a new directory. No overwrite or fallback is allowed. The local audit records `METADATA` or `SELECTED` and the effective user. An admitted audit ID cannot be replayed. Keep an interrupted output for inspection. Neither the list nor the local restore creates a replica completion receipt, changes the holder assignment or updates the management recovery history.
+
+A successful restore identifies the verified version and checkpoint. `objectBytesReceived` counts verified object bodies only. If `cleanupPending` is true or the command reports `PEER_RELEASE_PENDING`, retry **only** the release with the same active authority. Check the original audit and destination separately. An unknown restore result cannot be inferred from a released hold. A failed initial lease request that never reached the holder may leave no remote binding. Only a read still pending before any GET can retry that lease with a fresh audit ID. If the grant expires, stop and obtain a new authorized recovery path.
+
+```sh
+outpost release-peer-restore --bootstrap /owner/reader.json \
+  --input /owner/request.json --generation "$CHECKPOINT"
+```
+
 ## Prepare a new key epoch
 
 For the first installation, [create the owner and planner pairs separately](worker-install.md#first-signing-keys-and-receiver-policy) with `outpost signing-keygen`. Use the owner response’s `publicKeySHA256` for the volume scope. Keep the two signing authorities separate from the recovery key and the TLS identities.

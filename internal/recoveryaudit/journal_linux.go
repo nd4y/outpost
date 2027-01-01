@@ -77,6 +77,14 @@ func New(o Options) (Journal, error) {
 		if o.Scope != "STORE" {
 			return Journal{}, ErrInvalid
 		}
+	case "list-peer":
+		if o.Scope != "METADATA" {
+			return Journal{}, ErrInvalid
+		}
+	case "restore-peer":
+		if o.Scope != "SELECTED" {
+			return Journal{}, ErrInvalid
+		}
 	case "restore-replica", "restore-external":
 		if o.Scope != "WHOLE" && o.Scope != "SELECTED" {
 			return Journal{}, ErrInvalid

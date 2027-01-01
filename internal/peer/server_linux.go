@@ -56,6 +56,62 @@ func (h *handler) bind(op, peer, id, kind string) Binding {
 func leasePin(b Binding) string {
 	return generation.Hash([]byte(Format + "/lease/" + b.Executor + "/" + b.Peer + "/" + b.Operation + "/" + b.Generation))
 }
+
+func (h *handler) serveLease(ctx context.Context, w http.ResponseWriter, r *http.Request, binding Binding) {
+	if _, err := body(ctx, w, r, 0, nil); err != nil {
+		fail(w, err)
+		return
+	}
+	// Serialize the two durable writes and the reply across handlers sharing
+	// this journal. Use at most 16 lock files, even for unknown operations.
+	// Catalog and object reads never wait on these locks.
+	unlock, err := lockFile(ctx, h.journal.root, ".lease-"+jobKey(binding)[:1])
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	defer unlock()
+	id := binding.Generation
+	if r.Method == http.MethodPost {
+		if _, err = h.journal.Begin(ctx, binding); err != nil {
+			fail(w, err)
+			return
+		}
+		if err = h.replica.Pin(ctx, leasePin(binding), id, "generation"); err != nil {
+			fail(w, err)
+			return
+		}
+		if err = h.journal.Update(ctx, binding, "TRANSFERRING", nil, Counters{}); err != nil {
+			fail(w, err)
+			return
+		}
+		respond(w, map[string]string{"generation": id, "state": "PINNED"})
+		return
+	}
+	job, err := h.journal.Read(ctx, binding)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if job.Phase != "PENDING" && job.Phase != "TRANSFERRING" && job.Phase != "RELEASED" {
+		fail(w, ErrDenied)
+		return
+	}
+	// A first POST can leave PENDING, and a repeated POST can leave RELEASED,
+	// with a durable pin if the TRANSFERRING write failed or was interrupted.
+	if err = h.replica.ReleaseGenerationPin(ctx, id, leasePin(binding)); err != nil {
+		fail(w, err)
+		return
+	}
+	if job.Phase != "RELEASED" {
+		if err = h.journal.Update(ctx, binding, "RELEASED", nil, Counters{}); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	respond(w, map[string]string{"generation": id, "state": "RELEASED"})
+}
+
 func body(ctx context.Context, w http.ResponseWriter, r *http.Request, max int, budget *storage.HTTPBodyBudget) ([]byte, error) {
 	if r.ContentLength > int64(max) || r.Header.Get("Content-Encoding") != "" {
 		return nil, ErrProtocol
@@ -253,24 +309,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]string{"generation": id, "state": "RECEIVING"})
 		return
 	}
-	if !push && r.Method == http.MethodPost && resource == "lease" {
-		if _, e := body(ctx, w, r, 0, nil); e != nil {
-			fail(w, e)
-			return
-		}
-		if _, e := h.journal.Begin(ctx, binding); e != nil {
-			fail(w, e)
-			return
-		}
-		if e := h.replica.Pin(ctx, leasePin(binding), id, "generation"); e != nil {
-			fail(w, e)
-			return
-		}
-		if e := h.journal.Update(ctx, binding, "TRANSFERRING", nil, Counters{}); e != nil {
-			fail(w, e)
-			return
-		}
-		respond(w, map[string]string{"generation": id, "state": "PINNED"})
+	if !push && resource == "lease" && (r.Method == http.MethodPost || r.Method == http.MethodDelete) {
+		h.serveLease(ctx, w, r, binding)
 		return
 	}
 	job, e := h.journal.Read(ctx, binding)
@@ -284,28 +324,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, ErrDenied)
 		return
 	}
-	if !push && job.Phase == "RELEASED" && r.Method == http.MethodDelete && resource == "lease" {
-		respond(w, map[string]string{"generation": id, "state": "RELEASED"})
-		return
-	}
 	if !push && job.Phase != "TRANSFERRING" {
 		fail(w, ErrDenied)
-		return
-	}
-	if !push && r.Method == http.MethodDelete && resource == "lease" {
-		if _, e = body(ctx, w, r, 0, nil); e != nil {
-			fail(w, e)
-			return
-		}
-		if e = h.replica.ReleaseGenerationPin(ctx, id, leasePin(binding)); e != nil {
-			fail(w, e)
-			return
-		}
-		if e = h.journal.Update(ctx, binding, "RELEASED", nil, Counters{}); e != nil {
-			fail(w, e)
-			return
-		}
-		respond(w, map[string]string{"generation": id, "state": "RELEASED"})
 		return
 	}
 	if r.Method == http.MethodGet {

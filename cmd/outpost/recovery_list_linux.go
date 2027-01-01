@@ -44,18 +44,11 @@ func writeOwnerSelection(ctx context.Context, store, profileFile, expected, outp
 		return nil, err
 	}
 	defer parent.Close()
-	dir, err := parent.Open(".")
+	dir, err := privateSelectionDir(parent)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	var st unix.Stat_t
-	if err := unix.Fstat(int(dir.Fd()), &st); err != nil {
-		return nil, err
-	}
-	if st.Uid != uint32(os.Geteuid()) || st.Mode&07777 != 0700 {
-		return nil, os.ErrPermission
-	}
 
 	var view generation.RecoveryView
 	if store != "" {
@@ -115,6 +108,24 @@ func writeOwnerSelection(ctx context.Context, store, profileFile, expected, outp
 		return nil, err
 	}
 	return recoveryListSummary{Generation: expected, Listed: len(list.Entries), MetadataOnly: true}, nil
+}
+
+// Verify the directory descriptor used for the final rename.
+func privateSelectionDir(parent *os.Root) (*os.File, error) {
+	dir, err := parent.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(int(dir.Fd()), &st); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	if st.Uid != uint32(os.Geteuid()) || st.Mode&07777 != 0700 {
+		dir.Close()
+		return nil, os.ErrPermission
+	}
+	return dir, nil
 }
 
 // Publish a single complete private file without replacing an earlier selection.

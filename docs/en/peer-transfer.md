@@ -129,6 +129,12 @@ Push requires explicit read as well as write authority because it audits the tar
 
 An asynchronous bridge holds complete generations durably. A source may push to it, disappear, and an outbound-only recipient may pull later. No simultaneous end-to-end tunnel or inbound listener at that recipient is required. If the bridge is unavailable, the recipient keeps its previous complete copy and the operation remains retryable. No route is added automatically.
 
+### Owner reads over an explicit PULL
+
+A [dedicated recovery reader](owner-recovery-package.md#read-one-version-from-a-holder) reuses the ordinary lease, catalog and object routes with the signed PULL operation. Its separate local `recover` journal permits no completion receipt. It persists `TRANSFERRING` before any GET. Only an unresolved `PENDING` lease can repeat its POST. Once reads have begun, recover a lost release with DELETE alone.
+
+The holder serializes lease mutations through a bounded set of locks. GET requires `TRANSFERRING`. For a known exact binding DELETE also removes the matching generation pin after interruption between the pin and journal writes, including a repeated POST on a previously released binding. An unknown binding never acknowledges release.
+
 ## Retry, durability and resource limits
 
 For ordinary PUSH and PULL, the receiving worker checks the signed catalog and

@@ -153,7 +153,8 @@ func (j *Journal) binding(b Binding) bool {
 	if b.Repair != "" && !validID(b.Repair) {
 		return false
 	}
-	return validID(b.Operation) && validID(b.Generation) && validID(b.Peer) && b.Peer != b.Executor && b.Expected == b.Generation && b.Domain == j.identity.Domain && b.Repository == j.identity.Repository && b.Epoch == j.identity.Epoch && b.Executor == j.identity.Self && (b.Kind == "push" || b.Kind == "pull" || b.Kind == "receive" || b.Kind == "serve")
+	kind := b.Kind == "push" || b.Kind == "pull" || b.Kind == "receive" || b.Kind == "serve" || b.Kind == "recover" && b.Repair == ""
+	return kind && validID(b.Operation) && validID(b.Generation) && validID(b.Peer) && b.Peer != b.Executor && b.Expected == b.Generation && b.Domain == j.identity.Domain && b.Repository == j.identity.Repository && b.Epoch == j.identity.Epoch && b.Executor == j.identity.Self
 }
 func jobKey(b Binding) string {
 	return generation.Hash([]byte(b.Executor + "/" + b.Peer + "/" + b.Operation))
@@ -176,6 +177,9 @@ func (j *Journal) load() (journalState, error) {
 	}
 	for id, job := range s.Jobs {
 		if !j.binding(job.Binding) || id != jobKey(job.Binding) || job.Attempt == 0 || !phase(job.Phase) || job.UpdatedUnix < 1 || job.Counters.ObjectBytesSubmitted < 0 || job.Counters.ObjectBytesReceived < 0 || job.Counters.ReadbackBytes < 0 {
+			return s, ErrProtocol
+		}
+		if job.Binding.Kind == "recover" && job.Phase != "PENDING" && job.Phase != "TRANSFERRING" && job.Phase != "RELEASED" {
 			return s, ErrProtocol
 		}
 		if job.LastReceipt != nil && !validReceipt(*job.LastReceipt, job.Binding) {
@@ -279,6 +283,17 @@ func (j *Journal) Begin(ctx context.Context, b Binding) (Job, error) {
 		if exists && job.Binding != b {
 			return ErrConflict
 		}
+		// Only PENDING can retry an uncertain POST. The same binding pins
+		// the same generation, and no catalog or object GET was admitted yet.
+		if exists && b.Kind == "recover" {
+			if job.Phase != "RELEASED" {
+				result = job
+				if job.Phase != "PENDING" {
+					return ErrConflict
+				}
+			}
+			job.Phase, job.Counters = "PENDING", Counters{}
+		}
 		if !exists {
 			if len(s.Jobs) >= maxJobs {
 				return ErrUnavailable
@@ -291,8 +306,11 @@ func (j *Journal) Begin(ctx context.Context, b Binding) (Job, error) {
 		job.Attempt++
 		job.UpdatedUnix = time.Now().Unix()
 		s.Jobs[k] = job
-		result = job
-		return j.save(*s)
+		err := j.save(*s)
+		if err == nil || b.Kind != "recover" {
+			result = job
+		}
+		return err
 	})
 	return result, e
 }
@@ -324,6 +342,9 @@ func (j *Journal) Update(ctx context.Context, b Binding, state string, receipt *
 		if !ok || job.Binding != b {
 			return ErrConflict
 		}
+		if b.Kind == "recover" && state != "RELEASED" && !(job.Phase == "PENDING" && state == "TRANSFERRING") {
+			return ErrConflict
+		}
 		job.Phase = state
 		job.UpdatedUnix = time.Now().Unix()
 		job.Counters = c
@@ -336,6 +357,9 @@ func (j *Journal) Update(ctx context.Context, b Binding, state string, receipt *
 	})
 }
 func validReceipt(r Receipt, b Binding) bool {
+	if b.Kind == "recover" {
+		return false
+	}
 	target := b.Peer
 	if b.Kind == "receive" || b.Kind == "pull" {
 		target = b.Executor

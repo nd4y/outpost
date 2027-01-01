@@ -53,6 +53,81 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-36", "REQ-06", "REQ-43"],
+    "cmd/outpost/peer_recovery_linux_test.go",
+    "TestCLIPeerRecoveryPrivateList",
+  ],
+  [
+    ["REQ-36", "REQ-07", "REQ-43", "REQ-18"],
+    "cmd/outpost/peer_recovery_linux_test.go",
+    "TestCLIPeerRecoverySelectedVersionAndAudit",
+  ],
+  [
+    ["REQ-48"],
+    "cmd/outpost/peer_recovery_linux_test.go",
+    "TestCLIPeerRecoveryRejectsAmbiguousFlags",
+  ],
+  [
+    ["REQ-07", "REQ-36", "REQ-40"],
+    "internal/worker/peer_recovery_linux_test.go",
+    "TestWorkerPeerRecoverySelectedVersion",
+  ],
+  [
+    ["REQ-38", "REQ-40", "REQ-18"],
+    "internal/worker/peer_recovery_linux_test.go",
+    "TestWorkerPeerRecoveryRejectsInvalidScope",
+  ],
+  [
+    ["REQ-19", "REQ-07"],
+    "internal/worker/peer_recovery_linux_test.go",
+    "TestWorkerPeerRecoveryReaderSurvivesRestart",
+  ],
+  [
+    ["REQ-19"],
+    "internal/worker/peer_recovery_linux_test.go",
+    "TestWorkerPeerRecoveryWaitingRunRechecksRole",
+  ],
+  [
+    ["REQ-36", "REQ-40"],
+    "internal/peer/recovery_read_linux_test.go",
+    "TestPeerRecoveryReadSelectedVersionAndReplay",
+  ],
+  [
+    ["REQ-40", "REQ-48"],
+    "internal/peer/recovery_read_linux_test.go",
+    "TestPeerRecoveryReadRejectsUnboundObjectsAndReleasesOnError",
+  ],
+  [
+    ["REQ-40"],
+    "internal/peer/recovery_read_linux_test.go",
+    "TestPeerRecoveryReadRequiresExplicitPull",
+  ],
+  [
+    ["REQ-19"],
+    "internal/peer/recovery_read_linux_test.go",
+    "TestPeerRecoveryReadRetriesUndeliveredLeasePOST",
+  ],
+  [
+    ["REQ-19"],
+    "internal/peer/recovery_read_linux_test.go",
+    "TestPeerRecoveryReadRequiresDurableTransferBeforeGet",
+  ],
+  [
+    ["REQ-19", "REQ-36"],
+    "internal/peer/recovery_read_linux_test.go",
+    "TestPeerRecoveryReadLostDeleteRetryOnlyReleasesBoundLease",
+  ],
+  [
+    ["REQ-19", "REQ-40"],
+    "internal/peer/recovery_lease_linux_test.go",
+    "TestPeerRecoveryLeaseInterruptedPostReleasesExactPin",
+  ],
+  [
+    ["REQ-19"],
+    "internal/peer/recovery_lease_linux_test.go",
+    "TestPeerRecoveryLeaseSerializesInterruptedReply",
+  ],
+  [
     ["REQ-04", "REQ-05"],
     "internal/sourceagent/asymmetric_put_linux_test.go",
     "TestAsymmetricDirectPutScope",

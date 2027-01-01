@@ -793,7 +793,8 @@
         "internal/recoverybundle",
         "internal/ingress",
         "internal/observation",
-        "internal/policy"
+        "internal/policy",
+        "cmd/outpost/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -823,6 +824,10 @@
         {
           "path": "scripts/test_source_exclusions.py",
           "name": "test_selected_profile_exclusions_stay_out_of_links_and_history"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoveryPrivateList"
         }
       ],
       "acceptance": ["AT-01", "AT-05", "AT-06", "AT-26"],
@@ -838,7 +843,9 @@
         "internal/storage",
         "internal/recoverybundle",
         "internal/worker",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/worker/peer_recovery_linux.go",
+        "cmd/outpost/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -880,6 +887,18 @@
         {
           "path": "cmd/outpost/signing_key_linux_test.go",
           "name": "TestCLISigningKeygenRejectsAmbiguousArgumentsAndUnsafeParents"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoverySelectedVersionAndAudit"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoverySelectedVersion"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoveryReaderSurvivesRestart"
         }
       ],
       "acceptance": ["AT-01", "AT-06", "AT-20", "AT-21", "AT-27"],
@@ -1992,7 +2011,9 @@
         "docs/management.openapi.json",
         "internal/management/ui/app.js",
         "internal/sourceagent/assignment_linux.go",
-        "scripts/source_dispatch.py"
+        "scripts/source_dispatch.py",
+        "internal/worker/peer_recovery_linux.go",
+        "cmd/outpost/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -2226,6 +2247,14 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_emergency_stop_survives_local_policy_drift_but_release_is_refused"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoverySelectedVersionAndAudit"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoveryRejectsInvalidScope"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2250,7 +2279,10 @@
         "internal/upload",
         "internal/management/source_schedule_linux.go",
         "internal/sourceagent/assignment_linux.go",
-        "scripts/source_dispatch.py"
+        "scripts/source_dispatch.py",
+        "internal/peer/recovery_read_linux.go",
+        "internal/peer/server_linux.go",
+        "internal/worker/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -3496,6 +3528,34 @@
         {
           "path": "internal/management/peer_discovery_linux_test.go",
           "name": "TestPeerDiscoveryLegacyPendingReplayAndUpgrade"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoveryReaderSurvivesRestart"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoveryWaitingRunRechecksRole"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadRetriesUndeliveredLeasePOST"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadRequiresDurableTransferBeforeGet"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadLostDeleteRetryOnlyReleasesBoundLease"
+        },
+        {
+          "path": "internal/peer/recovery_lease_linux_test.go",
+          "name": "TestPeerRecoveryLeaseInterruptedPostReleasesExactPin"
+        },
+        {
+          "path": "internal/peer/recovery_lease_linux_test.go",
+          "name": "TestPeerRecoveryLeaseSerializesInterruptedReply"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -6468,7 +6528,10 @@
         "internal/worker",
         "internal/storage",
         "cmd/outpost",
-        "cmd/outpost-kit"
+        "cmd/outpost-kit",
+        "internal/peer/recovery_read_linux.go",
+        "internal/worker/peer_recovery_linux.go",
+        "cmd/outpost/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -6758,10 +6821,30 @@
         {
           "path": "internal/filekit/cancel_publication_linux_test.go",
           "name": "TestRestoreCancellationBeforePublication"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoveryPrivateList"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoverySelectedVersionAndAudit"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoverySelectedVersion"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadSelectedVersionAndReplay"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadLostDeleteRetryOnlyReleasesBoundLease"
         }
       ],
       "acceptance": ["AT-24"],
-      "remaining": "Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
+      "remaining": "A dedicated trusted reader can now list metadata and recover a single exact version over a signed PULL from one reachable holder. This is separate from network-free materialized and kit recovery. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance."
     },
     {
       "id": "REQ-37",
@@ -7603,7 +7686,8 @@
         "scripts/build-release.py",
         "scripts/verify-release.py",
         "scripts/report_setup.py",
-        "scripts/management_socket.py"
+        "scripts/management_socket.py",
+        "internal/worker/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -7997,6 +8081,10 @@
         {
           "path": "internal/managementservice/report_pull_linux_test.go",
           "name": "TestReportPullBrokenJournalLeavesOnlyTheReportChannelOffline"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoveryRejectsInvalidScope"
         }
       ],
       "acceptance": ["AT-27"],
@@ -8408,7 +8496,10 @@
         "internal/worker",
         "internal/peer",
         "internal/observation",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/peer/recovery_read_linux.go",
+        "internal/peer/server_linux.go",
+        "internal/worker/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -8698,6 +8789,30 @@
         {
           "path": "internal/worker/discovery_pause_linux_test.go",
           "name": "TestWorkerDiscoveryPauseRetainsOnlyAuthorizedRoutes"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoverySelectedVersion"
+        },
+        {
+          "path": "internal/worker/peer_recovery_linux_test.go",
+          "name": "TestWorkerPeerRecoveryRejectsInvalidScope"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadSelectedVersionAndReplay"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadRejectsUnboundObjectsAndReleasesOnError"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadRequiresExplicitPull"
+        },
+        {
+          "path": "internal/peer/recovery_lease_linux_test.go",
+          "name": "TestPeerRecoveryLeaseInterruptedPostReleasesExactPin"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -9503,7 +9618,9 @@
         "scripts/build-release.py",
         "scripts/verify-release.py",
         "cmd/outpost-kit",
-        "internal/recoveryaudit"
+        "internal/recoveryaudit",
+        "cmd/outpost/peer_recovery_linux.go",
+        "internal/recoveryaudit/journal_linux.go"
       ],
       "checks": [
         {
@@ -9877,6 +9994,14 @@
         {
           "path": "internal/recoveryaudit/journal_linux_test.go",
           "name": "TestJournalAdmitsOnlyDefinedRecoveryRecords"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoveryPrivateList"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoverySelectedVersionAndAudit"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -11206,7 +11331,9 @@
         "internal/management/peer_discovery.go",
         "internal/management/peer_discovery_view_linux.go",
         "internal/management/http_linux.go",
-        "internal/management/ui_linux.go"
+        "internal/management/ui_linux.go",
+        "internal/peer/recovery_read_linux.go",
+        "cmd/outpost/peer_recovery_linux.go"
       ],
       "checks": [
         {
@@ -12444,6 +12571,14 @@
         {
           "path": "scripts/test_source_manual_ui.py",
           "name": "test_manual_current_file_requires_a_bounded_pair_during_capture"
+        },
+        {
+          "path": "cmd/outpost/peer_recovery_linux_test.go",
+          "name": "TestCLIPeerRecoveryRejectsAmbiguousFlags"
+        },
+        {
+          "path": "internal/peer/recovery_read_linux_test.go",
+          "name": "TestPeerRecoveryReadRejectsUnboundObjectsAndReleasesOnError"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

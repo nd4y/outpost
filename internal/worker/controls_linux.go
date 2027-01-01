@@ -60,7 +60,10 @@ type Controls struct {
 	Sequences  map[string]uint64        `json:"sequences"`
 	Operations map[string]CommandRecord `json:"operations"`
 	Delivery   *CommandDelivery         `json:"delivery,omitempty"`
-	Signature  []byte                   `json:"signature,omitempty"`
+	// A dedicated reader never schedules its signed PULL as a full replica.
+	// Omit the zero value to preserve existing signed controls byte for byte.
+	PeerRecoveryOnly bool   `json:"peerRecoveryOnly,omitempty"`
+	Signature        []byte `json:"signature,omitempty"`
 }
 
 func newControls(node string) *Controls {
@@ -183,7 +186,7 @@ func (w *Worker) validateControls(c *Controls) error {
 
 // MigrateControls excludes the running worker, preserves a byte-exact backup,
 // and atomically changes the state format. Legacy binaries reject format 2.
-// Rollback preserves current jobs but is refused after any command or hold.
+// Rollback preserves current jobs but cannot remove a command, hold or reader binding.
 func (w *Worker) MigrateControls(ctx context.Context, rollback bool) error {
 	if e := w.check(ctx); e != nil {
 		return e
@@ -214,7 +217,7 @@ func (w *Worker) MigrateControls(ctx context.Context, rollback bool) error {
 				if s.Format == LegacyFormat {
 					return nil
 				}
-				if len(s.Controls.Operations) != 0 || len(s.Controls.Domains) != 0 || len(s.Controls.Jobs) != 0 || s.Controls.Applied != s.Controls.Revision {
+				if s.Controls.PeerRecoveryOnly || len(s.Controls.Operations) != 0 || len(s.Controls.Domains) != 0 || len(s.Controls.Jobs) != 0 || s.Controls.Applied != s.Controls.Revision {
 					return ErrDenied
 				}
 			} else if s.Format == Format || s.Format == ScheduledFormat || s.Format == RecoveryFormat {

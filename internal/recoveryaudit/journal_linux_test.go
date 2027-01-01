@@ -12,6 +12,7 @@ func TestJournalAdmitsOnlyDefinedRecoveryRecords(t *testing.T) {
 		{"restore", "KIT"}, {"restore-store", "STORE"}, {"restore-kit", "KIT"},
 		{"restore-replica", "WHOLE"}, {"restore-replica", "SELECTED"},
 		{"restore-external", "WHOLE"}, {"restore-external", "SELECTED"},
+		{"restore-peer", "SELECTED"}, {"list-peer", "METADATA"},
 	}
 	for _, pair := range cases {
 		o := valid
