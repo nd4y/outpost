@@ -114,6 +114,8 @@ Original project material is [MIT licensed](LICENSE). The vendored toolkit retai
 <details>
 <summary>Development notes and verification history</summary>
 
+The [external audit history contract](docs/en/management-api.md#scheduled-external-audits-across-generations-v10) defines how to show a missing older generation alongside a healthy new copy. Upgrade all readers before enabling version 10.
+
 Set [an offline deadline per domain](docs/en/management-api.md) to pause one domain while other backups continue.
 
 The [browser evidence archive](docs/en/component-acceptance.md) includes the Chromium version and eight keyboard focus contrast measurements.

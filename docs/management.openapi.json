@@ -6162,7 +6162,7 @@
             "type": "string",
             "contentEncoding": "base64",
             "maxLength": 11184812,
-            "description": "Signed outpost-management-report-1 through report-9. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required. Version7 adds peerDiscoveryState. OBSERVED requires the signed peerDiscovery rows from PeerDiscoveryObservation. UNAVAILABLE omits the rows. The scoped view derives peer identity and direction from the matching active signed configuration. Version 8 requires a pending restore with restoreControl. The peer discovery section is optional and follows version 7 when present. Earlier report bytes are unchanged. Version 9 takes precedence when a blocked peer job has a verified peerCapacity shortfall. It may also contain restoreControl and peer discovery."
+            "description": "Signed outpost-management-report-1 through outpost-management-report-10, at most 8 MiB after base64 decoding. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required. Version7 adds peerDiscoveryState. OBSERVED requires the signed peerDiscovery rows from PeerDiscoveryObservation. UNAVAILABLE omits the rows. The scoped view derives peer identity and direction from the matching active signed configuration. Version 8 requires a pending restore with restoreControl. The peer discovery section is optional and follows version 7 when present. Earlier report bytes are unchanged. Version 9 requires a verified peerCapacity shortfall on a blocked peer job and permits restoreControl and peer discovery. Version 10 takes precedence exactly when one target has scheduled audits of at least two distinct generations. It requires a positive configurationRevision and permits peerCapacity, restoreControl and peer discovery together or independently. Apply the Report.externalCopies rules to the full signed document."
           }
         },
         "required": ["document"]
@@ -6182,7 +6182,8 @@
               "outpost-management-report-view-6",
               "outpost-management-report-view-7",
               "outpost-management-report-view-8",
-              "outpost-management-report-view-9"
+              "outpost-management-report-view-9",
+              "outpost-management-report-view-10"
             ]
           },
           "node": {
@@ -6211,7 +6212,8 @@
           },
           "state": {
             "type": "string",
-            "enum": ["CURRENT", "STALE"]
+            "enum": ["CURRENT", "STALE"],
+            "description": "Versions 9 and 10 are also STALE if the registered configuration revision is unavailable or does not match the report."
           },
           "documentDigest": {
             "$ref": "#/components/schemas/ID"
@@ -6256,7 +6258,7 @@
             "items": {
               "$ref": "#/components/schemas/ExternalCopy"
             },
-            "description": "Historical readbacks per upload operation. Each operation/generation must match an UPLOAD job. Multiple observations of one target are not distinct copies."
+            "description": "One row per UPLOAD job with matching operationId and generation. Only an OBSERVED_COMPLETE copy of a COMPLETE job can carry an audit. Versions 6-9 permit at most one audit per target and 128 total. Version 10 requires at least one target audited for two or more distinct generations. Across the whole report, at most 128 audited targets and 16 audited generations are allowed, with a unique target and generation pair per audit. Historical receipts without audits do not count toward those limits. Count each target only once per selected generation."
           },
           "peerDiscoveryState": {
             "type": "string",
@@ -6357,7 +6359,8 @@
                     "outpost-management-report-view-6",
                     "outpost-management-report-view-7",
                     "outpost-management-report-view-8",
-                    "outpost-management-report-view-9"
+                    "outpost-management-report-view-9",
+                    "outpost-management-report-view-10"
                   ]
                 }
               }
@@ -6421,11 +6424,35 @@
                 }
               },
               "else": {
-                "properties": {
-                  "externalCopies": {
-                    "items": {
-                      "not": {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "outpost-management-report-view-10"
+                    }
+                  }
+                },
+                "then": {
+                  "required": ["externalCopies"],
+                  "properties": {
+                    "configurationRevision": {
+                      "minimum": 1
+                    },
+                    "externalCopies": {
+                      "contains": {
                         "required": ["audit"]
+                      },
+                      "minContains": 2,
+                      "maxContains": 2048
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "externalCopies": {
+                      "items": {
+                        "not": {
+                          "required": ["audit"]
+                        }
                       }
                     }
                   }
@@ -6450,7 +6477,8 @@
                         "format": {
                           "enum": [
                             "outpost-management-report-view-8",
-                            "outpost-management-report-view-9"
+                            "outpost-management-report-view-9",
+                            "outpost-management-report-view-10"
                           ]
                         }
                       }
@@ -6531,7 +6559,10 @@
                 "not": {
                   "properties": {
                     "format": {
-                      "const": "outpost-management-report-view-9"
+                      "enum": [
+                        "outpost-management-report-view-9",
+                        "outpost-management-report-view-10"
+                      ]
                     }
                   }
                 }
@@ -6571,11 +6602,22 @@
               }
             },
             "else": {
-              "properties": {
-                "jobs": {
-                  "items": {
-                    "not": {
-                      "required": ["peerCapacity"]
+              "if": {
+                "not": {
+                  "properties": {
+                    "format": {
+                      "const": "outpost-management-report-view-10"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "jobs": {
+                    "items": {
+                      "not": {
+                        "required": ["peerCapacity"]
+                      }
                     }
                   }
                 }
@@ -6740,6 +6782,7 @@
       "GenerationPage": {
         "type": "object",
         "additionalProperties": false,
+        "description": "Versions 4-10 use generations-2 for every generation page.",
         "properties": {
           "format": {
             "enum": ["outpost-management-generations-1", "outpost-management-generations-2"]
@@ -6956,7 +6999,7 @@
             }
           }
         ],
-        "description": "Use jobs-2 on every page of a version 9 report, including pages with no shortfall. Legacy pages omit peerCapacity."
+        "description": "Versions 9 and 10 use jobs-2 on every page, including pages with no shortfall. Legacy pages omit peerCapacity."
       },
       "Command": {
         "type": "object",
@@ -8009,7 +8052,7 @@
             }
           }
         ],
-        "description": "A version 8 report uses status page 3 for all of its command pages, even those without a restore control. Earlier pages omit restoreControl."
+        "description": "Versions 8-10 use status page 3 for all command pages, even those without a restore control. Earlier pages omit restoreControl."
       },
       "RecoverySummary": {
         "type": "object",
@@ -8430,7 +8473,7 @@
       "ExternalAuditObservation": {
         "type": "object",
         "additionalProperties": false,
-        "description": "One scheduled result per current target. Successful observations keep the oldest supporting read. Expiry never renews with report delivery.",
+        "description": "One scheduled result per target in versions 6-9 or per target and generation in version 10. The observation cannot predate the upload readback. Success keeps the oldest supporting read, failure uses the finish time. Delivery never renews expiry.",
         "properties": {
           "state": {
             "type": "string",
