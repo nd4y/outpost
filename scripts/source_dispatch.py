@@ -102,7 +102,7 @@ def _place(path, raw, expected, digest):
 def validate(record, authority):
     state = record["dispatch"]
     require(type(state) is dict
-            and set(state) - {"refused", "adoption", "allowImmediate"} == set(initial(authority, state["minimumMinutes"]))
+            and set(state) - {"refused", "adoption", "allowImmediate", "heldRevision"} == set(initial(authority, state["minimumMinutes"]))
             and state["service"] == authority)
     if "allowImmediate" in state:
         require(state["allowImmediate"] is True)
@@ -152,9 +152,21 @@ def validate(record, authority):
         value, _ = assignment_metadata(state["transaction"], authority, record["policy"])
         require(value["revision"] > max(state["floor"], current.get("assignmentRevision", 0), _refused_revision(state)))
     held_pause = _change(record, state, current)
+    installation = current
+    if "heldRevision" in state:
+        # Only the local stop may follow this exact installation. The
+        # receipt signs the installed revision, not the later local pause.
+        require(state["hold"] and not held_pause and current and "assignmentDigest" in current
+                and current["assignmentRevision"] > state["floor"] and state["transaction"] is None
+                and (state["receipt"] is not None or state["acknowledged"]))
+        installed = integer(state["heldRevision"], 1, current["revision"])
+        require(installed == current["revision"] or installed + 1 == current["revision"]
+                and not current["enabled"] and desired is None)
+        installation = dict(current, revision=installed)
+        held_pause = True
     if state["receipt"] is not None:
         require(not state["acknowledged"] and (not state["hold"] or held_pause))
-        check_installation(state["receipt"], current)
+        check_installation(state["receipt"], installation)
     if state["acknowledged"]:
         require((not state["hold"] or held_pause) and "assignmentDigest" in current
                 and current["assignmentRevision"] > state["floor"])
@@ -235,7 +247,7 @@ class Dispatch:
 
     def _save(self, *, schedule=None, **changes):
         updated = dict(self.state, **changes)
-        for optional in ("refused", "allowImmediate"):
+        for optional in ("refused", "allowImmediate", "heldRevision"):
             if optional in changes and changes[optional] is None:
                 updated.pop(optional)
         if schedule or updated != self.state:
@@ -346,7 +358,7 @@ class Dispatch:
         spare = self.clock.record["policy"] if change["active"] is not None else None
         updated = dict(active=slot, installed=order_digest, spare=spare, pending=None)
         self._save(schedule=dict(policyChange=updated, policy=digest, current=config), receipt=receipt,
-                   acknowledged=False, blocked=False, refused=None)
+                   acknowledged=False, blocked=False, refused=None, heldRevision=None)
         self.clock.status = status
         self.restore_policy()
 
@@ -372,17 +384,17 @@ class Dispatch:
         self._commit_policy(status=status)
 
     def _held_receipt(self):
-        # Only the paused successor installed by a reviewed policy change can
-        # have a pending receipt during a hold. Never GET another order here.
+        # Replay an existing receipt only. Never fetch, install or enable
+        # another order inside a local hold.
         if self.state["receipt"]:
             if time.time() >= self.current["assignmentUntilUnix"]:
-                self._save(receipt=None, blocked=True)
+                self._save(receipt=None, heldRevision=None, blocked=True)
                 return
             try:
                 require(self.control.refresh())
                 self.offline = self.control.status == "offline"
                 if not self.offline:
-                    require(self.control.status == "match")
+                    require(self.control.status == "match" and self.clock.record["policy"] == self.clock._policy())
                     self._acknowledge()
                     if self.state["acknowledged"]:
                         self._save(blocked=False)
@@ -493,14 +505,17 @@ class Dispatch:
         receipt = self.state["receipt"]
         if not receipt:
             return
+        config = self.current
+        installed = self.state.get("heldRevision", config["revision"])
+        require(config["assignmentAppliedUnix"] <= time.time() < config["assignmentUntilUnix"])
+        check_installation(receipt, dict(config, revision=installed))
         accepted = self.control.acknowledge(receipt)
         if accepted is None:
             self.offline = True
             return
-        config = self.current
         require(accepted["orderDigest"] == config["assignmentDigest"]
                 and accepted["revision"] == config["assignmentRevision"]
-                and accepted["localRevision"] == config["revision"])
+                and accepted["localRevision"] == installed)
         self._save(receipt=None, acknowledged=True)
 
     def _pause(self):
@@ -516,7 +531,8 @@ class Dispatch:
         require(not self.state["hold"])
         # Persist the interlock before attempting any other I/O. A failed
         # status read must not let a later poll accept remote work.
-        self._save(hold=True, receipt=None, acknowledged=False)
+        self._save(hold=True, acknowledged=False,
+                   heldRevision=self.current["revision"] if self.state["receipt"] else None)
         self.clock._match()
         self._recover()
         self._pause()
@@ -554,6 +570,7 @@ class Dispatch:
             self._held_receipt()
             require(not self.state["receipt"])
         self._save(hold=False, floor=floor, blocked=False, receipt=None, acknowledged=False, refused=None,
+                   heldRevision=None,
                    allowImmediate=True if allow_immediate else None)
         self.offline = False
 

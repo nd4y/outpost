@@ -486,6 +486,12 @@ jobs:
           grep -q '^--- PASS: TestSourceOwnerStartOnAdmissionConsoleProcess ' "$RUNNER_TEMP/dispatch-now.log"
           grep -Eq 'SOURCE_DISPATCH_NOW_PASS intervalSeconds=900 elapsedMS=[0-9]+ assignments=1 receipts=1 captures=1 restores=1' "$RUNNER_TEMP/dispatch-now.log"
 
+          go test -count=1 -timeout=480s -run '^TestSourcePausedAssignmentReplaysUnacceptedReceipt$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/dispatch-held.log" || { cat "$RUNNER_TEMP/dispatch-held.log"; exit 1; }
+          cat "$RUNNER_TEMP/dispatch-held.log"
+          grep -q '^--- PASS: TestSourcePausedAssignmentReplaysUnacceptedReceipt ' "$RUNNER_TEMP/dispatch-held.log"
+          grep -Eq 'SOURCE_PAUSED_ACK_PASS assignments=1 droppedACKs=[1-9][0-9]* replayedACKs=1 receipts=1 holdObservations=1 floor=1 captures=1 restores=1' "$RUNNER_TEMP/dispatch-held.log"
+
           export OUTPOST_DISPATCH_CONSOLE_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceAssignmentDispatchConsoleProcess$' -v ./internal/sourceagent
           go test -count=1 -timeout=420s -run '^TestSourceAssignmentRefusalConsoleProcess$' -v ./internal/sourceagent

@@ -774,6 +774,119 @@ class SourceDispatchTests(unittest.TestCase):
         self.assertEqual(self.agent.apply_assignment.call_count, 2)
         self.assertEqual(len(self.agent.sets), 2)
 
+    def unacknowledged_stop(self, *, enabled=True):
+        self.delegate()
+        self.order(enabled=enabled)
+        self.control.acknowledge.side_effect = lambda _: None
+        self.poll()
+        receipt = self.control.acknowledge.call_args.args[0]
+        self.control.acknowledge.reset_mock()
+        self.control.assignment.reset_mock()
+        self.control.status = "offline"
+        self.act("schedule-hold")
+        self.open()
+        self.poll()
+        self.control.acknowledge.assert_not_called()
+        self.control.assignment.assert_not_called()
+        self.assertEqual(self.clock.record["dispatch"]["receipt"], receipt)
+        self.assertFalse(self.agent.schedule["config"]["enabled"])
+        self.assertTrue(self.clock.view()["hold"])
+        self.control.status = "match"
+        return receipt
+
+    def test_interrupted_local_stop_keeps_installation_and_rejects_wrong_revision(self):
+        self.delegate()
+        self.order()
+        self.control.acknowledge.side_effect = lambda _: None
+        self.poll()
+        receipt = self.control.acknowledge.call_args.args[0]
+        self.control.acknowledge.reset_mock()
+        self.control.assignment.reset_mock()
+        with mock.patch.object(self.agent, "set_schedule", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                self.act("schedule-hold")
+        self.assertTrue(self.clock.record["dispatch"]["hold"])
+        self.assertFalse(self.clock.record["desired"]["enabled"])
+        self.assertEqual(self.clock.record["dispatch"]["receipt"], receipt)
+        self.open()
+        self.control.acknowledge.side_effect = lambda raw: dict(self.ack(raw), localRevision=3)
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertFalse(self.clock.view()["enabled"])
+        self.assertEqual(self.clock.record["dispatch"]["receipt"], receipt)
+        self.assertEqual(self.agent.schedule["config"]["revision"], 3)
+        self.open()
+        self.control.acknowledge.side_effect = self.ack
+        self.poll()
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertFalse(self.clock.record["dispatch"]["receipt"])
+        self.assertFalse(self.clock.view()["blocked"])
+        self.assertEqual(self.control.acknowledge.call_args_list, [mock.call(receipt), mock.call(receipt)])
+        self.control.assignment.assert_not_called()
+        self.assertNotIn(receipt, json.dumps(self.app.view()))
+        self.open()
+        self.poll()
+        self.assertEqual(self.control.acknowledge.call_count, 2)
+        self.assertEqual(self.agent.apply_assignment.call_count, 1)
+        self.assertFalse(self.agent.passes)
+
+    def test_held_installation_for_a_paused_order_retries_without_an_extra_revision(self):
+        receipt = self.unacknowledged_stop(enabled=False)
+        self.control.acknowledge.side_effect = self.ack
+        self.poll()
+        self.control.acknowledge.assert_called_once_with(receipt)
+        self.control.assignment.assert_not_called()
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.assertEqual(self.agent.schedule["config"]["revision"], 2)
+        self.act("schedule-release")
+        self.open()
+        self.poll()
+        self.assertNotIn("heldRevision", self.clock.record["dispatch"])
+        self.assertFalse(self.clock.view()["enabled"])
+        self.assertEqual(self.clock.record["dispatch"]["floor"], 1)
+        self.assertFalse(self.agent.passes)
+
+    def test_held_installation_rejects_changed_pin_and_ends_at_expiry(self):
+        receipt = self.unacknowledged_stop()
+        pin = self.control.pin
+        self.control.pin = b"different policy"
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertEqual(self.clock.record["dispatch"]["receipt"], receipt)
+        self.control.pin = pin
+        with mock.patch("source_dispatch.time.time", return_value=self.now - 1):
+            self.poll()
+        self.control.acknowledge.assert_not_called()
+        with mock.patch("source_dispatch.time.time", return_value=self.now + 3600):
+            self.poll()
+        self.assertEqual(self.clock.error, "")
+        self.assertIsNone(self.clock.record["dispatch"]["receipt"])
+        self.assertNotIn("heldRevision", self.clock.record["dispatch"])
+        self.open()
+        self.poll()
+        self.control.assignment.assert_not_called()
+        self.control.acknowledge.assert_not_called()
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertFalse(self.agent.passes)
+
+    def test_held_installation_never_acks_a_different_order_or_clears_the_floor(self):
+        receipt = self.unacknowledged_stop()
+        self.control.acknowledge.side_effect = lambda raw: dict(self.ack(raw), orderDigest="e" * 64)
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertEqual(self.clock.record["dispatch"]["receipt"], receipt)
+        self.order(2)
+        self.act("schedule-release")
+        self.assertNotIn("heldRevision", self.clock.record["dispatch"])
+        self.open()
+        self.poll()
+        self.control.acknowledge.assert_called_once_with(receipt)
+        self.assertFalse(self.clock.view()["enabled"])
+        self.assertEqual(self.clock.record["dispatch"]["floor"], 2)
+        self.assertEqual(self.agent.apply_assignment.call_count, 1)
+        self.assertFalse(self.agent.passes)
+
     def test_start_on_admission_replays_receipt_and_keeps_marker_on_hold(self):
         self.delegate(allowImmediate="yes")
         self.assertIs(self.clock.view()["allowImmediate"], True)

@@ -25,6 +25,15 @@ import (
 // TestSourceOwnerStartOnAdmissionConsoleProcess exercises the private console
 // with the selected CLI, a real management registry and a separate receiver.
 func TestSourceOwnerStartOnAdmissionConsoleProcess(t *testing.T) {
+	checkSourceOwnerStartOnAdmission(t, false)
+}
+
+func TestSourcePausedAssignmentReplaysUnacceptedReceipt(t *testing.T) {
+	checkSourceOwnerStartOnAdmission(t, true)
+}
+
+func checkSourceOwnerStartOnAdmission(t *testing.T, paused bool) {
+	t.Helper()
 	if os.Getenv("OUTPOST_DISPATCH_NOW_FLOW") != "1" {
 		t.Skip("explicit owner start, selected CLI and admitted fixture root required")
 	}
@@ -69,35 +78,53 @@ func TestSourceOwnerStartOnAdmissionConsoleProcess(t *testing.T) {
 	type receiptRequest struct {
 		document []byte
 		lost     bool
+		accepted bool
 	}
 	receipts := make(chan receiptRequest, 16)
-	var returnReceipt atomic.Bool
+	var returnReceipt, sourceOffline atomic.Bool
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPut || r.URL.Path != prefix+"/receipt" {
+			if sourceOffline.Load() && peer.Identity(r.TLS.PeerCertificates[0]) == g.Source {
+				http.Error(w, "control unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			handler.ServeHTTP(w, r)
 			return
 		}
-		var upload bytes.Buffer
-		r.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.TeeReader(r.Body, &upload), r.Body}
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, r)
+		upload, err := io.ReadAll(io.LimitReader(r.Body, (8<<10)+1))
+		if err != nil {
+			t.Error("could not read the bounded receipt request")
+			http.Error(w, "unexpected receipt", http.StatusInternalServerError)
+			return
+		}
 		var request struct {
 			Format   string `json:"format"`
 			Document []byte `json:"document"`
 		}
-		if response.Code != http.StatusOK || storage.Decode(upload.Bytes(), &request, 8<<10) != nil ||
+		if storage.Decode(upload, &request, 8<<10) != nil ||
 			request.Format != "outpost-source-assignment-ack-1" || len(request.Document) == 0 {
-			t.Error("management did not accept the signed receipt")
+			t.Error("invalid receipt fixture request")
 			http.Error(w, "unexpected receipt", http.StatusInternalServerError)
 			return
 		}
 		lost := !returnReceipt.Load()
+		accepted := !lost || !paused
+		response := httptest.NewRecorder()
+		if accepted {
+			r.Body = io.NopCloser(bytes.NewReader(upload))
+			handler.ServeHTTP(response, r)
+			if response.Code != http.StatusOK {
+				t.Error("management did not accept the signed receipt")
+				http.Error(w, "unexpected receipt", http.StatusInternalServerError)
+				return
+			}
+		} else {
+			// The source loses management before this receipt reaches the
+			// registry. Owner reads remain available to prove no acceptance.
+			sourceOffline.Store(true)
+		}
 		if lost {
-			// The registry already committed the receipt. Close the actual
-			// TLS connection before any of the response reaches the source.
+			// Drop the TLS connection before sending any response bytes.
 			conn, _, err := http.NewResponseController(w).Hijack()
 			if err != nil {
 				t.Error("cannot interrupt the accepted receipt response")
@@ -107,7 +134,7 @@ func TestSourceOwnerStartOnAdmissionConsoleProcess(t *testing.T) {
 			_ = conn.Close()
 		}
 		select {
-		case receipts <- receiptRequest{document: request.Document, lost: lost}:
+		case receipts <- receiptRequest{document: request.Document, lost: lost, accepted: accepted}:
 		default:
 			t.Error("unexpected extra receipt uploads")
 		}
@@ -226,23 +253,32 @@ func TestSourceOwnerStartOnAdmissionConsoleProcess(t *testing.T) {
 		!queued.Enabled || !queued.StartNow || queued.IntervalMinutes != 15 || !storage.ID(queued.OrderDigest) {
 		t.Fatal("owner did not issue the exact pending start-on-admission order")
 	}
-	id := cycle("lost-reply", 145*time.Second)
+	firstStep := "lost-reply"
+	if paused {
+		firstStep = "unaccepted"
+	}
+	id := cycle(firstStep, 145*time.Second)
 	elapsed := time.Since(started)
 	if !storage.ID(id) || elapsed > 150*time.Second {
 		t.Fatalf("immediate first copy did not complete within 150 seconds: %s", elapsed)
 	}
 
 	schedule, head := local()
-	var applied management.SourceScheduleStatus
-	exchange("", nil, &applied)
-	queued.Phase, queued.AppliedUnix, queued.LocalRevision = "APPLIED", schedule.Config.AssignmentAppliedUnix, schedule.Config.Revision
+	applied := queued
+	applied.Phase, applied.AppliedUnix, applied.LocalRevision = "APPLIED", schedule.Config.AssignmentAppliedUnix, schedule.Config.Revision
+	var installed management.SourceScheduleStatus
+	exchange("", nil, &installed)
+	wantInstalled := applied
+	if paused {
+		wantInstalled = queued
+	}
 	want := Schedule{
 		Format: ScheduleFormat, Revision: 2, Enabled: true, IntervalSeconds: 900, RetrySeconds: 60, AttemptSeconds: 600,
 		StartUnix: applied.AppliedUnix, AssignmentService: serviceID, AssignmentPolicy: storage.Hash(policy),
 		AssignmentDigest: applied.OrderDigest, AssignmentRevision: applied.Revision, AssignmentAppliedUnix: applied.AppliedUnix,
 		AssignmentUntilUnix: applied.ExpiresUnix, AssignmentStartNow: true,
 	}
-	if applied != queued || schedule.Config != want || applied.AppliedUnix < applied.IssuedUnix ||
+	if installed != wantInstalled || schedule.Config != want || applied.AppliedUnix < applied.IssuedUnix ||
 		schedule.LastSequence != 1 || schedule.LastGeneration != id || schedule.Attempts != 1 ||
 		schedule.Phase != "READY" || schedule.Operation != "" || schedule.ErrorCode != "" || schedule.RetryUnix != 0 ||
 		!storage.ID(schedule.PassID) || schedule.LastCompletedUnix < applied.AppliedUnix ||
@@ -253,27 +289,53 @@ func TestSourceOwnerStartOnAdmissionConsoleProcess(t *testing.T) {
 		t.Fatal("capture or accepted receipt disagrees with the original assignment")
 	}
 
+	if paused {
+		if !sourceOffline.Load() || cycle("hold-offline", time.Minute) != id {
+			t.Fatal("local hold while disconnected changed the console generation")
+		}
+		exchange("", nil, &installed)
+		if installed != queued {
+			t.Fatal("registry acknowledged the blocked receipt before reconnection")
+		}
+		held, heldHead := local()
+		want := schedule.Config
+		want.Revision++
+		want.Enabled = false
+		if held.Config != want || held.Phase != "PAUSED" || held.LastSequence != 1 || held.LastGeneration != id ||
+			held.Attempts != 1 || held.LastCompletedUnix != schedule.LastCompletedUnix || heldHead.Operation != head.Operation {
+			t.Fatal("offline hold changed the original backup or installation scope")
+		}
+		schedule = held
+	}
+
 	var firstReceipt []byte
+	var droppedACKs int
 	for len(receipts) > 0 {
 		upload := <-receipts
-		if !upload.lost || firstReceipt != nil && !bytes.Equal(upload.document, firstReceipt) {
-			t.Fatal("source changed its receipt while the response was unavailable")
+		if !upload.lost || upload.accepted == paused || firstReceipt != nil && !bytes.Equal(upload.document, firstReceipt) {
+			t.Fatal("source changed its receipt or the transport crossed the wrong acceptance boundary")
 		}
 		firstReceipt = upload.document
+		droppedACKs++
 	}
-	if len(firstReceipt) == 0 {
-		t.Fatal("no receipt response was interrupted after acceptance")
+	if droppedACKs == 0 {
+		t.Fatal("the fixture did not interrupt a receipt response")
 	}
 
 	returnReceipt.Store(true)
-	if again := cycle("restart", 90*time.Second); again != id {
+	sourceOffline.Store(false)
+	restartStep := "restart"
+	if paused {
+		restartStep = "restart-held"
+	}
+	if again := cycle(restartStep, 90*time.Second); again != id {
 		t.Fatal("restart changed the console generation")
 	}
 	if len(receipts) != 1 {
 		t.Fatal("restart did not deliver the durable receipt exactly once")
 	}
 	replay := <-receipts
-	if replay.lost || !bytes.Equal(replay.document, firstReceipt) {
+	if replay.lost || !replay.accepted || !bytes.Equal(replay.document, firstReceipt) {
 		t.Fatal("restart did not resend the identical signed receipt")
 	}
 	final, accepted := local()
@@ -289,8 +351,19 @@ func TestSourceOwnerStartOnAdmissionConsoleProcess(t *testing.T) {
 		observation.OrderDigest != applied.OrderDigest || observation.OperationID != applied.OperationID ||
 		observation.LastGeneration != id || observation.LastSequence != 1 || observation.Attempts != 1 ||
 		observation.NextUnix != schedule.NextUnix || observation.LastCompletedUnix != schedule.LastCompletedUnix ||
-		observation.LocalRevision != schedule.Config.Revision || observation.Blocked || observation.Hold {
-		t.Fatal("management readback did not confirm the one original copy and cadence")
+		observation.LocalRevision != schedule.Config.Revision || observation.Hold != paused || observation.Enabled == paused ||
+		observation.Phase != schedule.Phase || !paused && observation.Blocked {
+		t.Fatal("management readback did not confirm the original copy and local hold separately from the ACK")
+	}
+	if paused {
+		if cycle("release", time.Minute) != id || cycle("restart-released", time.Minute) != id {
+			t.Fatal("releasing the local hold rearmed the already reviewed instruction")
+		}
+		released, releasedHead := local()
+		if released != schedule || releasedHead.Sequence != 1 || releasedHead.Generation != id ||
+			releasedHead.Operation != head.Operation || len(receipts) != 0 {
+			t.Fatal("release or restart changed the preserved capture or receipt")
+		}
 	}
 	resident, err := f.replica.Status(ctx)
 	must(t, err)
@@ -334,5 +407,9 @@ func TestSourceOwnerStartOnAdmissionConsoleProcess(t *testing.T) {
 	if !got.CheckpointMatch || got.Generation != id || got.Sequence != 1 || got.Restored.Files != 1 || !bytes.Equal(content, payload) {
 		t.Fatal("independent restore did not match the first scheduled copy")
 	}
-	t.Logf("SOURCE_DISPATCH_NOW_PASS intervalSeconds=900 elapsedMS=%d assignments=1 receipts=1 captures=1 restores=1", elapsed.Milliseconds())
+	if paused {
+		t.Logf("SOURCE_PAUSED_ACK_PASS assignments=1 droppedACKs=%d replayedACKs=1 receipts=1 holdObservations=1 floor=1 captures=1 restores=1", droppedACKs)
+	} else {
+		t.Logf("SOURCE_DISPATCH_NOW_PASS intervalSeconds=900 elapsedMS=%d assignments=1 receipts=1 captures=1 restores=1", elapsed.Milliseconds())
+	}
 }

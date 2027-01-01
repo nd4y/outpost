@@ -86,6 +86,8 @@ When a receiver is updating its slot registry, a new capture can retry the same 
 
 When rebuilding a replica from [external generations](docs/en/external-upload.md#complete-generations-and-recovery), Outpost downloads missing objects and verifies all content locally before publishing each generation. It can reuse local bytes across versions.
 
+A source can pause locally while its installation receipt is still on the way to management. When connectivity returns it can resend the same receipt and separately report the pause. Neither action starts another backup.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

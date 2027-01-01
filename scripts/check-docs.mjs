@@ -181,6 +181,13 @@ assert(
   consoleWorkflow.includes("grep -q '^--- PASS: TestSourceOwnerStartOnAdmissionConsoleProcess '"),
 );
 assert(consoleWorkflow.includes("SOURCE_DISPATCH_NOW_PASS intervalSeconds=900 elapsedMS="));
+assert(consoleWorkflow.includes("-run '^TestSourcePausedAssignmentReplaysUnacceptedReceipt$'"));
+assert(
+  consoleWorkflow.includes(
+    "grep -q '^--- PASS: TestSourcePausedAssignmentReplaysUnacceptedReceipt '",
+  ),
+);
+assert(consoleWorkflow.includes("SOURCE_PAUSED_ACK_PASS assignments=1 droppedACKs="));
 assert(consoleWorkflow.includes("export OUTPOST_DISPATCH_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProcess$'"));
 assert(consoleWorkflow.includes("-run '^TestSourceAssignmentRefusalConsoleProcess$'"));
@@ -197,6 +204,31 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-17", "REQ-18", "REQ-19", "REQ-37"],
+    "internal/sourceagent/dispatch_now_process_linux_test.go",
+    "TestSourcePausedAssignmentReplaysUnacceptedReceipt",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_interrupted_local_stop_keeps_installation_and_rejects_wrong_revision",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_held_installation_for_a_paused_order_retries_without_an_extra_revision",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_held_installation_rejects_changed_pin_and_ends_at_expiry",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_held_installation_never_acks_a_different_order_or_clears_the_floor",
+  ],
   [
     ["REQ-34", "REQ-36", "REQ-53"],
     "internal/generation/recovery_read_cost_linux_test.go",
