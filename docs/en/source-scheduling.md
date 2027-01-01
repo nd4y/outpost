@@ -54,6 +54,12 @@ The console hides the schedule panel when the service confirms that the selected
 
 `TestSourceAssignmentDispatchConsoleProcess` covers owner requests, authenticated policy and assignment delivery, ten console starts, a lost receipt response, a local hold and a later remote pause. It also checks review of a new policy, receipt recovery after restart and the revision barrier after release. It compares the signed observation with the owner's readback, checks rejection after a revision change and expects zero capture attempts. The separate two-version recovery test above checks actual backup and restore.
 
+### An accepted copy is ahead of the paused schedule
+
+Keep the local hold in place. If the receiver accepted a generation and the source saved its signed checkpoint before the scheduler stopped, the console can record that completion locally. Both sides of the comparison must identify the same pass, operation and direct profile. The agent checks the parent, generation, signed intent and receiver receipt. The source must have advanced by exactly one. Verify the last generation and the attempt count after reloading the console.
+
+An expired assignment still permits this local check. The check cannot start or resume a transfer, acknowledge a different order or lift the hold. A pending transfer, a changed writer, an unrelated ticket or incomplete evidence requires operator review. Preserve the source and schedule journals together. Older clients may leave an accepted generation waiting until a compatible reader returns.
+
 ### Renew a policy under local hold
 
 Use this procedure only for a managed direct profile whose last assignment is installed. It supports a higher signed policy revision with a new validity window. The start of the window may stay the same or move forward. The owner, grant, source, receiver, service, domain, destinations, permissions, limits and keys must stay the same. A service key change or a new grant needs separate provisioning. Extending the document alone cannot extend the grant or the domain's offline deadline.

@@ -93,6 +93,46 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 const requiredFlows = [
   [
     ["REQ-17", "REQ-19"],
+    "internal/sourceagent/paused_checkpoint_linux_test.go",
+    "TestSourceSchedulePausedReconcilesCommittedHeadBeforePolicyReview",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "internal/sourceagent/paused_checkpoint_linux_test.go",
+    "TestSourceSchedulePausedRejectsUnrelatedCheckpoint",
+  ],
+  [
+    ["REQ-18", "REQ-19"],
+    "internal/sourceagent/paused_checkpoint_linux_test.go",
+    "TestSourceSchedulePausedReconcilesExpiredAssignmentLocally",
+  ],
+  [
+    ["REQ-19", "REQ-45"],
+    "internal/sourceagent/paused_checkpoint_linux_test.go",
+    "TestSourceSchedulePausedRejectsFencedWriter",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "internal/sourceagent/paused_checkpoint_linux_test.go",
+    "TestSourceSchedulePausedReviewWaitsForLocalCheckpoint",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_schedule_agent.py",
+    "test_paused_pass_only_reconciles_matching_signed_operation",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
+    "scripts/test_source_dispatch.py",
+    "test_hold_reconciles_only_accepted_checkpoint_before_policy_review",
+  ],
+  [
+    ["REQ-19", "REQ-45"],
+    "scripts/test_source_dispatch.py",
+    "test_hold_cannot_reconcile_foreign_ticket_missing_binding_or_active_job",
+  ],
+  [
+    ["REQ-17", "REQ-19"],
     "internal/sourceagent/policy_review_linux_test.go",
     "TestSourcePolicyReviewPreservesHistoryAndReplaysDurableReceipt",
   ],

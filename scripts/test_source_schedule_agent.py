@@ -650,6 +650,43 @@ class SourceScheduleAgentTests(unittest.TestCase):
             self.agent.schedule_pass(self.config, head, pass_id=self.pass_id, reconcile_only=True)
         self.assertEqual(len(self.changes), 1)
 
+    def test_paused_pass_only_reconciles_matching_signed_operation(self):
+        self.agent.schedule_owned = True
+        config = dict(self.config, revision=3, enabled=False, startUnix=self.now + 900,
+                      assignmentService="9" * 64, assignmentPolicy="8" * 64,
+                      assignmentDigest="7" * 64, assignmentRevision=1, assignmentAppliedUnix=self.now,
+                      assignmentUntilUnix=self.now + 1)
+        self.status.update(config=config, phase="PAUSED", passID=self.pass_id, attempts=4, operation=self.operation)
+        write(self.schedule, self.status)
+        self.completed()
+        head = self.agent.schedule_head(0, "", allow_advance=True)
+        for actual, ticket, cfg, op, only in (
+                (head, self.pass_id, config, self.operation, False),
+                (dict(head, operation=self.operation), self.pass_id, config, self.operation, True),
+                (head, "8" * 64, config, self.operation, True),
+                (head, self.pass_id, dict(self.config, enabled=False), self.operation, True),
+                (head, self.pass_id, config, "0" * 64, True)):
+            self.status["operation"] = op
+            with self.assertRaises(RuntimeError):
+                self.agent.schedule_pass(cfg, actual, pass_id=ticket, reconcile_only=only)
+        self.assertEqual(self.changes, [])
+        self.status["operation"] = self.operation
+
+        def finish():
+            self.status.pop("operation")
+            self.status.update(lastSequence=1, lastGeneration=self.generation, lastCompletedUnix=self.now)
+
+        self.after_pass = finish
+        result = self.agent.schedule_pass(config, head, pass_id=self.pass_id, reconcile_only=True)
+        self.assertEqual(result["phase"], "PAUSED")
+        self.assertEqual(result["attempts"], 4)
+        self.assertEqual(self.changes[0][1], dict(format="outpost-source-schedule-pass-1", profile=self.profile,
+                                                 sequence=1, generation=self.generation, config=config,
+                                                 passID=self.pass_id, reconcileOnly=True))
+        with self.assertRaises(RuntimeError):
+            self.agent.schedule_pass(config, head, pass_id=self.pass_id, reconcile_only=True)
+        self.assertEqual(len(self.changes), 1)
+
     def test_pass_rechecks_result_and_cleans_up_temporary_input_on_failure(self):
         self.agent.schedule_owned = True
         write(self.schedule, self.status)

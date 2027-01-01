@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nd4y/outpost/internal/capture"
 	"github.com/nd4y/outpost/internal/ingress"
 	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
@@ -28,8 +29,10 @@ type SchedulePass struct {
 // request must never enter the retry path or reconcile a different head.
 func (a *Agent) RunSchedulePass(ctx context.Context, expected SchedulePass) (ScheduleStatus, error) {
 	var out ScheduleStatus
+	paused := !expected.Config.Enabled
 	if expected.Format != SchedulePassFormat || !storage.ID(expected.Profile) || !storage.ID(expected.PassID) || expected.Sequence == nil ||
-		!expected.Config.valid() || !expected.Config.Enabled || expected.Config.RelayAuthorityFile != "" || expected.Config.RelayAuthoritySHA256 != "" ||
+		!expected.Config.valid() || paused && (!expected.Config.managed() || !expected.ReconcileOnly) ||
+		expected.Config.RelayAuthorityFile != "" || expected.Config.RelayAuthoritySHA256 != "" ||
 		expected.Operation != "" && !storage.ID(expected.Operation) {
 		return out, ErrInvalid
 	}
@@ -52,10 +55,16 @@ func (a *Agent) RunSchedulePass(ctx context.Context, expected SchedulePass) (Sch
 	now := time.Now()
 	deadline := now.Add(time.Duration(expected.Config.AttemptSeconds) * time.Second)
 	if expected.Config.managed() {
-		if a.grant.Revision != a.anchor.Revision || now.Unix() < expected.Config.AssignmentAppliedUnix || now.Unix() >= expected.Config.AssignmentUntilUnix {
+		if a.grant.Revision != a.anchor.Revision || now.Unix() < expected.Config.AssignmentAppliedUnix {
 			return out, ingress.ErrDenied
 		}
-		if until := time.Unix(expected.Config.AssignmentUntilUnix, 0); until.Before(deadline) {
+		// Expiry stops execution. A paused owner may still account for a
+		// signed local result without starting or resuming any transfer.
+		if paused {
+			deadline = now.Add(2 * time.Second)
+		} else if until := time.Unix(expected.Config.AssignmentUntilUnix, 0); !now.Before(until) {
+			return out, ingress.ErrDenied
+		} else if until.Before(deadline) {
 			deadline = until
 		}
 	}
@@ -107,6 +116,11 @@ func (a *Agent) RunSchedulePass(ctx context.Context, expected SchedulePass) (Sch
 				if head.Phase != "COMPLETE" || head.Sequence == 0 || head.Sequence-1 != status.LastSequence {
 					return ErrScheduleChanged
 				}
+				if paused {
+					if err := a.checkPausedCheckpoint(status, head); err != nil {
+						return err
+					}
+				}
 				err = a.completeSchedule(wait, head, &expected)
 			} else {
 				if head.Sequence != status.LastSequence || head.Generation != status.LastGeneration {
@@ -131,6 +145,37 @@ func (a *Agent) RunSchedulePass(ctx context.Context, expected SchedulePass) (Sch
 		})
 	})
 	return out, err
+}
+
+// Both execution leases are held. The pass ID selects the signed attempt,
+// while the recorded operation and parent bind its exact direct capture.
+// completeSchedule rechecks the configuration under the control lock.
+func (a *Agent) checkPausedCheckpoint(status ScheduleStatus, head state) error {
+	if status.Phase != "PAUSED" || status.Operation == "" || head.Generation == status.LastGeneration ||
+		head.ObservedUnix < status.LastCompletedUnix {
+		return ErrScheduleChanged
+	}
+	intent, err := a.stateIntent(head)
+	if err != nil {
+		return err
+	}
+	if intent.Operation != status.Operation || intent.Parent != status.LastGeneration || intent.Ingress != a.grant.Ingress {
+		return ErrScheduleChanged
+	}
+	cp, err := capture.VerifyCheckpoint(head.Checkpoint, a.grant.Trust)
+	if err != nil {
+		return err
+	}
+	if cp.Operation != intent.Operation || cp.View != intent.Operation || cp.Receipt.VerifiedAt > head.ObservedUnix ||
+		!ingress.VerifyReceipt(cp.Receipt, intent, a.intentAuthority(head), head.Intent, a.b.Local.Owner) {
+		return ErrScheduleChanged
+	}
+	primary := capture.CopyReceipt{Target: intent.Ingress, Generation: head.Generation,
+		Verification: "ciphertext-readback", ObservedUnix: cp.Receipt.VerifiedAt}
+	if len(cp.Copies) != 1 || cp.Copies[0] != primary {
+		return ErrScheduleChanged
+	}
+	return nil
 }
 
 // The continuous loop handles this separately. A one-shot process can also

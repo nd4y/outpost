@@ -756,6 +756,70 @@ class SourceDispatchTests(unittest.TestCase):
         self.assertTrue(self.clock.view()["hold"])
         self.assertFalse(self.agent.passes)
 
+    def accepted_with_lost_schedule(self):
+        self.install()
+        ticket = "e" * 64
+        self.clock._save(inFlight=ticket)
+        self.agent.schedule.update(passID=ticket, operation="a" * 64, attempts=3)
+        self.agent.head.update(phase="COMPLETE", sequence=1, generation=fixture.digest(1), operation="",
+                               completedUnix=int(time.time()) - 17)
+        self.act("schedule-hold")
+        self.control.pin = b"changed policy"
+        self.control.assignment.reset_mock()
+        self.control.refresh.reset_mock()
+        self.control.refresh.return_value = False
+        return ticket
+
+    def test_hold_reconciles_only_accepted_checkpoint_before_policy_review(self):
+        ticket = self.accepted_with_lost_schedule()
+        self.agent.no_reply = True
+        paused = self.agent.schedule["config"]
+        self.open()
+        self.poll()
+        self.assertIsNotNone(self.clock.job)
+        self.clock.job.join(6)
+        self.assertFalse(self.clock.job.is_alive())
+        self.assertEqual(self.agent.passes, [(self.agent.head, True)])
+        self.assertEqual(self.clock.record["inFlight"], ticket)
+        self.agent.schedule.pop("operation")
+        self.open()
+        self.poll()
+        self.assertIsNone(self.clock.job)
+        self.assertIsNone(self.clock.record["inFlight"])
+        self.assertEqual(self.app.state["sequence"], 1)
+        self.assertEqual(self.app.state["generation"], fixture.digest(1))
+        self.assertEqual(len(self.app.state["history"]), 1)
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertFalse(self.clock.view()["enabled"])
+        self.assertEqual(self.clock.record["current"], paused)
+        self.assertEqual(self.clock.view()["attempts"], 3)
+        self.assertEqual(self.clock.error, "")
+        self.poll()
+        self.assertEqual(len(self.agent.passes), 1)
+        self.control.assignment.assert_not_called()
+        self.control.refresh.assert_not_called()
+
+    def test_hold_cannot_reconcile_foreign_ticket_missing_binding_or_active_job(self):
+        ticket = self.accepted_with_lost_schedule()
+        self.agent.schedule["passID"] = "2" * 64
+        self.poll()
+        self.assertEqual(self.clock.error, "CHECK_SOURCE")
+        self.agent.schedule["passID"] = ticket
+        self.agent.schedule.pop("operation")
+        self.poll()
+        self.assertEqual(self.clock.error, "CHECK_SOURCE")
+        self.agent.head.update(sequence=0, generation="", phase="ACTIVE", operation="a" * 64)
+        self.agent.schedule.update(operation="a" * 64)
+        self.poll()
+        self.assertTrue(self.clock.view()["pending"])
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertIsNone(self.clock.job)
+        self.assertEqual(self.clock.record["inFlight"], ticket)
+        self.assertEqual(self.app.state["sequence"], 0)
+        self.assertEqual(self.agent.passes, [])
+        self.control.refresh.assert_not_called()
+        self.control.assignment.assert_not_called()
+
     def test_release_cannot_record_an_unverified_revision(self):
         self.install()
         self.act("schedule-hold")

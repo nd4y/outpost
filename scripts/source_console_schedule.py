@@ -301,8 +301,14 @@ class ConsoleSchedule:
                 return
             reconcile = self._observe(status)
             self.error = ""
-            if not config["enabled"]:
+            local = (reconcile and not config["enabled"] and self.delegated and self.record["dispatch"]["hold"]
+                     and "assignmentDigest" in config)
+            if not config["enabled"] and not local:
                 return
+            if local:
+                require(status["phase"] == "PAUSED" and status.get("operation")
+                        and status.get("passID") == self.record["inFlight"] and self.record["inFlight"]
+                        and self.head["phase"] == "COMPLETE" and not self.head["operation"])
             due = max(status.get("retryUnix", 0), 0 if self.head["operation"] else status["nextUnix"])
             delay = due - int(time.time())
             if delay > 0 and not reconcile:
@@ -314,13 +320,14 @@ class ConsoleSchedule:
                 self.error = "IO_UNAVAILABLE"
                 self.check_at = time.monotonic() + config["retrySeconds"]
                 return
-            if not self.app.control.refresh():
-                self.error = "AUTHORITY_UNAVAILABLE"
-                return
-            if self.delegated:
-                self.dispatch.admit()
-            if not self.record["inFlight"]:
-                self._save(inFlight=secrets.token_hex(32))
+            if not local:
+                if not self.app.control.refresh():
+                    self.error = "AUTHORITY_UNAVAILABLE"
+                    return
+                if self.delegated:
+                    self.dispatch.admit()
+                if not self.record["inFlight"]:
+                    self._save(inFlight=secrets.token_hex(32))
             task = threading.Thread(target=run_pass,
                                     args=(self.agent, config, self.head, reconcile, self.record["inFlight"]),
                                     name="outpost-source-pass")

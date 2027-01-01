@@ -925,7 +925,11 @@ class Agent:
     def schedule_pass(self, config: dict, head: dict, *, pass_id, reconcile_only=False) -> dict:
         identifier(pass_id)
         config = validate_schedule_config(config).copy()
-        require(config["enabled"] and type(head) is dict and type(reconcile_only) is bool)
+        require(type(head) is dict and type(reconcile_only) is bool)
+        paused = not config["enabled"]
+        if paused:
+            require(reconcile_only and "assignmentDigest" in config and head["phase"] == "COMPLETE"
+                    and head["operation"] == "")
         seq = integer(head["sequence"], 0)
         integer(head["completedUnix"], 0)
         grant, path = self._schedule_scope()
@@ -933,6 +937,11 @@ class Agent:
         require(status is not None and status["config"] == config)
         if head["operation"] or reconcile_only:
             require(status.get("passID") == pass_id)
+        if paused:
+            require(status["phase"] == "PAUSED" and status.get("operation") and status["attempts"])
+            # schedule_head intentionally hides completed operation IDs. Match
+            # this attempt to the authenticated local state, never a request field.
+            require(self._schedule_state(grant).get("operation") == status["operation"])
         require(head == self.schedule_head(seq, head["generation"], allow_advance=False))
         # A committed head may precede the corresponding schedule write by
         # exactly one generation. Go reconciles that gap before starting work.
@@ -967,4 +976,9 @@ class Agent:
                     and result["lastGeneration"] == latest["generation"])
         if "operation" in result:
             require(result["operation"] == latest["operation"])
+        if paused:
+            require(result["phase"] == "PAUSED" and "operation" not in result
+                    and result["attempts"] == status["attempts"] and result.get("passID") == pass_id
+                    and result["lastSequence"] == seq and latest["phase"] == "COMPLETE"
+                    and latest["operation"] == status["operation"])
         return result

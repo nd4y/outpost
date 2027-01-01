@@ -1938,7 +1938,8 @@
         "internal/sourceagent/observation_linux.go",
         "internal/management/ui/app.js",
         "internal/sourceagent/policy_review_linux.go",
-        "scripts/source_console_agent.py"
+        "scripts/source_console_agent.py",
+        "internal/sourceagent/schedule_pass_linux.go"
       ],
       "checks": [
         {
@@ -2220,6 +2221,26 @@
         {
           "path": "scripts/test_source_schedule_ui.py",
           "name": "test_policy_review_rejects_stale_context_and_invalid_preview"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedReconcilesCommittedHeadBeforePolicyReview"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedRejectsUnrelatedCheckpoint"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedReviewWaitsForLocalCheckpoint"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_paused_pass_only_reconciles_matching_signed_operation"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_reconciles_only_accepted_checkpoint_before_policy_review"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -2251,7 +2272,8 @@
         "scripts/peer_recovery_console.py",
         "internal/generation/recovery_linux.go",
         "internal/worker/state_linux.go",
-        "internal/sourceagent/policy_review_linux.go"
+        "internal/sourceagent/policy_review_linux.go",
+        "internal/sourceagent/schedule_pass_linux.go"
       ],
       "checks": [
         {
@@ -2541,6 +2563,10 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_policy_change_expired_lost_reply_cannot_replay_or_arm"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedReconcilesExpiredAssignmentLocally"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -3983,10 +4009,42 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_policy_change_lost_reply_recovers_once_without_fetching_an_order"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedReconcilesCommittedHeadBeforePolicyReview"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedRejectsUnrelatedCheckpoint"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedReconcilesExpiredAssignmentLocally"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedRejectsFencedWriter"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedReviewWaitsForLocalCheckpoint"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_paused_pass_only_reconciles_matching_signed_operation"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_reconciles_only_accepted_checkpoint_before_policy_review"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_cannot_reconcile_foreign_ticket_missing_binding_or_active_job"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
-      "remaining": "The local source-schedule-pass command checks the reviewed profile, configuration, generation and pending operation. A signed passID binds that attempt to the local approval. After an interrupted update, the console can reconcile one signed successor without starting a new capture. Recovery after loss of the source journal still needs separate evidence. Installation, long-outage and complete process-level acceptance. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
+      "remaining": "A direct managed source on local hold can reconcile its signed COMPLETE checkpoint exactly one step ahead of its paused schedule, even after assignment expiry. It cannot admit or resume work in this path. The local source-schedule-pass command checks the reviewed profile, configuration, generation and pending operation. A signed passID binds that attempt to the local approval. After an interrupted update, the console can reconcile one signed successor without starting a new capture. Recovery after loss of the source journal still needs separate evidence. Installation, long-outage and complete process-level acceptance. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
     },
     {
       "id": "REQ-20",
@@ -12350,6 +12408,14 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_policy_change_unrelated_schedule_cannot_finish_local_transaction"
+        },
+        {
+          "path": "internal/sourceagent/paused_checkpoint_linux_test.go",
+          "name": "TestSourceSchedulePausedRejectsFencedWriter"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_hold_cannot_reconcile_foreign_ticket_missing_binding_or_active_job"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
