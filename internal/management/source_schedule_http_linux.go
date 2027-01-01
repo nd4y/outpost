@@ -18,7 +18,19 @@ func readSourceInput(w http.ResponseWriter, r *http.Request, target any, limit i
 		return err
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != len(keys) {
+	if json.Unmarshal(raw, &fields) != nil {
+		return ErrInvalid
+	}
+	if _, ok := target.(*SourceScheduleControl); ok {
+		var format string
+		if json.Unmarshal(fields["format"], &format) != nil {
+			return ErrInvalid
+		}
+		if format == sourceScheduleImmediate {
+			keys = append(keys, "startNow")
+		}
+	}
+	if len(fields) != len(keys) {
 		return ErrInvalid
 	}
 	for _, key := range keys {

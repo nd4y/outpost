@@ -18,9 +18,13 @@ from source_console_agent import (assignment_metadata, check_assignment, check_i
 from source_control import LIMIT, ObservationUnsupported
 
 
-def initial(service, minimum):
-    return dict(service=identifier(service), minimumMinutes=integer(minimum, 15, 525600),
-                hold=False, blocked=False, floor=0, transaction=None, receipt=None, acknowledged=False)
+def initial(service, minimum, *, allow_immediate=False):
+    require(type(allow_immediate) is bool)
+    state = dict(service=identifier(service), minimumMinutes=integer(minimum, 15, 525600),
+                 hold=False, blocked=False, floor=0, transaction=None, receipt=None, acknowledged=False)
+    if allow_immediate:
+        state["allowImmediate"] = True
+    return state
 
 
 def _refused_revision(state):
@@ -97,8 +101,11 @@ def _place(path, raw, expected, digest):
 
 def validate(record, authority):
     state = record["dispatch"]
-    require(type(state) is dict and set(state) - {"refused", "adoption"} == set(initial(authority, state["minimumMinutes"]))
+    require(type(state) is dict
+            and set(state) - {"refused", "adoption", "allowImmediate"} == set(initial(authority, state["minimumMinutes"]))
             and state["service"] == authority)
+    if "allowImmediate" in state:
+        require(state["allowImmediate"] is True)
     for name in ("hold", "blocked", "acknowledged"):
         require(type(state[name]) is bool)
     integer(state["floor"], 0, (1 << 53) - 1)
@@ -228,8 +235,9 @@ class Dispatch:
 
     def _save(self, *, schedule=None, **changes):
         updated = dict(self.state, **changes)
-        if "refused" in changes and changes["refused"] is None:
-            updated.pop("refused")
+        for optional in ("refused", "allowImmediate"):
+            if optional in changes and changes[optional] is None:
+                updated.pop(optional)
         if schedule or updated != self.state:
             self.clock._save(dispatch=updated, **(schedule or {}))
 
@@ -444,6 +452,9 @@ class Dispatch:
         if not pending:
             return
         order, digest = self._metadata(pending)
+        if order.get("startNow") and not self.state.get("allowImmediate"):
+            self._save(blocked=True)
+            raise ValueError("immediate source start requires local consent")
         config = self.clock.agent.schedule_status()["config"]
         if config == self.current:
             # The process stopped before a durable install. Fetch the current
@@ -461,13 +472,17 @@ class Dispatch:
 
     def _install(self, document):
         state = self.state
+        order, digest = self._metadata(document)
+        options = {}
+        if order.get("startNow"):
+            require(state.get("allowImmediate") is True)
+            options["allow_immediate"] = True
         # The prior config and document survive a process exit on either side
         # of the CLI call. No unverified data is copied into current.
         self._save(transaction=document, receipt=None, acknowledged=False, blocked=True)
         status, receipt = self.clock.agent.apply_assignment(
-            document, self.current, state["service"], state["minimumMinutes"])
+            document, self.current, state["service"], state["minimumMinutes"], **options)
         config = status["config"]
-        order, digest = self._metadata(document)
         self._successor(config)
         check_assignment(config, order, digest)
         check_installation(receipt, config, order)
@@ -506,7 +521,8 @@ class Dispatch:
         self._recover()
         self._pause()
 
-    def release(self):
+    def release(self, *, allow_immediate=False):
+        require(type(allow_immediate) is bool)
         self.proposal = None
         require(self.state["hold"] and self._change["pending"] is None)
         self.restore_policy()
@@ -537,7 +553,8 @@ class Dispatch:
         if self.state["receipt"] and floor == current:
             self._held_receipt()
             require(not self.state["receipt"])
-        self._save(hold=False, floor=floor, blocked=False, receipt=None, acknowledged=False, refused=None)
+        self._save(hold=False, floor=floor, blocked=False, receipt=None, acknowledged=False, refused=None,
+                   allowImmediate=True if allow_immediate else None)
         self.offline = False
 
     def poll(self):
@@ -679,7 +696,7 @@ class Dispatch:
             if time.time() < self.proposal[1]["expiresUnix"]:
                 extra["policyReview"] = self.proposal[1].copy()
         return dict(delegated=True, minimumMinutes=state["minimumMinutes"], hold=state["hold"],
-                    policyReviewAvailable=available, policyPending=self._change["pending"] is not None, **extra,
+                    allowImmediate=state.get("allowImmediate", False), policyReviewAvailable=available, policyPending=self._change["pending"] is not None, **extra,
                     observationState=delivery, observationUnix=stamp,
                     assignmentRevision=current.get("assignmentRevision", 0),
                     assignmentUntilUnix=current.get("assignmentUntilUnix", 0),

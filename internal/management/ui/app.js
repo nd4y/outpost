@@ -789,6 +789,7 @@ async function controlReportPull(choice) {
   else renderReportPull();
 }
 const scheduleWrites = new Map();
+let immediateScheduleConfirmation = null;
 const schedulePhases = {
   NONE: "scheduleNone",
   PENDING: "schedulePending",
@@ -816,6 +817,7 @@ const scheduleFields = new Set([
   "localRevision",
   "refusalReason",
   "minimumMinutes",
+  "startNow",
 ]);
 const scheduleTime = (n) => Number.isSafeInteger(n) && n > 0 && n <= 2 ** 40;
 const scheduleInterval = (n) => Number.isInteger(n) && n >= 15 && n <= 525600;
@@ -852,8 +854,12 @@ function scheduleGrant(s, includeExpired = false) {
     : null;
 }
 function checkedSchedule(result, s, grant, policy) {
+  const immediate = result?.format === "outpost-source-schedule-status-2";
   if (
-    result?.format !== "outpost-source-schedule-status-1" ||
+    (!immediate && result?.format !== "outpost-source-schedule-status-1") ||
+    (immediate
+      ? result.startNow !== true || result.enabled !== true || result.phase === "NONE"
+      : Object.hasOwn(result, "startNow")) ||
     Object.keys(result).some((key) => !scheduleFields.has(key)) ||
     !samePullScope(result, s) ||
     result.source !== grant.node ||
@@ -946,6 +952,7 @@ function sameScheduleOrder(a, b) {
     "issuedUnix",
     "intervalMinutes",
     "enabled",
+    "startNow",
     "refusalReason",
     "minimumMinutes",
   ].every((key) => a[key] === b[key]);
@@ -955,12 +962,45 @@ function resetScheduleForm(status, draft = null) {
   const keep =
     draft && draft.actor === state.session?.actor && sameScheduleOrder(draft.status, status);
   $("schedule-mode").value = keep ? draft.mode : "";
+  $("schedule-first-start").value = "interval";
   $("schedule-minutes").value = keep
     ? draft.minutes
     : status?.phase === "REFUSED"
       ? ""
       : String(status?.intervalMinutes || 1440);
+  clearScheduleConfirmation();
+}
+function clearScheduleConfirmation() {
   $("schedule-confirm").checked = false;
+  immediateScheduleConfirmation = null;
+}
+function scheduleCanStartNow(status) {
+  return (
+    status?.phase === "NONE" ||
+    status?.phase === "REFUSED" ||
+    (status?.phase === "APPLIED" && !status.enabled)
+  );
+}
+function renderScheduleStart(status) {
+  const enabled = $("schedule-mode").value === "enable";
+  const start = $("schedule-first-start");
+  const allowed = scheduleCanStartNow(status);
+  $("schedule-first-start-label").hidden = !enabled;
+  start.disabled = !enabled || $("schedule-mode").disabled;
+  $("schedule-first-start-now").disabled = !allowed;
+  if ((!enabled || !allowed) && start.value !== "interval") {
+    start.value = "interval";
+    clearScheduleConfirmation();
+  }
+  const help = $("schedule-first-start-help");
+  help.hidden = !enabled || (allowed && start.value !== "now");
+  const guidance = help.hidden
+    ? ""
+    : tr(allowed ? "scheduleStartNowHelp" : "scheduleStartNeedsPause");
+  if (help.textContent !== guidance) help.textContent = guidance;
+  $("schedule-confirm-text").textContent = tr(
+    enabled && allowed && start.value === "now" ? "scheduleConfirmNow" : "scheduleConfirm",
+  );
 }
 const observationPhases = {
   READY: "observationReady",
@@ -1158,7 +1198,7 @@ async function loadSourceObservation(view, s, signal) {
   renderSourceObservation();
 }
 
-// Only a fresh capture waits a full interval. A pending operation may resume
+// Use the requested timing for fresh work. A pending operation may resume
 // sooner, so timing guidance must never disable submission or change consent.
 function renderFirstStart(order, now) {
   const due = $("schedule-first-due");
@@ -1168,13 +1208,15 @@ function renderFirstStart(order, now) {
     delete due.dataset.unix;
     delete due.dataset.state;
   } else {
-    const first = order.appliedUnix + order.intervalMinutes * 60;
-    const late = first >= order.expiresUnix;
+    const first = order.appliedUnix + (order.startNow ? 0 : order.intervalMinutes * 60);
+    const late = !order.startNow && first >= order.expiresUnix;
     due.dataset.unix = String(first);
-    due.dataset.state = late ? "insufficient" : "possible";
+    due.dataset.state = order.startNow ? "requested" : late ? "insufficient" : "possible";
     const message =
-      tr("scheduleFirstDue").replace("{time}", date(first)) +
-      (late ? " " + tr("scheduleFirstWarning") : "");
+      tr(order.startNow ? "scheduleFirstDueNow" : "scheduleFirstDue").replace(
+        "{time}",
+        date(first),
+      ) + (late ? " " + tr("scheduleFirstWarning") : "");
     if (due.textContent !== message) due.textContent = message;
   }
 
@@ -1183,6 +1225,7 @@ function renderFirstStart(order, now) {
   const cutoff =
     order &&
     $("schedule-mode").value === "enable" &&
+    $("schedule-first-start").value === "interval" &&
     scheduleInterval(minutes) &&
     minutes >= (order.minimumMinutes ?? 15)
       ? order.expiresUnix - minutes * 60
@@ -1267,7 +1310,7 @@ function renderSchedule() {
     $(id).disabled = blocked;
   $("schedule-send").setAttribute("aria-disabled", String(blocked));
   $("schedule-refresh").setAttribute("aria-disabled", String(Boolean(view.busy || view.expired)));
-  $("schedule-confirm-text").textContent = tr("scheduleConfirm");
+  renderScheduleStart(p);
   message.dataset.level = issue || (refused && !view.busy) ? "error" : "info";
   const status = tr(issue || view.busy || schedulePhases[p?.phase] || "pullInvalid");
   message.textContent = refused ? status.replace("{minutes}", interval.min) : status;
@@ -1294,6 +1337,11 @@ function renderSchedule() {
       ["operationId", p.operationId],
       ["scheduleIssued", date(p.issuedUnix)],
     );
+    if (p.enabled)
+      rows.push([
+        "scheduleStartMode",
+        tr(p.startNow ? "scheduleStartNow" : "scheduleStartInterval"),
+      ]);
     if (p.phase === "APPLIED")
       rows.push(["scheduleInstalled", date(p.appliedUnix)], ["scheduleLocal", p.localRevision]);
     if (refused) rows.push(["scheduleMinimum", p.minimumMinutes]);
@@ -1349,13 +1397,20 @@ async function sendSourceSchedule() {
     key = scopeKey();
   const p = view?.status;
   const mode = $("schedule-mode").value,
+    firstStart = $("schedule-first-start").value,
     minutes = Number($("schedule-minutes").value);
+  const startNow = mode === "enable" && firstStart === "now";
   if (
     !p ||
     view.busy ||
     view.error ||
     view.expired ||
     !["enable", "pause"].includes(mode) ||
+    (mode === "enable" && !["interval", "now"].includes(firstStart)) ||
+    (startNow &&
+      (!scheduleCanStartNow(p) ||
+        immediateScheduleConfirmation?.status !== p ||
+        immediateScheduleConfirmation.minutes !== minutes)) ||
     !scheduleInterval(minutes) ||
     (p.phase === "REFUSED" && minutes < p.minimumMinutes) ||
     !$("schedule-confirm").checked
@@ -1373,7 +1428,8 @@ async function sendSourceSchedule() {
     currentJournal(source);
   if (!current() || p.expiresUnix * 1000 <= Date.now()) return renderSchedule();
   const body = {
-    format: "outpost-source-schedule-control-1",
+    format: startNow ? "outpost-source-schedule-control-2" : "outpost-source-schedule-control-1",
+    ...(startNow ? { startNow: true } : {}),
     operationId: newID(),
     expectedRevision: p.revision,
     source: p.source,
@@ -1386,7 +1442,7 @@ async function sendSourceSchedule() {
   const check = (r) => checkedSchedule(r, s, view.grant, view.policy);
   view.observation = null;
   view.busy = "pullPending";
-  $("schedule-confirm").checked = false;
+  clearScheduleConfirmation();
   renderSchedule();
   const send = async () => {
     try {
@@ -1402,7 +1458,11 @@ async function sendSourceSchedule() {
         if (!current()) return;
         const latest = check(await api(url, { signal }));
         if (!current()) return;
-        if (!sameScheduleOrder(latest, p) || p.expiresUnix * 1000 <= Date.now())
+        if (
+          !sameScheduleOrder(latest, p) ||
+          (startNow && !scheduleCanStartNow(latest)) ||
+          p.expiresUnix * 1000 <= Date.now()
+        )
           throw new Error("CONFLICT");
         view.operation = body.operationId;
         let result;
@@ -1425,6 +1485,7 @@ async function sendSourceSchedule() {
           saved.expiresUnix !== p.expiresUnix ||
           saved.revision !== p.revision + 1 ||
           saved.enabled !== body.enabled ||
+          saved.startNow !== body.startNow ||
           saved.intervalMinutes !== minutes
         )
           throw new Error("INVALID");
@@ -5502,12 +5563,23 @@ on("pull-collect", "click", () => controlReportPull("collect"));
 on("pull-toggle", "click", () => controlReportPull("toggle"));
 on("schedule-refresh", "click", loadSourceSchedule);
 on("schedule-form", "submit", sendSourceSchedule);
-for (const id of ["schedule-mode", "schedule-minutes"]) {
+for (const id of ["schedule-mode", "schedule-minutes", "schedule-first-start"]) {
   $(id).addEventListener("input", () => {
-    $("schedule-confirm").checked = false;
+    if (id === "schedule-mode") $("schedule-first-start").value = "interval";
+    clearScheduleConfirmation();
+    renderScheduleStart(state.schedule?.status);
     checkScheduleDeadline();
   });
 }
+$("schedule-confirm").addEventListener("change", () => {
+  immediateScheduleConfirmation =
+    $("schedule-confirm").checked &&
+    $("schedule-mode").value === "enable" &&
+    $("schedule-first-start").value === "now" &&
+    scheduleCanStartNow(state.schedule?.status)
+      ? { status: state.schedule.status, minutes: $("schedule-minutes").valueAsNumber }
+      : null;
+});
 $("coverage-generation").addEventListener("input", clearCoverage);
 on("generation-coverage", "submit", checkCopies);
 on("kind", "change", () => {

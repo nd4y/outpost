@@ -4198,7 +4198,7 @@
       "post": {
         "operationId": "setSourceSchedule",
         "summary": "Assign an interval or pause an enrolled source",
-        "description": "Owner only. Match the exact policy, source, profile and previous revision. Repeating the current operation with identical input returns the same desired revision. Source approval is independent.",
+        "description": "Owner only. Match the exact policy, source, profile and previous revision. Repeating the current operation with identical input returns the same desired revision. Source approval is independent. Version 1 schedules the first backup one interval after application. Version 2 requires enabled and startNow set to true and is allowed only with no current assignment, after an applied pause or after refusal. An identical retry is idempotent. Local consent, pause, minimum interval and grant validity still apply.",
         "x-required-roles": ["owner"],
         "parameters": [
           {
@@ -9400,7 +9400,7 @@
         ],
         "properties": {
           "format": {
-            "const": "outpost-source-schedule-control-1"
+            "enum": ["outpost-source-schedule-control-1", "outpost-source-schedule-control-2"]
           },
           "operationId": {
             "$ref": "#/components/schemas/ID"
@@ -9426,8 +9426,36 @@
             "type": "integer",
             "minimum": 15,
             "maximum": 525600
+          },
+          "startNow": {
+            "const": true,
+            "description": "Only in version 2. Make the first backup eligible on local application, subject to the source hold, grant and minimum interval. This request is not a completion receipt."
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "outpost-source-schedule-control-2"
+                }
+              }
+            },
+            "then": {
+              "required": ["startNow"],
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": ["startNow"]
+              }
+            }
+          }
+        ]
       },
       "SourceScheduleStatus": {
         "type": "object",
@@ -9449,7 +9477,7 @@
         ],
         "properties": {
           "format": {
-            "const": "outpost-source-schedule-status-1"
+            "enum": ["outpost-source-schedule-status-1", "outpost-source-schedule-status-2"]
           },
           "tenant": {
             "$ref": "#/components/schemas/ID"
@@ -9523,6 +9551,10 @@
             "type": "integer",
             "minimum": 16,
             "maximum": 525600
+          },
+          "startNow": {
+            "const": true,
+            "description": "Only in version 2. Make the first backup eligible on local application, subject to the source hold, grant and minimum interval. This request is not a completion receipt."
           }
         },
         "allOf": [
@@ -9621,9 +9653,31 @@
                 ]
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "outpost-source-schedule-status-2"
+                }
+              }
+            },
+            "then": {
+              "required": ["startNow"],
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": ["startNow"]
+              }
+            }
           }
         ],
-        "description": "Owner view of the current assignment. NONE retains the last revision even after policy changes. For a current order, enabled and intervalMinutes describe the requested schedule. Only APPLIED confirms installation. REFUSED reports the source's signed local minimum, which must strictly exceed intervalMinutes. The service checks that comparison against the exact order. No phase proves a backup."
+        "description": "Owner view of the current assignment. NONE retains the last revision even after policy changes. For a current order, enabled and intervalMinutes describe the requested schedule. Only APPLIED confirms installation. REFUSED reports the source's signed local minimum, which must strictly exceed intervalMinutes. The service checks that comparison against the exact order. No phase proves a backup. A version 2 status retains the explicit first-run request, including on refusal. Only the applied status can supply its local application time."
       },
       "SourceAssignment": {
         "type": "object",
@@ -9649,7 +9703,7 @@
         ],
         "properties": {
           "format": {
-            "const": "outpost-source-assignment-1"
+            "enum": ["outpost-source-assignment-1", "outpost-source-assignment-2"]
           },
           "service": {
             "$ref": "#/components/schemas/ID"
@@ -9712,8 +9766,37 @@
             "contentEncoding": "base64",
             "minLength": 88,
             "maxLength": 88
+          },
+          "startNow": {
+            "const": true,
+            "description": "Only in version 2. Make the first backup eligible on local application, subject to the source hold, grant and minimum interval. This request is not a completion receipt."
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "outpost-source-assignment-2"
+                }
+              }
+            },
+            "then": {
+              "required": ["startNow"],
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": ["startNow"]
+              }
+            }
+          }
+        ],
+        "description": "Signed service order. Version 1 waits one full interval after application. Version 2 signs startNow and enabled as true under its distinct format. Receipt and refusal reference the digest of the complete signed order."
       },
       "SourceAssignmentDelivery": {
         "type": "object",

@@ -165,6 +165,28 @@ class ScheduleConsoleTests(unittest.TestCase):
         self.clock.job.join(6)
         self.assertFalse(self.clock.job.is_alive())
 
+    def test_only_delegation_and_hold_release_forward_explicit_immediate_permission(self):
+        with mock.patch.object(self.clock, "act") as dispatch:
+            for action, extra in (("schedule-delegate", dict(intervalMinutes="15")), ("schedule-release", {})):
+                for value in ("YES", "no", "true", "", " yes ", True, 1, None):
+                    with self.subTest(action=action, value=value):
+                        with self.assertRaises((ValueError, KeyError)):
+                            self.act(action, allowImmediate=value, **extra)
+                for opt_in in ({}, dict(allowImmediate="yes")):
+                    form = self.form(action, **extra, **opt_in)
+                    self.app.act(form)
+                    dispatch.assert_called_once_with(form, attempt_seconds=600)
+                    dispatch.reset_mock()
+            for action, extra in (
+                    ("capture", {}), ("schedule-create", dict(intervalMinutes="15")),
+                    ("schedule-enable", dict(intervalMinutes="15")), ("schedule-pause", {}),
+                    ("schedule-adopt", {}), ("schedule-hold", {}), ("schedule-review-policy", {}),
+                    ("schedule-apply-policy", dict(approval="a" * 64))):
+                with self.subTest(action=action):
+                    with self.assertRaises((ValueError, KeyError)):
+                        self.act(action, allowImmediate="yes", **extra)
+            dispatch.assert_not_called()
+
     def test_schedule_review_is_explicit_paused_and_replay_safe(self):
         before = self.form("schedule-create", intervalMinutes="1440")
         for extra in (dict(confirm="no"), dict(lang="other"), dict(token="wrong"),

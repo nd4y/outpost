@@ -2293,7 +2293,9 @@
         "internal/sourceagent/manual_renewal_linux.go",
         "scripts/source_console_schedule.py",
         "internal/sourceagent/schedule_renewal_linux.go",
-        "scripts/source_console.py"
+        "scripts/source_console.py",
+        "internal/management/source_schedule_http_linux.go",
+        "internal/sourceorder/order.go"
       ],
       "checks": [
         {
@@ -2915,6 +2917,54 @@
         {
           "path": "scripts/test_source_schedule_adoption_ui.py",
           "name": "test_adoption_is_a_separate_confirmed_choice_with_read_only_terms"
+        },
+        {
+          "path": "internal/management/source_schedule_now_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPStartNowSurvivesRestart"
+        },
+        {
+          "path": "internal/sourceagent/assignment_now_linux_test.go",
+          "name": "TestImmediateAssignmentAppliesOnceAndRetainsIntervalAcrossReopen"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_now_process_linux_test.go",
+          "name": "TestSourceOwnerStartOnAdmissionConsoleProcess"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_start_on_admission_requires_explicit_v2_and_matching_config"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_replays_receipt_and_keeps_marker_on_hold"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_config_marker_is_true_and_managed_only"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_older_consent_blocks_start_on_admission_and_preserves_minimum_refusal"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_release_opt_in_only_allows_a_higher_start_on_admission_revision"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_transaction_recovers_only_with_local_consent"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegate_immediate_permission_is_explicit_and_never_preselected"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_only_delegation_and_hold_release_forward_explicit_immediate_permission"
+        },
+        {
+          "path": "internal/sourceagent/assignment_now_linux_test.go",
+          "name": "TestImmediateAssignmentKeepsFailureRetryAcrossHold"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -3479,6 +3529,34 @@
         {
           "path": "scripts/test_source_schedule_adoption.py",
           "name": "test_still_local_after_crash_before_commit_and_held_after_lost_reply"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_now_process_linux_test.go",
+          "name": "TestSourceOwnerStartOnAdmissionConsoleProcess"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_start_on_admission_requires_explicit_v2_and_matching_config"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_replays_receipt_and_keeps_marker_on_hold"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_config_marker_is_true_and_managed_only"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_older_consent_blocks_start_on_admission_and_preserves_minimum_refusal"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_release_opt_in_only_allows_a_higher_start_on_admission_revision"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_transaction_recovers_only_with_local_consent"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -9532,7 +9610,10 @@
         "cmd/outpost/restore_progress_linux.go",
         "scripts/recovery_child.py",
         "internal/management/retention_coverage_linux.go",
-        "internal/management/domain_policy_linux.go"
+        "internal/management/domain_policy_linux.go",
+        "internal/management/source_schedule_linux.go",
+        "internal/sourceorder/order.go",
+        "internal/sourceagent/assignment_linux.go"
       ],
       "checks": [
         {
@@ -10758,10 +10839,54 @@
         {
           "path": "scripts/test_source_schedule_adoption_ui.py",
           "name": "test_adoption_requires_an_explicit_offer_and_an_eligible_local_schedule"
+        },
+        {
+          "path": "internal/management/source_schedule_now_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPStartNowSurvivesRestart"
+        },
+        {
+          "path": "internal/management/source_schedule_now_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPRejectsInvalidStartNow"
+        },
+        {
+          "path": "internal/sourceagent/assignment_now_linux_test.go",
+          "name": "TestImmediateAssignmentAppliesOnceAndRetainsIntervalAcrossReopen"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_now_process_linux_test.go",
+          "name": "TestSourceOwnerStartOnAdmissionConsoleProcess"
+        },
+        {
+          "path": "scripts/test_source_schedule_agent.py",
+          "name": "test_start_on_admission_requires_explicit_v2_and_matching_config"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_replays_receipt_and_keeps_marker_on_hold"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_config_marker_is_true_and_managed_only"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_older_consent_blocks_start_on_admission_and_preserves_minimum_refusal"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_release_opt_in_only_allows_a_higher_start_on_admission_revision"
+        },
+        {
+          "path": "scripts/test_source_dispatch.py",
+          "name": "test_start_on_admission_transaction_recovers_only_with_local_consent"
+        },
+        {
+          "path": "internal/sourceagent/assignment_now_linux_test.go",
+          "name": "TestImmediateAssignmentKeepsFailureRetryAcrossHold"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "Before dispatch, an owner can see when the first fresh capture cannot fit within the current authorization. An applied schedule does not prove a successful capture. An owner can prepare a local restore on a current trusted holder from a generation coverage result. The operator must select the destination preset and scope on that node and confirm separately. The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "An owner can request the first run on signed order application. The source must have explicitly permitted this at delegation or when releasing a hold. Applied receipts prove installation. Check the source observation, receiver coverage and restore independently. Before dispatch, an owner can see when the first fresh capture cannot fit within the current authorization. An applied schedule does not prove a successful capture. An owner can prepare a local restore on a current trusted holder from a generation coverage result. The operator must select the destination preset and scope on that node and confirm separately. The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -15465,6 +15590,14 @@
         {
           "path": "internal/management/latest_logical_browser_linux_test.go",
           "name": "TestManagementLatestLogicalBrowserFixture"
+        },
+        {
+          "path": "internal/management/source_schedule_now_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPStartNowSurvivesRestart"
+        },
+        {
+          "path": "internal/management/source_schedule_now_http_linux_test.go",
+          "name": "TestSourceScheduleHTTPRejectsInvalidStartNow"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -17099,6 +17232,10 @@
         {
           "path": "cmd/outpost/btrfs_capacity_linux_test.go",
           "name": "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport"
+        },
+        {
+          "path": "internal/sourceagent/dispatch_now_process_linux_test.go",
+          "name": "TestSourceOwnerStartOnAdmissionConsoleProcess"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -18436,6 +18573,14 @@
         {
           "path": "cmd/outpost/btrfs_capacity_linux_test.go",
           "name": "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport"
+        },
+        {
+          "path": "scripts/test_source_schedule_ui.py",
+          "name": "test_delegate_immediate_permission_is_explicit_and_never_preselected"
+        },
+        {
+          "path": "scripts/test_source_schedule_console.py",
+          "name": "test_only_delegation_and_hold_release_forward_explicit_immediate_permission"
         }
       ],
       "acceptance": ["AT-31"],

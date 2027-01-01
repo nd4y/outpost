@@ -99,6 +99,16 @@ class ScheduleUITests(unittest.TestCase):
             self.assertEqual(fields["approval"], dict(type="hidden", name="approval", value=approval))
         if start_now:
             expected.append("startNow")
+        if action in ("schedule-delegate", "schedule-release"):
+            expected.append("allowImmediate")
+            opt_in = fields["allowImmediate"]
+            prefix = "delegate" if action == "schedule-delegate" else "schedule"
+            self.assertEqual(opt_in, dict(type="checkbox", id=f"{prefix}-allow-immediate",
+                                          name="allowImmediate", value="yes",
+                                          **{"aria-describedby": f"{prefix}-allow-immediate-help"}))
+            self.assertEqual(html.count(f'id="{opt_in["id"]}"'), 1)
+            self.assertEqual(html.count(f'id="{opt_in["aria-describedby"]}"'), 1)
+            self.assertIn(f'<label class="confirm" for="{opt_in["id"]}">', html)
         if minutes is not None:
             expected.append("intervalMinutes")
             number = fields["intervalMinutes"]
@@ -329,6 +339,29 @@ class ScheduleUITests(unittest.TestCase):
             custom = page(lang, "ABSENT", authority=SERVICE, intervalMinutes=120, minimumMinutes=15)
             self.check_form(custom, lang, "schedule-create", 120)
             self.check_form(custom, lang, "schedule-delegate", 15)
+
+    def test_delegate_immediate_permission_is_explicit_and_never_preselected(self):
+        for lang, title, allowed, disallowed, change in (
+                ("ru", "Немедленный запуск по расписанию центра", "Разрешён", "Запрещён",
+                 "Для запуска понадобится новая редакция из центра."),
+                ("en", "Immediate start by the management service", "Allowed", "Disallowed",
+                 "A new schedule revision from the service is required.")):
+            for snapshot, value in (({}, disallowed), (dict(allowImmediate=False), disallowed),
+                                    (dict(allowImmediate="yes"), disallowed), (dict(allowImmediate=True), allowed)):
+                with self.subTest(lang=lang, snapshot=snapshot):
+                    offer = page(lang, "ABSENT", authority=SERVICE, **snapshot)
+                    self.check_form(offer, lang, "schedule-delegate", 1440)
+                    self.assertIn(f"<p>{title} - {value}.</p>", offer)
+                    self.assertEqual(offer.count('name="allowImmediate"'), 1)
+                    for held in (False, True):
+                        html = page(lang, "PAUSED", **delegation(hold=held, **snapshot))
+                        self.assertIn(f"<dt>{title}</dt><dd>{value}</dd>", html)
+                        self.assertIn(change, html)
+                        self.check_form(html, lang, "schedule-release" if held else "schedule-hold")
+                        self.assertEqual(html.count('name="allowImmediate"'), int(held))
+            transfer = page(lang, "PAUSED", authority=SERVICE, adoptionAvailable=True, allowImmediate=True)
+            self.assertIn("schedule-adopt", Forms(transfer).actions())
+            self.assertNotIn('name="allowImmediate"', transfer)
 
     def test_delegation_requires_authority_and_absent_local_schedule(self):
         for lang in ("ru", "en"):

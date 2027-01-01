@@ -16,6 +16,12 @@ import (
 // registry events. They share registry admission and its atomic commit.
 const maxSourceAssignments = 256
 
+const (
+	sourceScheduleControl         = "outpost-source-schedule-control-1"
+	sourceScheduleImmediate       = "outpost-source-schedule-control-2"
+	sourceScheduleImmediateStatus = "outpost-source-schedule-status-2"
+)
+
 type SourceScheduleControl struct {
 	Format              string `json:"format"`
 	OperationID         string `json:"operationId"`
@@ -25,10 +31,13 @@ type SourceScheduleControl struct {
 	ConfigurationDigest string `json:"configurationDigest"`
 	Enabled             bool   `json:"enabled"`
 	IntervalMinutes     int64  `json:"intervalMinutes"`
+	StartNow            bool   `json:"startNow,omitempty"`
 }
 
 func (c SourceScheduleControl) valid() bool {
-	return c.Format == "outpost-source-schedule-control-1" && storage.ID(c.OperationID) &&
+	validMode := c.Format == sourceScheduleControl && !c.StartNow ||
+		c.Format == sourceScheduleImmediate && c.StartNow && c.Enabled
+	return validMode && storage.ID(c.OperationID) &&
 		safe(c.ExpectedRevision) && storage.ID(c.Source) && storage.ID(c.Profile) && storage.ID(c.ConfigurationDigest) &&
 		c.IntervalMinutes >= 15 && c.IntervalMinutes <= 525600
 }
@@ -47,6 +56,7 @@ type SourceScheduleStatus struct {
 	Phase               string `json:"phase"`
 	Enabled             bool   `json:"enabled"`
 	IntervalMinutes     int64  `json:"intervalMinutes"`
+	StartNow            bool   `json:"startNow,omitempty"`
 	OperationID         string `json:"operationId,omitempty"`
 	OrderDigest         string `json:"orderDigest,omitempty"`
 	IssuedUnix          int64  `json:"issuedUnix,omitempty"`
@@ -70,9 +80,19 @@ type sourceAssignment struct {
 
 func (a sourceAssignment) control() SourceScheduleControl {
 	o := a.Order
-	return SourceScheduleControl{Format: "outpost-source-schedule-control-1", OperationID: o.OperationID,
+	format := sourceScheduleControl
+	if o.StartNow {
+		format = sourceScheduleImmediate
+	}
+	return SourceScheduleControl{Format: format, StartNow: o.StartNow, OperationID: o.OperationID,
 		ExpectedRevision: o.Revision - 1, Source: o.Source, Profile: o.Profile, ConfigurationDigest: o.ConfigurationDigest,
 		Enabled: o.Enabled, IntervalMinutes: o.IntervalMinutes}
+}
+
+// A fresh first run may only start from an unassigned scope, an acknowledged
+// pause or a signed refusal. Replaying a request is handled separately.
+func (a sourceAssignment) allowsFirstRun() bool {
+	return a.Sequence == 0 || a.Receipt != nil && !a.Order.Enabled || a.Refusal != nil
 }
 
 // Keep schedule operation IDs out of the legacy command/intent namespace.
@@ -178,6 +198,11 @@ func validateSourceAssignments(s registryState) error {
 	latest := map[sourceScheduleKey]sourceAssignment{}
 	for _, a := range history {
 		previous := latest[a.key()]
+		if a.Order.StartNow && previous.SourceEnrollment == a.SourceEnrollment && previous.ReceiverEnrollment == a.ReceiverEnrollment &&
+			previous.Order.ConfigurationDigest == a.Order.ConfigurationDigest && previous.Order.ExpiresUnix == a.Order.ExpiresUnix &&
+			!previous.allowsFirstRun() {
+			return ErrInvalid
+		}
 		if a.Order.Revision != previous.Order.Revision+1 || max(previous.ReceiptSequence, previous.RefusalSequence) >= a.Sequence ||
 			a.Order.IssuedUnix < max(previous.Order.IssuedUnix, previous.ReceivedUnix) ||
 			a.SourceEnrollment < previous.SourceEnrollment || a.ReceiverEnrollment < previous.ReceiverEnrollment {
@@ -289,6 +314,9 @@ func (r *Registry) assignSource(s *registryState, b sourceScheduleBinding, curre
 		}
 		return current, nil
 	}
+	if c.StartNow && !current.allowsFirstRun() {
+		return sourceAssignment{}, ErrConflict
+	}
 	if c.ExpectedRevision != v.Revision || c.Source != v.Source || c.Profile != v.Profile || c.ConfigurationDigest != v.ConfigurationDigest {
 		return sourceAssignment{}, ErrConflict
 	}
@@ -297,7 +325,7 @@ func (r *Registry) assignSource(s *registryState, b sourceScheduleBinding, curre
 	}
 	raw, err := sourceorder.SignOrder(sourceorder.Order{Tenant: v.Tenant, Node: v.Node, Domain: v.Domain, Source: v.Source, Profile: v.Profile,
 		ConfigurationDigest: v.ConfigurationDigest, OperationID: c.OperationID, Actor: actor, Revision: v.Revision + 1,
-		Enabled: c.Enabled, IntervalMinutes: c.IntervalMinutes, IssuedUnix: now, ExpiresUnix: v.ExpiresUnix}, r.signer)
+		Enabled: c.Enabled, IntervalMinutes: c.IntervalMinutes, StartNow: c.StartNow, IssuedUnix: now, ExpiresUnix: v.ExpiresUnix}, r.signer)
 	if err != nil {
 		return sourceAssignment{}, ErrInvalid
 	}
@@ -425,6 +453,10 @@ func (r *Registry) sourceSchedule(ctx context.Context, access sourceScheduleAcce
 		status.Revision = o.Revision
 		status.Enabled = o.Enabled
 		status.IntervalMinutes = o.IntervalMinutes
+		if o.StartNow {
+			status.Format = sourceScheduleImmediateStatus
+			status.StartNow = true
+		}
 		status.OperationID = o.OperationID
 		status.OrderDigest = storage.Hash(document)
 		status.IssuedUnix = o.IssuedUnix

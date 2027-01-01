@@ -314,28 +314,38 @@ def _prepared_export(view, profile, tr):
   </section>"""
 
 
+def _immediate_schedule_permission(schedule, tr):
+    label = tr("Немедленный запуск по расписанию центра", "Immediate start by the management service")
+    value = (tr("Разрешён", "Allowed") if schedule.get("allowImmediate", False) is True
+             else tr("Запрещён", "Disallowed"))
+    return label, value
+
+
 def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=False, prepared=False):
     phase = schedule["phase"]
     interval = ""
     start_now = ""
+    immediate = ""
     warning = ""
     prefix = "delegate" if delegate else "schedule"
     heading = ""
     if delegate:
         action = "schedule-delegate"
+        permission, value = _immediate_schedule_permission(schedule, tr)
         heading = f"""
     <h3 id="delegate">{tr("Управление из центра", "Management service")}</h3>
     <p>{tr("Сверьте идентификатор сервиса с панелью управления.",
            "Match this service ID to the one in the dashboard.")}
-      <code class="generation">{_text(schedule["authority"])}</code></p>"""
+      <code class="generation">{_text(schedule["authority"])}</code></p>
+    <p>{permission} - {value}.</p>"""
         detail = tr("Сервис сможет включать и приостанавливать копирование только для этого профиля. "
                     "Он не сможет сократить интервал ниже вашего минимума, изменить каталог, приёмник, "
                     "ключи или хранилище либо выполнять команды. Ручной запуск станет недоступен. "
-                    "Первое копирование начнётся через один интервал после включения.",
+                    "Обычное расписание запускает первое копирование через один интервал после включения.",
                     "This service may enable or pause backups for this profile only. "
                     "It cannot shorten the interval below your minimum, change the folder, receiver, "
                     "keys or storage, or run commands. Manual start will be unavailable. "
-                    "The first backup waits one interval after activation.")
+                    "With the ordinary schedule, the first backup waits one interval after activation.")
         confirm = tr("Разрешаю указанному сервису управлять расписанием с этим минимальным интервалом.",
                      "I allow this service to manage the schedule with this minimum interval.")
         submit = tr("Разрешить управление расписанием", "Allow schedule management")
@@ -416,6 +426,20 @@ def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=
                                           "Enter a whole number from 15 to 525600. One day is 1440 minutes.")}</p>"""
     if attempt_choice and action in ("schedule-create", "schedule-delegate"):
         interval += _attempt_input(action, tr)
+    if action in ("schedule-delegate", "schedule-release"):
+        immediate = f"""
+    <label class="confirm" for="{prefix}-allow-immediate">
+      <input type="checkbox" id="{prefix}-allow-immediate" name="allowImmediate" value="yes"
+             aria-describedby="{prefix}-allow-immediate-help">
+      {tr("Разрешаю центру запросить первое копирование сразу после применения нового расписания.",
+          "Allow the service to request the first backup as soon as the source applies a new schedule.")}
+    </label>
+    <p class="hint" id="{prefix}-allow-immediate-help">
+      {tr("Без этой отметки агент отклонит новое назначение с немедленным запуском. "
+          "При обычном включении первое копирование начнётся через один интервал. Минимальный интервал сохраняется.",
+          "Leave this unchecked to refuse new assignments requesting an immediate start. "
+          "Ordinary enable requests start the first backup after one interval. The local minimum still applies.")}
+    </p>"""
     return f"""
   <form method="post" action="/action" aria-labelledby="{prefix}" autocomplete="off">
     {heading}
@@ -425,6 +449,7 @@ def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=
     <p id="{prefix}-effect"{warning}>{detail}</p>
     {interval}
     {start_now}
+    {immediate}
     <label class="confirm">
       <input type="checkbox" name="confirm" value="yes" aria-describedby="{prefix}-effect" required>
       {confirm}
@@ -514,6 +539,7 @@ def _delegation_status(schedule, stats, tr):
         (tr("Идентификатор сервиса", "Service ID"), f'<code>{_text(schedule["authority"])}</code>'),
         (tr("Минимальный интервал на источнике в минутах", "Local minimum interval in minutes"),
          _text(schedule["minimumMinutes"])),
+        _immediate_schedule_permission(schedule, tr),
         (tr("Редакция из центра", "Assigned revision"), _text(revision) if revision else tr("Пока нет", "None yet")),
         (tr("Назначение действует до", "Assignment expires"), _schedule_time(schedule["assignmentUntilUnix"], tr)),
         (tr("Квитанция установки", "Installation receipt"), receipt),
@@ -538,7 +564,11 @@ def _delegation_status(schedule, stats, tr):
     warning = f'<p class="notice" role="alert">{" ".join(notes)}</p>' if notes else ""
     meaning = tr("Квитанция подтверждает только установку расписания. Создание копии проверяется отдельно.",
                  "The receipt confirms schedule installation only. Check backup creation separately.")
-    return f'{warning}<p>{meaning}</p>'
+    change = tr("Чтобы изменить разрешение на немедленный запуск, включите локальную блокировку и снимите её "
+                "с нужным разрешением. Для запуска понадобится новая редакция из центра.",
+                "To change permission for an immediate start, place a local hold and then release it "
+                "with the desired permission. A new schedule revision from the service is required.")
+    return f'{warning}<p>{meaning}</p><p>{change}</p>'
 
 
 def _policy_change_form(schedule, token, lang, tr):

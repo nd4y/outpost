@@ -29,6 +29,7 @@ type AssignmentInput struct {
 	Service           string   `json:"service"`
 	ConfigurationFile string   `json:"configurationFile"`
 	MinimumMinutes    int64    `json:"minimumMinutes"`
+	AllowImmediate    bool     `json:"allowImmediate,omitempty"`
 	Document          []byte   `json:"document"`
 	Expected          Schedule `json:"expected"`
 }
@@ -55,12 +56,12 @@ func validAssignmentAttempt(seconds int64) bool {
 func (s Schedule) validAssignment() bool {
 	if !s.managed() {
 		return s.AssignmentPolicy == "" && s.AssignmentDigest == "" && s.AssignmentRevision == 0 &&
-			s.AssignmentAppliedUnix == 0 && s.AssignmentUntilUnix == 0
+			s.AssignmentAppliedUnix == 0 && s.AssignmentUntilUnix == 0 && !s.AssignmentStartNow
 	}
 	return storage.ID(s.AssignmentService) && storage.ID(s.AssignmentPolicy) && storage.ID(s.AssignmentDigest) &&
 		s.Revision > 1 && s.Revision <= maxAssignmentRevision && s.AssignmentRevision > 0 && s.AssignmentRevision <= maxAssignmentRevision &&
 		s.AssignmentAppliedUnix > 0 && s.AssignmentAppliedUnix < s.AssignmentUntilUnix && s.AssignmentUntilUnix <= 1<<40 &&
-		s.StartUnix == s.AssignmentAppliedUnix+s.IntervalSeconds && s.IntervalSeconds >= 900 && s.IntervalSeconds <= 525600*60 &&
+		s.StartUnix == assignmentStart(s.AssignmentAppliedUnix, s.IntervalSeconds, s.AssignmentStartNow) && s.IntervalSeconds >= 900 && s.IntervalSeconds <= 525600*60 &&
 		s.IntervalSeconds%60 == 0 && s.RetrySeconds == 60 && validAssignmentAttempt(s.AttemptSeconds) &&
 		s.RelayAuthorityFile == "" && s.RelayAuthoritySHA256 == ""
 }
@@ -148,10 +149,17 @@ func (a *Agent) assignmentPolicy(file, digest string, from, until int64) (contro
 	return cfg, nil
 }
 
+func assignmentStart(applied, interval int64, immediate bool) int64 {
+	if immediate {
+		return applied
+	}
+	return applied + interval
+}
+
 func assignmentSchedule(order sourceorder.Order, digest string, revision uint64, applied int64) Schedule {
 	return Schedule{
 		Format: ScheduleFormat, Revision: revision, Enabled: order.Enabled, IntervalSeconds: order.IntervalMinutes * 60,
-		RetrySeconds: 60, AttemptSeconds: defaultAssignmentAttempt, StartUnix: applied + order.IntervalMinutes*60,
+		RetrySeconds: 60, AttemptSeconds: defaultAssignmentAttempt, StartUnix: assignmentStart(applied, order.IntervalMinutes*60, order.StartNow), AssignmentStartNow: order.StartNow,
 		AssignmentService: order.Service, AssignmentPolicy: order.ConfigurationDigest, AssignmentDigest: digest,
 		AssignmentRevision: order.Revision, AssignmentAppliedUnix: applied, AssignmentUntilUnix: order.ExpiresUnix,
 	}
@@ -315,6 +323,11 @@ func (a *Agent) installAssignment(ctx context.Context, in AssignmentInput, s sch
 	if err != nil {
 		return err
 	}
+	// Local permission is separate from the signed order. Legacy delegation
+	// allowed a full initial interval only. Review does not grant permission.
+	if in.AllowImmediate != order.StartNow {
+		return ingress.ErrDenied
+	}
 	previous := storage.Hash(raw)
 	current := s.Config
 	replay := current.AssignmentDigest == digest
@@ -323,6 +336,9 @@ func (a *Agent) installAssignment(ctx context.Context, in AssignmentInput, s sch
 			return ingress.ErrConflict
 		}
 	} else {
+		if order.StartNow && (current.Enabled || s.Phase != "PAUSED") {
+			return ingress.ErrDenied
+		}
 		next := current.assigned(order, digest, current.Revision+1, now)
 		if !next.valid() {
 			return ErrInvalid
@@ -330,6 +346,11 @@ func (a *Agent) installAssignment(ctx context.Context, in AssignmentInput, s sch
 		s.AssignmentPrevious = previous
 		s.AssignmentOperation = order.OperationID
 		s.configure(next, now)
+		// An owner cannot use pause and immediate enable to shorten the
+		// minimum interval authorized here, even across a process restart.
+		if order.StartNow && s.LastCompletedUnix != 0 {
+			s.NextUnix = max(s.NextUnix, s.LastCompletedUnix+in.MinimumMinutes*60)
+		}
 	}
 	receipt, err := sourceorder.SignReceipt(sourceorder.Receipt{
 		Tenant: order.Tenant, Node: order.Node, Domain: order.Domain, Source: order.Source, Profile: order.Profile,

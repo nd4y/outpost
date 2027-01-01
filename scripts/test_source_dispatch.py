@@ -65,8 +65,9 @@ class SourceDispatchTests(unittest.TestCase):
         self.control.assignment.return_value = as_document(value)
         return value
 
-    def apply(self, document, expected, service, minimum):
+    def apply(self, document, expected, service, minimum, **options):
         order, digest = assignment_metadata(document, service, self.policy)
+        self.assertEqual(options, {"allow_immediate": True} if order.get("startNow") else {})
         if self.interrupt == "before":
             raise RuntimeError("no response before install")
         if digest not in self.saved:
@@ -77,6 +78,10 @@ class SourceDispatchTests(unittest.TestCase):
                            startUnix=self.now + interval, enabled=order["enabled"], assignmentService=service,
                            assignmentDigest=digest, assignmentRevision=order["revision"], assignmentPolicy=self.policy,
                            assignmentAppliedUnix=self.now, assignmentUntilUnix=order["expiresUnix"])
+            if order.get("startNow"):
+                current.update(startUnix=self.now, assignmentStartNow=True)
+            else:
+                current.pop("assignmentStartNow", None)
             self.agent.set_schedule(current)
             receipt = {k: order[k] for k in ("tenant", "node", "domain", "source", "profile", "operationId", "revision")}
             receipt.update(format="outpost-source-assignment-receipt-1", localRevision=current["revision"],
@@ -90,8 +95,8 @@ class SourceDispatchTests(unittest.TestCase):
         receipt = json.loads(base64.b64decode(document))
         return {k: receipt[k] for k in ("orderDigest", "revision", "localRevision")}
 
-    def delegate(self):
-        self.act("schedule-delegate", intervalMinutes="30")
+    def delegate(self, **fields):
+        self.act("schedule-delegate", intervalMinutes="30", **fields)
 
     def poll(self):
         self.clock.check_at = 0
@@ -769,6 +774,122 @@ class SourceDispatchTests(unittest.TestCase):
         self.assertEqual(self.agent.apply_assignment.call_count, 2)
         self.assertEqual(len(self.agent.sets), 2)
 
+    def test_start_on_admission_replays_receipt_and_keeps_marker_on_hold(self):
+        self.delegate(allowImmediate="yes")
+        self.assertIs(self.clock.view()["allowImmediate"], True)
+        self.order(format="outpost-source-assignment-2", startNow=True)
+        self.interrupt = "after"
+        self.poll()
+        self.assertIsNotNone(self.clock.record["dispatch"]["transaction"])
+        self.assertFalse(self.agent.passes)
+
+        self.open()
+        self.interrupt = ""
+        self.control.acknowledge.side_effect = lambda _: None
+        self.poll()
+        self.join()
+        config = self.agent.schedule["config"]
+        self.assertIs(config["assignmentStartNow"], True)
+        self.assertEqual(config["startUnix"], config["assignmentAppliedUnix"])
+        self.assertEqual(config["intervalSeconds"], 1800)
+        self.assertEqual(len(self.agent.passes), 1)
+        receipt = self.control.acknowledge.call_args.args[0]
+        self.assertEqual(self.clock.record["dispatch"]["receipt"], receipt)
+
+        self.open()
+        self.control.acknowledge.side_effect = self.ack
+        self.poll()
+        self.assertEqual(self.control.acknowledge.call_args.args[0], receipt)
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.assertEqual(len(self.agent.sets), 2)
+        self.assertEqual(len(self.agent.passes), 1)
+        self.act("schedule-hold")
+        paused = dict(config, revision=config["revision"] + 1, enabled=False)
+        self.assertEqual(validate_schedule_config(self.agent.schedule["config"]), paused)
+        self.open()
+        self.poll()
+        self.assertTrue(self.clock.view()["hold"])
+        self.assertEqual(self.agent.schedule["config"], paused)
+        self.act("schedule-release")
+        self.poll()
+        self.assertIs(self.clock.view()["allowImmediate"], False)
+        self.assertNotIn("allowImmediate", self.clock.record["dispatch"])
+        self.assertEqual(self.agent.schedule["config"], paused)
+        self.assertEqual(len(self.agent.passes), 1)
+
+    def test_older_consent_blocks_start_on_admission_and_preserves_minimum_refusal(self):
+        self.install()
+        current = self.agent.schedule["config"].copy()
+        self.assertIs(self.clock.view()["allowImmediate"], False)
+        self.assertNotIn("allowImmediate", self.clock.record["dispatch"])
+        self.agent.apply_assignment.reset_mock()
+        self.agent.schedule["nextUnix"] = self.now - 1
+        self.order(2, format="outpost-source-assignment-2", startNow=True)
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertIsNone(self.clock.record["dispatch"]["transaction"])
+        self.control.status = "offline"
+        self.open()
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertEqual(self.agent.schedule["config"], current)
+        self.agent.apply_assignment.assert_not_called()
+        self.assertFalse(self.agent.passes)
+
+        self.control.status = "match"
+        self.agent.refuse_assignment = mock.Mock(return_value="signed interval refusal")
+        self.control.refuse = mock.Mock()
+        self.order(3, format="outpost-source-assignment-2", startNow=True, intervalMinutes=15)
+        self.poll()
+        self.agent.refuse_assignment.assert_called_once()
+        self.control.refuse.assert_called_once_with("signed interval refusal")
+        self.assertEqual(self.clock.record["dispatch"]["refused"]["revision"], 3)
+        self.assertTrue(self.clock.view()["blocked"])
+        self.agent.apply_assignment.assert_not_called()
+
+    def test_release_opt_in_only_allows_a_higher_start_on_admission_revision(self):
+        self.delegate()
+        self.act("schedule-hold")
+        self.order(format="outpost-source-assignment-2", startNow=True)
+        self.poll()
+        self.agent.apply_assignment.assert_not_called()
+        self.act("schedule-release", allowImmediate="yes")
+        self.assertIs(self.clock.view()["allowImmediate"], True)
+        self.assertEqual(self.clock.record["dispatch"]["floor"], 1)
+        self.open()
+        self.poll()
+        self.agent.apply_assignment.assert_not_called()
+        self.assertFalse(self.agent.passes)
+
+        self.order(2, format="outpost-source-assignment-2", startNow=True)
+        self.poll()
+        self.join()
+        self.agent.apply_assignment.assert_called_once()
+        self.assertEqual(self.agent.apply_assignment.call_args.kwargs, {"allow_immediate": True})
+        self.assertTrue(self.clock.view()["acknowledged"])
+        self.assertEqual(len(self.agent.passes), 1)
+
+    def test_start_on_admission_transaction_recovers_only_with_local_consent(self):
+        self.delegate(allowImmediate="yes")
+        self.order(format="outpost-source-assignment-2", startNow=True)
+        self.interrupt = "after"
+        self.poll()
+        state = self.clock.record["dispatch"].copy()
+        self.assertIsNotNone(state["transaction"])
+        self.assertTrue(self.agent.schedule["config"]["assignmentStartNow"])
+        state.pop("allowImmediate")
+        self.clock._save(dispatch=state)
+
+        self.open()
+        self.interrupt = ""
+        self.poll()
+        self.assertTrue(self.clock.view()["blocked"])
+        self.assertIs(self.clock.view()["allowImmediate"], False)
+        self.assertEqual(self.clock.record["dispatch"]["transaction"], state["transaction"])
+        self.agent.apply_assignment.assert_called_once()
+        self.control.acknowledge.assert_not_called()
+        self.assertFalse(self.agent.passes)
+
     def test_interrupted_before_install_refetches_and_newer_order_supersedes(self):
         self.delegate()
         self.order()
@@ -1003,6 +1124,19 @@ class SourceDispatchTests(unittest.TestCase):
         self.agent.review_assignment.return_value = 2
         self.act("schedule-release")
         self.assertEqual(self.clock.record["dispatch"]["floor"], 2)
+
+    def test_start_on_admission_config_marker_is_true_and_managed_only(self):
+        self.install()
+        delayed = self.agent.schedule["config"]
+        early = dict(delayed, assignmentStartNow=True, startUnix=delayed["assignmentAppliedUnix"])
+        self.assertEqual(validate_schedule_config(dict(early, enabled=False)), dict(early, enabled=False))
+        local = {k: v for k, v in early.items() if not k.startswith("assignment")}
+        missing = dict(early)
+        del missing["assignmentStartNow"]
+        for malformed in (missing, dict(local, assignmentStartNow=True), dict(early, assignmentStartNow=False),
+                          dict(early, assignmentStartNow=1), dict(delayed, assignmentStartNow=True)):
+            with self.subTest(config=malformed), self.assertRaises(ValueError):
+                validate_schedule_config(malformed)
 
     def test_assignment_metadata_is_an_atomic_group(self):
         self.install()

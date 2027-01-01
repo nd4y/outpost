@@ -180,9 +180,9 @@
             <div id="observation-details"></div>
           </div>
           <p id="schedule-help" data-i18n="scheduleHelp">
-            The source owner must approve this service and a minimum interval locally. A new backup
-            must wait at least one interval after installation. An offline source may keep running
-            until it receives the pause. Installation alone does not confirm a backup.
+            The source owner must approve this service and a minimum interval locally. An offline
+            source may keep running until it receives the pause. Acknowledgement confirms that the
+            source applied the command. Check backup reports for evidence that a copy was created.
           </p>
           <form id="schedule-form" aria-labelledby="schedule-title" autocomplete="off">
             <div class="fields">
@@ -206,14 +206,30 @@
                   required
                 />
               </label>
+              <label id="schedule-first-start-label" for="schedule-first-start" hidden>
+                <span data-i18n="scheduleStartMode">First backup</span>
+                <select
+                  id="schedule-first-start"
+                  aria-describedby="schedule-first-start-help"
+                  disabled
+                >
+                  <option value="interval" data-i18n="scheduleStartInterval">
+                    After one interval
+                  </option>
+                  <option id="schedule-first-start-now" value="now" data-i18n="scheduleStartNow">
+                    As soon as the source applies the schedule
+                  </option>
+                </select>
+              </label>
             </div>
+            <p id="schedule-first-start-help" role="status" aria-atomic="true" hidden></p>
             <p id="schedule-first-warning" role="status" aria-atomic="true" hidden></p>
             <label for="schedule-confirm" class="schedule-confirm">
               <input
                 id="schedule-confirm"
                 type="checkbox"
                 required
-                aria-describedby="schedule-help schedule-first-warning"
+                aria-describedby="schedule-help schedule-first-start-help schedule-first-warning"
               />
               <span id="schedule-confirm-text"></span>
             </label>

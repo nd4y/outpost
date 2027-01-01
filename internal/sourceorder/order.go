@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	OrderFormat   = "outpost-source-assignment-1"
-	ReceiptFormat = "outpost-source-assignment-receipt-1"
-	MaxDocument   = 8192
+	OrderFormat          = "outpost-source-assignment-1"
+	ImmediateOrderFormat = "outpost-source-assignment-2"
+	ReceiptFormat        = "outpost-source-assignment-receipt-1"
+	MaxDocument          = 8192
 )
 
 var ErrInvalid = errors.New("invalid source schedule document")
@@ -35,6 +36,7 @@ type Order struct {
 	Revision            uint64            `json:"revision"`
 	Enabled             bool              `json:"enabled"`
 	IntervalMinutes     int64             `json:"intervalMinutes"`
+	StartNow            bool              `json:"startNow,omitempty"`
 	IssuedUnix          int64             `json:"issuedUnix"`
 	ExpiresUnix         int64             `json:"expiresUnix"`
 	Signature           []byte            `json:"signature,omitempty"`
@@ -63,7 +65,9 @@ func validScope(tenant, node, domain, source, profile, op string, revision uint6
 }
 
 func (o Order) valid(service string) bool {
-	return o.Format == OrderFormat && storage.ID(service) && o.Service == service &&
+	validMode := o.Format == OrderFormat && !o.StartNow ||
+		o.Format == ImmediateOrderFormat && o.StartNow && o.Enabled
+	return validMode && storage.ID(service) && o.Service == service &&
 		command.Identity(o.PublicKey) == service && storage.ID(o.Actor) && storage.ID(o.ConfigurationDigest) &&
 		validScope(o.Tenant, o.Node, o.Domain, o.Source, o.Profile, o.OperationID, o.Revision) &&
 		o.IntervalMinutes >= 15 && o.IntervalMinutes <= 525600 &&
@@ -85,7 +89,7 @@ func message(format string, unsigned any) []byte {
 
 func (o Order) message() []byte {
 	o.Signature = nil
-	return message(OrderFormat, o)
+	return message(o.Format, o)
 }
 
 func (r Receipt) message() []byte {
@@ -98,6 +102,9 @@ func SignOrder(o Order, key ed25519.PrivateKey) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	o.Format = OrderFormat
+	if o.StartNow {
+		o.Format = ImmediateOrderFormat
+	}
 	o.PublicKey = key.Public().(ed25519.PublicKey)
 	o.Service = command.Identity(o.PublicKey)
 	if !o.valid(o.Service) {

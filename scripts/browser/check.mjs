@@ -1992,6 +1992,8 @@ async function checkScheduleFirstDue(view, meta, domainURL) {
   await view.keyboard.type("31");
   await clear(warning);
   await minutes.press("Tab");
+  assert.equal(await view.evaluate(() => document.activeElement.id), "schedule-first-start");
+  await view.keyboard.press("Tab");
   assert.equal(await view.evaluate(() => document.activeElement.id), "schedule-confirm");
   await view.keyboard.press("Space");
   assert(await field("confirm").isChecked());
@@ -2075,6 +2077,110 @@ async function checkScheduleFirstDue(view, meta, domainURL) {
       assert.equal(text.includes(noTime(ru)), offset >= 0);
     }
   }
+  // The last observed order is an acknowledged pause. Exercise an owner
+  // request, drop its reply, and require a readback without another POST.
+  const paused = status;
+  const first = field("first-start");
+  const confirm = field("confirm");
+  await language.selectOption("en");
+  await mode.selectOption("enable");
+  assert.equal(await first.inputValue(), "interval");
+  assert(await warning.isVisible());
+  await confirm.check();
+  await first.selectOption("now");
+  assert(!(await confirm.isChecked()));
+  await clear(warning);
+  await contains(view, "#schedule-confirm-text", "request the first backup");
+  await confirm.check();
+  await minutes.fill("45");
+  assert(!(await confirm.isChecked()));
+  await mode.selectOption("pause");
+  assert(await first.isHidden());
+  assert.equal(await first.inputValue(), "interval");
+  await mode.selectOption("enable");
+  await first.selectOption("now");
+  await confirm.check();
+  await field("refresh").click();
+  await contains(view, "#schedule-details", paused.operationId);
+  assert(!(await confirm.isChecked()));
+  assert.equal(await first.inputValue(), "interval");
+  await mode.selectOption("enable");
+  await minutes.fill("45");
+  await first.selectOption("now");
+  await clear(warning);
+  const sent = [];
+  let reads = 0;
+  await view.route(url, async (route) => {
+    const req = route.request();
+    if (req.method() === "GET") {
+      reads++;
+      return route.fulfill({ json: status });
+    }
+    if (req.method() !== "POST") {
+      unexpected.push([req.method(), req.url()]);
+      return route.abort("blockedbyclient");
+    }
+    const body = req.postDataJSON();
+    sent.push(body);
+    status = {
+      ...order,
+      format: "outpost-source-schedule-status-2",
+      phase: "PENDING",
+      revision: paused.revision + 1,
+      operationId: body.operationId,
+      orderDigest: "b".repeat(64),
+      intervalMinutes: body.intervalMinutes,
+      startNow: true,
+    };
+    return route.abort("failed");
+  });
+  await confirm.check();
+  await field("send").click();
+  await contains(view, "#schedule-status", "Waiting for the source");
+  assert.equal(reads, 2);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].operationId, /^[0-9a-f]{64}$/);
+  assert.deepEqual(sent[0], {
+    format: "outpost-source-schedule-control-2",
+    operationId: status.operationId,
+    expectedRevision: paused.revision,
+    source: paused.source,
+    profile: paused.profile,
+    configurationDigest: paused.configurationDigest,
+    enabled: true,
+    intervalMinutes: 45,
+    startNow: true,
+  });
+  assert(!(await confirm.isChecked()));
+  await mode.selectOption("enable");
+  assert(await field("first-start-now").isDisabled());
+  await clear(due);
+  status = { ...status, phase: "APPLIED", appliedUnix: now, localRevision: 10 };
+  await field("refresh").click();
+  await contains(view, "#schedule-status", "confirmed schedule installation");
+  await mode.selectOption("enable");
+  assert(await field("first-start-now").isDisabled());
+  assert.equal(await due.getAttribute("data-state"), "requested");
+  assert.equal(await due.getAttribute("data-unix"), String(now));
+  await contains(view, "#schedule-first-due", "First run requested");
+  await language.selectOption("ru");
+  await contains(view, "#schedule-first-due", "Первый запуск запрошен");
+  await language.selectOption("en");
+  const valid = status;
+  for (const bad of [
+    { ...valid, startNow: false },
+    { ...valid, startNow: undefined },
+    { ...valid, enabled: false },
+    { ...valid, format: paused.format },
+    { ...paused, startNow: false },
+  ]) {
+    status = bad;
+    await field("refresh").click();
+    await contains(view, "#schedule-status", "request or response is invalid");
+    assert(await field("form").isHidden());
+    await clear(due);
+  }
+  assert.equal(sent.length, 1);
   assert.deepEqual(unexpected, []);
 }
 

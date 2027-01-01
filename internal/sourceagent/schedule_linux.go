@@ -58,6 +58,7 @@ type Schedule struct {
 	AssignmentRevision    uint64 `json:"assignmentRevision,omitempty"`
 	AssignmentAppliedUnix int64  `json:"assignmentAppliedUnix,omitempty"`
 	AssignmentUntilUnix   int64  `json:"assignmentUntilUnix,omitempty"`
+	AssignmentStartNow    bool   `json:"assignmentStartNow,omitempty"`
 }
 
 func (s Schedule) valid() bool {
@@ -251,9 +252,13 @@ func (a *Agent) ConfigureSchedule(ctx context.Context, c Schedule) error {
 }
 
 func (s *scheduleState) configure(c Schedule, now int64) {
+	// Pausing a managed schedule and installing its successor cannot cancel
+	// an in-flight retry deadline, including retries of an unfinished operation.
+	if !s.Config.managed() || !c.managed() || s.RetryUnix <= now {
+		s.RetryUnix = 0
+	}
 	s.Config = c
-	s.NextUnix = max(c.StartUnix, now)
-	s.RetryUnix = 0
+	s.NextUnix = max(c.StartUnix, now, s.RetryUnix)
 	s.ErrorCode = ""
 	s.Phase = "READY"
 	if !c.Enabled {

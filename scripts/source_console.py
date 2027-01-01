@@ -684,6 +684,9 @@ class Console:
             if action == "schedule-enable" and "startNow" in fields:
                 require(fields["startNow"] == "yes")
                 expected.add("startNow")
+        if action in ("schedule-delegate", "schedule-release") and "allowImmediate" in fields:
+            require(type(fields["allowImmediate"]) is str and fields["allowImmediate"] == "yes")
+            expected.add("allowImmediate")
         if action in ("capture", "resume", "schedule-create", "schedule-delegate") and "attemptMinutes" in fields:
             expected.add("attemptMinutes")
         require(set(fields) == expected and fields["confirm"] == "yes" and fields["lang"] in ("ru", "en"))

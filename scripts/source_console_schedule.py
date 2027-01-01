@@ -228,7 +228,7 @@ class ConsoleSchedule:
         self.head = head
         return False
 
-    def _create(self, minutes, delegated=False, *, attempt_seconds=600):
+    def _create(self, minutes, delegated=False, *, attempt_seconds=600, allow_immediate=False):
         state = self.app.state
         require(not self.owned and state["phase"] in ("READY", "COMPLETE") and self.app.control is not None)
         agent = self.agent
@@ -246,7 +246,7 @@ class ConsoleSchedule:
                           current=None, desired=config, inFlight=None)
             if delegated:
                 from source_dispatch import initial
-                record["dispatch"] = initial(self.app.schedule_authority, minutes)
+                record["dispatch"] = initial(self.app.schedule_authority, minutes, allow_immediate=allow_immediate)
             if getattr(agent, "export_method", None) is not None:
                 require(not delegated and agent.local_prepared_schedule is True)
                 self.app.save(schedulePlan=record, message="")
@@ -281,7 +281,7 @@ class ConsoleSchedule:
             elif action == "schedule-apply-policy":
                 self.dispatch.apply_policy(fields["approval"])
             else:
-                self.dispatch.release()
+                self.dispatch.release(allow_immediate=fields.get("allowImmediate") == "yes")
             self.error = ""
             return
         require(not self.delegated and (action != "schedule-delegate" or self.dispatch is not None))
@@ -289,7 +289,8 @@ class ConsoleSchedule:
             require(re.fullmatch(r"[1-9][0-9]{0,5}", fields["intervalMinutes"]))
             minutes = integer(int(fields["intervalMinutes"]), 15, 525600)
         if action in ("schedule-create", "schedule-delegate"):
-            self._create(minutes, delegated=action == "schedule-delegate", attempt_seconds=attempt_seconds)
+            self._create(minutes, delegated=action == "schedule-delegate", attempt_seconds=attempt_seconds,
+                         allow_immediate=fields.get("allowImmediate") == "yes")
         else:
             require(self.owned and self.record["desired"] is None)
             status = self._apply()

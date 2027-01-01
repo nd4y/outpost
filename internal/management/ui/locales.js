@@ -21,8 +21,17 @@ export const words = {
     pullHeading: "Report collection",
     scheduleTitle: "Source backup schedule",
     scheduleHelp:
-      "The source owner must approve this service and a minimum interval locally. A new backup must wait at least one interval after installation. An offline source may keep running until it receives the pause. Installation alone does not confirm a backup.",
+      "The source owner must approve this service and a minimum interval locally. An offline source may keep running until it receives the pause. Acknowledgement confirms that the source applied the command. Check backup reports for evidence that a copy was created.",
+    scheduleStartMode: "First backup",
+    scheduleStartInterval: "After one interval",
+    scheduleStartNow: "As soon as the source applies the schedule",
+    scheduleStartNowHelp:
+      "The source must allow immediate starts locally. The minimum interval set on the source still applies.",
+    scheduleStartNeedsPause:
+      "To request an immediate start, pause the schedule and wait for confirmation that the source applied the pause.",
     scheduleFirstDue: "First possible new backup based on the installed interval - {time}.",
+    scheduleFirstDueNow:
+      "First run requested on application at {time}. Check the next due time and any local hold on the source.",
     scheduleFirstWarning:
       "No time for a new backup to start before authorization expires. Check the expiry date or choose a shorter permitted interval. The source may still resume an unfinished backup while authorized.",
     scheduleFirstDraft: "This estimate uses the selected interval and this device’s clock.",
@@ -35,11 +44,14 @@ export const words = {
     scheduleReceiver: "Backup receiver",
     scheduleDigest: "Configuration digest",
     scheduleConfirm: "I checked the source and receiver and confirm the action and interval.",
+    scheduleConfirmNow:
+      "I checked the source and receiver and request the first backup as soon as the source applies the schedule.",
     scheduleSend: "Send schedule",
     scheduleRefresh: "Refresh schedule",
     scheduleNone: "No schedule assigned for the current policy.",
     schedulePending: "Waiting for the source to confirm installation.",
-    scheduleApplied: "The source confirmed schedule installation.",
+    scheduleApplied:
+      "The source confirmed schedule installation. This acknowledges the command. Check backup reports for a completed copy.",
     scheduleRefused:
       "The source refused this request because the interval is below its local minimum of {minutes} min. The request was not applied. A local pause is unconfirmed. Choose an action and an interval at or above the minimum, then confirm and send a new request.",
     scheduleMinimum: "Local minimum interval (minutes)",
@@ -606,8 +618,17 @@ export const words = {
     pullHeading: "Получение отчётов",
     scheduleTitle: "Расписание резервного копирования на источнике",
     scheduleHelp:
-      "Владелец источника должен разрешить этот сервис и задать минимальный интервал на самом источнике. Новый запуск возможен не раньше чем через один интервал после установки расписания. Без связи источник может продолжать работу, пока не получит запрос на паузу. Подтверждение установки расписания не означает, что копия создана.",
+      "Владелец источника должен разрешить этот сервис и задать минимальный интервал на самом источнике. Без связи источник может продолжать работу, пока не получит запрос на паузу. Подтверждение означает, что источник применил команду. Создание копии проверяйте по отчётам о резервном копировании.",
+    scheduleStartMode: "Первое копирование",
+    scheduleStartInterval: "Через один интервал",
+    scheduleStartNow: "Сразу после применения расписания источником",
+    scheduleStartNowHelp:
+      "Немедленный запуск нужно разрешить на источнике. Минимальный интервал, заданный на источнике, сохраняется.",
+    scheduleStartNeedsPause:
+      "Для немедленного старта отправьте паузу и дождитесь подтверждения, что источник её применил.",
     scheduleFirstDue: "Первый возможный новый запуск по установленному интервалу - {time}.",
+    scheduleFirstDueNow:
+      "Первый запуск запрошен при применении расписания в {time}. Проверьте фактический срок и блокировку на источнике.",
     scheduleFirstWarning:
       "Нет времени для нового запуска до истечения полномочий. Проверьте срок действия или выберите более короткий допустимый интервал. Пока полномочия действуют, источник может возобновить прерванное копирование.",
     scheduleFirstDraft: "Расчёт учитывает выбранный интервал и часы этого устройства.",
@@ -620,11 +641,14 @@ export const words = {
     scheduleReceiver: "Приёмник резервных копий",
     scheduleDigest: "Хеш конфигурации",
     scheduleConfirm: "Источник и приёмник проверены. Подтверждаю действие и интервал.",
+    scheduleConfirmNow:
+      "Источник и приёмник проверены. Запрашиваю первое копирование сразу после применения расписания источником.",
     scheduleSend: "Отправить расписание",
     scheduleRefresh: "Обновить расписание",
     scheduleNone: "Для действующей политики расписание не назначено.",
     schedulePending: "Ожидается подтверждение установки расписания от источника.",
-    scheduleApplied: "Источник подтвердил установку расписания.",
+    scheduleApplied:
+      "Источник подтвердил установку расписания. Это подтверждение применения команды. Создание копии проверяйте по отчётам о резервном копировании.",
     scheduleRefused:
       "Источник отклонил запрос. Интервал меньше локального минимума в {minutes} мин. Запрос не применён, пауза на источнике не подтверждена. Выберите действие и интервал не ниже минимума, затем подтвердите и отправьте новый запрос.",
     scheduleMinimum: "Минимальный интервал на источнике (мин)",

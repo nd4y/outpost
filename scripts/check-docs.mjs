@@ -175,6 +175,12 @@ assert(
   consoleWorkflow.includes("-run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$'"),
 );
 assert(read("scripts/source_schedule_flow.py").includes("console.Server.service_actions(server)"));
+assert(consoleWorkflow.includes("export OUTPOST_DISPATCH_NOW_FLOW=1"));
+assert(consoleWorkflow.includes("-run '^TestSourceOwnerStartOnAdmissionConsoleProcess$'"));
+assert(
+  consoleWorkflow.includes("grep -q '^--- PASS: TestSourceOwnerStartOnAdmissionConsoleProcess '"),
+);
+assert(consoleWorkflow.includes("SOURCE_DISPATCH_NOW_PASS intervalSeconds=900 elapsedMS="));
 assert(consoleWorkflow.includes("export OUTPOST_DISPATCH_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes("-run '^TestSourceAssignmentDispatchConsoleProcess$'"));
 assert(consoleWorkflow.includes("-run '^TestSourceAssignmentRefusalConsoleProcess$'"));
@@ -191,6 +197,71 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-17", "REQ-37", "REQ-45"],
+    "internal/management/source_schedule_now_http_linux_test.go",
+    "TestSourceScheduleHTTPStartNowSurvivesRestart",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/management/source_schedule_now_http_linux_test.go",
+    "TestSourceScheduleHTTPRejectsInvalidStartNow",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "internal/sourceagent/assignment_now_linux_test.go",
+    "TestImmediateAssignmentAppliesOnceAndRetainsIntervalAcrossReopen",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-37", "REQ-48"],
+    "internal/sourceagent/dispatch_now_process_linux_test.go",
+    "TestSourceOwnerStartOnAdmissionConsoleProcess",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-37"],
+    "scripts/test_source_schedule_agent.py",
+    "test_start_on_admission_requires_explicit_v2_and_matching_config",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_start_on_admission_replays_receipt_and_keeps_marker_on_hold",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_start_on_admission_config_marker_is_true_and_managed_only",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_older_consent_blocks_start_on_admission_and_preserves_minimum_refusal",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_release_opt_in_only_allows_a_higher_start_on_admission_revision",
+  ],
+  [
+    ["REQ-17", "REQ-18", "REQ-37"],
+    "scripts/test_source_dispatch.py",
+    "test_start_on_admission_transaction_recovers_only_with_local_consent",
+  ],
+  [
+    ["REQ-17", "REQ-49"],
+    "scripts/test_source_schedule_ui.py",
+    "test_delegate_immediate_permission_is_explicit_and_never_preselected",
+  ],
+  [
+    ["REQ-17", "REQ-49"],
+    "scripts/test_source_schedule_console.py",
+    "test_only_delegation_and_hold_release_forward_explicit_immediate_permission",
+  ],
+  [
+    ["REQ-17", "REQ-37"],
+    "internal/sourceagent/assignment_now_linux_test.go",
+    "TestImmediateAssignmentKeepsFailureRetryAcrossHold",
+  ],
   [
     ["REQ-05", "REQ-19", "REQ-43"],
     "internal/ingress/publication_audit_linux_test.go",

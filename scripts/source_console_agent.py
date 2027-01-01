@@ -232,7 +232,8 @@ def validate_schedule_config(config):
     local = {"format", "revision", "enabled", "intervalSeconds", "retrySeconds", "attemptSeconds", "startUnix"}
     assignment = {"assignmentService", "assignmentPolicy", "assignmentDigest", "assignmentRevision",
                   "assignmentAppliedUnix", "assignmentUntilUnix"}
-    require(type(config) is dict and set(config) in (local, local | assignment))
+    managed = local | assignment
+    require(type(config) is dict and set(config) in (local, managed, managed | {"assignmentStartNow"}))
     require(config["format"] == "outpost-source-schedule-1" and type(config["enabled"]) is bool)
     integer(config["revision"], 1, (1 << 53) - 1)
     require(integer(config["intervalSeconds"], 900, 31536000) % 60 == 0)
@@ -245,7 +246,11 @@ def validate_schedule_config(config):
         integer(config["assignmentRevision"], 1, (1 << 53) - 1)
         applied = integer(config["assignmentAppliedUnix"], 1, 1 << 40)
         integer(config["assignmentUntilUnix"], applied + 1, 1 << 40)
-        require(config["startUnix"] == applied + config["intervalSeconds"] and config["revision"] > 1)
+        if "assignmentStartNow" in config:
+            require(config["assignmentStartNow"] is True and config["startUnix"] == applied)
+        else:
+            require(config["startUnix"] == applied + config["intervalSeconds"])
+        require(config["revision"] > 1)
     return config
 
 
@@ -281,10 +286,15 @@ def assignment_metadata(document, service, policy):
     """Bound untrusted input before persisting a pending operation. Only Go can install it."""
     raw = assignment_bytes(document)
     value = decode(raw)
-    require(set(value) == {"format", "service", "publicKey", "tenant", "node", "domain", "source",
-                           "profile", "configurationDigest", "operationId", "actor", "revision",
-                           "enabled", "intervalMinutes", "issuedUnix", "expiresUnix", "signature"})
-    require(value["format"] == "outpost-source-assignment-1" and value["service"] == identifier(service)
+    fields = {"format", "service", "publicKey", "tenant", "node", "domain", "source",
+              "profile", "configurationDigest", "operationId", "actor", "revision",
+              "enabled", "intervalMinutes", "issuedUnix", "expiresUnix", "signature"}
+    if value.get("format") == "outpost-source-assignment-2":
+        require(set(value) == fields | {"startNow"}
+                and value["enabled"] is True and value["startNow"] is True)
+    else:
+        require(set(value) == fields and value["format"] == "outpost-source-assignment-1")
+    require(value["service"] == identifier(service)
             and value["configurationDigest"] == identifier(policy) and type(value["enabled"]) is bool)
     for name in ("tenant", "node", "domain", "source", "profile", "operationId", "actor"):
         identifier(value[name])
@@ -312,6 +322,7 @@ def check_assignment(config, order, digest):
             and config["assignmentPolicy"] == order["configurationDigest"]
             and config["assignmentDigest"] == digest and config["assignmentRevision"] == order["revision"]
             and config["enabled"] == order["enabled"] and config["intervalSeconds"] == order["intervalMinutes"] * 60
+            and config.get("assignmentStartNow", False) is order.get("startNow", False)
             and order["issuedUnix"] <= config["assignmentAppliedUnix"] < order["expiresUnix"]
             and config["assignmentUntilUnix"] == order["expiresUnix"])
 
@@ -403,8 +414,10 @@ def _schedule_fields(status, enabled, latest):
     if "passID" in status:
         identifier(status["passID"])
     if "retryUnix" in status:
-        require(phase in ("RUNNING", "RETRY_WAIT"))
-        integer(status["retryUnix"], 1, 1 << 40)
+        retry = integer(status["retryUnix"], 1, 1 << 40)
+        managed = "orderDigest" in status or "assignmentRevision" in status.get("config", {})
+        require(phase in ("RUNNING", "RETRY_WAIT")
+                or managed and status["attempts"] > 0 and retry <= status["nextUnix"])
     if phase == "RETRY_WAIT":
         require("retryUnix" in status and status["errorCode"] in (
             "CANCELLED", "TIMEOUT", "COPY_THRESHOLD_PENDING", "AUTHORITY_UNAVAILABLE", "CAPACITY",
@@ -1318,9 +1331,12 @@ class Agent:
         return reply["revision"]
 
     @guarded
-    def apply_assignment(self, document, expected, service, minimum_minutes):
+    def apply_assignment(self, document, expected, service, minimum_minutes, *, allow_immediate=False):
         from source_control import LIMIT
         request, order, digest, grant, path = self._assignment_input(document, expected, service, minimum_minutes)
+        require(type(allow_immediate) is bool and allow_immediate is order.get("startNow", False))
+        if allow_immediate:
+            request["allowImmediate"] = True
         reply = self._schedule_command("source-schedule-assignment", request)
         require(set(reply) == {"format", "status", "receipt"}
                 and reply["format"] == "outpost-source-assignment-result-1")

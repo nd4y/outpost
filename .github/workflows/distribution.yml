@@ -479,6 +479,13 @@ jobs:
           go test -count=1 -timeout=420s -run '^TestSourceConsoleExclusionProcessRestoresBothGenerations$' -v ./internal/sourceagent
           export OUTPOST_MANUAL_CONSOLE_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceConsoleManualProcessPausesAndRestoresOneGeneration$' -v ./internal/sourceagent
+          export OUTPOST_DISPATCH_NOW_FLOW=1
+          go test -count=1 -timeout=420s -run '^TestSourceOwnerStartOnAdmissionConsoleProcess$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/dispatch-now.log" || { cat "$RUNNER_TEMP/dispatch-now.log"; exit 1; }
+          cat "$RUNNER_TEMP/dispatch-now.log"
+          grep -q '^--- PASS: TestSourceOwnerStartOnAdmissionConsoleProcess ' "$RUNNER_TEMP/dispatch-now.log"
+          grep -Eq 'SOURCE_DISPATCH_NOW_PASS intervalSeconds=900 elapsedMS=[0-9]+ assignments=1 receipts=1 captures=1 restores=1' "$RUNNER_TEMP/dispatch-now.log"
+
           export OUTPOST_DISPATCH_CONSOLE_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceAssignmentDispatchConsoleProcess$' -v ./internal/sourceagent
           go test -count=1 -timeout=420s -run '^TestSourceAssignmentRefusalConsoleProcess$' -v ./internal/sourceagent

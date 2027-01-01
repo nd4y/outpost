@@ -112,7 +112,7 @@ class SourceScheduleAgentTests(unittest.TestCase):
             self.assertTrue(self.schedule.is_file())
             result = self.status
         elif command in ("source-schedule-policy-preview", "source-schedule-policy-apply",
-                         "source-schedule-assignment", "source-schedule-refuse"):
+                         "source-schedule-assignment", "source-schedule-review", "source-schedule-refuse"):
             flag, file = args
             self.assertEqual((flag, file.parent, kwargs["env"]), ("--input", self.checkpoints, {}))
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
@@ -163,6 +163,22 @@ class SourceScheduleAgentTests(unittest.TestCase):
                      revision=1, orderDigest=config["assignmentDigest"], localRevision=3, observedUnix=now,
                      updatedUnix=self.now, enabled=False, hold=True, blocked=False, phase="PAUSED",
                      nextUnix=config["startUnix"], lastSequence=0, attempts=0, signature=encoded(3, 64))
+
+        # A local hold may preserve an existing retry deadline.
+        with mock.patch("time.time", return_value=now):
+            for enable, phase in ((False, "PAUSED"), (True, "READY")):
+                pending = dict(self.status, config=dict(config, enabled=enable), phase=phase, attempts=1,
+                               retryUnix=now + 50, nextUnix=now + 50)
+                self.assertEqual(adapter.schedule_result(pending, self.profile), pending)
+                for change in (dict(attempts=0), dict(nextUnix=now + 49),
+                               dict(config=dict(self.config, enabled=enable))):
+                    with self.assertRaises(ValueError):
+                        adapter.schedule_result(dict(pending, **change), self.profile)
+            sample = dict(value, attempts=1, retryUnix=now + 50)
+            keys = list(value)
+            keys.insert(keys.index("nextUnix") + 1, "retryUnix")
+            sample = {k: sample[k] for k in keys}
+            self.assertEqual(adapter.observation_data(signed(sample), self.grant), sample)
 
         result = dict(format="outpost-source-observation-result-1", document=signed(value))
 
@@ -561,6 +577,65 @@ class SourceScheduleAgentTests(unittest.TestCase):
         self.policy_reply = drift
         with self.assertRaises(RuntimeError):
             self.agent.refuse_assignment(*args)
+
+    def test_start_on_admission_requires_explicit_v2_and_matching_config(self):
+        self.policy_fixture()
+        self.agent.policy_file = self.candidate
+        expected, service = self.args[2:4]
+        ordinary = dict(self.order, enabled=True)
+        immediate = dict(ordinary, format="outpost-source-assignment-2", startNow=True)
+        for malformed in (dict(ordinary, startNow=True), dict(ordinary, startNow=False),
+                          dict(ordinary, format="outpost-source-assignment-2"),
+                          dict(immediate, startNow=False), dict(immediate, startNow=1),
+                          dict(immediate, enabled=False)):
+            for call in (self.agent.review_assignment, self.agent.apply_assignment):
+                with self.subTest(order=malformed, call=call.__name__), self.assertRaises(RuntimeError):
+                    call(signed(malformed), expected, service, 15)
+        self.assertEqual(self.changes, [])
+
+        document = signed(immediate)
+        digest = hashlib.sha256(base64.b64decode(document)).hexdigest()
+        self.policy_reply = lambda: dict(format="outpost-source-assignment-review-1", orderDigest=digest,
+                                         configurationDigest=immediate["configurationDigest"],
+                                         revision=immediate["revision"])
+        self.assertEqual(self.agent.review_assignment(document, expected, service, 15), immediate["revision"])
+        # Review is allowed while held, installation requires explicit local permission.
+        with self.assertRaises(RuntimeError):
+            self.agent.apply_assignment(document, expected, service, 15)
+        with self.assertRaises(RuntimeError):
+            self.agent.apply_assignment(document, expected, service, 15, allow_immediate=1)
+        self.assertEqual(self.status["config"], expected)
+        self.assertEqual(self.changes[-1][1]["document"], document)
+        with self.assertRaises(RuntimeError):
+            self.agent.review_assignment(signed(dict(immediate, expiresUnix=self.now + 3)), expected, service, 15)
+        self.assertEqual(len(self.changes), 1)
+
+        applied = self.installed["config"]["assignmentAppliedUnix"]
+        delayed = dict(self.installed["config"], enabled=True)
+        early = dict(delayed, assignmentStartNow=True, startUnix=applied)
+        for order, candidate, accepted in (
+                (immediate, early, True),
+                (ordinary, delayed, True),
+                (immediate, delayed, False),
+                (ordinary, early, False),
+                (immediate, dict(early, assignmentStartNow=False), False),
+                (immediate, dict(early, startUnix=delayed["startUnix"]), False)):
+            with self.subTest(order=order["format"], config=candidate):
+                document = signed(order)
+                digest = hashlib.sha256(base64.b64decode(document)).hexdigest()
+                config = dict(candidate, assignmentDigest=digest)
+                self.status = dict(self.installed, config=config, phase="READY", nextUnix=config["startUnix"])
+                receipt = signed(dict(self.receipt, orderDigest=digest))
+                self.policy_reply = lambda: dict(self.result, status=self.status, receipt=receipt)
+                kwargs = {"allow_immediate": True} if order is immediate else {}
+                if accepted:
+                    self.assertEqual(self.agent.apply_assignment(document, expected, service, 15, **kwargs),
+                                     (self.status, receipt))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        self.agent.apply_assignment(document, expected, service, 15, **kwargs)
+                self.assertEqual(self.changes[-1][1]["document"], document)
+                self.assertEqual("allowImmediate" in self.changes[-1][1], order is immediate)
 
     def test_assignment_and_policy_replay_preserve_local_attempt(self):
         prepare_limit(self.agent, 65 << 20)
