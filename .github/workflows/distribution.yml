@@ -599,6 +599,30 @@ jobs:
           assert proof["selectedRoot"] == str(work / "selected") and (work / "selected/candidate.json").is_file()
           assert not (work / "native").exists()
           PY
+      - name: Probe source, web and report setup from the downloaded native candidate
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/check-downloaded-install.py --probe-roles \
+            --selection "$RUNNER_TEMP/download-selection.json" --metadata "$RUNNER_TEMP/selected-artifact.json" \
+            --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/probed-download" \
+            | tee "$RUNNER_TEMP/downloaded-roles.log"
+          python3 -I -B - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          base = Path(os.environ["RUNNER_TEMP"])
+          label, raw = (base / "downloaded-roles.log").read_text().strip().split(" ", 1)
+          proof = json.loads(raw)
+          receipt = base / "probed-download/private/roles.json"
+          selection = json.loads((base / "download-selection.json").read_bytes())
+          assert label == "DOWNLOADED_ROLES_PASS" and proof["probePassed"] is True
+          assert proof["started"] is proof["runtimeAcceptance"] is False
+          assert len(proof["roleScriptSHA256"]) == 9 and proof["files"] == 12
+          for key in ("repository", "commit", "runId", "runAttempt", "nativeArchitecture",
+                      "artifactId", "artifactSHA256", "archiveSHA256", "manifestSHA256"):
+              assert proof[key] == selection[key]
+          assert proof["receiptSHA256"] == hashlib.sha256(receipt.read_bytes()).hexdigest()
+          assert receipt.read_bytes() == (base / "candidate-checks/native-roles/roles.json").read_bytes()
+          PY
       - name: Install and restore the downloaded distribution on another fresh volume
         run: |
           previous_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/previous-receipt.json"))["manifestSHA256"])')

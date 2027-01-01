@@ -108,6 +108,16 @@ python3 -I -B scripts/prepare-candidate-roles.py \
 
 Require `roles.json`, `probePassed=true` and `started=false`. Verify its SHA-256 against `receiptSHA256` in the output. Omitting `--probe` only stages bytes. The probe checks three entry points, lazy imports, schedule validation, CLI commands, revision, both report collection flags and the web bridge's list of UI assets. Upgrade the embedded UI and the web bridge together. It never enrolls a node or tests live connectivity.
 
+For a separate native check of a downloaded v3 candidate, use a fresh, absolute `$WORK` path on a private volume. Use an isolated host of the selected architecture with no service credentials. This command checks the ZIP again, stages a second copy, and **executes** the selected modules and CLI in probe mode. Keep `--verify-only` for a check that executes no downloaded code.
+
+```sh
+python3 -I -B scripts/check-downloaded-install.py --probe-roles \
+  --selection "$SELECTION" --metadata "$METADATA" \
+  --artifact "$ZIP" --work "$WORK"
+```
+
+Supply the independent selection JSON, metadata JSON and downloaded ZIP used for verification. Check `DOWNLOADED_ROLES_PASS`, the selected artifact ID and the SHA-256 of `$WORK/private/roles.json`. The native CI jobs also compare the role receipt to the one generated before upload. This check starts no services and cannot establish that the host boots or connects to a receiver.
+
 - `source` contains the CLI and six source modules. Run `source_console.py` with `--op` pointing to this `outpost`. For an enrolled source, preserve the absolute `--op` path inside the container across upgrades, even when replacing the host directory.
 - `web` contains `management_socket.py` and its setup helper. Omit the inbox after initial setup.
 - `report-setup` is for a separate, temporary owner session. Keep it outside the running services.

@@ -171,6 +171,31 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-41", "REQ-48", "REQ-50", "REQ-51"],
+    "scripts/check-downloaded-install.py",
+    "test_downloaded_candidate_roles",
+  ],
+  [
+    ["REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_role_probe_rejects_mixed_inputs_before_unpacking",
+  ],
+  [
+    ["REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_role_probe_requires_native_selection_and_live_checks",
+  ],
+  [
+    ["REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_role_probe_rejects_legacy_worker_without_staging",
+  ],
+  [
+    ["REQ-41", "REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_role_probe_rebinds_files_and_receipt_to_selected_download",
+  ],
+  [
     ["REQ-19", "REQ-45", "REQ-49"],
     "internal/peer/transfer_progress_linux_test.go",
     "TestPeerTransferProgressResumesOnlyMissingBytes",

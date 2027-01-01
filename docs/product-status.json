@@ -11992,6 +11992,14 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_worker_materials_require_matching_candidate_formats"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_roles"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_role_probe_rebinds_files_and_receipt_to_selected_download"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
@@ -15047,7 +15055,8 @@
         "cmd/outpost/restore_control_linux.go",
         "scripts/recovery_child.py",
         "scripts/peer_recovery_console.py",
-        "scripts/management_socket.py"
+        "scripts/management_socket.py",
+        "scripts/check-downloaded-install.py"
       ],
       "checks": [
         {
@@ -16469,6 +16478,10 @@
         {
           "path": "scripts/browser/command-reserve.mjs",
           "name": "journey"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_roles"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -18025,6 +18038,10 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_worker_materials_require_matching_candidate_formats"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_roles"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -18254,10 +18271,30 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_verify_only_reports_role_digests_without_native_execution"
+        },
+        {
+          "path": "scripts/check-downloaded-install.py",
+          "name": "test_downloaded_candidate_roles"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_role_probe_rejects_mixed_inputs_before_unpacking"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_role_probe_requires_native_selection_and_live_checks"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_role_probe_rejects_legacy_worker_without_staging"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_role_probe_rebinds_files_and_receipt_to_selected_download"
         }
       ],
       "acceptance": ["AT-34"],
-      "remaining": "Candidate v3 includes the selected source and web consoles and separate report setup. Native staging and entry-point checks do not certify the operators’ runtime images or service rollout. Actual CI candidate downloads and seven amd64 installation/upgrade/rollback/source-absent recovery checks are verified on executable0ad4d17 with previousf2f3321, alongside six exact-head CI checks and both native architectures. The19KiB installation fixture, independent128MiB downloaded-reader recovery and full100GiB acceptance are separate. Official release, admitted host cold boot, manual accessibility and whole-product acceptance remain open; see docs/downloaded-install-evidence.json. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
+      "remaining": "Post-download native probes compare the three prepared role trees with the selected ZIP and the pre-upload receipt. The probe does not establish a service rollout or cold boot. Candidate v3 includes the selected source and web consoles and separate report setup. Native staging and entry-point checks do not certify the operators’ runtime images or service rollout. Actual CI candidate downloads and seven amd64 installation/upgrade/rollback/source-absent recovery checks are verified on executable0ad4d17 with previousf2f3321, alongside six exact-head CI checks and both native architectures. The19KiB installation fixture, independent128MiB downloaded-reader recovery and full100GiB acceptance are separate. Official release, admitted host cold boot, manual accessibility and whole-product acceptance remain open; see docs/downloaded-install-evidence.json. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
     },
     {
       "id": "REQ-52",

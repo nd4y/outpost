@@ -252,6 +252,79 @@ class DownloadedInstallTests(unittest.TestCase):
             checks.main()
         return output.getvalue()
 
+    def test_role_probe_rejects_mixed_inputs_before_unpacking(self):
+        selection, metadata = self.package(kind=ROLES)
+        with mock.patch.object(checks, "unpack_download", side_effect=AssertionError("unexpected ZIP access")):
+            for option in (["--verify-only"], ["--previous-root", "previous"], ["--fixture-binary", "fixture"],
+                           ["--previous-manifest-sha256", "d" * 64]):
+                with self.subTest(option=option), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    self.cli(selection, metadata, "--probe-roles", *option)
+                self.assertEqual(error.exception.code, 2)
+
+    def test_role_probe_requires_native_selection_and_live_checks(self):
+        selection, metadata = self.package("arm64", kind=ROLES)
+        with (mock.patch.object(checks.platform, "machine", return_value="x86_64"),
+              mock.patch.object(checks, "unpack_download", side_effect=AssertionError("unexpected ZIP access"))):
+            with self.assertRaisesRegex(ValueError, "native runner" if __debug__ else "assertions enabled"):
+                self.cli(selection, metadata, "--probe-roles")
+        self.assertFalse((self.artifact.parent / "проверка ZIP").exists())
+
+    def test_role_probe_rejects_legacy_worker_without_staging(self):
+        selection, metadata = self.package()
+        with (mock.patch.object(checks, "verified_download", return_value=(selection, None, {}, None)),
+              mock.patch.object(checks, "native_roles", side_effect=AssertionError("unexpected role execution"))):
+            with self.assertRaisesRegex(ValueError, "does not supply role files"):
+                self.cli(selection, metadata, "--probe-roles")
+
+    def test_role_probe_rebinds_files_and_receipt_to_selected_download(self):
+        selection, _ = self.package(kind=ROLES)
+        selected = checks.selection_fields(selection)
+        root, entries, select = self.selected_notes(selection)
+        binary = "distribution/linux_amd64/outpost"
+        entries[binary] = dict(sha256=sha256(binary.encode()), bytes=len(binary))
+        select()
+        digest = selection["manifestSHA256"]
+        output = root.parent / "private"
+        files = {}
+        for role, names in (("web", checks.candidate.WEB), ("report-setup", checks.candidate.SETUP),
+                            ("source", checks.candidate.SOURCE | {"outpost"})):
+            directory = output / role
+            directory.mkdir(parents=True)
+            for name in names:
+                key = binary if name == "outpost" else "roles/" + name
+                (directory / name).write_bytes(key.encode())
+                files[role + "/" + name] = entries[key]
+        receipt = dict(**selected, files=files, manifestSHA256=digest, format="outpost-prepared-roles-1",
+                       probePassed=True, started=False, runtimeAcceptance=False)
+        def record(value):
+            data = json.dumps(value).encode()
+            (output / "roles.json").write_bytes(data)
+            return dict(value, receiptSHA256=sha256(data))
+
+        def verify(result):
+            return checks.check_staged_roles(output, selected, digest, entries, result)
+
+        good = record(receipt)
+        self.assertEqual(verify(good), good["receiptSHA256"])
+        for change in ({"started": True}, {"probePassed": 1}, {"runtimeAcceptance": True},
+                       {"runId": 2}, {"manifestSHA256": "e" * 64}, {"files": {}}):
+            with self.subTest(fields=list(change)), self.assertRaises(ValueError):
+                verify(record(dict(receipt, **change)))
+        record(receipt)
+        with self.assertRaises(ValueError):
+            verify(dict(good, receiptSHA256="1" * 64))
+        for name in ("source/outpost", "web/management_socket.py", "report-setup/management_socket.py",
+                     "source/source_console.py", "report-setup/report_setup.py"):
+            target = output / name
+            original = target.read_bytes()
+            target.write_bytes(b"other")
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                verify(good)
+            target.write_bytes(original)
+        (output / "source/unused.py").touch()
+        with self.assertRaises(ValueError):
+            verify(good)
+
     def test_verify_only_checks_selected_download_without_native_execution(self):
         self.check_verify_only(WORKER)
 
@@ -262,11 +335,11 @@ class DownloadedInstallTests(unittest.TestCase):
         selection, metadata = self.package("arm64", kind=kind)
         if not __debug__:
             # Optimized Python strips assertions used in distribution checks.
-            # Both entry points must refuse before unpacking or execution.
+            # Every mode must refuse before unpacking or execution.
             native = ("--previous-root", "previous", "--previous-manifest-sha256", "d" * 64,
                       "--fixture-binary", "fixture")
             with mock.patch.object(checks, "unpack_download", side_effect=AssertionError("unexpected ZIP access")):
-                for options in (("--verify-only",), native):
+                for options in (("--verify-only",), ("--probe-roles",), native):
                     with self.subTest(mode=options[0]), self.assertRaisesRegex(
                             ValueError, "^candidate verification requires assertions enabled$"):
                         self.cli(selection, metadata, *options)

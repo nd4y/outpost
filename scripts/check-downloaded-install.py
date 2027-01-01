@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the independently selected ZIP offline, or install and check its native payload."""
+"""Verify a selected ZIP, probe role files explicitly or install the native worker."""
 import argparse
 import hashlib
 import importlib.util
@@ -295,27 +295,82 @@ def verify_installation(selection, checked, receipt, clean, branch, expected_pre
                 fullProductAcceptance=False, coldHostBootVerified=False)
 
 
-TESTS = [test_downloaded_candidate_verification, test_downloaded_candidate_install]
+def native_roles(root, digest, selected, output):
+    # Load the preparer only for an explicitly requested native probe.
+    spec = importlib.util.spec_from_file_location("download_roles", HERE / "prepare-candidate-roles.py")
+    preparer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preparer)
+    return preparer.prepare(root, digest, selected, output, probe=True)
+
+
+def check_staged_roles(output, selected, digest, entries, result):
+    raw, receipt = candidate.document(output / "roles.json")
+    receipt_digest = hashlib.sha256(raw).hexdigest()
+    binary = "distribution/linux_" + selected["nativeArchitecture"] + "/outpost"
+    files = {"source/outpost": entries[binary]}
+    for role, names in (("source", candidate.SOURCE), ("web", candidate.WEB), ("report-setup", candidate.SETUP)):
+        for name in names:
+            files[role + "/" + name] = entries["roles/" + name]
+    expected = {"format": "outpost-prepared-roles-1", **selected, "manifestSHA256": digest,
+                "files": files, "probePassed": True, "started": False, "runtimeAcceptance": False}
+    if (json.dumps(receipt, sort_keys=True) != json.dumps(expected, sort_keys=True)
+            or json.dumps(result, sort_keys=True) != json.dumps(dict(expected, receiptSHA256=receipt_digest), sort_keys=True)):
+        raise ValueError("the role receipt differs from the verified download")
+    paths = {str(path.relative_to(output)) for path in output.rglob("*")}
+    if paths != set(files) | {"roles.json", "source", "web", "report-setup"}:
+        raise ValueError("unexpected files in prepared roles")
+    for name, record in files.items():
+        path = output / name
+        if path.resolve(strict=True) != path or candidate.distribution.measure(path) != record:
+            raise ValueError("a prepared role differs from the verified download")
+    return receipt_digest
+
+
+def test_downloaded_candidate_roles(args):
+    selection, root, checked, _ = verified_download(args, require_native=True)
+    if selection["kind"] != candidate.FORMAT:
+        raise ValueError("the selected download does not supply role files")
+    digest = selection["manifestSHA256"]
+    selected = selection_fields(selection)
+    raw, _ = candidate.document(root / "candidate.json")
+    entries = candidate.candidate_document(raw, digest, selected)["files"]
+    output = args.work / "private"
+    result = native_roles(root, digest, selected, output)
+    receipt = check_staged_roles(output, selected, digest, entries, result)
+    proof = dict(**selected, manifestSHA256=digest, artifactId=selection["artifactId"],
+                 artifactSHA256=selection["artifactSHA256"], archiveSHA256=selection["archiveSHA256"],
+                 roleScriptSHA256=checked["roleScriptSHA256"], files=len(result["files"]),
+                 receiptSHA256=receipt, probePassed=True, started=False, runtimeAcceptance=False)
+    print("DOWNLOADED_ROLES_PASS " + json.dumps(proof, sort_keys=True), flush=True)
+
+
+TESTS = [test_downloaded_candidate_verification, test_downloaded_candidate_roles, test_downloaded_candidate_install]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for name in ("selection", "metadata", "artifact", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--verify-only", action="store_true",
-                        help="check the ZIP and write WORK/selected without running the downloaded software")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify-only", action="store_true",
+                      help="check the ZIP and write WORK/selected without running the downloaded software")
+    mode.add_argument("--probe-roles", action="store_true",
+                      help="verify a native ZIP, prepare roles and run offline module and CLI probes")
     parser.add_argument("--previous-root", type=Path)
     parser.add_argument("--fixture-binary", type=Path)
     parser.add_argument("--previous-manifest-sha256")
     args = parser.parse_args()
     native_inputs = (args.previous_root, args.fixture_binary, args.previous_manifest_sha256)
-    if args.verify_only and any(value is not None for value in native_inputs):
-        parser.error("--verify-only does not accept installation arguments")
-    if not args.verify_only and not all(native_inputs):
+    separate = args.verify_only or args.probe_roles
+    if separate and any(value is not None for value in native_inputs):
+        parser.error("download checks do not accept installation arguments")
+    if not separate and not all(native_inputs):
         parser.error("installation requires --previous-root, --fixture-binary and --previous-manifest-sha256")
-    verify, install = TESTS
+    verify, probe, install = TESTS
     if args.verify_only:
         verify(args)
+    elif args.probe_roles:
+        probe(args)
     else:
         install(args)
 
