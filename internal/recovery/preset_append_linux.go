@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nd4y/outpost/internal/statefile"
 	"github.com/nd4y/outpost/internal/storage"
 )
 
