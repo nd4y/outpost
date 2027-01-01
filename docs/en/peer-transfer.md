@@ -170,6 +170,8 @@ attempt with `CAPACITY_BLOCKED`. The previous complete generation remains
 readable. Each write still requires admission because concurrent use can
 change the available space. This estimate does not reserve the whole peak.
 
+For a new peer publication, `spoolBytes` includes three additional writes. Charge the pending admission and final receipt at their 4096-byte upper bounds and the replacement of the pending slot at the encoded idle length. Apply the disk budget's per-write allocation charge separately to each. The shared catalog estimate omits this peer-only overhead. Direct source ingress has its own admission checks.
+
 On the executor, `worker-status` may include `peerCapacity[operation]`. Compare
 `required` with `available` for `dataBytes` and `spoolBytes`, then compare the
 combined requirement with `sharedBytes`. PUSH uses the authenticated peer's

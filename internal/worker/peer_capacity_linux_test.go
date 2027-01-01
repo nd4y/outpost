@@ -202,6 +202,16 @@ func measuredPeerShortfall(t *testing.T, f *fixture, executor, target int, job c
 	for _, n := range writes.MetadataSizes {
 		want.Spool += diskbudget.WriteCharge(n)
 	}
+	// The catalog estimate is shared with direct ingress. Only peer
+	// publication needs these three extra, separately charged atomic writes.
+	// Reconstruct the v1 envelope sizes independently of the peer estimator.
+	audit := [3]int{4096, 4096, len(`{"format":"outpost-publication-slot-1","pending":false}`)}
+	if got := generation.PublicationJournalWrites(); got != audit {
+		t.Fatalf("unexpected peer publication journal reservation %v, want %v", got, audit)
+	}
+	for _, n := range audit {
+		want.Spool += diskbudget.WriteCharge(n)
+	}
 	if len(ledger.Pending) != 0 || !short.Shortfall() || short.Required != want || short.Available.Data != available ||
 		available <= 0 || want.Data <= available || want.Spool <= 0 || short.Available.Spool < want.Spool || short.Shared <= 0 {
 		t.Fatalf("%s has no measured data deficit, got %+v, expected %+v with %d data bytes free", job.Kind, short, want, available)
