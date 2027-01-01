@@ -337,8 +337,10 @@ func TestSourceSchedulePausedReviewWaitsForLocalCheckpoint(t *testing.T) {
 	p.next, err = sourceorder.VerifyOrder(p.in.Document, p.in.Service)
 	must(t, err)
 	check := p.unchanged(t)
-	if preview, err := p.c.ReviewPolicy(t.Context(), p.in); !errors.Is(err, ErrScheduleChanged) || preview.Approval != "" {
-		t.Fatal("approved an unresolved checkpoint", err)
+	// An unsettled operation is an admission denial. This check comes
+	// before the separate stale-generation comparison.
+	if preview, err := p.c.ReviewPolicy(t.Context(), p.in); !errors.Is(err, ingress.ErrDenied) || preview != (PolicyReview{}) {
+		t.Fatal("expected an empty review and a denial for pending work", err)
 	}
 	check()
 	status, err := f.a.RunSchedulePass(t.Context(), pass)
