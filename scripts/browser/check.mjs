@@ -3466,7 +3466,8 @@ try {
           assert.equal(registration(changed), m.revision + 2);
           await chooseDomain();
           await field("recheck:enabled").waitFor();
-          assert(await field("fields").isDisabled());
+          assert.equal(await field("fields").getAttribute("disabled"), "");
+          for (const id of ["file", "action", "review"]) assert(await field(id).isDisabled());
           assert.doesNotMatch(await field("result").innerText(), /SUPERSEDED|COMPLETE/);
         } else {
           response = {
@@ -3527,7 +3528,7 @@ try {
       observe(view);
       await view.goto(m.url);
       await selectScope(view, m);
-      assert(await view.locator("#enrollment-fields").isDisabled());
+      assert.equal(await view.locator("#enrollment-fields").getAttribute("disabled"), "");
       assert(await view.locator("#enrollment-file").isDisabled());
     } finally {
       await viewer.close();
@@ -3647,7 +3648,8 @@ try {
       await field("confirm").press("Space");
       assert(await field("apply").isEnabled());
       await view.locator("#domain").selectOption("");
-      assert(await field("fields").isDisabled());
+      assert.equal(await field("fields").getAttribute("disabled"), "");
+      for (const id of ["file", "action", "review"]) assert(await field(id).isDisabled());
       assert(await field("preview").isHidden());
       assert.equal(puts + unexpected + lookups.length, 0);
       for (const revoke of [false, true]) {

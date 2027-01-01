@@ -8252,7 +8252,8 @@
         "internal/management/generation_external_coverage_linux.go",
         "scripts/external_recovery_console.py",
         "scripts/external_recovery_state.py",
-        "internal/management/enrollment_review_linux.go"
+        "internal/management/enrollment_review_linux.go",
+        "internal/management/ui/locales.js"
       ],
       "checks": [
         {
@@ -15215,7 +15216,9 @@
         "internal/worker/peer_capacity_linux.go",
         "internal/management/reports_linux.go",
         "scripts/peer_recovery_view.py",
-        "internal/management/enrollment_review_linux.go"
+        "internal/management/enrollment_review_linux.go",
+        "internal/management/ui/locales.js",
+        "scripts/management_socket.py"
       ],
       "checks": [
         {

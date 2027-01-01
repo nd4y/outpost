@@ -118,7 +118,7 @@ func TestManagementUIParallelModuleAdmission(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h, get, unblock := holdUIAdmissionSlots(t, concurrency)
 				defer unblock()
-				paths := []string{"/ui/journal.js", "/ui/recovery-list.js", "/ui/retention.js", "/ui/retention-panel.js"}
+				paths := []string{"/ui/locales.js", "/ui/journal.js", "/ui/recovery-list.js", "/ui/retention.js", "/ui/retention-panel.js"}
 				var modules []*uiAdmissionProbe
 				for _, path := range paths {
 					modules = append(modules, startUIRequest(h, get(path)))

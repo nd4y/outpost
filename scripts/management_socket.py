@@ -21,6 +21,7 @@ JSON = "application/json"
 ASSETS = {
     "/": HTML,
     "/ui/app.js": "text/javascript; charset=utf-8",
+    "/ui/locales.js": "text/javascript; charset=utf-8",
     "/ui/journal.js": "text/javascript; charset=utf-8",
     "/ui/recovery-list.js": "text/javascript; charset=utf-8",
     "/ui/retention.js": "text/javascript; charset=utf-8",

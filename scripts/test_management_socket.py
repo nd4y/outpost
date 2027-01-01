@@ -53,7 +53,7 @@ class Requests(unittest.TestCase):
                 self.assertNotIn(b"token", data)
                 self.assertIn("form-action 'none'", response["Content-Security-Policy"])
             for path in ("/api/v1/session", "/ui/app.js", "/ui/recovery-list.js", "/ui/retention.js",
-                         "/ui/retention-panel.js"):
+                         "/ui/locales.js", "/ui/retention-panel.js"):
                 self.assertEqual(self.send(path, headers=headers)[0], 403)
             self.assertEqual(self.send("/", headers=headers + ["Origin: null"])[0], 403)
             self.assertEqual(self.send("/", headers=headers, host="example.org")[0], 403)
@@ -63,7 +63,7 @@ class Requests(unittest.TestCase):
         self.app.inbox = Path("/inbox")
         self.app.setup_only = mock.Mock(return_value=(200, b"review"))
         for path in ("/", "/ui/app.js", "/ui/recovery-list.js", API, "/api/v1/session",
-                     "/ui/retention.js", "/ui/retention-panel.js", "/setup?lang=fr"):
+                     "/ui/retention.js", "/ui/locales.js", "/ui/retention-panel.js", "/setup?lang=fr"):
             self.assertEqual(self.send(path)[0], 404)
         self.assertEqual(self.send("/setup", "PUT", CHANGE, b"{}")[0], 404)
         self.assertEqual(self.send("/setup", "POST", CHANGE, b"{}")[0], 403)
@@ -80,8 +80,8 @@ class Requests(unittest.TestCase):
 
     def test_native_routes_and_safe_headers(self):
         self.assertEqual(set(adapter.ASSETS), {"/", "/ui/app.js", "/ui/app.css", "/ui/journal.js",
-                                               "/ui/recovery-list.js", "/ui/retention.js", "/ui/retention-panel.js"})
-        for script in ("/ui/recovery-list.js", "/ui/retention.js", "/ui/retention-panel.js"):
+                                               "/ui/recovery-list.js", "/ui/retention.js", "/ui/locales.js", "/ui/retention-panel.js"})
+        for script in ("/ui/recovery-list.js", "/ui/retention.js", "/ui/locales.js", "/ui/retention-panel.js"):
             self.assertEqual(adapter.ASSETS[script], "text/javascript; charset=utf-8")
         for path, media in adapter.ASSETS.items():
             status, headers, _ = self.send(path)
@@ -101,7 +101,7 @@ class Requests(unittest.TestCase):
 
     def test_invalid_paths_origins_and_methods_never_forward(self):
         for path in ("/setup", "/ui/unknown", "/v1/config/abc", "//api/v1/session", "/api/v1/../ui",
-                     "/ui/retention-panel.js?x=1", "/ui/retention.js?", "/ui/retention.js.map",
+                     "/ui/locales.js?", "/ui/locales.js.map", "/ui/retention-panel.js?x=1", "/ui/retention.js?", "/ui/retention.js.map",
                      "/ui/recovery-list.js?", "/ui/recovery-list.js?cache=1", "/ui/recovery-list.js.map",
                      "/ui/recovery%2Dlist.js",
                      "/api/v1/%2e%2e/session", "/api/v1/session#fragment", "https://example.org/api/v1/session"):
@@ -112,7 +112,7 @@ class Requests(unittest.TestCase):
         self.assertGreaterEqual(self.send("/", host="localhost:38766")[0], 400)
         self.assertGreaterEqual(self.send("/", "POST", CHANGE, b"{}")[0], 400)
         for method in ("POST", "PUT"):
-            for script in ("/ui/recovery-list.js", "/ui/retention.js", "/ui/retention-panel.js"):
+            for script in ("/ui/recovery-list.js", "/ui/retention.js", "/ui/locales.js", "/ui/retention-panel.js"):
                 self.assertEqual(self.send(script, method, CHANGE, b"{}")[0], 404)
         self.assertGreaterEqual(self.send(API, "DELETE", CHANGE, b"{}")[0], 400)
         self.forward.assert_not_called()

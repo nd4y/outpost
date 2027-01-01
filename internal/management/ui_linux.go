@@ -8,7 +8,7 @@ import (
 // Static files are part of the reviewed binary. No directory serving, remote
 // dependencies or unauthenticated fallback is allowed.
 //
-//go:embed ui/index.html ui/app.js ui/app.css ui/journal.js ui/recovery-list.js ui/retention.js ui/retention-panel.js
+//go:embed ui/index.html ui/app.js ui/locales.js ui/app.css ui/journal.js ui/recovery-list.js ui/retention.js ui/retention-panel.js
 var interfaceFiles embed.FS
 
 func uiAsset(route string) (path, media string) {
@@ -17,6 +17,8 @@ func uiAsset(route string) (path, media string) {
 		path, media = "ui/index.html", "text/html; charset=utf-8"
 	case "/ui/app.js":
 		path, media = "ui/app.js", "text/javascript; charset=utf-8"
+	case "/ui/locales.js":
+		path, media = "ui/locales.js", "text/javascript; charset=utf-8"
 	case "/ui/journal.js":
 		path, media = "ui/journal.js", "text/javascript; charset=utf-8"
 	case "/ui/recovery-list.js":

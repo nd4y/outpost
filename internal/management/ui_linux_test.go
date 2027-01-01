@@ -14,6 +14,7 @@ func TestManagementUIUsesAuthenticatedExactRoutesAndRestrictiveBrowserHeaders(t 
 	for path, media := range map[string]string{
 		"/":                      "text/html",
 		"/ui/app.js":             "text/javascript",
+		"/ui/locales.js":         "text/javascript",
 		"/ui/journal.js":         "text/javascript",
 		"/ui/recovery-list.js":   "text/javascript",
 		"/ui/retention.js":       "text/javascript",
