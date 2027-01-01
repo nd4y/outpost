@@ -204,6 +204,8 @@ The [verification work correction](docs/en/verification-batch.md) removes repeat
 
 The [actual CLI process flow](docs/en/process-flow.md) runs a selected distribution for source capture and two autonomous receiver processes. Its [bounded HDD receipt](docs/cli-process-flow-evidence.json) records outbound-only catch-up after source/center loss, unchanged restart receipts, four independent materialized restores and rejection of wrong artifact selections. The 2 MiB fixture complements the separate full-size and isolation gates.
 
+Each native CI job has 25 minutes for the full sequence including packaging. Individual test deadlines still apply.
+
 The [native installation checks](docs/en/distribution.md) compare running revisions with the selected artifacts. Separate checks cover [damaged file kits](docs/en/filekit-negative.md) and [migration interrupted after the index switch](docs/en/generation-replicas.md).
 
 When [restoring a file](docs/en/file-kit-format.md), choose a destination outside the source store or detached kit. The reader checks the opened parent before staging plaintext, including when a symlink points back into the store.

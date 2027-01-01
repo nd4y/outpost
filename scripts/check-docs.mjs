@@ -42,6 +42,8 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // These checks exercise the executable, restart boundary or operator workflow.
 // A lower-level library symbol alone cannot cover the same scenario.
 const consoleWorkflow = read(".github/workflows/distribution.yml");
+// The per-architecture budget includes the real expiry waits and packaging.
+assert.match(consoleWorkflow, /^    timeout-minutes: 25$/m);
 const externalStep = consoleWorkflow
   .split("- name: Audit, restore and plan external repair")[1]
   .split("- name:")[0];
