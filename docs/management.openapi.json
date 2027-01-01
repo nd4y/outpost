@@ -5933,7 +5933,7 @@
             "type": "string",
             "contentEncoding": "base64",
             "maxLength": 11184812,
-            "description": "Signed outpost-management-report-1 through report-7. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required. Version7 adds peerDiscoveryState. OBSERVED requires the signed peerDiscovery rows from PeerDiscoveryObservation. UNAVAILABLE omits the rows. The scoped view derives peer identity and direction from the matching active signed configuration."
+            "description": "Signed outpost-management-report-1 through report-8. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required. Version7 adds peerDiscoveryState. OBSERVED requires the signed peerDiscovery rows from PeerDiscoveryObservation. UNAVAILABLE omits the rows. The scoped view derives peer identity and direction from the matching active signed configuration. Version 8 is selected only when a pending restore carries restoreControl. The peer discovery section is optional and follows version 7 when present. Earlier report bytes are unchanged."
           }
         },
         "required": ["document"]
@@ -5951,7 +5951,8 @@
               "outpost-management-report-view-4",
               "outpost-management-report-view-5",
               "outpost-management-report-view-6",
-              "outpost-management-report-view-7"
+              "outpost-management-report-view-7",
+              "outpost-management-report-view-8"
             ]
           },
           "node": {
@@ -6124,7 +6125,8 @@
                   "enum": [
                     "outpost-management-report-view-5",
                     "outpost-management-report-view-6",
-                    "outpost-management-report-view-7"
+                    "outpost-management-report-view-7",
+                    "outpost-management-report-view-8"
                   ]
                 }
               }
@@ -6168,7 +6170,7 @@
               "if": {
                 "properties": {
                   "format": {
-                    "const": "outpost-management-report-view-7"
+                    "enum": ["outpost-management-report-view-7", "outpost-management-report-view-8"]
                   }
                 }
               },
@@ -6198,11 +6200,36 @@
           },
           {
             "if": {
-              "properties": {
-                "format": {
-                  "const": "outpost-management-report-view-7"
+              "anyOf": [
+                {
+                  "properties": {
+                    "format": {
+                      "const": "outpost-management-report-view-7"
+                    }
+                  }
+                },
+                {
+                  "allOf": [
+                    {
+                      "properties": {
+                        "format": {
+                          "const": "outpost-management-report-view-8"
+                        }
+                      }
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "required": ["peerDiscoveryState"]
+                        },
+                        {
+                          "required": ["peerDiscovery"]
+                        }
+                      ]
+                    }
+                  ]
                 }
-              }
+              ]
             },
             "then": {
               "required": ["peerDiscoveryState"],
@@ -6237,6 +6264,39 @@
                     "required": ["peerDiscovery"]
                   }
                 ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "outpost-management-report-view-8"
+                }
+              }
+            },
+            "then": {
+              "required": ["commands"],
+              "properties": {
+                "configurationRevision": {
+                  "minimum": 1
+                },
+                "commands": {
+                  "contains": {
+                    "required": ["restoreControl"]
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "commands": {
+                  "items": {
+                    "not": {
+                      "required": ["restoreControl"]
+                    }
+                  }
+                }
               }
             }
           }
@@ -6631,6 +6691,14 @@
             "contentEncoding": "base64",
             "maxLength": 5464,
             "description": "Separate maintenance-signed HOLD, CLOSE or RELEASE grant. A bound RELEASE can embed the original signed HOLD as pendingHold. Required only for retention."
+          },
+          "restoreOperationId": {
+            "$ref": "#/components/schemas/ID",
+            "description": "For pause or resume only. Select the original active restore by its exact operation ID and restoreEnvelopeDigest. Never supply job with this pair. Omitting all selectors addresses the domain."
+          },
+          "restoreEnvelopeDigest": {
+            "$ref": "#/components/schemas/ID",
+            "description": "Digest of the original signed restore envelope in the same current report. Requires restoreOperationId. The command itself uses a different operationId."
           }
         },
         "required": [
@@ -6642,6 +6710,50 @@
           "expiresUnix",
           "expectedConfigurationRevision",
           "authority"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "anyOf": [
+                {
+                  "required": ["restoreOperationId"]
+                },
+                {
+                  "required": ["restoreEnvelopeDigest"]
+                }
+              ]
+            },
+            "then": {
+              "required": ["restoreOperationId", "restoreEnvelopeDigest"],
+              "properties": {
+                "kind": {
+                  "enum": ["pause", "resume"]
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["job"]
+                  },
+                  {
+                    "required": ["generation"]
+                  },
+                  {
+                    "required": ["preset"]
+                  },
+                  {
+                    "required": ["versions"]
+                  },
+                  {
+                    "required": ["maintenancePermit"]
+                  },
+                  {
+                    "required": ["retentionGrant"]
+                  }
+                ]
+              }
+            }
+          }
         ]
       },
       "CommandPage": {
@@ -7151,6 +7263,11 @@
           "cleanupPending": {
             "type": "boolean",
             "description": "Owned source pin/reservation cleanup remains pending; never means restored/staged bytes were deleted."
+          },
+          "restoreControl": {
+            "type": "string",
+            "enum": ["AVAILABLE", "PAUSING", "PAUSED", "LOCKED"],
+            "description": "Optional control for this exact restore only. AVAILABLE permits pause. PAUSING is still stopping. PAUSED permits individual resume. LOCKED has crossed the publication fence and offers neither control. The domain may remain paused independently. Absence advertises no individual control."
           }
         },
         "required": [
@@ -7305,6 +7422,55 @@
                 }
               ]
             }
+          },
+          {
+            "if": {
+              "required": ["restoreControl"]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "const": "restore"
+                },
+                "phase": {
+                  "enum": ["QUEUED", "RETRY_WAIT", "RUNNING"]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "restoreControl": {
+                        "const": "PAUSING"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "phase": {
+                        "const": "RUNNING"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "restoreControl": {
+                        "const": "PAUSED"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "phase": {
+                        "enum": ["QUEUED", "RETRY_WAIT"]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
           }
         ]
       },
@@ -7373,7 +7539,11 @@
         "properties": {
           "format": {
             "type": "string",
-            "enum": ["outpost-management-command-status-1", "outpost-management-command-status-2"]
+            "enum": [
+              "outpost-management-command-status-1",
+              "outpost-management-command-status-2",
+              "outpost-management-command-status-3"
+            ]
           },
           "reportSequence": {
             "type": "integer",
@@ -7424,8 +7594,31 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "not": {
+                "properties": {
+                  "format": {
+                    "const": "outpost-management-command-status-3"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "items": {
+                  "items": {
+                    "not": {
+                      "required": ["restoreControl"]
+                    }
+                  }
+                }
+              }
+            }
           }
-        ]
+        ],
+        "description": "A version 8 report uses status page 3 for all of its command pages, even those without a restore control. Earlier pages omit restoreControl."
       },
       "RecoverySummary": {
         "type": "object",

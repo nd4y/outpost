@@ -372,6 +372,30 @@ For all completed checks, keep the original positive Unix time no later than `ob
 
 The registry checks the exact set against the signed configuration when its revision matches. It accepts a valid older report for delivery continuity without assigning old routes to a new policy. The authorized view derives `peer` and `mode` from the matching active policy and shows `UNAVAILABLE` without rows on a mismatch, expired authority or lack of a verifiable binding. A stale report matching the active policy only supplies history. For `push` this node sends to the peer. For `pull` this node requests generations from the peer. No addresses, private paths, raw errors or new peer requests are involved. A discovered generation does not establish a queued job, a complete copy or a restore.
 
+## Pause one restore
+
+The following contract is published ahead of the optional worker feature. Do not send the new fields until the command reader, reporting process and executor on the trusted node run the same supporting revision. An owner enables `enableRestoreControl` in their shared private worker bootstrap only after upgrading management, recovery tooling and report readers. It defaults to false. The feature applies to newly admitted restores. It grants no recovery keys or permission to start a restore.
+
+Use the existing command endpoint with `kind` set to `pause` or `resume`. An owner or operator needs the matching signed grant and the usual tenant, domain, revision and expiry. Send **both** `restoreOperationId` and `restoreEnvelopeDigest` from the same current observation. Use a fresh `operationId` for the control. Do not include `job`, generation, preset, versions, a maintenance permit or a retention grant. A missing half, null, empty, malformed, repeated or incorrectly capitalized selector must be rejected. A request without selectors still controls the entire domain. A transfer job ID never selects a restore.
+
+The service verifies a fresh matching signed observation, an unacknowledged original command on the same node, its envelope digest and active policy. An accepted control is a durable intent. Reconcile a lost reply using that same control ID and request. The worker verifies the target again and persists only that restore's desired state. The signed pause acknowledgement requires the selected attempt to have stopped. Sibling transfers, domain controls and their control revisions remain independent. An individual resume preserves any domain pause. It does not extend an expired grant. A resumed attempt starts its own block count.
+
+| `restoreControl` | Action                                                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `AVAILABLE`      | Pause the identified restore. A separate domain pause may already apply.                                               |
+| `PAUSING`        | Wait for this attempt to stop and check its acknowledgement.                                                           |
+| `PAUSED`         | Request an individual resume. Check the domain separately.                                                             |
+| `LOCKED`         | The reader committed the publication decision. Check the outcome. Neither pause nor resume can withdraw that decision. |
+| Absent           | No individual controls. Refresh the original operation and check compatibility.                                        |
+
+The worker records the publication decision under the same lock as the pause. It does so before making a directory visible. A crash in this interval can leave `LOCKED` without a visible directory. Only a verified restore receipt proves success. Keep the staging area, pin and journal until the result is reconciled. A terminal restore has no individual control.
+
+### Report compatibility for restore controls
+
+The signed `outpost-management-report-8` and projected `outpost-management-report-view-8` require at least one pending restore with `restoreControl` and a positive configuration revision. Older reports omit that property. Every command page of a v8 report uses `outpost-management-command-status-3`. A single page may contain no controlled restores. Generation pages keep version 2. External copies and audit bounds follow v7. Peer discovery is optional and follows v7 when present. The signed limit stays at 8 MiB.
+
+Replay old pending reports byte for byte. Never feed an enabled queue or volume to an older command client. One unknown envelope may prevent that client from processing the rest of the page. Before enabling, retain a verified pre-upgrade snapshot of the worker state and management registry. Once a new intent, report or control has been recorded, keep a compatible reader. Do not downgrade in place. Reconcile queued deliveries, holds and visible outputs before using a coordinated rollback snapshot.
+
 ## Never-admitted request refusal
 
 Owner-only POST `/api/v1/tenants/{tenant}/operations/{operation}/refusal-preview` verifies the retained original command or signed configuration. POST to the sibling `/refusal` confirms the separately identified resolution and atomically fences both IDs. This requires the admitted healthy registry journal copy;404 alone is not absence proof. Receipt reads and ordinary resolution retries support lost replies. See the [service contract](management-service.md#never-admitted-request-refusal) and [browser flow](management-ui.md#never-admitted-request-refusal).

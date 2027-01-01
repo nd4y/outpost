@@ -50,6 +50,8 @@ The [preparation step](docs/en/worker-install.md#prepare-the-worker-image-and-di
 
 [Install a worker](docs/en/worker-install.md) with its own TLS identity and an owner-signed policy. Installation leaves it stopped. Configure [recipients and routes](docs/en/peer-transfer.md#trust-and-routes) and the [source agent](docs/en/source-agent.md) separately. A local restore checks the file kit only. [Full system acceptance](docs/en/roadmap.md) is still open.
 
+The [individual restore control contract](docs/en/management-api.md#pause-one-restore) defines when one pending restore can be paused without stopping backup. Check reader compatibility before enabling it.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.
