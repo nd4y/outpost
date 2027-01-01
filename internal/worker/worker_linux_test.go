@@ -164,6 +164,11 @@ func (f *fixture) config(t *testing.T, index int, jobs []control.Job) control.Co
 }
 func start(t *testing.T, w *Worker) func() {
 	t.Helper()
+	return startWithJoinTimeout(t, w, 8*time.Second)
+}
+
+func startWithJoinTimeout(t *testing.T, w *Worker, timeout time.Duration) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- w.Run(ctx) }()
@@ -177,7 +182,7 @@ func start(t *testing.T, w *Worker) func() {
 		select {
 		case e := <-done:
 			must(t, e)
-		case <-time.After(8 * time.Second):
+		case <-time.After(timeout):
 			t.Fatal("worker failed to join")
 		}
 	}

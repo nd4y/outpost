@@ -83,13 +83,43 @@ func exerciseAutonomousRepair(t *testing.T, damage func(*testing.T, *fixture, in
 	exerciseRepairWindow(t, damage, catalog, 0)
 }
 
+func TestAutonomousRepairBusyDiskProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		damage  func(*testing.T, *fixture, int) generation.RepairNeed
+		catalog bool
+	}{
+		{"object", damageWorkerReplica, false},
+		{"catalog", damageWorkerCatalog, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exerciseTimedRepairWindow(t, tc.damage, tc.catalog, 30000, 150000, 190*time.Second, 30*time.Second)
+		})
+	}
+}
+
 func exerciseRepairWindow(t *testing.T, damage func(*testing.T, *fixture, int) generation.RepairNeed, catalog bool, operationMillis int64) {
+	t.Helper()
+	exerciseTimedRepairWindow(t, damage, catalog, 5000, operationMillis, 25*time.Second, 8*time.Second)
+}
+
+func exerciseTimedRepairWindow(t *testing.T, damage func(*testing.T, *fixture, int) generation.RepairNeed, catalog bool, attemptMillis, operationMillis int64, observation, shutdown time.Duration) {
+	t.Helper()
 	f := newFixture(t)
-	// Preserve the per-request deadline and the independent receipt check.
-	// Only the signed budget for a sequence of requests and disk commits differs.
-	f.cfg.Limits.OperationMillis = operationMillis
 	if f.cfg.Limits.AttemptMillis != 5000 {
 		t.Fatal("repair fixture requires five-second request limits")
+	}
+	f.cfg.Limits.AttemptMillis = attemptMillis
+	f.cfg.Limits.OperationMillis = operationMillis
+	launch := func(w *Worker) func() {
+		t.Helper()
+		return startWithJoinTimeout(t, w, shutdown)
+	}
+	settle := func(w *Worker, operation, stage string) {
+		t.Helper()
+		started := time.Now()
+		waitRepairReceiptWithin(t, w, operation, stage, observation)
+		t.Logf("settled %s in %s, attempt=%dms operation=%dms", stage, time.Since(started), attemptMillis, operationMillis)
 	}
 	f.endpoint(t, nil)
 	push, pull := f.rules()
@@ -98,13 +128,13 @@ func exerciseRepairWindow(t *testing.T, damage func(*testing.T, *fixture, int) g
 	f.replicationConfig(t, 0, 1, push)
 	f.replicationConfig(t, 1, 1, push, pull)
 	f.replicationConfig(t, 2, 1, pull)
-	stopB := start(t, f.nodes[1])
-	stopA := start(t, f.nodes[0])
-	stopC := start(t, f.nodes[2])
+	stopB := launch(f.nodes[1])
+	stopA := launch(f.nodes[0])
+	stopC := launch(f.nodes[2])
 	originalA, originalC := push.Job(f.domain.Trust, f.generation), pull.Job(f.domain.Trust, f.generation)
 	// C discovers the generation after B publishes A's push.
-	waitRepairReceipt(t, f.nodes[0], originalA.Operation, "baseline A to B")
-	waitRepairReceipt(t, f.nodes[2], originalC.Operation, "baseline B to C")
+	settle(f.nodes[0], originalA.Operation, "baseline A to B")
+	settle(f.nodes[2], originalC.Operation, "baseline B to C")
 	beforeA, e := f.nodes[0].Status(context.Background())
 	must(t, e)
 	beforeC, e := f.nodes[2].Status(context.Background())
@@ -116,17 +146,17 @@ func exerciseRepairWindow(t *testing.T, damage func(*testing.T, *fixture, int) g
 	cNeed := damage(t, f, 2)
 	// The relay alone listens. Both endpoints still initiate their own HTTPS
 	// connections; no control publication or reverse network route is added.
-	stopB = start(t, f.nodes[1])
+	stopB = launch(f.nodes[1])
 	defer stopB()
-	stopA = start(t, f.nodes[0])
+	stopA = launch(f.nodes[0])
 	defer stopA()
-	stopC = start(t, f.nodes[2])
+	stopC = launch(f.nodes[2])
 	defer stopC()
 	repairedA := push.RepairJob(f.domain.Trust, bNeed.Generation, bNeed.Token)
 	repairedC := pull.RepairJob(f.domain.Trust, cNeed.Generation, cNeed.Token)
 	// C pulls its repair from B after A repairs B's copy.
-	waitRepairReceipt(t, f.nodes[0], repairedA.Operation, "repair A to B")
-	waitRepairReceipt(t, f.nodes[2], repairedC.Operation, "repair B to C")
+	settle(f.nodes[0], repairedA.Operation, "repair A to B")
+	settle(f.nodes[2], repairedC.Operation, "repair B to C")
 	afterA, e := f.nodes[0].Status(context.Background())
 	must(t, e)
 	afterC, e := f.nodes[2].Status(context.Background())
@@ -181,7 +211,12 @@ func stableRepairReceipt(job JobState, operation string) bool {
 
 func waitRepairReceipt(t *testing.T, w *Worker, operation, stage string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	waitRepairReceiptWithin(t, w, operation, stage, 25*time.Second)
+}
+
+func waitRepairReceiptWithin(t *testing.T, w *Worker, operation, stage string, observation time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), observation)
 	defer cancel()
 	poll := time.NewTicker(250 * time.Millisecond)
 	defer poll.Stop()

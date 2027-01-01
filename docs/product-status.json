@@ -7011,6 +7011,10 @@
         {
           "path": "internal/worker/current_first_integration_linux_test.go",
           "name": "TestWorkerAutonomousPeerCurrentFirstPushAndPull"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestAutonomousRepairBusyDiskProfile"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -8845,6 +8849,10 @@
         {
           "path": "internal/worker/external_multi_repair_linux_test.go",
           "name": "TestWorkerHistoricalRepairsShareSingleSlot"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestAutonomousRepairBusyDiskProfile"
         }
       ],
       "acceptance": ["AT-13"],
@@ -14314,6 +14322,10 @@
         {
           "path": "internal/peer/pending_capacity_linux_test.go",
           "name": "TestPeerCapacityRequiresOnlyUnsettledReceiptOnCompleteReplay"
+        },
+        {
+          "path": "internal/worker/repair_linux_test.go",
+          "name": "TestAutonomousRepairBusyDiskProfile"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

@@ -192,6 +192,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-26", "REQ-35", "REQ-44"],
+    "internal/worker/repair_linux_test.go",
+    "TestAutonomousRepairBusyDiskProfile",
+  ],
+  [
     ["REQ-22", "REQ-43", "REQ-44"],
     "internal/generation/publication_pending_capacity_linux_test.go",
     "TestPublicationPendingCapacityEstimatesOnlyUnsettledWrites",
