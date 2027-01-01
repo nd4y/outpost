@@ -260,6 +260,38 @@ Reporter files are charged to the worker telemetry allowance. A full queue/quota
 
 During a [catalog conflict](integrity-repair.md#check-a-catalog-conflict), `ManagementSnapshot` reads the conflict and accepted generations under the same replica lock. It sets `inventoryState` to `UNKNOWN` in the existing signed report format. An intact earlier generation retains its `COMPLETE` status and remains available for recovery. This report cannot confirm current copy coverage or count as a surviving copy for retirement. The inventory excludes the rejected catalog. The conflict record stays local. Check the cause locally on the assigned holder. `UNKNOWN` alone does not establish a conflict.
 
+### Peer transfer shortfalls (v9 contract preview)
+
+Use `outpost-management-report-9` and `outpost-management-report-view-9` exactly when at least one job carries `peerCapacity`. Require a positive `configurationRevision`. All pages from that report use `outpost-management-jobs-2`, `outpost-management-generations-2` and `outpost-management-command-status-3` respectively, even on pages without the new field. Reports 1-8 and their pages stay unchanged. Peer discovery (v7) and restore controls (v8) remain optional under their existing rules. The 8 MiB signed limit and the bounds on external copies and audits still apply.
+
+Only a `PEER` job blocked with `phase: BLOCKED` and `errorCode: CAPACITY_BLOCKED` may include the field. Require positive `updatedUnix` and null `completedBytes` and `totalBytes`. The executor must verify its signed local observation against the current signed configuration, exact job, attempt and update time. `PUSH` uses the authenticated receiving peer's observation. `PULL` uses the local receiver's. Omit the field for stale or unverified evidence or a bare HTTP 507. Missing values are unknown.
+
+In this job excerpt, two limits each show a 1 MiB shortfall on the third attempt.
+
+```json
+{
+  "kind": "PEER",
+  "phase": "BLOCKED",
+  "updatedUnix": 1800000000,
+  "completedBytes": null,
+  "totalBytes": null,
+  "errorCode": "CAPACITY_BLOCKED",
+  "peerCapacity": {
+    "direction": "PUSH",
+    "attempt": 3,
+    "dataBytes": "1048576",
+    "spoolBytes": "0",
+    "sharedBytes": "1048576"
+  }
+}
+```
+
+`attempt` is an integer from 1 to 9007199254740991. Encode byte shortfalls at refusal as unsigned ASCII decimal strings without leading zeros except `"0"`. For `dataBytes` and `spoolBytes` subtract the corresponding available allowance from the requirement (each shortfall 0 through `2^60`). For `sharedBytes` subtract the local shared allowance from the combined requirement (0 through `2^61`). Clamp each difference at zero. At least one must be positive. The limits overlap. Never add the shortfalls.
+
+All existing readers of that job see only the direction, attempt and shortfalls in this block. It exposes no volumes, capacities or free space, changes no roles, grants no cleanup authority and gives no guarantee that a retry will succeed.
+
+Before explicitly setting `enablePeerCapacityReport` on the executor (default `false`), upgrade all readers to accept versions 1-9 and retain a verified pre-upgrade snapshot of worker and registry state. Replay signed pending reports byte for byte. Disabling emission leaves queued and stored v9 reports intact. Keep compatible readers until those records are gone or a coordinated rollback to verified compatible state is complete.
+
 ## Reporting process and local profile
 
 After explicit worker initialization and owner-policy acceptance, provision an owner-signed management enrollment and a private report profile. The management registry must independently admit the same enrollment. The example uses placeholder opaque IDs; substitute the actual service SPKI and domain, and protect the profile/enrollment/key files with private permissions. The worker bootstrap supplies the existing volume binding, TLS identity and CA. No new listener or data-decryption permission is created.
@@ -424,3 +456,35 @@ This is the version 1 contract for one previously approved direct source in a re
 - **Local decision.** The source owner explicitly selects the pinned service identity and a minimum interval for this profile. Local mode remains the default. Apply only increasing revisions or the identical current document. A newly enabled schedule waits one interval. An interrupted operation resumes under its own ID. Preserve an emergency local pause across new orders and restarts. On reconnect, repeat the same signed installation receipt after a lost response. An applied receipt only confirms schedule installation. Backup creation, destination verification and successful restore use separate evidence.
 
 For `SourceAssignment` and `SourceAssignmentReceipt`, serialize the exact fields in the [schema](../management.openapi.json) property order as compact UTF-8 JSON. Exclude `signature`, prefix the format string and one zero byte, then sign with Ed25519. The service uses its pinned TLS identity for the order. The source uses its enrolled TLS identity for the receipt. Public keys and signatures use padded standard base64. IDs and SHA-256 digests are lowercase hexadecimal. `orderDigest` covers the complete signed order bytes. A duplicate receipt cannot refresh the application time. Reject unknown fields, wrong identities, scope or content changes, and expired or conflicting input.
+
+## Source schedule observations
+
+This preliminary [API contract](../management.openapi.json) covers REQ-37, REQ-45 and REQ-49 before support is enabled. The optional observation describes the source's local schedule after installation. `APPLIED` still confirms installation even if no observation arrives. Telemetry cannot admit a source, install or acknowledge an order, start a backup or prove coverage or recovery.
+
+Use `/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule/observation` over the same mutual TLS channel. Keep the assignment's scope, policy, grant, identity, expiry and write checks, including both active enrollments. Only the scoped owner can GET. Only the exact assigned source with the `node` role and explicit relay permission for this receiver can PUT, and only for the current installed order. A local hold overrides the assignment. While held, the source does not poll for new orders.
+
+The following PUT body and response are symbolic and shortened. The placeholders cannot be submitted.
+
+```text
+PUT .../source-schedule/observation
+{"format":"outpost-source-observation-upload-1","document":"<base64>"}
+{"format":"outpost-source-observation-view-1","tenant":"<id>","node":"<id>","domain":"<id>","source":"<id>","profile":"<id>","configurationDigest":"<hash>","revision":3,"orderDigest":"<hash>","state":"CURRENT","observation":{...}}
+```
+
+`document` is canonical padded standard base64 of the exact signed compact UTF-8 JSON without a trailing newline, at most 8192 decoded bytes. Omit local paths, unrelated identifiers, keys and raw error messages. Use this strict `SourceObservation` field order. A trailing `?` marks an optional field.
+
+```text
+format tenant node domain source profile operationId revision orderDigest
+localRevision observedUnix updatedUnix enabled hold blocked phase nextUnix
+retryUnix? lastSequence lastGeneration? lastCompletedUnix? attempts errorCode? signature
+```
+
+- Set `format` to `outpost-source-observation-1`. Bind the scope, assignment operation, revision and signed order digest to the installed order. Both the assignment revision and local schedule revision must be positive. IDs and digests use 64 lowercase hexadecimal digits. Reject extra fields. Sign the format string, one zero byte and the canonical JSON without `signature` using the source's enrolled Ed25519 key. Encode the 64 signature bytes in padded standard base64.
+- `enabled`, `hold` and `blocked` are booleans. A hold requires `enabled=false`. The phase is `PAUSED` exactly when disabled, otherwise `READY`, `RUNNING` or `RETRY_WAIT`. `nextUnix` is positive. `lastSequence` and `attempts` are nonnegative integers. Include both `lastGeneration` and positive `lastCompletedUnix` exactly when `lastSequence>0`. If supplied, `retryUnix` must be positive. Times are Unix seconds.
+- Omit `errorCode` when clear. Otherwise use only `CANCELLED`, `TIMEOUT`, `COPY_THRESHOLD_PENDING`, `AUTHORITY_UNAVAILABLE`, `CAPACITY`, `SOURCE_CHANGED`, `IO_UNAVAILABLE`, `SCHEDULE_CHANGED` or `EXPORT_NOT_ADVANCED`.
+
+GET and PUT return the same view. The order revision is a nonnegative integer starting at zero. Include `orderDigest` exactly when there is a current order. For each installation, `observedUnix` must be at or after application and no later than the service clock. A later observation may replace the previous one. Reject earlier observations and different bytes for the same second. Replaying identical bytes preserves the original time. `updatedUnix` records the local schedule update.
+
+`NONE` omits `observation` until evidence exists for this installation. `CURRENT` and `STALE` include the signed object. Age runs from `observedUnix` with the report's `maxAge` capped at 120 seconds. Show stale data as history with its time. Distinguish loading, denied access, offline and errors from `NONE`. Check the source locally if freshness is unknown.
+
+Upgrade readers before enabling uploads. To roll back, stop observation uploads first, then revert readers. Keep schedules, installation receipts and local holds intact. Treat an unsupported endpoint as unavailable.

@@ -4297,6 +4297,235 @@
           }
         }
       }
+    },
+    "/api/v1/tenants/{tenant}/nodes/{node}/domains/{domain}/source-schedule/observation": {
+      "get": {
+        "operationId": "sourceObservation",
+        "summary": "Read the latest source schedule observation",
+        "description": "The owner reads the last signed observation for the current applied assignment and active source and receiver enrollments. This read does not contact the source or change the schedule, installation receipt or observation time.",
+        "x-required-roles": ["owner"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source schedule observation and freshness",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceObservationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role and permission for this scope are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source schedule unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "publishSourceObservation",
+        "summary": "Publish a signed source schedule observation",
+        "description": "Only the enrolled source authenticated by mutual TLS with the node role and explicit relay permission for this receiver may publish. Verify the exact applied order, active policy, ingress grant and both active enrollments in this tenant and domain. Each new observation must advance observedUnix for that installation. Accept identical bytes again without refreshing their age. Reject older observations and different bytes for the same second. Publication does not change authority, the schedule or its installation receipt.",
+        "x-required-roles": ["node"],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "X-Outpost-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Browser requests must use the configured public origin."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted source observation with its original observation time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceObservationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The enrolled source and its explicit relay permission for this receiver are required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source schedule unavailable for this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The observation conflicts with the current installation or the previous observation time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the allowed size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceObservationUpload"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5933,7 +6162,7 @@
             "type": "string",
             "contentEncoding": "base64",
             "maxLength": 11184812,
-            "description": "Signed outpost-management-report-1 through report-8. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required. Version7 adds peerDiscoveryState. OBSERVED requires the signed peerDiscovery rows from PeerDiscoveryObservation. UNAVAILABLE omits the rows. The scoped view derives peer identity and direction from the matching active signed configuration. Version 8 is selected only when a pending restore carries restoreControl. The peer discovery section is optional and follows version 7 when present. Earlier report bytes are unchanged."
+            "description": "Signed outpost-management-report-1 through report-9. Version2 carries scrub/maintenance, version3 adds trusted restore, version4 adds unavailable catalog metadata, version5 adds original-age external-copy receipts, and version6 adds scheduled audit observations. Original times, sequence and exact tenant/domain scope are required. Version7 adds peerDiscoveryState. OBSERVED requires the signed peerDiscovery rows from PeerDiscoveryObservation. UNAVAILABLE omits the rows. The scoped view derives peer identity and direction from the matching active signed configuration. Version 8 requires a pending restore with restoreControl. The peer discovery section is optional and follows version 7 when present. Earlier report bytes are unchanged. Version 9 takes precedence when a blocked peer job has a verified peerCapacity shortfall. It may also contain restoreControl and peer discovery."
           }
         },
         "required": ["document"]
@@ -5952,7 +6181,8 @@
               "outpost-management-report-view-5",
               "outpost-management-report-view-6",
               "outpost-management-report-view-7",
-              "outpost-management-report-view-8"
+              "outpost-management-report-view-8",
+              "outpost-management-report-view-9"
             ]
           },
           "node": {
@@ -6126,7 +6356,8 @@
                     "outpost-management-report-view-5",
                     "outpost-management-report-view-6",
                     "outpost-management-report-view-7",
-                    "outpost-management-report-view-8"
+                    "outpost-management-report-view-8",
+                    "outpost-management-report-view-9"
                   ]
                 }
               }
@@ -6170,7 +6401,11 @@
               "if": {
                 "properties": {
                   "format": {
-                    "enum": ["outpost-management-report-view-7", "outpost-management-report-view-8"]
+                    "enum": [
+                      "outpost-management-report-view-7",
+                      "outpost-management-report-view-8",
+                      "outpost-management-report-view-9"
+                    ]
                   }
                 }
               },
@@ -6213,7 +6448,10 @@
                     {
                       "properties": {
                         "format": {
-                          "const": "outpost-management-report-view-8"
+                          "enum": [
+                            "outpost-management-report-view-8",
+                            "outpost-management-report-view-9"
+                          ]
                         }
                       }
                     },
@@ -6289,11 +6527,55 @@
               }
             },
             "else": {
+              "if": {
+                "not": {
+                  "properties": {
+                    "format": {
+                      "const": "outpost-management-report-view-9"
+                    }
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "commands": {
+                    "items": {
+                      "not": {
+                        "required": ["restoreControl"]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
               "properties": {
-                "commands": {
+                "format": {
+                  "const": "outpost-management-report-view-9"
+                }
+              }
+            },
+            "then": {
+              "required": ["jobs"],
+              "properties": {
+                "configurationRevision": {
+                  "minimum": 1
+                },
+                "jobs": {
+                  "contains": {
+                    "required": ["peerCapacity"]
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "jobs": {
                   "items": {
                     "not": {
-                      "required": ["restoreControl"]
+                      "required": ["peerCapacity"]
                     }
                   }
                 }
@@ -6572,6 +6854,9 @@
           "errorCode": {
             "type": "string",
             "maxLength": 48
+          },
+          "peerCapacity": {
+            "$ref": "#/components/schemas/PeerCapacity"
           }
         },
         "required": [
@@ -6583,6 +6868,36 @@
           "updatedUnix",
           "completedBytes",
           "totalBytes"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "required": ["peerCapacity"]
+            },
+            "then": {
+              "required": ["errorCode"],
+              "properties": {
+                "kind": {
+                  "const": "PEER"
+                },
+                "phase": {
+                  "const": "BLOCKED"
+                },
+                "errorCode": {
+                  "const": "CAPACITY_BLOCKED"
+                },
+                "updatedUnix": {
+                  "minimum": 1
+                },
+                "totalBytes": {
+                  "type": "null"
+                },
+                "completedBytes": {
+                  "type": "null"
+                }
+              }
+            }
+          }
         ]
       },
       "JobPage": {
@@ -6590,7 +6905,7 @@
         "additionalProperties": false,
         "properties": {
           "format": {
-            "const": "outpost-management-jobs-1"
+            "enum": ["outpost-management-jobs-1", "outpost-management-jobs-2"]
           },
           "reportSequence": {
             "type": "integer",
@@ -6618,7 +6933,30 @@
             "enum": ["CURRENT", "STALE"]
           }
         },
-        "required": ["format", "reportSequence", "observedUnix", "items", "state"]
+        "required": ["format", "reportSequence", "observedUnix", "items", "state"],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "format": {
+                  "const": "outpost-management-jobs-1"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "items": {
+                  "items": {
+                    "not": {
+                      "required": ["peerCapacity"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "description": "Use jobs-2 on every page of a version 9 report, including pages with no shortfall. Legacy pages omit peerCapacity."
       },
       "Command": {
         "type": "object",
@@ -7439,29 +7777,55 @@
               "allOf": [
                 {
                   "if": {
-                    "properties": { "attempts": { "const": 0 } }
+                    "properties": {
+                      "attempts": {
+                        "const": 0
+                      }
+                    }
                   },
                   "then": {
                     "properties": {
-                      "phase": { "const": "QUEUED" },
-                      "restoreControl": { "enum": ["AVAILABLE", "PAUSED"] },
-                      "cleanupPending": { "const": false }
+                      "phase": {
+                        "const": "QUEUED"
+                      },
+                      "restoreControl": {
+                        "enum": ["AVAILABLE", "PAUSED"]
+                      },
+                      "cleanupPending": {
+                        "const": false
+                      }
                     }
                   },
                   "else": {
                     "required": ["cleanupPending"],
-                    "properties": { "cleanupPending": { "const": true } }
+                    "properties": {
+                      "cleanupPending": {
+                        "const": true
+                      }
+                    }
                   }
                 },
                 {
                   "if": {
-                    "properties": { "phase": { "const": "RETRY_WAIT" } }
+                    "properties": {
+                      "phase": {
+                        "const": "RETRY_WAIT"
+                      }
+                    }
                   },
                   "then": {
-                    "properties": { "nextAttemptMillis": { "minimum": 1 } }
+                    "properties": {
+                      "nextAttemptMillis": {
+                        "minimum": 1
+                      }
+                    }
                   },
                   "else": {
-                    "properties": { "nextAttemptMillis": { "const": 0 } }
+                    "properties": {
+                      "nextAttemptMillis": {
+                        "const": 0
+                      }
+                    }
                   }
                 },
                 {
@@ -8925,6 +9289,374 @@
             }
           }
         ]
+      },
+      "PeerCapacity": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Shortfalls at the failed generation admission, in bytes. Values are exact decimal strings. The shared budget overlaps both classes. Never add the three amounts. A later retry needs a new check.",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": ["PUSH", "PULL"]
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "dataBytes": {
+            "$ref": "#/components/schemas/PeerClassShortfall"
+          },
+          "spoolBytes": {
+            "$ref": "#/components/schemas/PeerClassShortfall"
+          },
+          "sharedBytes": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 19,
+            "pattern": "^(?:0|[1-9][0-9]{0,17}|1[0-9]{18}|2[0-2][0-9]{17}|230[0-4][0-9]{15}|2305[0-7][0-9]{14}|23058[0-3][0-9]{13}|230584[0-2][0-9]{12}|230584300[0-8][0-9]{9}|2305843009[0-1][0-9]{8}|230584300920[0-9]{7}|230584300921[0-2][0-9]{6}|2305843009213[0-5][0-9]{5}|23058430092136[0-8][0-9]{4}|230584300921369[0-2][0-9]{3}|2305843009213693[0-8][0-9]{2}|23058430092136939[0-4][0-9]{1}|230584300921369395[0-1]|2305843009213693952)$",
+            "not": {
+              "pattern": "[^0-9]"
+            },
+            "description": "Required data plus spool above the shared limit, clamped to zero. At most 2^61 bytes."
+          }
+        },
+        "required": ["direction", "attempt", "dataBytes", "spoolBytes", "sharedBytes"],
+        "not": {
+          "properties": {
+            "dataBytes": {
+              "const": "0"
+            },
+            "spoolBytes": {
+              "const": "0"
+            },
+            "sharedBytes": {
+              "const": "0"
+            }
+          }
+        }
+      },
+      "PeerClassShortfall": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 19,
+        "pattern": "^(?:0|[1-9][0-9]{0,17}|10[0-9]{17}|11[0-4][0-9]{16}|115[0-1][0-9]{15}|1152[0-8][0-9]{14}|11529[0-1][0-9]{13}|1152920[0-9]{12}|1152921[0-4][0-9]{11}|115292150[0-3][0-9]{9}|1152921504[0-5][0-9]{8}|115292150460[0-5][0-9]{6}|1152921504606[0-7][0-9]{5}|11529215046068[0-3][0-9]{4}|115292150460684[0-5][0-9]{3}|1152921504606846[0-8][0-9]{2}|11529215046068469[0-6][0-9]{1}|115292150460684697[0-5]|1152921504606846976)$",
+        "not": {
+          "pattern": "[^0-9]"
+        },
+        "description": "Required bytes above the available class limit, clamped to zero. At most 2^60 bytes."
+      },
+      "SourceObservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "tenant",
+          "node",
+          "domain",
+          "source",
+          "profile",
+          "operationId",
+          "revision",
+          "orderDigest",
+          "localRevision",
+          "observedUnix",
+          "updatedUnix",
+          "enabled",
+          "hold",
+          "blocked",
+          "phase",
+          "nextUnix",
+          "lastSequence",
+          "attempts",
+          "signature"
+        ],
+        "properties": {
+          "format": {
+            "const": "outpost-source-observation-1"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "orderDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "localRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "observedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "updatedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "hold": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "phase": {
+            "enum": ["PAUSED", "READY", "RUNNING", "RETRY_WAIT"]
+          },
+          "nextUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "retryUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "lastSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "lastGeneration": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "lastCompletedUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "errorCode": {
+            "enum": [
+              "CANCELLED",
+              "TIMEOUT",
+              "COPY_THRESHOLD_PENDING",
+              "AUTHORITY_UNAVAILABLE",
+              "CAPACITY",
+              "SOURCE_CHANGED",
+              "IO_UNAVAILABLE",
+              "SCHEDULE_CHANGED",
+              "EXPORT_NOT_ADVANCED"
+            ]
+          },
+          "signature": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 88,
+            "maxLength": 88,
+            "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "hold": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "phase": {
+                  "const": "PAUSED"
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "properties": {
+                  "phase": {
+                    "const": "PAUSED"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "lastSequence": {
+                  "const": 0
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["lastGeneration"]
+                  },
+                  {
+                    "required": ["lastCompletedUnix"]
+                  }
+                ]
+              }
+            },
+            "else": {
+              "required": ["lastGeneration", "lastCompletedUnix"]
+            }
+          }
+        ],
+        "description": "A bounded snapshot of the installed source schedule. The operation ID and revision identify the applied assignment. The order digest covers the exact signed order. The local revision and schedule fields describe the source at observedUnix. Times are Unix seconds. Omit absent optional fields and empty error codes. Use compact UTF-8 JSON with the fields in the listed order and no trailing newline. The enrolled source signs the format string, a zero byte and the JSON without signature using Ed25519. The signature is 64 bytes encoded in standard base64. Omit local paths, private identifiers outside this scope, keys and raw errors. This observation grants no authority and proves no copy or restore."
+      },
+      "SourceObservationUpload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "document"],
+        "properties": {
+          "format": {
+            "const": "outpost-source-observation-upload-1"
+          },
+          "document": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "application/json",
+            "contentSchema": {
+              "$ref": "#/components/schemas/SourceObservation"
+            },
+            "minLength": 4,
+            "maxLength": 10924,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$",
+            "if": {
+              "minLength": 10924
+            },
+            "then": {
+              "pattern": "=$"
+            },
+            "description": "Canonical standard base64 of the exact signed SourceObservation UTF-8 JSON, at most 8192 decoded bytes."
+          }
+        }
+      },
+      "SourceObservationView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "tenant",
+          "node",
+          "domain",
+          "source",
+          "profile",
+          "configurationDigest",
+          "revision",
+          "state"
+        ],
+        "properties": {
+          "format": {
+            "const": "outpost-source-observation-view-1"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "configurationDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "orderDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "state": {
+            "enum": ["NONE", "CURRENT", "STALE"]
+          },
+          "observation": {
+            "$ref": "#/components/schemas/SourceObservation"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "NONE"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": ["observation"]
+              }
+            },
+            "else": {
+              "required": ["orderDigest", "observation"]
+            }
+          },
+          {
+            "if": {
+              "required": ["orderDigest"]
+            },
+            "then": {
+              "properties": {
+                "revision": {
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        ],
+        "description": "Revision retains the assignment revision fence, initially zero. Include orderDigest exactly when there is a current order. NONE means no signed observation for the current applied order. CURRENT requires a matching observation no older than the configured maximum report age capped at 120 seconds. STALE retains the original observation for history. Measure age from observedUnix, including after an identical replay."
       }
     }
   }
