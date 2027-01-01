@@ -289,43 +289,70 @@ func (s *parallelSink) Check(ctx context.Context, ref filekit.Object) error {
 	return otherErr
 }
 
-func (s *parallelSink) Write(ctx context.Context, ref filekit.Object, payload []byte) (bool, error) {
-	if s.split {
+// WriteFreshPack receives only new ciphertext from the concurrent packer.
+// Existing data and uncertain acceptance after a restart still go through
+// the stable owner, including recovery from its other staging peer.
+func (s *parallelSink) WriteFreshPack(ctx context.Context, ref filekit.Object, payload []byte) (bool, error) {
+	if !s.split || s.replaying || s.recoverRoute || s.settling {
+		return s.Write(ctx, ref, payload)
+	}
+	return s.writeSplit(ctx, ref, payload, true)
+}
+
+func (s *parallelSink) writeSplit(ctx context.Context, ref filekit.Object, payload []byte, fresh bool) (bool, error) {
+	if !fresh {
 		if err := s.Check(ctx, ref); err == nil {
 			return false, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
-		holders := [2]*ingress.Client{s.Client, s.companion}
-		owner := s.splitOwner(ref)
-		origin, debit := s.distribution.reservePreferred(ref.Bytes, owner)
-		defer s.distribution.completePreferred(origin, ref.Bytes)
-		start := time.Now()
-		created, err := holders[origin].Write(ctx, ref, payload)
-		if origin != owner && errors.Is(err, statefile.ErrCapacity) {
-			// The faster holder may be unable to stage this extra object.
-			// Confirm the result before trying the stable owner directly.
+	}
+	holders := [2]*ingress.Client{s.Client, s.companion}
+	owner := s.splitOwner(ref)
+	origin, debit := s.distribution.reservePreferred(ref.Bytes, owner)
+	defer s.distribution.completePreferred(origin, ref.Bytes)
+	if fresh {
+		// Reserve before doing any network I/O. A HEAD to the stable owner
+		// could otherwise wait for a concurrent PUT on its only connection.
+		if err := holders[origin].Check(ctx, ref); !errors.Is(err, os.ErrNotExist) {
 			s.distribution.refund(debit)
-			err = holders[owner].PullStaged(ctx, holders[origin], ref)
-			if errors.Is(err, os.ErrNotExist) {
-				return holders[owner].Write(ctx, ref, payload)
+			if err == nil && origin != owner {
+				err = s.relayAcceptedStaged(ctx, holders[owner], holders[origin], ref)
 			}
 			return false, err
 		}
-		if err != nil {
+	}
+	start := time.Now()
+	created, err := holders[origin].Write(ctx, ref, payload)
+	if origin != owner && errors.Is(err, statefile.ErrCapacity) {
+		// The faster holder may be unable to stage this extra object.
+		// Confirm the result before trying the stable owner directly.
+		s.distribution.refund(debit)
+		err = holders[owner].PullStaged(ctx, holders[origin], ref)
+		if errors.Is(err, os.ErrNotExist) {
+			return holders[owner].Write(ctx, ref, payload)
+		}
+		return false, err
+	}
+	if err != nil {
+		return false, err
+	}
+	if created {
+		s.distribution.observe(origin, ref.Bytes, time.Since(start))
+	} else {
+		s.distribution.refund(debit)
+	}
+	if origin != owner {
+		if err = s.relayAcceptedStaged(ctx, holders[owner], holders[origin], ref); err != nil {
 			return false, err
 		}
-		if created {
-			s.distribution.observe(origin, ref.Bytes, time.Since(start))
-		} else {
-			s.distribution.refund(debit)
-		}
-		if origin != owner {
-			if err = s.relayAcceptedStaged(ctx, holders[owner], holders[origin], ref); err != nil {
-				return false, err
-			}
-		}
-		return created, nil
+	}
+	return created, nil
+}
+
+func (s *parallelSink) Write(ctx context.Context, ref filekit.Object, payload []byte) (bool, error) {
+	if s.split {
+		return s.writeSplit(ctx, ref, payload, false)
 	}
 	holder, debit := s.distribution.reserve(ref.Bytes)
 	sent := false

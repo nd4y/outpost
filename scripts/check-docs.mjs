@@ -192,6 +192,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-05"],
+    "internal/sourceagent/split_body_order_linux_test.go",
+    "TestSplitIngressBusyOwnerDoesNotSerializeFreshPacks",
+  ],
+  [
+    ["REQ-04", "REQ-05", "REQ-09"],
+    "internal/filekit/fresh_pack_linux_test.go",
+    "TestFreshPackDispatchExcludesMetadataAndReusedCiphertext",
+  ],
+  [
     ["REQ-26", "REQ-35", "REQ-44"],
     "internal/worker/repair_linux_test.go",
     "TestAutonomousRepairBusyDiskProfile",

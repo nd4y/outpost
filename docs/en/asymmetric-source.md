@@ -64,6 +64,12 @@ In an unmodified series, `validateAsymmetricSerialEvidence` reports `initialPutC
 
 Use `verifyAsymmetricInitialConcurrency` with the same original manifest, commit and byte reader to require positive overlap on both `complete-paired` and `split-paired` baselines. It recomputes the verdict and rejects a missing overlap even if the total bytes and all recoveries match. The single-recipient control and an increment with just one new object need no overlap. This check alone does not establish wire rate, physical topology, snapshot release or full acceptance.
 
+### Two new packs for one holder
+
+The concurrent pack writer reserves an initial receiver for each new encrypted pack before checking whether that receiver has it. If two packs map to the same final holder, a busy connection there no longer delays the second check on the idle receiver. The final assignment stays fixed. A receiver that cannot stage the additional pack must resolve the handoff or confirm absence before the source tries the final holder. Previously accepted objects, descriptors and interrupted captures retain their original checks.
+
+`TestSplitIngressBusyOwnerDoesNotSerializeFreshPacks` starts the second write only after the first receiver reads body bytes, with one connection available per receiver. Both requests must reach different receivers before the first can finish. The test checks a single handoff and reads back both objects at the assigned holder. `TestAsymmetricCaptureInitialPUTOverlap` also exercises real captures in paired and split modes. These are concurrency checks. Measuring throughput and the time to release the source snapshot requires a separate run.
+
 ## Commands and acceptance boundary
 
 Run inside an admitted Linux HDD environment with an existing Go toolchain and bounded CPU/RAM/disk. Keep compiler scratch separate from the admitted runtime temporary directory. With `OUTPOST_TEST_ROOT` and `TMPDIR` set to that directory:

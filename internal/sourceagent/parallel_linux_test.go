@@ -889,27 +889,41 @@ func testSplitDelivery(t *testing.T, ctx context.Context, a *Agent, traffic *cap
 	}
 	got, err := resumed.Read(ctx, ref)
 	must(t, err)
+	// A restarted pack writer must still use the durable path and leave the
+	// source's submission count unchanged even when the owner differs.
+	preferPrimary(resumed)
+	replayed, err := resumed.WriteFreshPack(ctx, ref, payload)
+	must(t, err)
+	if replayed || resumed.distribution.pending != [2]int{} {
+		t.Fatal("resumed concurrent pack writer submitted new ciphertext")
+	}
 	traffic.mu.Lock()
 	initial := traffic.initial[ref.ID]
 	traffic.mu.Unlock()
 	if initial != 1 || !bytes.Equal(got, payload) {
 		t.Fatal("handoff did not recover exact ciphertext with one source PUT", initial)
 	}
-	capped := open(false)
-	preferPrimary(capped)
-	payload, ref = object(2)
-	refuse.Store(true)
-	created, err = capped.Write(ctx, ref, payload)
-	must(t, err)
-	if !created || refuse.Load() {
-		t.Fatal("adaptive staging refusal did not fall back to the owner")
-	}
-	if capped.distribution.pending != [2]int{} {
-		t.Fatal("quota fallback retained initial reservation", capped.distribution.pending)
-	}
-	must(t, capped.companion.Check(ctx, ref))
-	if err = capped.Client.Check(ctx, ref); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("refused origin unexpectedly accepted a duplicate", err)
+	for _, seed := range []byte{2, 3} {
+		capped := open(false)
+		preferPrimary(capped)
+		payload, ref = object(seed)
+		refuse.Store(true)
+		write := capped.Write
+		if seed == 3 {
+			write = capped.WriteFreshPack
+		}
+		created, err = write(ctx, ref, payload)
+		must(t, err)
+		if !created || refuse.Load() {
+			t.Fatal("adaptive staging refusal did not fall back to the owner")
+		}
+		if capped.distribution.pending != [2]int{} {
+			t.Fatal("quota fallback retained initial reservation", capped.distribution.pending)
+		}
+		must(t, capped.companion.Check(ctx, ref))
+		if err = capped.Client.Check(ctx, ref); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("refused origin unexpectedly accepted a duplicate", err)
+		}
 	}
 }
 

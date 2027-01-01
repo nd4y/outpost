@@ -133,6 +133,15 @@ type ConcurrentObjectBackend interface {
 	ParallelWrites() int
 }
 
+// FreshPackBackend can place newly encrypted data packs without a lookup on
+// another receiver's busy transport. Only the concurrent pack writer calls it.
+// Retained blocks, descriptors and arbitrary caller-supplied objects keep the
+// ordinary Check and Write paths. A resumed sink still checks prior acceptance.
+type FreshPackBackend interface {
+	ConcurrentObjectBackend
+	WriteFreshPack(context.Context, Object, []byte) (bool, error)
+}
+
 var ErrInvalid = errors.New("invalid or unsupported file kit")
 
 var ErrRemoteMaintenance = errors.New("object maintenance is owned by the receiving replica")

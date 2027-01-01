@@ -710,6 +710,10 @@
         {
           "path": "internal/sourceagent/asymmetric_put_linux_test.go",
           "name": "TestAsymmetricDirectPutUTC"
+        },
+        {
+          "path": "internal/filekit/fresh_pack_linux_test.go",
+          "name": "TestFreshPackDispatchExcludesMetadataAndReusedCiphertext"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-29"],
@@ -732,7 +736,10 @@
         "internal/generation",
         "internal/storage",
         "scripts/asymmetric-serial-evidence.mjs",
-        "internal/sourceagent/asymmetric_linux_test.go"
+        "internal/sourceagent/asymmetric_linux_test.go",
+        "internal/filekit/backup_linux.go",
+        "internal/filekit/types.go",
+        "internal/sourceagent/parallel_linux.go"
       ],
       "checks": [
         {
@@ -1022,6 +1029,14 @@
         {
           "path": "internal/sourceagent/asymmetric_overlap_linux_test.go",
           "name": "TestAsymmetricCaptureInitialPUTOverlap"
+        },
+        {
+          "path": "internal/sourceagent/split_body_order_linux_test.go",
+          "name": "TestSplitIngressBusyOwnerDoesNotSerializeFreshPacks"
+        },
+        {
+          "path": "internal/filekit/fresh_pack_linux_test.go",
+          "name": "TestFreshPackDispatchExcludesMetadataAndReusedCiphertext"
         }
       ],
       "acceptance": ["AT-01", "AT-02", "AT-06", "AT-07", "AT-10", "AT-23", "AT-29", "AT-30"],
@@ -1363,7 +1378,12 @@
       "id": "REQ-09",
       "workstream": "crypto",
       "state": "IN_DEVELOPMENT",
-      "implementation": ["internal/filekit", "internal/generation", "internal/storage"],
+      "implementation": [
+        "internal/filekit",
+        "internal/generation",
+        "internal/storage",
+        "internal/filekit/backup_linux.go"
+      ],
       "checks": [
         {
           "path": "internal/sourceagent/ingress_scale_linux_test.go",
@@ -1444,6 +1464,10 @@
         {
           "path": "internal/sourceagent/ingress_descriptor_linux_test.go",
           "name": "TestIngressReadDescriptorVerifiesMetadataWithoutPayload"
+        },
+        {
+          "path": "internal/filekit/fresh_pack_linux_test.go",
+          "name": "TestFreshPackDispatchExcludesMetadataAndReusedCiphertext"
         }
       ],
       "acceptance": ["AT-02", "AT-03"],

@@ -233,8 +233,12 @@ func (s *Store) BackupFile(ctx context.Context, f *os.File, opt BackupOptions) (
 		}
 		if width > 1 {
 			inFlight++
+			write := s.backend.Write
+			if fresh, ok := s.backend.(FreshPackBackend); ok {
+				write = fresh.WriteFreshPack
+			}
 			go func(payload []byte) {
-				created, e := s.backend.Write(writeCtx, ref, payload)
+				created, e := write(writeCtx, ref, payload)
 				completed <- acceptance{ref: ref, checkpoint: checkpoint, created: created, err: e}
 			}(pack)
 			pack = make([]byte, 0, MaxObject)
