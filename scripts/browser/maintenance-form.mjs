@@ -51,7 +51,14 @@ async function review(view, meta, raw, ru = false) {
 
 // Two browser profiles can both see an absent operation before the first
 // submission. Only one of the two independently signed revisions can win.
-export async function checkMaintenanceForm({ meta, context, observePage, contains, selectScope }) {
+export async function checkMaintenanceForm({
+  meta,
+  context,
+  observePage,
+  contains,
+  selectScope,
+  readReply,
+}) {
   const profiles = [];
   const posts = [];
   async function open() {
@@ -163,15 +170,16 @@ export async function checkMaintenanceForm({ meta, context, observePage, contain
     assert(await rival.locator("#command-review").isHidden());
     await rival.reload();
     await selectScope(rival, meta);
-    const [receipt] = await Promise.all([
-      rival.waitForResponse(
-        `${meta.url}/api/v1/tenants/${meta.tenant}/operations/${meta.maintenanceOperation}`,
-      ),
-      action(rival, "Refresh receipt").click(),
-    ]);
-    assert.equal(receipt.request().method(), "GET");
-    assert.equal(receipt.status(), 200);
-    assert.deepEqual(await receipt.json(), accepted.reply);
+    // Observe the exact no-store response while the page consumes it. A later
+    // DevTools body lookup can fail even though the receipt was delivered.
+    const receipt = await readReply(
+      rival,
+      `${meta.url}/api/v1/tenants/${meta.tenant}/operations/${meta.maintenanceOperation}`,
+      "GET",
+      200,
+      () => action(rival, "Refresh receipt").click(),
+    );
+    assert.deepEqual(receipt, accepted.reply);
     await contains(rival, "#notice", "State changed or operation conflicts");
     assert(!(await rival.locator("#operations").innerText()).includes("ADMITTED"));
     assert(

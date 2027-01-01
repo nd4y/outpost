@@ -3746,7 +3746,7 @@ try {
     await checkMaintenanceJournal(page, meta);
   });
   await test("owner reviews a signed permit and reconciles a lost maintenance reply", async () => {
-    await checkMaintenanceForm({ meta, context, observePage, contains, selectScope });
+    await checkMaintenanceForm({ meta, context, observePage, contains, selectScope, readReply });
   });
   await test("owner signed policy preview and lost apply reply survive reload", async () => {
     await page.locator("#config-file").setInputFiles(meta.config);
