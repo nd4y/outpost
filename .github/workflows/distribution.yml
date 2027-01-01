@@ -23,7 +23,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             architecture: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       CGO_ENABLED: "0"
       GOMAXPROCS: "2"
@@ -76,6 +76,12 @@ jobs:
           python3 -B -O scripts/test_source_standby_agent.py
           python3 -B scripts/test_source_standby_ui.py
           python3 -B -O scripts/test_source_standby_ui.py
+          python3 -B scripts/test_source_prepared_schedule_agent.py
+          python3 -B -O scripts/test_source_prepared_schedule_agent.py
+          python3 -B scripts/test_source_prepared_schedule_console.py
+          python3 -B -O scripts/test_source_prepared_schedule_console.py
+          python3 -B scripts/test_source_prepared_schedule_ui.py
+          python3 -B -O scripts/test_source_prepared_schedule_ui.py
           python3 -B scripts/test_source_manual_ui.py
           python3 -B -O scripts/test_source_manual_ui.py
           python3 -B scripts/test_source_schedule_agent.py
@@ -422,6 +428,13 @@ jobs:
           cat "$RUNNER_TEMP/standby-console.log"
           grep -q '^--- PASS: TestSourceConsoleStandbyRestoresThreeGenerations ' "$RUNNER_TEMP/standby-console.log"
           grep -q 'SOURCE_STANDBY_CONSOLE_PASS copies=1 rejected=true receivers=primary,standby,primary restores=3' "$RUNNER_TEMP/standby-console.log"
+
+          export OUTPOST_PREPARED_SCHEDULE_FLOW=1
+          go test -count=1 -timeout=600s -run '^TestSourcePreparedScheduleRestoresAfterStall$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/prepared-schedule.log" || { cat "$RUNNER_TEMP/prepared-schedule.log"; exit 1; }
+          cat "$RUNNER_TEMP/prepared-schedule.log"
+          grep -q '^--- PASS: TestSourcePreparedScheduleRestoresAfterStall ' "$RUNNER_TEMP/prepared-schedule.log"
+          grep -q 'SOURCE_PREPARED_SCHEDULE_PASS stalled=true restart=true captures=2 restores=2' "$RUNNER_TEMP/prepared-schedule.log"
 
           export OUTPOST_SCHEDULE_RENEWAL_FLOW=1
           go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleRenewalRestoresBothGenerations$' -v ./internal/sourceagent \

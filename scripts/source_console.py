@@ -162,7 +162,7 @@ class Console:
     schedule_authority = None
 
     def __init__(self, path, *, enrollment=None, scheduling=False, schedule_authority=None, renewal_input=None,
-                 renewal_policy=None, renewal_previous_policy=None):
+                 renewal_policy=None, renewal_previous_policy=None, prepared_schedule=False):
         require(renewal_previous_policy is None or renewal_policy is not None)
         if renewal_policy is not None:
             from source_control import POLICY
@@ -176,6 +176,7 @@ class Console:
         require(schedule_authority is None or scheduling and re.fullmatch("[0-9a-f]{64}", schedule_authority))
         self.schedule_authority = schedule_authority
         self.scheduling = scheduling
+        self.prepared_schedule = prepared_schedule
         conf = read(path)
         require(set(conf) == {"format", "port", "op", "revision", "profiles", "directory"})
         require(conf["format"] == "outpost-source-console-1" and re.fullmatch("[0-9a-f]{40}", conf["revision"]))
@@ -236,6 +237,9 @@ class Console:
                 checkpoints.mkdir(mode=0o700, exist_ok=True)
             agent = Agent(op, profile, private(checkpoints, True))
             agent.revision = self.revision
+            if (self.prepared_schedule is True and self.scheduling is True and not enrolled
+                    and self.schedule_authority is None and self.renewal_input is None and len(conf["profiles"]) == 1):
+                agent.local_prepared_schedule = True
             if name == owned:
                 agent.schedule_owned = True
             self.agents[name] = agent
@@ -262,11 +266,18 @@ class Console:
             self.profiles.append(dict(id=name, label=item["label"], target=item["target"],
                                       limitBytes=limit, exclusions=agent.exclusions))
             if getattr(agent, "export_method", None) is not None:
-                # The producer and trust anchor must be installed out of band.
-                # This channel owns manual capture only, not a scheduler.
-                require(not enrolled and self.renewal_input is None and not self.scheduling
-                        and len(conf["profiles"]) == 1 and owned is None)
-                self._manual_only()
+                # The producer and trust anchor remain local installation inputs.
+                require(not enrolled and self.renewal_input is None and len(conf["profiles"]) == 1)
+                if self.scheduling:
+                    require(agent.local_prepared_schedule is True and owned in (None, name)
+                            and not ({"dispatch", "renewal", "renewalPending"} &
+                                     set((saved or {}).get("schedulePlan", {}))))
+                    from source_console_agent import absent
+                    for slot in ("policy-0.json", "policy-1.json"):
+                        absent(self.dir / slot)
+                else:
+                    require(owned is None)
+                    self._manual_only()
                 self.profiles[-1].update(exportMethod=agent.export_method, consistency=agent.consistency)
             if getattr(agent, "standby", False) is True:
                 require(not enrolled and self.renewal_input is None and not self.scheduling
@@ -697,7 +708,10 @@ class Console:
                      and ("manualOperation" in self.state or self._prepared_agent() or self._standby_agent())))
         agent = self.agents[selected]
         require(hashlib.sha256(private(self.paths[selected]).read_bytes()).digest() == self.profile_pins[selected])
-        if getattr(agent, "export_method", None) is not None or getattr(agent, "standby", False) is True:
+        if getattr(agent, "export_method", None) is not None and self.scheduling:
+            require(agent.local_prepared_schedule is True and self.control is not None
+                    and self.scheduler is not None and self.schedule_authority is None)
+        elif getattr(agent, "export_method", None) is not None or getattr(agent, "standby", False) is True:
             self._manual_only()
         if action != "check-capture" and self.control and not self.control.refresh():
             # Consume this confirmation. A later policy recovery needs a fresh review.
@@ -929,8 +943,10 @@ def application(args):
             if not args.config:
                 require(args.enroll == Path("/private"))
             if isinstance(app, Console):
-                require(not any(getattr(agent, "export_method", None) or getattr(agent, "standby", False) is True
-                                for agent in app.agents.values()))
+                for agent in app.agents.values():
+                    require(getattr(agent, "standby", False) is not True)
+                    if getattr(agent, "export_method", None) is not None:
+                        require(app.prepared_schedule is True and agent.local_prepared_schedule is True)
             app.control = PinnedControl(args.control_endpoint, app.dir, persist)
             if isinstance(app, Console):
                 for path in app.paths.values():
@@ -963,7 +979,8 @@ def local_application(args):
     options = dict(renewal_input=renewal, renewal_policy=policy, renewal_previous_policy=previous, **schedule_options(args))
     if args.config:
         require(args.upgrade_from is None and not any((args.directory, args.op, args.revision, args.port)))
-        return Console(args.config, **options)
+        return Console(args.config, prepared_schedule=(options["scheduling"] is True
+                                                        and bool(getattr(args, "control_endpoint", None))), **options)
     require(args.directory and args.op and args.revision and args.port and 1024 <= args.port <= 65535)
     require(re.fullmatch("[0-9a-f]{40}", args.revision) and args.op.resolve() == args.op)
     private(args.directory, True)

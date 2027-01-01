@@ -665,6 +665,7 @@ class Agent:
         self.standby_binding = None
         self._confirmed_receiver = None
         self.schedule_owned = False
+        self.local_prepared_schedule = False
         self.policy_file: Path | None = None
         self._renewal_pin = None
         self._renewal_policies = None
@@ -702,7 +703,8 @@ class Agent:
                     and candidate_path is None and self._renewal_pin is None)
             allowed.update(("standby", "companionIngress"))
         if prepared:
-            require(candidate_path is None and not self.schedule_owned and self._renewal_pin is None)
+            require(candidate_path is None and self._renewal_pin is None and self._renewal_policies is None
+                    and self.policy_file is None and (not self.schedule_owned or self.local_prepared_schedule is True))
             allowed.add("prepared")
         else:
             require(config["format"] == "outpost-source-agent-1")
@@ -986,7 +988,10 @@ class Agent:
                     and integer(result["authorityRevision"]) == grant["revision"]
                     and "supersededReceivers" not in result)
         if self.schedule_owned or self._renewed_head is not None:
-            require(not ({"receivers", "pendingReclaims", "prepared"} & set(result)))
+            require(not ({"receivers", "pendingReclaims"} & set(result)))
+            if "prepared" in result:
+                require(self.schedule_owned and self.local_prepared_schedule is True
+                        and self.export_method is not None and self._renewed_head is None)
         seq = integer(result["sequence"], 0)
         generation = result.get("generation", "")
         if seq:
@@ -1175,6 +1180,8 @@ class Agent:
         require(self.schedule_owned is True)
         grant, limit = self._scope()
         if config is not None:
+            if self.export_method is not None:
+                require("assignmentDigest" not in config)
             attempt_seconds(config["attemptSeconds"], limit)
         directory = absolute(self._runtime / "state")
         info = directory.lstat()
@@ -1200,6 +1207,8 @@ class Agent:
         return self._schedule_status(*self._schedule_scope())
 
     def _schedule_command(self, command, document, *, deadline_unix=0, progress=None):
+        if self.export_method is not None:
+            require(self.local_prepared_schedule is True and command in ("source-schedule-set", "source-schedule-pass"))
         if command == "source-schedule-pass":
             grant, _ = self._schedule_scope(document["config"])
             if integer(deadline_unix, 0, 1 << 40):

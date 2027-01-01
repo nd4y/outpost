@@ -26,6 +26,8 @@ For one locally owned direct schedule, use the [paired renewal procedure](receiv
 
 ## Scheduling in the source console
 
+For [a prepared application or snapshot](prepared-exports.md#schedule-a-check-for-a-new-export), review the producer and its limits first. Only the local schedule is available. If no new export is ready, check the last verified version and the next retry separately.
+
 For a single direct receiver, start the [local source console](worker-install.md#local-source-console) with both `--control-endpoint HTTPS_ORIGIN` and `--schedule-console`. Keep the same options on restart. The wizard and each preflight use the exclusive `offlineUntilUnix` deadline of the matching domain. Omission or zero inherits the node expiry. Invalid or ambiguous windows stop admission. The [management contract](management-api.md#source-schedule-assignment) defines a separate, optional assignment channel. The operator supplies the policy at `/policy.json` and the private grant, CA and source identity under `/private`. The console must remain running. It needs Linux with `renameat2(RENAME_NOREPLACE)` support in libc and on the checkpoint filesystem. Keep one process per job. Do not start a parallel `source-loop` or configure a separate schedule for that source.
 
 1. Choose the approved profile. Once it is ready or has a completed backup, open **Backup schedule**. Choose an interval from 15 to 525600 minutes and confirm creation. The schedule starts paused. This hands the manual start action over to the scheduler, including while paused.

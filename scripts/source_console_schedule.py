@@ -243,7 +243,11 @@ class ConsoleSchedule:
             if delegated:
                 from source_dispatch import initial
                 record["dispatch"] = initial(self.app.schedule_authority, minutes)
-            self.app.save(schedulePlan=record)
+            if getattr(agent, "export_method", None) is not None:
+                require(not delegated and agent.local_prepared_schedule is True)
+                self.app.save(schedulePlan=record, message="")
+            else:
+                self.app.save(schedulePlan=record)
         finally:
             agent.schedule_owned = self.owned
 

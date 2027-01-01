@@ -103,7 +103,8 @@
         "internal/policy",
         "scripts/source_console.py",
         "scripts/source_console_agent.py",
-        "scripts/source_console_ui.py"
+        "scripts/source_console_ui.py",
+        "scripts/source_console_schedule.py"
       ],
       "checks": [
         {
@@ -273,10 +274,86 @@
         {
           "path": "scripts/test_source_prepared_ui.py",
           "name": "test_export_head_confirmation_requires_separate_capture"
+        },
+        {
+          "path": "internal/sourceagent/prepared_schedule_process_linux_test.go",
+          "name": "TestSourcePreparedScheduleRestoresAfterStall"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_schedule_creation_checks_idle_profile_and_confirmed_config"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_restart_authenticates_the_frozen_export_without_live_producer"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_replaced_export_between_observations_cannot_advance_history"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_incomplete_or_unadmitted_head_cannot_create_a_new_receipt"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_local_schedule_rejects_delegation_renewal_and_alternate_policy"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_repeat_and_restart_do_not_bypass_the_agent_scope"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_explicit_control_binds_one_local_prepared_schedule"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_manual_export_notice_clears_only_after_explicit_schedule_creation"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_control_mismatch_refuses_creation_before_writing_a_schedule"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_manual_only_control_only_and_delegated_flags_do_not_grant_scheduler_ownership"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_alternate_policy_slots_and_multiple_profiles_are_not_local_prepared_installs"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_restart_rejects_a_changed_policy_before_resume_or_history_adoption"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_manual_restart_cannot_take_over_a_prepared_schedule"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_retry_keeps_confirmed_backup_and_export_evidence"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_retry_before_any_receipt_does_not_claim_success"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_requires_exactly_one_selected_direct_prepared_profile"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_retry_requires_local_wait_with_matching_error"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_enable_describes_export_check_and_running_preserves_previous_export"
         }
       ],
       "acceptance": ["AT-02", "AT-23", "AT-30"],
-      "remaining": "The source console can capture an installed producer-attested export and retain the original age on replay. The panel cannot create an application export or grant trust in a producer. Native Btrfs acquisition/reuse, privileged signed disposal and two independent offline versions are verified by the scoped native kernel receipt on1cb174e. Real source profile/privilege admission, retained-snapshot scale/performance and remaining filesystem/application profiles remain open."
+      "remaining": "A local schedule checks signed exports against an installed producer and keeps the previous observation when its sequence stalls. The producer runs separately. The source console does not delegate this schedule. The source console can capture an installed producer-attested export and retain the original age on replay. The panel cannot create an application export or grant trust in a producer. Native Btrfs acquisition/reuse, privileged signed disposal and two independent offline versions are verified by the scoped native kernel receipt on1cb174e. Real source profile/privilege admission, retained-snapshot scale/performance and remaining filesystem/application profiles remain open."
     },
     {
       "id": "REQ-03",
@@ -2680,6 +2757,34 @@
         {
           "path": "internal/sourceagent/schedule_outage_process_linux_test.go",
           "name": "TestSourceConsoleExpiredProposalAfterOutage"
+        },
+        {
+          "path": "internal/sourceagent/prepared_schedule_process_linux_test.go",
+          "name": "TestSourcePreparedScheduleRestoresAfterStall"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_local_schedule_rejects_delegation_renewal_and_alternate_policy"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_explicit_control_binds_one_local_prepared_schedule"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_control_mismatch_refuses_creation_before_writing_a_schedule"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_manual_only_control_only_and_delegated_flags_do_not_grant_scheduler_ownership"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_alternate_policy_slots_and_multiple_profiles_are_not_local_prepared_installs"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_restart_rejects_a_changed_policy_before_resume_or_history_adoption"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -5049,6 +5154,38 @@
         {
           "path": "internal/worker/peer_progress_report_linux_test.go",
           "name": "TestWorkerPeerProgressRequiresCurrentAttemptAndControls"
+        },
+        {
+          "path": "internal/sourceagent/prepared_schedule_process_linux_test.go",
+          "name": "TestSourcePreparedScheduleRestoresAfterStall"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_schedule_creation_checks_idle_profile_and_confirmed_config"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_restart_authenticates_the_frozen_export_without_live_producer"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_replaced_export_between_observations_cannot_advance_history"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_incomplete_or_unadmitted_head_cannot_create_a_new_receipt"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_agent.py",
+          "name": "test_repeat_and_restart_do_not_bypass_the_agent_scope"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_manual_export_notice_clears_only_after_explicit_schedule_creation"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_console.py",
+          "name": "test_manual_restart_cannot_take_over_a_prepared_schedule"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -17796,6 +17933,30 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "latest logical bytes use the retained whole restore for the current trusted generation"
+        },
+        {
+          "path": "internal/sourceagent/prepared_schedule_process_linux_test.go",
+          "name": "TestSourcePreparedScheduleRestoresAfterStall"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_retry_keeps_confirmed_backup_and_export_evidence"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_retry_before_any_receipt_does_not_claim_success"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_requires_exactly_one_selected_direct_prepared_profile"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_retry_requires_local_wait_with_matching_error"
+        },
+        {
+          "path": "scripts/test_source_prepared_schedule_ui.py",
+          "name": "test_enable_describes_export_check_and_running_preserves_previous_export"
         }
       ],
       "acceptance": ["AT-31"],

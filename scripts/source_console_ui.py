@@ -314,7 +314,7 @@ def _prepared_export(view, profile, tr):
   </section>"""
 
 
-def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=False):
+def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=False, prepared=False):
     phase = schedule["phase"]
     interval = ""
     start_now = ""
@@ -377,13 +377,20 @@ def _schedule_form(schedule, token, lang, tr, *, delegate=False, attempt_choice=
                         "When enabled, the agent will retry the current job immediately, "
                         "without waiting for the interval.")
         else:
-            detail = tr("По умолчанию первое копирование начнётся через указанный интервал после включения.",
-                        "By default, the first backup will start one interval after you enable the schedule.")
+            if prepared:
+                detail = tr("По умолчанию агент проверит наличие нового экспорта через указанный интервал после включения.",
+                            "By default, the agent will check for a new export one interval after you enable the schedule.")
+                request = tr("Проверить наличие нового экспорта сразу после включения расписания.",
+                             "Check for a new export as soon as the schedule is enabled.")
+            else:
+                detail = tr("По умолчанию первое копирование начнётся через указанный интервал после включения.",
+                            "By default, the first backup will start one interval after you enable the schedule.")
+                request = tr("Запросить первое копирование сразу после включения расписания.",
+                             "Request the first backup as soon as the schedule is enabled.")
             start_now = f"""
     <label class="confirm" for="schedule-start-now">
       <input type="checkbox" id="schedule-start-now" name="startNow" value="yes" aria-describedby="schedule-effect">
-      {tr("Запросить первое копирование сразу после включения расписания.",
-          "Request the first backup as soon as the schedule is enabled.")}
+      {request}
     </label>"""
         confirm = tr("Разрешаю копирование по расписанию.", "I approve scheduled backups.")
         submit = tr("Включить расписание", "Enable schedule")
@@ -556,7 +563,7 @@ def _policy_change_form(schedule, token, lang, tr):
   </form>"""
 
 
-def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False):
+def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False, prepared=False, prepared_retry=False):
     labels = {
         "ABSENT": tr("Не создано", "Not created"),
         "PAUSED": tr("Приостановлено", "Paused"),
@@ -614,7 +621,7 @@ def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False):
                   "Wait for the job to stop and refresh the status. You can then enable the schedule again.")
         controls = f'<p>{text}</p>'
     else:
-        controls = _schedule_form(schedule, token, lang, tr, attempt_choice=attempt_choice)
+        controls = _schedule_form(schedule, token, lang, tr, attempt_choice=attempt_choice, prepared=prepared)
         if phase == "ABSENT" and re.fullmatch("[0-9a-f]{64}", str(schedule.get("authority", ""))):
             local = tr("Локальное расписание", "Local schedule")
             remote = _schedule_form(schedule, token, lang, tr, delegate=True, attempt_choice=attempt_choice)
@@ -626,6 +633,14 @@ def _schedule_card(schedule, token, lang, tr, *, attempt_choice=False):
     if (held and schedule.get("policyReviewAvailable") is True and not schedule.get("policyPending")
             and schedule["phase"] in ("PAUSED", "BLOCKED") and not schedule["enabled"] and not schedule["pending"]):
         content += _policy_change_form(schedule, token, lang, tr)
+    if prepared:
+        hint = tr("Экспорт готовит сам производитель. Расписание резервного копирования его не запускает.",
+                  "The producer prepares exports independently. The backup schedule does not start the producer.")
+        info += f"<p>{hint}</p>"
+    if prepared_retry:
+        outcome = tr("Производитель не выпустил новый подтверждённый экспорт. Новая резервная копия не создана.",
+                     "The producer has not published a new verified export. No new backup was created.")
+        info += f'<p class="notice" role="status">{outcome}</p>'
     return f"""
   <section class="schedule" aria-labelledby="schedule">
     <div class="title">
@@ -1028,7 +1043,13 @@ def render(view, token, lang) -> str:
     profile = matches[0] if matches else None
     selected = bool(view["selected"]) and len(matches) == 1
     kind = _export_kind(profile, tr) if selected else ""
-    prepared = _prepared_export(view, profile, tr) if kind and phase == "COMPLETE" else ""
+    local_prepared = (bool(kind) and len(view["profiles"]) == 1 and schedule is not None
+                      and not schedule.get("authority") and not schedule.get("delegated"))
+    prepared_retry = (local_prepared and schedule["phase"] == "RETRY_WAIT" and schedule["enabled"] is True
+                      and schedule["errorCode"] == "EXPORT_NOT_ADVANCED")
+    scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"] or _delegated(schedule))
+    prepared = (_prepared_export(view, profile, tr)
+                if kind and (phase == "COMPLETE" or (local_prepared and view["phase"] == "COMPLETE")) else "")
     standby = selected and _standby_profile(profile)
     receiver = _standby_receiver(view, tr) if standby and phase == "COMPLETE" else ""
     if standby and phase in ("READY", "COMPLETE"):
@@ -1040,15 +1061,16 @@ def render(view, token, lang) -> str:
             "No new transfer was started. Confirm a new backup separately.")
     if kind and phase in ("READY", "COMPLETE"):
         messages["EXPORT_HEAD_CONFIRMED"] = tr(
-            "Панель перечитала прежнее состояние. Новая передача не запускалась. "
-            "Проверьте подготовленный экспорт и отдельно подтвердите запуск.",
-            "The console read the previous state again. No new transfer was started. "
-            "Check the prepared export and confirm a new backup separately.")
+            "Панель перечитала прежнее состояние. Новая передача не запускалась.",
+            "The console read the previous state again. No new transfer was started.")
+        if not scheduled:
+            messages["EXPORT_HEAD_CONFIRMED"] += " " + tr(
+                "Проверьте подготовленный экспорт и отдельно подтвердите запуск.",
+                "Check the prepared export and confirm a new backup separately.")
     if kind and phase == "COMPLETE":
         messages["EXPORT_NOT_ADVANCED"] = tr(
             "Более нового экспорта нет. Новое поколение не создано. Даты снимка и завершения экспорта не изменились.",
             "No newer export is available. No new generation was created. The snapshot and export completion times are unchanged.")
-    scheduled = schedule is not None and (schedule["phase"] != "ABSENT" or schedule["enabled"] or _delegated(schedule))
     if scheduled:
         messages["RESUME"] = tr("Проверьте незавершённое задание в расписании.",
                                 "Check the unfinished job in the schedule.")
@@ -1065,6 +1087,15 @@ def render(view, token, lang) -> str:
                     "Обновите состояние и дождитесь итогового результата.",
                     "After all entries are processed, the console still needs to verify the receiver's receipt. "
                     "Refresh the status for the final result.")
+    elif prepared_retry:
+        if phase == "COMPLETE" and _valid_generation(view):
+            phases["COMPLETE"] = tr("Предыдущая копия подтверждена", "Previous backup confirmed")
+            status = tr("Показано последнее подтверждённое поколение.",
+                        "The last confirmed generation is shown.")
+        else:
+            if phase in ("READY", "COMPLETE"):
+                phases[phase] = tr("Ожидание нового экспорта", "Waiting for a new export")
+            status = tr("Время следующей попытки указано в расписании.", "See the schedule for the next retry time.")
     elif kind and phase == "COMPLETE" and message == "EXPORT_NOT_ADVANCED":
         status = tr("Показано последнее подтверждённое поколение. Дождитесь следующего экспорта.",
                     "The last confirmed generation is shown. Wait for the next export.")
@@ -1152,7 +1183,8 @@ def render(view, token, lang) -> str:
       <dl>{rows}</dl>{hint}
     </section>
   </div>{prepared}{receiver}
-  {_schedule_card(schedule, token, lang, tr, attempt_choice=attempt_choice) if schedule is not None else ""}
+  {_schedule_card(schedule, token, lang, tr, attempt_choice=attempt_choice, prepared=local_prepared,
+                  prepared_retry=prepared_retry) if schedule is not None else ""}
   <section class="history" aria-labelledby="history">
     <h2 id="history">{tr("История поколений", "Generation history")}</h2>
     {history}

@@ -13,7 +13,7 @@ jobs:
   go-prototype:
     runs-on: ubuntu-latest
     # Include two serial account-rate comparisons in addition to the bounded fixtures.
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

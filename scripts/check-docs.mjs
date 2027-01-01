@@ -43,7 +43,8 @@ assert.deepEqual(product.acceptance.map((a) => a.id).sort(), testIds);
 // A lower-level library symbol alone cannot cover the same scenario.
 const consoleWorkflow = read(".github/workflows/distribution.yml");
 // The per-architecture budget includes the real expiry waits and packaging.
-assert.match(consoleWorkflow, /^    timeout-minutes: 25$/m);
+assert.match(consoleWorkflow, /^    timeout-minutes: 35$/m);
+assert.match(read(".github/workflows/prototype.yml"), /^    timeout-minutes: 35$/m);
 const externalStep = consoleWorkflow
   .split("- name: Audit, restore and plan external repair")[1]
   .split("- name:")[0];
@@ -135,6 +136,16 @@ assert(
     "grep -q 'SOURCE_STANDBY_CONSOLE_PASS copies=1 rejected=true receivers=primary,standby,primary restores=3'",
   ),
 );
+assert(consoleWorkflow.includes("export OUTPOST_PREPARED_SCHEDULE_FLOW=1"));
+assert(consoleWorkflow.includes("-run '^TestSourcePreparedScheduleRestoresAfterStall$'"));
+assert(
+  consoleWorkflow.includes("grep -q '^--- PASS: TestSourcePreparedScheduleRestoresAfterStall '"),
+);
+assert(
+  consoleWorkflow.includes(
+    "grep -q 'SOURCE_PREPARED_SCHEDULE_PASS stalled=true restart=true captures=2 restores=2'",
+  ),
+);
 assert(consoleWorkflow.includes("export OUTPOST_SCHEDULE_CONSOLE_FLOW=1"));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"'));
 assert(consoleWorkflow.includes('export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"'));
@@ -170,6 +181,101 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-02", "REQ-17", "REQ-19", "REQ-49"],
+    "internal/sourceagent/prepared_schedule_process_linux_test.go",
+    "TestSourcePreparedScheduleRestoresAfterStall",
+  ],
+  [
+    ["REQ-02", "REQ-19"],
+    "scripts/test_source_prepared_schedule_agent.py",
+    "test_schedule_creation_checks_idle_profile_and_confirmed_config",
+  ],
+  [
+    ["REQ-02", "REQ-19"],
+    "scripts/test_source_prepared_schedule_agent.py",
+    "test_restart_authenticates_the_frozen_export_without_live_producer",
+  ],
+  [
+    ["REQ-02", "REQ-19"],
+    "scripts/test_source_prepared_schedule_agent.py",
+    "test_replaced_export_between_observations_cannot_advance_history",
+  ],
+  [
+    ["REQ-02", "REQ-19"],
+    "scripts/test_source_prepared_schedule_agent.py",
+    "test_incomplete_or_unadmitted_head_cannot_create_a_new_receipt",
+  ],
+  [
+    ["REQ-02", "REQ-17"],
+    "scripts/test_source_prepared_schedule_agent.py",
+    "test_local_schedule_rejects_delegation_renewal_and_alternate_policy",
+  ],
+  [
+    ["REQ-02", "REQ-19"],
+    "scripts/test_source_prepared_schedule_agent.py",
+    "test_repeat_and_restart_do_not_bypass_the_agent_scope",
+  ],
+  [
+    ["REQ-02", "REQ-17"],
+    "scripts/test_source_prepared_schedule_console.py",
+    "test_explicit_control_binds_one_local_prepared_schedule",
+  ],
+  [
+    ["REQ-02", "REQ-19"],
+    "scripts/test_source_prepared_schedule_console.py",
+    "test_manual_export_notice_clears_only_after_explicit_schedule_creation",
+  ],
+  [
+    ["REQ-02", "REQ-17"],
+    "scripts/test_source_prepared_schedule_console.py",
+    "test_control_mismatch_refuses_creation_before_writing_a_schedule",
+  ],
+  [
+    ["REQ-02", "REQ-17"],
+    "scripts/test_source_prepared_schedule_console.py",
+    "test_manual_only_control_only_and_delegated_flags_do_not_grant_scheduler_ownership",
+  ],
+  [
+    ["REQ-02", "REQ-17"],
+    "scripts/test_source_prepared_schedule_console.py",
+    "test_alternate_policy_slots_and_multiple_profiles_are_not_local_prepared_installs",
+  ],
+  [
+    ["REQ-02", "REQ-17"],
+    "scripts/test_source_prepared_schedule_console.py",
+    "test_restart_rejects_a_changed_policy_before_resume_or_history_adoption",
+  ],
+  [
+    ["REQ-02", "REQ-19"],
+    "scripts/test_source_prepared_schedule_console.py",
+    "test_manual_restart_cannot_take_over_a_prepared_schedule",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_schedule_ui.py",
+    "test_retry_keeps_confirmed_backup_and_export_evidence",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_schedule_ui.py",
+    "test_retry_before_any_receipt_does_not_claim_success",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_schedule_ui.py",
+    "test_requires_exactly_one_selected_direct_prepared_profile",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_schedule_ui.py",
+    "test_retry_requires_local_wait_with_matching_error",
+  ],
+  [
+    ["REQ-02", "REQ-49"],
+    "scripts/test_source_prepared_schedule_ui.py",
+    "test_enable_describes_export_check_and_running_preserves_previous_export",
+  ],
   [
     ["REQ-44", "REQ-45", "REQ-49"],
     "internal/management/latest_logical_browser_linux_test.go",
@@ -5373,6 +5479,9 @@ for (const item of product.requirements) {
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",
         "scripts/test_external_recovery_view.py",
+        "scripts/test_source_prepared_schedule_agent.py",
+        "scripts/test_source_prepared_schedule_console.py",
+        "scripts/test_source_prepared_schedule_ui.py",
         "scripts/test_source_standby_agent.py",
         "scripts/test_source_standby_ui.py",
         "scripts/test_source_prepared_agent.py",
@@ -5386,6 +5495,12 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_source_prepared_schedule_agent.py":
+          /^class PreparedScheduleAgentTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_prepared_schedule_console.py":
+          /^class PreparedScheduleConsoleTests\(unittest\.TestCase\):/u,
+        "scripts/test_source_prepared_schedule_ui.py":
+          /^class PreparedScheduleUITests\(unittest\.TestCase\):/u,
         "scripts/test_source_standby_agent.py":
           /^class SourceStandbyAgentTests\(unittest\.TestCase\):/u,
         "scripts/test_source_standby_ui.py": /^class SourceStandbyUITests\(unittest\.TestCase\):/u,
@@ -5459,6 +5574,9 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_source_prepared_schedule_agent.py",
+        "scripts/test_source_prepared_schedule_console.py",
+        "scripts/test_source_prepared_schedule_ui.py",
         "scripts/test_source_standby_agent.py",
         "scripts/test_source_standby_ui.py",
         "scripts/test_source_prepared_agent.py",

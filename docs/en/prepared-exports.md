@@ -8,13 +8,21 @@ This provider consumes completed native views. The configured application produc
 
 ## Local source console
 
-Use [an existing profile](worker-install.md) in `source_console.py --config /absolute/console.json` with the verified CLI from the same commit. For this panel choose a single installed `outpost-source-agent-prepared-1` profile, direct HTTPS and one trusted receiver. Use one include rule for the entire export, no exclusions or native release tickets. Keep scheduling, central assignment and authority renewal out of this session. The initial wizard cannot grant producer trust or change the method.
+Use [an existing profile](worker-install.md) in `source_console.py --config /absolute/console.json` with the verified CLI from the same commit. For this panel choose a single installed `outpost-source-agent-prepared-1` profile, direct HTTPS and one trusted receiver. Use one include rule for the entire export, no exclusions or native release tickets. For manual use, omit scheduling and the control endpoint. This profile does not support central assignment or renewal in the panel. The initial wizard cannot grant producer trust or change the method.
 
 The operator installs the producer's public key and limits in the private bootstrap. Keep the signer separate. The inventory limit is at most 4,096 entries and the producer's byte ceiling must fit the source profile. Keep the private manifest pointer outside the data, runtime and console directories. The producer may replace it atomically between exports. An absent pointer can still allow inspection of a frozen operation. Finish the export before starting a new capture.
 
 Select the profile and confirm the capture. After completion, compare the export sequence and original UTC times on the panel with the producer's record. Sequence numbers can skip. They are independent of backup generation numbers. The panel displays an attestation only after the agent has checked the durable checkpoint. It does not create an export, prove database consistency or release a snapshot.
 
 If the producer has not advanced, `EXPORT_NOT_ADVANCED` keeps the last confirmed times and generation. An invalid signature, an ambiguous CLI result or inconsistent evidence cannot confirm a new copy. If the panel offers a status check, use it before another capture. `EXPORT_HEAD_CONFIRMED` confirms the previously recorded head only. Check the producer and explicitly authorize the next capture. Keep the producer's selected view until the source reports its release condition.
+
+### Schedule a check for a new export
+
+On one installed profile use `--config /absolute/console.json --control-endpoint HTTPS_ORIGIN --schedule-console` and [mount the pinned policy and source identity](source-scheduling.md#scheduling-in-the-source-console). Use the same options on restart. Keep one direct receiver. Leave central dispatch, standby receivers and renewal files out of this installation.
+
+Review the profile and create a paused schedule. Select the interval, then enable it. The first check is due after one interval unless you explicitly request an immediate check. The application still prepares, closes and signs each new export separately. Keep the last view available until the agent confirms release.
+
+When the signed sequence is unchanged, `RETRY_WAIT` with `EXPORT_NOT_ADVANCED` keeps the last generation, checkpoint and original observation time. No new history entry is due. Check the producer and the next retry time before considering a manual intervention. Publishing a later valid export allows the next authorized pass to advance. A signature, policy or checkpoint mismatch must be resolved separately.
 
 ## Private enrollment
 
