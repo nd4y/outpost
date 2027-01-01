@@ -3494,7 +3494,8 @@
         "cmd/outpost/issuance_reconcile_linux.go",
         "internal/generation/publication_audit_linux.go",
         "internal/peer/window_linux.go",
-        "internal/generation/index_copy_linux.go"
+        "internal/generation/index_copy_linux.go",
+        "internal/peer/journal_linux.go"
       ],
       "checks": [
         {
@@ -5336,6 +5337,14 @@
         {
           "path": "internal/generation/publication_index_recovery_linux_test.go",
           "name": "TestPublicationAuditRecoversSignedIndexAndFinalizesReceipt"
+        },
+        {
+          "path": "internal/peer/readmit_capacity_linux_test.go",
+          "name": "TestPushCatalogReadmissionRevokesStaleTransfer"
+        },
+        {
+          "path": "internal/peer/pending_capacity_linux_test.go",
+          "name": "TestPeerCapacityRequiresOnlyUnsettledReceiptOnCompleteReplay"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -5673,7 +5682,8 @@
         "internal/filekit/descriptor_budget_linux.go",
         "internal/filekit/view_linux.go",
         "internal/filekit/store_linux.go",
-        "internal/generation/seal_linux.go"
+        "internal/generation/seal_linux.go",
+        "internal/peer/publication_capacity_linux.go"
       ],
       "checks": [
         {
@@ -5979,6 +5989,14 @@
         {
           "path": "internal/filekit/descriptor_budget_linux_test.go",
           "name": "TestRecoveryNamesCountEveryAliasAndLateParent"
+        },
+        {
+          "path": "internal/generation/publication_pending_capacity_linux_test.go",
+          "name": "TestPublicationPendingCapacityEstimatesOnlyUnsettledWrites"
+        },
+        {
+          "path": "internal/peer/repair_capacity_linux_test.go",
+          "name": "TestPeerRepairCapacityBeforeObjectBodies"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12"],
@@ -12813,7 +12831,8 @@
         "internal/peer/window_linux.go",
         "internal/worker/recorded_publication_linux.go",
         "internal/generation/publication_reserve_linux.go",
-        "internal/generation/index_copy_linux.go"
+        "internal/generation/index_copy_linux.go",
+        "internal/generation/capacity_linux.go"
       ],
       "checks": [
         {
@@ -13355,6 +13374,22 @@
         {
           "path": "internal/generation/publication_reserve_linux_test.go",
           "name": "TestPublicationAuditHoldsFinalReservationsBeforeIndexCommit"
+        },
+        {
+          "path": "internal/generation/publication_pending_capacity_linux_test.go",
+          "name": "TestPublicationPendingCapacityEstimatesOnlyUnsettledWrites"
+        },
+        {
+          "path": "internal/generation/publication_pending_capacity_linux_test.go",
+          "name": "TestPublicationPendingCapacityRejectsInvalidJournal"
+        },
+        {
+          "path": "internal/peer/repair_capacity_linux_test.go",
+          "name": "TestPeerRepairCapacityBeforeObjectBodies"
+        },
+        {
+          "path": "internal/peer/pending_capacity_linux_test.go",
+          "name": "TestPeerCapacityRequiresOnlyUnsettledReceiptOnCompleteReplay"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -13399,7 +13434,9 @@
         "internal/generation/publication_audit_linux.go",
         "internal/peer/publication_capacity_linux.go",
         "internal/generation/publication_reserve_linux.go",
-        "cmd/outpost/btrfs_producer_linux.go"
+        "cmd/outpost/btrfs_producer_linux.go",
+        "internal/generation/capacity_linux.go",
+        "internal/peer/journal_linux.go"
       ],
       "checks": [
         {
@@ -14257,6 +14294,26 @@
         {
           "path": "cmd/outpost/btrfs_capacity_linux_test.go",
           "name": "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport"
+        },
+        {
+          "path": "internal/generation/publication_pending_capacity_linux_test.go",
+          "name": "TestPublicationPendingCapacityEstimatesOnlyUnsettledWrites"
+        },
+        {
+          "path": "internal/generation/publication_pending_capacity_linux_test.go",
+          "name": "TestPublicationPendingCapacityRejectsInvalidJournal"
+        },
+        {
+          "path": "internal/peer/repair_capacity_linux_test.go",
+          "name": "TestPeerRepairCapacityBeforeObjectBodies"
+        },
+        {
+          "path": "internal/peer/readmit_capacity_linux_test.go",
+          "name": "TestPushCatalogReadmissionRevokesStaleTransfer"
+        },
+        {
+          "path": "internal/peer/pending_capacity_linux_test.go",
+          "name": "TestPeerCapacityRequiresOnlyUnsettledReceiptOnCompleteReplay"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

@@ -180,6 +180,8 @@ See how [retention protects a restore](docs/en/generation-replicas.md) and [loss
 
 Use the [local publication journal](docs/en/peer-transfer.md#local-publication-journal) on a receiving holder to identify which authenticated PUSH or PULL initiated a transition to complete. A later verification leaves that attribution unchanged. Both PUSH and PULL include journal space in the receiver's reported temporary storage requirement.
 
+When a receiver runs low on space, free capacity and retry the same catalog. [Publication accounting](docs/en/peer-transfer.md#retry-durability-and-resource-limits) includes interrupted receipts and the cost of replacing damaged objects.
+
 To see when a holder finished a copy, enable [local publication timing](docs/en/telemetry.md#local-publication-time). It measures the delay from the signed snapshot time to publication on that holder. Compare the same generation across nodes with synchronized clocks.
 
 Enable [per-attempt peer telemetry](docs/en/telemetry.md#traffic-per-peer-transfer-attempt) to separate actual PUSH and PULL body reads, retries and acknowledged objects. The exporter reports a speed only for completed transfers with a complete measurement.

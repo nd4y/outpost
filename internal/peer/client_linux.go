@@ -426,6 +426,9 @@ func (c *Client) transfer(ctx context.Context, operation, id string, local *gene
 		}
 		if c.repair != "" {
 			err = local.RepairCatalogFor(ctx, id, c.repair, raw)
+			if err == nil {
+				err = c.limits.admitRepairPublication(ctx, local, id, c.repair, raw, refs)
+			}
 		} else {
 			_, err = local.Begin(ctx, raw)
 			if errors.Is(err, generation.ErrRollback) && c.policy.Peers[c.peer].History {

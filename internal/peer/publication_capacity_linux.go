@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"syscall"
 
 	"github.com/nd4y/outpost/internal/diskbudget"
@@ -21,7 +20,7 @@ func (l Limits) admitPublication(ctx context.Context, r *generation.Replica, id 
 	if l.CheckPublication == nil || beginErr != nil && !publicationCapacityFailure(beginErr) {
 		return beginErr
 	}
-	err := l.checkRemaining(ctx, r, id, raw, refs)
+	err := l.checkRemaining(ctx, r, id, raw, refs, "")
 	if beginErr == nil {
 		return err
 	}
@@ -37,15 +36,25 @@ func publicationCapacityFailure(err error) bool {
 		(errors.Is(err, ErrCapacity) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT))
 }
 
-func (l Limits) checkRemaining(ctx context.Context, r *generation.Replica, id string, raw []byte, refs []generation.Object) error {
-	status, err := r.Status(ctx)
-	if err != nil || slices.Contains(status.Complete, id) {
-		return err
+// Repair is admitted only after the current incident and catalog have been
+// checked. Never disclose a repair shortfall as an ordinary catalog estimate.
+func (l Limits) admitRepairPublication(ctx context.Context, r *generation.Replica, id, token string, raw []byte, refs []generation.Object) error {
+	if l.CheckPublication == nil {
+		return nil
 	}
-	if status.Conflict != nil {
-		return generation.ErrConflict
+	err := l.checkRemaining(ctx, r, id, raw, refs, token)
+	var short *diskbudget.PeakError
+	if errors.As(err, &short) {
+		return ErrCapacity
 	}
-	writes, err := r.EstimatePublication(ctx, raw, refs)
+	return err
+}
+
+func (l Limits) checkRemaining(ctx context.Context, r *generation.Replica, id string, raw []byte, refs []generation.Object, repairToken string) error {
+	if generation.Hash(raw) != id {
+		return ErrProtocol
+	}
+	writes, err := r.EstimatePeerPublication(ctx, raw, refs, repairToken)
 	if err != nil {
 		return err
 	}
@@ -56,8 +65,8 @@ func (l Limits) checkRemaining(ctx context.Context, r *generation.Replica, id st
 	for _, size := range writes.MetadataSizes {
 		need.Spool += diskbudget.WriteCharge(size)
 	}
-	for _, size := range generation.PublicationJournalWrites() {
-		need.Spool += diskbudget.WriteCharge(size)
+	if need == (diskbudget.Peak{}) {
+		return nil
 	}
 	err = l.CheckPublication(ctx, need)
 	var short *diskbudget.PeakError

@@ -347,7 +347,10 @@ func (j *Journal) begin(ctx context.Context, b Binding, readmit bool) (Job, erro
 			}
 			job.Phase, job.Counters = "PENDING", Counters{}
 		}
-		if exists && readmit && (b.Kind == "serve" && job.Phase == "RELEASED" || b.Kind == "receive" && job.Phase == "COMPLETE") {
+		// Every inbound catalog attempt needs a fresh durable admission. A
+		// previous TRANSFERRING phase must not authorize more bodies after a
+		// refused retry. Keep the binding and any earlier successful receipt.
+		if exists && readmit && (b.Kind == "serve" && job.Phase == "RELEASED" || b.Kind == "receive") {
 			job.Phase = "PENDING"
 		}
 		if !exists {

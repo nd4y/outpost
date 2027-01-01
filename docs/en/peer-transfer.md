@@ -162,6 +162,10 @@ The receiver can return an error after the generation is already durable. Retry 
 
 ## Retry, durability and resource limits
 
+On retry, a complete copy may still need space to finish its publication journal. If the index was committed and the receipt is missing, allow space for one receipt and for clearing the slot. If the valid receipt is already present, or the index still names the previous state, only clearing the slot remains. An inconsistent slot blocks admission. Estimation only reads this evidence. A settled duplicate needs no new publication writes.
+
+When repair is authorized for the current incident, the receiver counts each known damaged object at its replacement size, even if the damaged bytes are still present. A shortfall blocks transfer before the object bodies. The repair reply omits numeric deficits. After any refused PUSH admission, submit the same signed catalog again after freeing space. An earlier transfer attempt does not authorize further uploads.
+
 For ordinary PUSH and PULL, the receiving worker checks the signed catalog and
 the branch before asking for any object bodies. It estimates the remaining
 object writes, metadata and staging overhead against the configured limits,

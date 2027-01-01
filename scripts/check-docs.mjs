@@ -192,6 +192,31 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-22", "REQ-43", "REQ-44"],
+    "internal/generation/publication_pending_capacity_linux_test.go",
+    "TestPublicationPendingCapacityEstimatesOnlyUnsettledWrites",
+  ],
+  [
+    ["REQ-43", "REQ-44"],
+    "internal/generation/publication_pending_capacity_linux_test.go",
+    "TestPublicationPendingCapacityRejectsInvalidJournal",
+  ],
+  [
+    ["REQ-22", "REQ-43", "REQ-44"],
+    "internal/peer/repair_capacity_linux_test.go",
+    "TestPeerRepairCapacityBeforeObjectBodies",
+  ],
+  [
+    ["REQ-19", "REQ-44"],
+    "internal/peer/readmit_capacity_linux_test.go",
+    "TestPushCatalogReadmissionRevokesStaleTransfer",
+  ],
+  [
+    ["REQ-19", "REQ-43", "REQ-44"],
+    "internal/peer/pending_capacity_linux_test.go",
+    "TestPeerCapacityRequiresOnlyUnsettledReceiptOnCompleteReplay",
+  ],
+  [
     ["REQ-44", "REQ-48", "REQ-49"],
     "cmd/outpost/btrfs_capacity_linux_test.go",
     "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport",

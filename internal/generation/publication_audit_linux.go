@@ -257,70 +257,96 @@ func (r *Replica) finishPublication(result string) error {
 	return r.finishPublicationHeld(result, nil)
 }
 
-func (r *Replica) finishPublicationHeld(result string, held publicationHold) error {
+type publicationRecovery struct {
+	admission    PublicationRecord
+	writeReceipt bool
+	syncReceipt  bool
+}
+
+// Inspect the pending slot and the matching index under the replica lock.
+// Estimation uses this same decision without syncing or replacing either file.
+func (r *Replica) pendingPublication(current *state) (*publicationRecovery, error) {
 	raw, err := read(r.root, publicationSlot, maxPublication)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if string(raw) == publicationIdle {
-		return nil
+		return nil, nil
 	}
 	rec, err := r.parsePublication(raw)
 	if err != nil || rec.Result != "ADMITTED" {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
-	current, err := r.load()
-	if err != nil {
-		return err
+	if current == nil {
+		s, e := r.load()
+		if e != nil {
+			return nil, e
+		}
+		current = &s
 	}
 	index, err := json.Marshal(current)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	name := publicationName(rec.Revision)
-	saved, readErr := read(r.root, name, maxPublication)
+	saved, readErr := read(r.root, publicationName(rec.Revision), maxPublication)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
+		return nil, readErr
 	}
+	recovery := &publicationRecovery{admission: rec}
 	switch Hash(index) {
 	case rec.Before:
 		if current.Revision+1 != rec.Revision || readErr == nil {
-			return ErrConflict
+			return nil, ErrConflict
 		}
 	case rec.After:
 		item := current.Generations[rec.Generation]
 		if current.Revision != rec.Revision || !item.Complete || item.Damaged || item.Sequence != rec.Sequence {
-			return ErrConflict
+			return nil, ErrConflict
 		}
 		if readErr == nil {
 			// A previous attempt may already have written the final receipt.
 			old, e := r.parsePublication(saved)
 			if e != nil || old.Result == "ADMITTED" {
-				return ErrConflict
+				return nil, ErrConflict
 			}
 			old.Result = "ADMITTED"
 			old.ConfirmedUnix = 0
 			if Hash(old.message()) != rec.Checksum {
-				return ErrConflict
+				return nil, ErrConflict
 			}
-			if e = syncDir(r.root, "."); e != nil {
-				return e
-			}
+			recovery.syncReceipt = true
 		} else {
-			rec.Result = result
-			rec.ConfirmedUnix = time.Now().Unix()
-			if err = r.writePublicationHeld(name, rec, held); err != nil {
-				return err
-			}
-			if err = r.point("publication-receipt-durable"); err != nil {
-				return err
-			}
+			recovery.writeReceipt = true
 		}
 	default:
-		return ErrConflict
+		return nil, ErrConflict
+	}
+	return recovery, nil
+}
+
+func (r *Replica) finishPublicationHeld(result string, held publicationHold) error {
+	recovery, err := r.pendingPublication(nil)
+	if err != nil || recovery == nil {
+		return err
+	}
+	if recovery.syncReceipt {
+		if err = syncDir(r.root, "."); err != nil {
+			return err
+		}
+	}
+	if recovery.writeReceipt {
+		rec := recovery.admission
+		rec.Result = result
+		rec.ConfirmedUnix = time.Now().Unix()
+		if err = r.writePublicationHeld(publicationName(rec.Revision), rec, held); err != nil {
+			return err
+		}
+		if err = r.point("publication-receipt-durable"); err != nil {
+			return err
+		}
 	}
 	// Keeping a small idle slot makes both growth and replacement visible to
 	// the same volume/budget admission used by the index and all other writes.

@@ -262,7 +262,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var refs []generation.Object
-		if repair == "" && h.limits.CheckPublication != nil {
+		if h.limits.CheckPublication != nil {
 			refs, e = generation.Dependencies(raw, h.replica.Trust())
 		} else {
 			_, e = generation.VerifyCatalog(raw, h.replica.Trust())
@@ -288,7 +288,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if repair != "" {
-			if e = h.replica.RepairCatalogFor(ctx, id, repair, raw); e != nil {
+			if e = h.replica.RepairCatalogFor(ctx, id, repair, raw); e == nil {
+				e = h.limits.admitRepairPublication(ctx, h.replica, id, repair, raw, refs)
+			}
+			if e != nil {
 				fail(w, e)
 				return
 			}
@@ -318,9 +321,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, e)
 		return
 	}
-	// A refused first catalog leaves a durable binding, not permission to
+	// A refused catalog leaves a durable binding, not permission to
 	// upload objects. Retry the same catalog to obtain a fresh observation.
-	if push && repair == "" && h.limits.CheckPublication != nil && job.Phase == "PENDING" {
+	if push && h.limits.CheckPublication != nil && job.Phase == "PENDING" {
 		fail(w, ErrDenied)
 		return
 	}

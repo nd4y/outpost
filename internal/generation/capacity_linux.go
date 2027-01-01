@@ -17,6 +17,18 @@ type PublicationWrites struct {
 // EstimatePublication sizes a signed catalog and its verified unique closure.
 // Object presence is a space observation. Publication verifies every digest.
 func (r *Replica) EstimatePublication(ctx context.Context, raw []byte, refs []Object) (PublicationWrites, error) {
+	return r.estimatePublication(ctx, raw, refs, false, "")
+}
+
+// EstimatePeerPublication additionally includes the journal for a new peer
+// publication. A replay of an already complete generation requires only the
+// unresolved tail of a prior publication. The caller has already checked the
+// signed catalog, authorization and branch. No live reservation is taken.
+func (r *Replica) EstimatePeerPublication(ctx context.Context, raw []byte, refs []Object, repairToken string) (PublicationWrites, error) {
+	return r.estimatePublication(ctx, raw, refs, true, repairToken)
+}
+
+func (r *Replica) estimatePublication(ctx context.Context, raw []byte, refs []Object, peer bool, repairToken string) (PublicationWrites, error) {
 	id := Hash(raw)
 	var writes PublicationWrites
 	err := r.exclusive(ctx, func() error {
@@ -24,7 +36,32 @@ func (r *Replica) EstimatePublication(ctx context.Context, raw []byte, refs []Ob
 		if err != nil {
 			return err
 		}
+		if repairToken != "" {
+			if err := checkRepair(&s, id, repairToken); err != nil {
+				return err
+			}
+		}
+		pending, err := r.pendingPublication(&s)
+		if err != nil {
+			return err
+		}
+		if pending != nil {
+			if pending.writeReceipt {
+				writes.MetadataSizes = append(writes.MetadataSizes, maxPublication)
+			}
+			writes.MetadataSizes = append(writes.MetadataSizes, len(publicationIdle))
+		}
 		item, exists := s.Generations[id]
+		if peer {
+			if exists && item.Complete && !item.Damaged {
+				return nil
+			}
+			if s.Conflict != nil {
+				return ErrConflict
+			}
+			journal := PublicationJournalWrites()
+			writes.MetadataSizes = append(writes.MetadataSizes, journal[:]...)
+		}
 		if !exists {
 			if len(s.Generations) >= MaxGenerations {
 				return statefile.ErrCapacity
@@ -59,6 +96,13 @@ func (r *Replica) EstimatePublication(ctx context.Context, raw []byte, refs []Ob
 		for _, ref := range refs {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if _, damaged := s.Damage[ref.ID]; repairToken != "" && damaged {
+				// A replacement may coexist with the entire damaged object, even
+				// when the old file is still present and has the expected length.
+				writes.ObjectSizes = append(writes.ObjectSizes, ref.Bytes)
+				reuseCheckpoint = false
+				continue
 			}
 			stamp, err := r.objectStamp(ref)
 			if errors.Is(err, os.ErrNotExist) {
