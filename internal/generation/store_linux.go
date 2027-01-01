@@ -238,6 +238,13 @@ func (r *Replica) write(name string, b []byte) error {
 	return statefile.Guard(r.Admit, name, len(b), func() error { return atomic(r.root, name, b) })
 }
 func (r *Replica) save(s state) error {
+	if e := r.finishPublication("RECONCILED"); e != nil {
+		return e
+	}
+	return r.commitIndex(s)
+}
+
+func (r *Replica) commitIndex(s state) error {
 	b, e := json.Marshal(s)
 	if e != nil {
 		return e
@@ -556,7 +563,7 @@ func (r *Replica) Complete(ctx context.Context, id string) error {
 				return ErrIncomplete
 			}
 		}
-		return r.publishComplete(s, id, c)
+		return r.publishComplete(ctx, s, id, c)
 	})
 }
 

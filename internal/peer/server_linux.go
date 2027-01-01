@@ -432,6 +432,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, e)
 			return
 		}
+		ctx = generation.WithPublication(ctx, generation.PublicationIntent{Actor: peer, Peer: peer, Target: h.policy.Self, Operation: op, Reason: "PEER_PUSH"})
 		receipt := Receipt{Format, h.policy.Self, id, id, op, "target-full-read", time.Now().Unix()}
 		if window == "1" {
 			var result generation.BatchResult

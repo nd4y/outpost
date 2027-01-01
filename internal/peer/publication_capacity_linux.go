@@ -56,6 +56,9 @@ func (l Limits) checkRemaining(ctx context.Context, r *generation.Replica, id st
 	for _, size := range writes.MetadataSizes {
 		need.Spool += diskbudget.WriteCharge(size)
 	}
+	for _, size := range generation.PublicationJournalWrites() {
+		need.Spool += diskbudget.WriteCharge(size)
+	}
 	err = l.CheckPublication(ctx, need)
 	var short *diskbudget.PeakError
 	if errors.As(err, &short) && (short == nil || short.Required != need || !short.Shortfall()) {

@@ -127,7 +127,9 @@ func RecoverIndexCopyAt(parent *os.Root, ctx context.Context, path string, trust
 	r := &Replica{root: root, trust: trust, Admit: admit}
 	r.setIndexKey(key)
 	changed := false
-	e = r.exclusive(ctx, func() error {
+	e = r.exclusive(ctx, func() (result error) {
+		held := make(publicationHold)
+		defer held.release(&result)
 		copy, s, e := r.readIndexCopy()
 		if e != nil {
 			return errors.Join(ErrIndexRecovery, e)
@@ -156,12 +158,15 @@ func RecoverIndexCopyAt(parent *os.Root, ctx context.Context, path string, trust
 			}
 		}
 		if !missing && bytes.Equal(primary, copy.Index) && !pending {
-			return nil
+			return r.finishPublication("RECONCILED")
 		}
 		if !missing && Hash(primary) != copy.Previous {
 			return ErrIndexRecovery
 		}
 		if e = r.verifyIndexDependencies(ctx, &s); e != nil {
+			return e
+		}
+		if e = r.checkPublicationIndexRecovery(copy, s, next, held); e != nil {
 			return e
 		}
 		if e = ctx.Err(); e != nil {
@@ -175,10 +180,62 @@ func RecoverIndexCopyAt(parent *os.Root, ctx context.Context, path string, trust
 		if e = r.write("state.json", copy.Index); e != nil {
 			return e
 		}
+		if e = r.finishPublicationHeld("RECONCILED", held); e != nil {
+			return e
+		}
 		changed = true
 		return nil
 	})
 	return changed, e
+}
+
+// Check the admitted journal entry before changing either copy of the index.
+// The caller holds the same exclusive lock as finalization.
+func (r *Replica) checkPublicationIndexRecovery(copy indexCopy, s state, next string, held publicationHold) error {
+	raw, err := read(r.root, publicationSlot, maxPublication)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if string(raw) == publicationIdle {
+		return nil
+	}
+	record, err := r.parsePublication(raw)
+	if err != nil || record.Result != "ADMITTED" {
+		return ErrInvalid
+	}
+	saved, err := read(r.root, publicationName(record.Revision), maxPublication)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	switch next {
+	case record.Before:
+		if record.Revision != s.Revision+1 || err == nil {
+			return ErrConflict
+		}
+	case record.After:
+		item := s.Generations[record.Generation]
+		if record.Before != copy.Previous || record.Revision != s.Revision ||
+			!item.Complete || item.Damaged || item.Sequence != record.Sequence {
+			return ErrConflict
+		}
+		if err == nil {
+			previous, err := r.parsePublication(saved)
+			if err != nil || previous.Result == "ADMITTED" {
+				return ErrConflict
+			}
+			previous.Result = "ADMITTED"
+			previous.ConfirmedUnix = 0
+			if Hash(previous.message()) != record.Checksum {
+				return ErrConflict
+			}
+		}
+	default:
+		return ErrConflict
+	}
+	return held.reserve(r, record.Revision, next == record.After && errors.Is(err, os.ErrNotExist))
 }
 
 func (r *Replica) verifyIndexDependencies(ctx context.Context, s *state) error {

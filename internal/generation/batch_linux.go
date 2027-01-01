@@ -285,7 +285,10 @@ func (r *Replica) saveVerification(v verificationState, hasCheckpoint bool) erro
 	r.rememberVerification(b, v)
 	return nil
 }
-func (r *Replica) publishComplete(s *state, id string, c Catalog) error {
+func (r *Replica) publishComplete(ctx context.Context, s *state, id string, c Catalog) error {
+	if err := r.finishPublication("RECONCILED"); err != nil {
+		return err
+	}
 	if s.blocksPublication(id) {
 		return ErrConflict
 	}
@@ -323,13 +326,7 @@ func (r *Replica) publishComplete(s *state, id string, c Catalog) error {
 		}
 	}
 	s.Revision++
-	if err := r.save(*s); err != nil {
-		return err
-	}
-	if r.OnPublished != nil {
-		r.OnPublished(id, c.Sequence)
-	}
-	return nil
+	return r.savePublication(ctx, *s, id)
 }
 
 // ReceiveBatch copies and verifies at most maxObjects/maxBytes of payload per
@@ -546,6 +543,9 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 			bytes = next
 		}
 		if len(todo) == 0 && len(v.Objects) == len(refs) && v.CompletedAt > 0 && s.Generations[id].Complete && !s.Generations[id].Damaged {
+			if err := r.finishPublication("RECONCILED"); err != nil {
+				return err
+			}
 			result.Complete = true
 			result.VerifiedObjects = len(refs)
 			result.VerifiedAt = verificationTime(v)
@@ -697,7 +697,7 @@ func (r *Replica) receiveBatch(ctx context.Context, id, window string, maxObject
 		if len(v.Objects) != len(refs) {
 			return nil
 		}
-		if e = r.publishComplete(s, id, c); e != nil {
+		if e = r.publishComplete(ctx, s, id, c); e != nil {
 			return e
 		}
 		result.Complete = true

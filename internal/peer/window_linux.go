@@ -52,6 +52,7 @@ func (c *Client) completeRemote(ctx context.Context, b Binding, total int) (Rece
 	return Receipt{}, ErrProtocol
 }
 func (c *Client) completeLocal(ctx context.Context, b Binding, r *generation.Replica, total int, received *atomic.Int64) (Receipt, error) {
+	ctx = generation.WithPublication(ctx, generation.PublicationIntent{Actor: b.Executor, Peer: b.Peer, Target: b.Executor, Operation: b.Operation, Reason: "PEER_PULL"})
 	window := verificationWindow(b)
 	if c.repair == "" {
 		result, e := r.VerifyLocalWindow(ctx, b.Generation, window, windowObjects, windowBytes, func() error {

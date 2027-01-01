@@ -191,6 +191,76 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-43", "REQ-19"],
+    "internal/generation/publication_process_linux_test.go",
+    "TestPublicationAuditProcessRecovery",
+  ],
+  [
+    ["REQ-43"],
+    "internal/generation/publication_audit_linux_test.go",
+    "TestPublicationAuditSignedReadOnlyHistory",
+  ],
+  [
+    ["REQ-43"],
+    "internal/generation/publication_audit_linux_test.go",
+    "TestPublicationAuditRefusesAmbiguousActionsAndMetadata",
+  ],
+  [
+    ["REQ-43", "REQ-44"],
+    "internal/generation/publication_audit_linux_test.go",
+    "TestPublicationAuditAdmissionAndFinalCapacity",
+  ],
+  [
+    ["REQ-43", "REQ-19"],
+    "internal/generation/publication_audit_linux_test.go",
+    "TestPublicationAuditSettlesBeforeIndependentMutation",
+  ],
+  [
+    ["REQ-43"],
+    "internal/generation/publication_audit_linux_test.go",
+    "TestPublicationAuditDoesNotBackfillExistingGenerations",
+  ],
+  [
+    ["REQ-43", "REQ-19"],
+    "internal/peer/publication_audit_linux_test.go",
+    "TestPeerPublicationAuditBindsAuthenticatedInitiator",
+  ],
+  [
+    ["REQ-43", "REQ-19"],
+    "internal/peer/publication_audit_linux_test.go",
+    "TestPeerPublicationAuditWithholdsACK",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/publication_audit_linux_test.go",
+    "TestCLIReplicaPublicationReadsEnrolledHolderReceipt",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/publication_audit_linux_test.go",
+    "TestCLIReplicaPublicationStatusStrictFlagsAndHelp",
+  ],
+  [
+    ["REQ-43"],
+    "cmd/outpost/publication_audit_linux_test.go",
+    "TestCLIReplicaPublicationStatusRequiresLocalHolder",
+  ],
+  [
+    ["REQ-19", "REQ-43"],
+    "internal/generation/publication_index_recovery_linux_test.go",
+    "TestPublicationAuditRecoversSignedIndexAndFinalizesReceipt",
+  ],
+  [
+    ["REQ-43"],
+    "internal/generation/publication_index_recovery_linux_test.go",
+    "TestPublicationAuditIndexRecoveryRejectsConflictingAdmission",
+  ],
+  [
+    ["REQ-43", "REQ-44"],
+    "internal/generation/publication_reserve_linux_test.go",
+    "TestPublicationAuditHoldsFinalReservationsBeforeIndexCommit",
+  ],
   [["REQ-43"], "cmd/outpost/issuance_linux_test.go", "TestIssuanceResumesOnlyAnExactPrivateStage"],
   [["REQ-43"], "cmd/outpost/issuance_linux_test.go", "TestIssuanceConcurrentSignersPublishOnce"],
   [

@@ -72,6 +72,18 @@ func TestPeerPublicationCapacityBeforeObjects(t *testing.T) {
 					short.Shared != wantData+short.Required.Spool-1 {
 					t.Fatalf("missing or incorrect publication estimate: %v", err)
 				}
+				estimate, estimateErr := f.a.replica.EstimatePublication(testContext, raw, refs)
+				must(t, estimateErr)
+				var metadata int64
+				for _, size := range estimate.MetadataSizes {
+					metadata += diskbudget.WriteCharge(size)
+				}
+				for _, size := range generation.PublicationJournalWrites() {
+					metadata += diskbudget.WriteCharge(size)
+				}
+				if short.Required.Spool != metadata {
+					t.Fatal("missing publication audit peak", short.Required.Spool, metadata)
+				}
 				if calls.Load() != attempt || objectRequests.Load() != 0 || result.Counters != (Counters{}) || result.Receipt != (Receipt{}) || result.TargetReceipt != nil {
 					t.Fatal("refusal must precede all object traffic and publication")
 				}

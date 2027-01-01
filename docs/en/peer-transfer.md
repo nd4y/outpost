@@ -141,6 +141,25 @@ For a regular PUSH the worker validates the receiver's missing object list again
 
 Metadata, catalog submission, later verification reads and repair passes do not add to these counters. Retries within an attempt keep its denominator. On a new attempt the worker checks the missing set again, so bytes already present may leave the plan. The execution process keeps only a live counter. Restart still uses the durable job and replica journals. Wire messages and receipts are unchanged.
 
+## Local publication journal
+
+A receiving holder records the transition to a complete generation under its replica lock. For `PEER_PUSH` the actor is the authenticated remote sender. For `PEER_PULL` the actor is the local holder and the peer is the remote source. Rechecking an already complete generation leaves the original record unchanged. Old generations without evidence stay unattributed.
+
+Use the positive **index revision** from the receipt filename `publication-<revision>.json` in the holder's private replica directory. A revision can also represent a pin or other action, so gaps are expected. The local command requires a current holder policy and the worker's own key. It checks the signed record for the exact revision without reading the backup payload, changing the index or finalizing a pending operation.
+
+```sh
+outpost worker-replica-publication-status --bootstrap /private/worker.json \
+  --domain "$DOMAIN_ID" --index-revision "$REVISION"
+```
+
+The local format `outpost-publication-1` binds the operation, actor, peer, target, reason, domain, repository, epoch, generation, sequence, index revision and both index digests. The enrolled worker signs records with its own identity. The keyless replica library can keep checksum-only records for local use. These do not serve as signed worker evidence.
+
+- `ADMITTED` records the start of the commit in `publication-pending.json` before index replacement. It cannot acknowledge a transfer.
+- `PUBLISHED` follows a durable, verified index change. `admittedUnix` and `confirmedUnix` bound the transition in local seconds. A readback window can begin earlier.
+- `RECONCILED` means a later operation confirmed the exact new index after an interruption. Its confirmation time is the time of reconciliation. The original actor, operation and start time remain intact. If the previous index is intact, a new attempt can start without inheriting attribution. An unrelated index or inconsistent record blocks replacement.
+
+The receiver can return an error after the generation is already durable. Retry the original request. The holder settles pending evidence before reporting completion or replacing its index, with no change to the wire receipt. A worker reserves capacity for the final receipt and atomic slot replacement before committing the replica index. These reservations coordinate admitted writes. An external disk failure can still interrupt the operation. Explicit recovery from the signed index copy also checks the admission and completes a matching receipt. Optional local observations record the actual commit even if the receipt later fails. Reconciliation never supplies a replacement publication time. The journal occupies local metadata space and is retained independently of catalog retirement. Protect the whole replica directory during backup and rollback. Before downgrading, stop new work, settle any pending admission with this version and preserve a consistent copy. Older readers use the same catalogs and replica index but do not maintain the journal. Missing records cannot be reconstructed from current contents or verification times.
+
 ## Retry, durability and resource limits
 
 For ordinary PUSH and PULL, the receiving worker checks the signed catalog and

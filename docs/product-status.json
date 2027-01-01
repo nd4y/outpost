@@ -3410,7 +3410,10 @@
         "internal/peer/transfer_progress_linux.go",
         "internal/worker/peer_progress_report_linux.go",
         "cmd/outpost/issuance_linux.go",
-        "cmd/outpost/issuance_reconcile_linux.go"
+        "cmd/outpost/issuance_reconcile_linux.go",
+        "internal/generation/publication_audit_linux.go",
+        "internal/peer/window_linux.go",
+        "internal/generation/index_copy_linux.go"
       ],
       "checks": [
         {
@@ -5232,6 +5235,26 @@
         {
           "path": "cmd/outpost/issuance_reconcile_linux_test.go",
           "name": "TestCLIIssuanceReconcileAfterExpiry"
+        },
+        {
+          "path": "internal/generation/publication_process_linux_test.go",
+          "name": "TestPublicationAuditProcessRecovery"
+        },
+        {
+          "path": "internal/generation/publication_audit_linux_test.go",
+          "name": "TestPublicationAuditSettlesBeforeIndependentMutation"
+        },
+        {
+          "path": "internal/peer/publication_audit_linux_test.go",
+          "name": "TestPeerPublicationAuditBindsAuthenticatedInitiator"
+        },
+        {
+          "path": "internal/peer/publication_audit_linux_test.go",
+          "name": "TestPeerPublicationAuditWithholdsACK"
+        },
+        {
+          "path": "internal/generation/publication_index_recovery_linux_test.go",
+          "name": "TestPublicationAuditRecoversSignedIndexAndFinalizesReceipt"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -12697,7 +12720,14 @@
         "internal/management/registry_linux.go",
         "internal/management/ui/app.js",
         "cmd/outpost/issuance_linux.go",
-        "cmd/outpost/issuance_reconcile_linux.go"
+        "cmd/outpost/issuance_reconcile_linux.go",
+        "internal/generation/publication_audit_linux.go",
+        "internal/peer/publication_capacity_linux.go",
+        "internal/peer/server_linux.go",
+        "internal/peer/window_linux.go",
+        "internal/worker/recorded_publication_linux.go",
+        "internal/generation/publication_reserve_linux.go",
+        "internal/generation/index_copy_linux.go"
       ],
       "checks": [
         {
@@ -13183,10 +13213,66 @@
         {
           "path": "cmd/outpost/issuance_reconcile_linux_test.go",
           "name": "TestCLIIssuanceReconcileRejectsUnboundEvidence"
+        },
+        {
+          "path": "internal/generation/publication_process_linux_test.go",
+          "name": "TestPublicationAuditProcessRecovery"
+        },
+        {
+          "path": "internal/generation/publication_audit_linux_test.go",
+          "name": "TestPublicationAuditSignedReadOnlyHistory"
+        },
+        {
+          "path": "internal/generation/publication_audit_linux_test.go",
+          "name": "TestPublicationAuditRefusesAmbiguousActionsAndMetadata"
+        },
+        {
+          "path": "internal/generation/publication_audit_linux_test.go",
+          "name": "TestPublicationAuditAdmissionAndFinalCapacity"
+        },
+        {
+          "path": "internal/generation/publication_audit_linux_test.go",
+          "name": "TestPublicationAuditSettlesBeforeIndependentMutation"
+        },
+        {
+          "path": "internal/generation/publication_audit_linux_test.go",
+          "name": "TestPublicationAuditDoesNotBackfillExistingGenerations"
+        },
+        {
+          "path": "internal/peer/publication_audit_linux_test.go",
+          "name": "TestPeerPublicationAuditBindsAuthenticatedInitiator"
+        },
+        {
+          "path": "internal/peer/publication_audit_linux_test.go",
+          "name": "TestPeerPublicationAuditWithholdsACK"
+        },
+        {
+          "path": "cmd/outpost/publication_audit_linux_test.go",
+          "name": "TestCLIReplicaPublicationReadsEnrolledHolderReceipt"
+        },
+        {
+          "path": "cmd/outpost/publication_audit_linux_test.go",
+          "name": "TestCLIReplicaPublicationStatusStrictFlagsAndHelp"
+        },
+        {
+          "path": "cmd/outpost/publication_audit_linux_test.go",
+          "name": "TestCLIReplicaPublicationStatusRequiresLocalHolder"
+        },
+        {
+          "path": "internal/generation/publication_index_recovery_linux_test.go",
+          "name": "TestPublicationAuditRecoversSignedIndexAndFinalizesReceipt"
+        },
+        {
+          "path": "internal/generation/publication_index_recovery_linux_test.go",
+          "name": "TestPublicationAuditIndexRecoveryRejectsConflictingAdmission"
+        },
+        {
+          "path": "internal/generation/publication_reserve_linux_test.go",
+          "name": "TestPublicationAuditHoldsFinalReservationsBeforeIndexCommit"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
-      "remaining": "Owner CLI issuance has private signed receipts, exact-output recovery and offline verification. Separate deployment, retention, recovery-key handling and attribution of subsequent publication remain to be verified. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "A local journal now covers holder publication by authenticated PUSH and PULL and its crash reconciliation. Ingress and external publication, retention of the journal and acceptance on physical media require separate evidence. Owner CLI issuance has private signed receipts, exact-output recovery and offline verification. Separate deployment, retention, recovery-key handling and attribution of subsequent publication remain to be verified. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-44",
@@ -13223,7 +13309,10 @@
         "scripts/source_console_ui.py",
         "internal/worker/discovery_linux.go",
         "internal/management/config_retained_volume_linux.go",
-        "internal/management/verified_restores_linux.go"
+        "internal/management/verified_restores_linux.go",
+        "internal/generation/publication_audit_linux.go",
+        "internal/peer/publication_capacity_linux.go",
+        "internal/generation/publication_reserve_linux.go"
       ],
       "checks": [
         {
@@ -14061,6 +14150,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "latest logical bytes use the retained whole restore for the current trusted generation"
+        },
+        {
+          "path": "internal/generation/publication_audit_linux_test.go",
+          "name": "TestPublicationAuditAdmissionAndFinalCapacity"
+        },
+        {
+          "path": "internal/generation/publication_reserve_linux_test.go",
+          "name": "TestPublicationAuditHoldsFinalReservationsBeforeIndexCommit"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
