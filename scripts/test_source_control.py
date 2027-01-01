@@ -110,7 +110,8 @@ class SourceControlTests(unittest.TestCase):
         app.path = self.root / "state.json"
         app.paths = {"job": self.policy}
         app.profile_pins = {"job": hashlib.sha256(self.raw).digest()}
-        agent = mock.Mock()
+        # A regular source has no producer attestation or standby route.
+        agent = mock.Mock(export_method=None, standby=False)
         app.agents = {"job": agent}
         def capture(previous, *, resume, progress):
             progress.bind("1" * 64, "")

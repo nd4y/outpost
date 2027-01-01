@@ -208,11 +208,15 @@ func TestPreparedSourceScheduleDoesNotRefreshCompletionForUnchangedExport(t *tes
 	f, _, _, _ := preparedSourceFixture(t)
 	ctx := context.Background()
 	config := testSchedule()
+	// Exercise producer replay independently of the test disk's sync latency.
+	config.AttemptSeconds = 150
 	must(t, f.a.ConfigureSchedule(ctx, config))
+	start := time.Now()
 	must(t, f.a.scheduleStep(ctx))
 	first, e := f.a.ScheduleStatus(ctx)
 	must(t, e)
-	if first.LastSequence != 1 || first.LastCompletedUnix == 0 {
+	t.Logf("prepared initial attempt duration=%s phase=%s code=%s", time.Since(start), first.Phase, first.ErrorCode)
+	if first.LastSequence != 1 || first.LastCompletedUnix == 0 || first.Phase != "READY" || first.ErrorCode != "" {
 		t.Fatal("initial export not completed")
 	}
 	config.Revision++
