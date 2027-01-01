@@ -53,7 +53,9 @@ func TestOutboundObservationRechecksPolicyBeforeReusingProof(t *testing.T) {
 		t.Cleanup(func() { must(t, w.stop(v)) })
 		return v
 	}
-	startHolder(1)
+	// The collector may retain a proof only for a generation that
+	// already exists in its own complete inventory.
+	seedAcceptedPeerGeneration(t, ctx, f, startHolder(1))
 	active := startHolder(0)
 	select {
 	case <-published:

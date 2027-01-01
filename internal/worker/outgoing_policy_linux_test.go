@@ -15,6 +15,24 @@ import (
 	"github.com/nd4y/outpost/internal/storage"
 )
 
+func seedAcceptedPeerGeneration(t *testing.T, ctx context.Context, f *fixture, receiveView *view) {
+	t.Helper()
+	trust := f.domain.Trust
+	donor, err := generation.Open(filepath.Join(DomainDirectory(f.nodes[0].dir, trust), "replica"), trust, false)
+	must(t, err)
+	defer func() { must(t, donor.Close()) }()
+	catalog, err := donor.Catalog(ctx, f.generation)
+	must(t, err)
+	receiverReplica := receiveView.domains[trust.Domain].replica
+	id, err := receiverReplica.Receive(ctx, catalog, func(ref generation.Object) ([]byte, error) {
+		return donor.ReadObject(ctx, f.generation, ref)
+	})
+	must(t, err)
+	if id != f.generation {
+		t.Fatal("receiver seed did not preserve the generation")
+	}
+}
+
 func TestOutgoingPeerRequestsRecheckDurablePolicyBeforeRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -81,19 +99,7 @@ func TestOutgoingPeerRequestsRecheckDurablePolicyBeforeRetry(t *testing.T) {
 
 	// Seed trusted material only after the actual background inventory
 	// response is complete, so no automatic transfer competes with the probe.
-	donor, err := generation.Open(filepath.Join(DomainDirectory(f.nodes[0].dir, trust), "replica"), trust, false)
-	must(t, err)
-	defer func() { must(t, donor.Close()) }()
-	catalog, err := donor.Catalog(ctx, f.generation)
-	must(t, err)
-	receiverReplica := receiveView.domains[trust.Domain].replica
-	id, err := receiverReplica.Receive(ctx, catalog, func(ref generation.Object) ([]byte, error) {
-		return donor.ReadObject(ctx, f.generation, ref)
-	})
-	must(t, err)
-	if id != f.generation {
-		t.Fatal("receiver seed did not preserve the generation")
-	}
+	seedAcceptedPeerGeneration(t, ctx, f, receiveView)
 
 	domain, ok := sendView.cfg.DomainByID(trust.Domain)
 	if !ok {

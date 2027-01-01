@@ -198,6 +198,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-42", "REQ-48"],
+    "internal/worker/body_observation_pressure_linux_test.go",
+    "TestObjectBodyWriterToleratesSlowAdmissionAndStopsWithView",
+  ],
+  [
     ["REQ-16", "REQ-18", "REQ-19"],
     "internal/peer/request_admission_linux_test.go",
     "TestPeerBeforeRequestRechecksRetryBeforeCountingOrSending",

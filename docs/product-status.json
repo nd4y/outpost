@@ -12707,7 +12707,8 @@
         "scripts/verify-release.py",
         "internal/telemetry/model.go",
         "internal/worker/telemetry_discovery_linux.go",
-        "internal/worker/telemetry_linux.go"
+        "internal/worker/telemetry_linux.go",
+        "internal/worker/ingress_body_observation_linux.go"
       ],
       "checks": [
         {
@@ -13149,6 +13150,10 @@
         {
           "path": "internal/telemetry/discovery_test.go",
           "name": "TestPeerDiscoveryOTLPFrameBounds"
+        },
+        {
+          "path": "internal/worker/body_observation_pressure_linux_test.go",
+          "name": "TestObjectBodyWriterToleratesSlowAdmissionAndStopsWithView"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -16003,7 +16008,8 @@
         "scripts/source_console.py",
         "scripts/source_console_schedule.py",
         "scripts/source_console_ui.py",
-        "cmd/outpost/btrfs_producer_linux.go"
+        "cmd/outpost/btrfs_producer_linux.go",
+        "internal/worker/ingress_body_observation_linux.go"
       ],
       "checks": [
         {
@@ -17449,6 +17455,10 @@
         {
           "path": "internal/sourceagent/dispatch_now_process_linux_test.go",
           "name": "TestSourceOwnerStartOnAdmissionConsoleProcess"
+        },
+        {
+          "path": "internal/worker/body_observation_pressure_linux_test.go",
+          "name": "TestObjectBodyWriterToleratesSlowAdmissionAndStopsWithView"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

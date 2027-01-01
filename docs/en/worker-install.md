@@ -366,6 +366,12 @@ The busy-volume observation checks use a separate signed 60-second attempt limit
 
 ## Start and check one worker
 
+An optional background writer records the most recent accepted ingress or
+peer transfer sample. It has a five-second local write deadline and stops
+with the active policy. A full queue or a failed write can leave a gap in
+the measurements. Transfers do not wait for this writer. Use the signed
+generation receipt to confirm a backup.
+
 Proceed **only with separate approval** for the worker and its private Docker bridge. Use a fresh shell in the verified extraction, the enrollment UID/GID and Docker Compose v2 with `COMPOSE_DISABLE_ENV_FILE` support. Restore the reviewed values of `OUTPOST_IMAGE`, `OUTPOST_DATA`, `OUTPOST_PRIVATE`, `DATA_FSID`, `REVISION` and `NODE_ID`. Match both directories and the mount to the enrollment receipt. Use the same trusted local socket as enrollment. Adjust the socket line below if needed. Stop if anything differs or another worker uses this volume.
 
 The new project publishes no ports. Loopback reaches only the same network namespace. An HTTPS peer needs an approved reachable route, a matching certificate and a signed policy. No other node joins this bridge automatically.

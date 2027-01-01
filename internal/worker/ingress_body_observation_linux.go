@@ -62,17 +62,22 @@ func (m IngressObjectBodyObservation) valid() bool {
 		(m.AlreadyPresentBodyBytes == 0 || m.AlreadyPresentBodyBytes == m.AcceptedBodyBytes)
 }
 
+// Only the background writer waits for local admission. A busy disk can
+// take several hundred milliseconds to check its budget. The queue stays
+// bounded and cancelling the view cancels any in-flight observation.
+const objectBodyWriteTimeout = 5 * time.Second
+
 func (w *Worker) recordObjectBodies(v *view) {
 	for {
 		select {
 		case <-v.ctx.Done():
 			return
 		case observation := <-v.ingressBodies:
-			ctx, cancel := context.WithTimeout(v.ctx, 150*time.Millisecond)
+			ctx, cancel := context.WithTimeout(v.ctx, objectBodyWriteTimeout)
 			_ = w.writeIngressObjectBody(ctx, observation)
 			cancel()
 		case observation := <-v.peerObjectBodies:
-			ctx, cancel := context.WithTimeout(v.ctx, 150*time.Millisecond)
+			ctx, cancel := context.WithTimeout(v.ctx, objectBodyWriteTimeout)
 			if observation.pull != nil {
 				_ = w.writePeerPullObjectBody(ctx, *observation.pull)
 			} else if observation.push != nil {
