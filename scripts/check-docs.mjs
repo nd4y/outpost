@@ -57,6 +57,101 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-19", "REQ-45"],
+    "internal/command/restore_control_test.go",
+    "TestRestoreControlEnvelopeBindsOneTarget",
+  ],
+  [
+    ["REQ-19"],
+    "internal/control/cache_clock_linux_test.go",
+    "TestCacheLiveAdmissionChecksClockUnderLock",
+  ],
+  [
+    ["REQ-19", "REQ-45"],
+    "internal/management/restore_control_http_linux_test.go",
+    "TestRestoreControlHTTPNeverWidensSelectors",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-45"],
+    "internal/management/restore_control_http_linux_test.go",
+    "TestRestoreControlHTTPSRequiresCurrentMatchingEvidence",
+  ],
+  [
+    ["REQ-19", "REQ-45"],
+    "internal/management/restore_control_http_linux_test.go",
+    "TestRestoreControlReconcilesDurableIntentOnly",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/management/restore_control_report_linux_test.go",
+    "TestRestoreControlReportPhasesAndSignature",
+  ],
+  [
+    ["REQ-45", "REQ-50"],
+    "internal/management/restore_control_report_linux_test.go",
+    "TestRestoreControlReportPendingReplayAndFallback",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-50"],
+    "internal/management/restore_control_report_linux_test.go",
+    "TestRestoreControlReportOptionalDiscovery",
+  ],
+  [
+    ["REQ-19"],
+    "internal/recovery/attempts_linux_test.go",
+    "TestRecoveryFinalStageReconcilesBeforeAttemptLimit",
+  ],
+  [
+    ["REQ-19", "REQ-49"],
+    "internal/worker/restore_attempt_limit_linux_test.go",
+    "TestWorkerRestoreControlExhaustionIsTerminal",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "internal/worker/restore_cleanup_control_linux_test.go",
+    "TestWorkerRestoreControlPauseWhileCleanupWaitsForExecutor",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-50"],
+    "internal/worker/restore_control_linux_test.go",
+    "TestWorkerRestoreControlScopeLegacyAndDomain",
+  ],
+  [
+    ["REQ-19", "REQ-37", "REQ-49"],
+    "internal/worker/restore_control_linux_test.go",
+    "TestWorkerRestoreControlWaitsForAttemptAndPreservesSibling",
+  ],
+  [
+    ["REQ-19", "REQ-37"],
+    "internal/worker/restore_control_linux_test.go",
+    "TestWorkerRestoreControlSIGKILLPublicationFence",
+  ],
+  [
+    ["REQ-19", "REQ-45"],
+    "internal/worker/restore_control_linux_test.go",
+    "TestWorkerRestoreControlReplayRechecksAuthority",
+  ],
+  [
+    ["REQ-19", "REQ-45"],
+    "internal/worker/restore_control_linux_test.go",
+    "TestWorkerRestoreControlIntentDeadlineAtCommit",
+  ],
+  [
+    ["REQ-19", "REQ-45"],
+    "internal/worker/restore_control_linux_test.go",
+    "TestWorkerRestoreControlRejectsContradictorySignedState",
+  ],
+  [
+    ["REQ-41", "REQ-45", "REQ-50", "REQ-51"],
+    "internal/worker/report_upgrade_linux_test.go",
+    "TestWorkerRestoreReportUpgradeActualCLI",
+  ],
+  [
+    ["REQ-37", "REQ-45", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "individual restore controls bind the observed command and never fall back to a domain",
+  ],
+  [
     ["REQ-42", "REQ-15"],
     "internal/worker/telemetry_discovery_linux_test.go",
     "TestWorkerTelemetryDiscoveryRequiresCompleteScope",

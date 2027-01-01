@@ -26,6 +26,10 @@ const ReceiptFormat = "outpost-recovery-result-1"
 const maxOperations = 1024
 const maxAttempts = 3
 
+// ErrAttemptsExhausted is permanent for this operation. More free space
+// cannot grant a fourth attempt. The caller must preserve earlier stages.
+var ErrAttemptsExhausted = errors.New("recovery staging attempts exhausted")
+
 type Preset struct {
 	ID         string `json:"id"`
 	Domain     string `json:"domain"`
@@ -292,6 +296,10 @@ func (x *Executor) releaseCompletedReservation(ctx context.Context, r Request) e
 // After an interrupted final rename it reconciles only a bundle matching the
 // already persisted prepared digest. An arbitrary existing directory is refused.
 func (x *Executor) Outcome(ctx context.Context, r Request) (*Receipt, error) {
+	return x.outcome(ctx, r, false)
+}
+
+func (x *Executor) outcome(ctx context.Context, r Request, starting bool) (*Receipt, error) {
 	if _, e := x.validate(r); e != nil {
 		return nil, e
 	}
@@ -314,6 +322,11 @@ func (x *Executor) Outcome(ctx context.Context, r Request) (*Receipt, error) {
 			return ErrStopped
 		}
 		out, e = x.completed(ctx, &op)
+		// Prefer a verified publication to the attempt limit, including
+		// after a crash between the last rename and the receipt write.
+		if starting && e == nil && out == nil && op.Attempts >= maxAttempts {
+			return ErrAttemptsExhausted
+		}
 		return e
 	})
 	return out, e
@@ -390,7 +403,7 @@ func (x *Executor) RestoreCommittedProgress(ctx context.Context, r Request, sour
 	if trust.Domain != p.Domain || trust.Repository != p.Repository || trust.Epoch != p.Epoch {
 		return out, ErrConflict
 	}
-	if prior, e := x.Outcome(ctx, r); e != nil {
+	if prior, e := x.outcome(ctx, r, true); e != nil {
 		return out, e
 	} else if prior != nil {
 		return *prior, source.ReleasePin(ctx, pin(r))
@@ -477,7 +490,7 @@ func (x *Executor) RestoreCommittedProgress(ctx context.Context, r Request, sour
 			return ErrStopped
 		}
 		if op.Attempts >= maxAttempts {
-			return ErrCapacity
+			return ErrAttemptsExhausted
 		}
 		stage, e := nonce()
 		if e != nil {

@@ -219,6 +219,12 @@ func (r *Registry) commandPublicationPolicy(ctx context.Context, s registryState
 // AdmitCommand persists the original actor/policy/request intent before it
 // publishes a signed envelope. ADMITTED never claims that the node executed it.
 func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node string, input command.Request) (Receipt, error) {
+	// Internal reconciliation may finish a durable intent. New targeted
+	// controls require the configured report age at the HTTP boundary.
+	return r.admitCommandAt(ctx, p, tenant, node, input, 0)
+}
+
+func (r *Registry) admitCommandAt(ctx context.Context, p Principal, tenant, node string, input command.Request, reportMaxAge time.Duration) (Receipt, error) {
 	var out Receipt
 	if !storage.ID(node) || !storage.ID(tenant) || !storage.ID(input.Operation) {
 		return out, ErrInvalid
@@ -278,6 +284,13 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 			return e
 		}
 		publishUntil := input.ExpiresUnix
+		if input.RestoreOperation != "" {
+			deadline, err := r.restoreControlDeadline(s, enrollment, configuration, input, reportMaxAge, exists)
+			if err != nil {
+				return err
+			}
+			publishUntil = min(publishUntil, deadline)
+		}
 		if directWindowEnd != 0 {
 			publishUntil = min(publishUntil, directWindowEnd)
 		}
@@ -291,7 +304,7 @@ func (r *Registry) AdmitCommand(ctx context.Context, p Principal, tenant, node s
 				return e
 			}
 			now := time.Now().Unix()
-			if directWindowEnd != 0 && directWindowEnd <= now {
+			if publishUntil <= now {
 				return ErrDenied
 			}
 			o = commandOperation{Node: node, NodeKey: enrollment.PublicKey, Request: requestID, Configuration: configuration, Receipt: Receipt{Format: "outpost-management-receipt-1", Operation: input.Operation, RequestDigest: digest, State: "ADMITTED", ObservedUnix: now}, Audit: Audit{Sequence: s.Revision + 1, Actor: p.Actor, Tenant: tenant, Domain: input.Domain, Operation: input.Operation, Reason: input.Reason, Action: "COMMAND_" + strings.ToUpper(input.Kind), State: "ADMITTED", ObservedUnix: now, RequestDigest: digest}}

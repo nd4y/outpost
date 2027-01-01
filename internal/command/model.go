@@ -136,20 +136,22 @@ func VerifyAuthority(raw []byte, owner ed25519.PublicKey) (Authority, error) {
 }
 
 type Request struct {
-	Operation         string   `json:"operationId"`
-	Reason            string   `json:"reason"`
-	Tenant            string   `json:"tenant"`
-	Domain            string   `json:"domain"`
-	Kind              string   `json:"kind"`
-	ExpectedRevision  uint64   `json:"expectedConfigurationRevision"`
-	Job               string   `json:"job,omitempty"`
-	Generation        string   `json:"generation,omitempty"`
-	Preset            string   `json:"preset,omitempty"`
-	Versions          []string `json:"versions,omitempty"`
-	Authority         []byte   `json:"authority"`
-	MaintenancePermit []byte   `json:"maintenancePermit,omitempty"`
-	RetentionGrant    []byte   `json:"retentionGrant,omitempty"`
-	ExpiresUnix       int64    `json:"expiresUnix"`
+	Operation             string   `json:"operationId"`
+	Reason                string   `json:"reason"`
+	Tenant                string   `json:"tenant"`
+	Domain                string   `json:"domain"`
+	Kind                  string   `json:"kind"`
+	ExpectedRevision      uint64   `json:"expectedConfigurationRevision"`
+	Job                   string   `json:"job,omitempty"`
+	RestoreOperation      string   `json:"restoreOperationId,omitempty"`
+	RestoreEnvelopeDigest string   `json:"restoreEnvelopeDigest,omitempty"`
+	Generation            string   `json:"generation,omitempty"`
+	Preset                string   `json:"preset,omitempty"`
+	Versions              []string `json:"versions,omitempty"`
+	Authority             []byte   `json:"authority"`
+	MaintenancePermit     []byte   `json:"maintenancePermit,omitempty"`
+	RetentionGrant        []byte   `json:"retentionGrant,omitempty"`
+	ExpiresUnix           int64    `json:"expiresUnix"`
 }
 
 func (r Request) Validate(a Authority) error {
@@ -158,6 +160,11 @@ func (r Request) Validate(a Authority) error {
 	}
 	if r.Job != "" && !storage.ID(r.Job) || r.Generation != "" && !storage.ID(r.Generation) || r.Preset != "" && !storage.ID(r.Preset) || len(r.Versions) > 256 || len(r.MaintenancePermit) > 1<<20 {
 		return ErrInvalid
+	}
+	if r.RestoreOperation != "" || r.RestoreEnvelopeDigest != "" {
+		if !oneOf(r.Kind, "pause", "resume") || !storage.ID(r.RestoreOperation) || !storage.ID(r.RestoreEnvelopeDigest) || r.Operation == r.RestoreOperation || r.Job != "" {
+			return ErrInvalid
+		}
 	}
 	if r.Kind != "retention" && len(r.RetentionGrant) != 0 {
 		return ErrInvalid

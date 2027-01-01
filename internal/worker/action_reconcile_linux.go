@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nd4y/outpost/internal/command"
 	"github.com/nd4y/outpost/internal/control"
 	"github.com/nd4y/outpost/internal/generation"
 )
@@ -31,7 +32,7 @@ func (w *Worker) reconcileActions(ctx context.Context) error {
 		expired := env.Active(time.Now()) != nil
 		denied := false
 		if !expired {
-			e = w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, policy []byte) error { return w.commandPolicy(ctx, cfg, policy, env) })
+			e = w.cache.WithCurrentNow(ctx, func(cfg control.Config, policy []byte) error { return w.commandPolicy(ctx, cfg, policy, env) })
 			if errors.Is(e, generation.ErrMaintenanceWindow) {
 				expired = true
 			} else if e != nil {
@@ -59,27 +60,13 @@ func (w *Worker) reconcileActions(ctx context.Context) error {
 				saved.Work.Phase = "QUEUED"
 				saved.Work.NextMillis = 0
 				saved.Work.ErrorCode = ""
+				if saved.Work.RestoreControl == "PAUSING" {
+					saved.Work.stopRestore()
+				}
 				current.Controls.Operations[id] = saved
 				return nil
 			}
-			code := "POLICY_BLOCKED"
-			if expired {
-				code = "COMMAND_EXPIRED"
-			}
-			if saved.Work.Attempts > 0 {
-				code = "EFFECT_UNCONFIRMED"
-			}
-			ack, e := w.commandResult(raw, env, saved, "FAILED", code)
-			if e != nil {
-				return e
-			}
-			saved.Work.Phase = "FAILED"
-			saved.Work.NextMillis = 0
-			saved.Work.ErrorCode = code
-			saved.Result = nil
-			saved.Ack = ack
-			current.Controls.Operations[id] = saved
-			return nil
+			return w.failInactiveAction(raw, env, &saved, current.Controls, expired)
 		})
 		if e != nil {
 			return e
@@ -88,5 +75,27 @@ func (w *Worker) reconcileActions(ctx context.Context) error {
 			return e
 		}
 	}
+	return nil
+}
+
+func (w *Worker) failInactiveAction(raw []byte, env command.Envelope, saved *CommandRecord, c *Controls, expired bool) error {
+	code := "POLICY_BLOCKED"
+	if expired {
+		code = "COMMAND_EXPIRED"
+	}
+	if saved.Work.Attempts > 0 {
+		code = "EFFECT_UNCONFIRMED"
+	}
+	ack, e := w.commandResult(raw, env, *saved, "FAILED", code)
+	if e != nil {
+		return e
+	}
+	saved.Work.Phase = "FAILED"
+	saved.Work.RestoreControl = ""
+	saved.Work.NextMillis = 0
+	saved.Work.ErrorCode = code
+	saved.Result = nil
+	saved.Ack = ack
+	c.Operations[env.Request.Operation] = *saved
 	return nil
 }

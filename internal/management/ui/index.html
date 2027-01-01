@@ -211,6 +211,14 @@
                   autocomplete="off"
               /></label>
               <datalist id="generation-list"></datalist>
+              <label for="restore-control" hidden>
+                <span data-i18n="restoreOperationId">Original restore operation</span>
+                <select
+                  id="restore-control"
+                  aria-describedby="command-consequence"
+                  disabled
+                ></select>
+              </label>
               <label for="queue-job" hidden
                 ><span data-i18n="queueJob">Job from queue</span
                 ><select id="queue-job" aria-describedby="command-consequence" disabled></select

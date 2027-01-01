@@ -31,17 +31,18 @@ import (
 type Options struct {
 	// Root is an independently admitted, already opened worker directory.
 	// Open retains its own descriptor; the caller retains Root.
-	Root        *os.Root
-	Guard       func(context.Context) error
-	Directory   string
-	Node        string
-	Owner       ed25519.PublicKey
-	Certificate tls.Certificate
-	Roots       *x509.CertPool
-	Initialize  bool
-	Recovery    *recovery.Executor
-	Fetcher     *control.Fetcher
-	PeerBodies  peer.BodyBudgets
+	Root                 *os.Root
+	Guard                func(context.Context) error
+	Directory            string
+	Node                 string
+	Owner                ed25519.PublicKey
+	Certificate          tls.Certificate
+	Roots                *x509.CertPool
+	Initialize           bool
+	Recovery             *recovery.Executor
+	EnableRestoreControl bool
+	Fetcher              *control.Fetcher
+	PeerBodies           peer.BodyBudgets
 
 	ObserveIngressObjectBodies bool
 	ObservePeerObjectBodies    bool
@@ -67,6 +68,7 @@ type view struct {
 	done                  chan struct{}
 	err                   error
 	requests              sync.WaitGroup
+	restoreAttempts       sync.Map // operation -> restoreAttempt, scoped to this view
 	metadata              chan struct{}
 	domains               map[string]*domainState
 	controls              *Controls
@@ -96,6 +98,7 @@ type Worker struct {
 	resolve      func(context.Context, storage.Profile) (*storage.Backend, error)
 	peerBodies   peer.BodyBudgets
 
+	enableRestoreControl       bool
 	observeIngressObjectBodies bool
 	observePeerObjectBodies    bool
 	observePeerAttempts        bool
@@ -126,7 +129,7 @@ func Open(o Options) (*Worker, error) {
 	if !ok || !publicOK || len(private) != ed25519.PrivateKeySize || !bytes.Equal(public, private.Public().(ed25519.PublicKey)) {
 		return nil, ErrDenied
 	}
-	w := &Worker{recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts, observeLocalPublication: o.ObserveLocalPublication}
+	w := &Worker{enableRestoreControl: o.EnableRestoreControl, recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts, observeLocalPublication: o.ObserveLocalPublication}
 	if e = w.check(context.Background()); e != nil {
 		return nil, e
 	}
@@ -667,6 +670,8 @@ func (w *Worker) Run(ctx context.Context) (result error) {
 				stale := active != nil && controlRevision(active.controls) != revision
 				if stale {
 					active.cancel()
+				} else if active != nil {
+					active.cancelPausedRestores(s.Controls)
 				}
 				w.mu.Unlock()
 				if revision != observed || stale {
@@ -778,7 +783,7 @@ func (w *Worker) Run(ctx context.Context) (result error) {
 			if e := reconcileControls(); e != nil {
 				return e
 			}
-			c, e := w.cache.Current(ctx, time.Now())
+			c, e := w.cache.CurrentNow(ctx)
 			if e != nil {
 				if err := stop(); err != nil {
 					return err

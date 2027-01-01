@@ -134,7 +134,7 @@ func (r *Registry) PublishReport(ctx context.Context, actor, tenant, node string
 		}
 		// A pending report may outlive its policy. Check a matching revision
 		// before touching either slot, after returning any original receipt.
-		if next.Format == PeerDiscoveryReportFormat && s.Configurations[node].Revision == next.ConfigurationRevision {
+		if next.PeerDiscoveryState != "" && s.Configurations[node].Revision == next.ConfigurationRevision {
 			cfg, _, e := r.configuration(ctx, s, node)
 			if e != nil {
 				return e
@@ -200,8 +200,13 @@ func (r *Registry) report(ctx context.Context, p Principal, tenant, node, domain
 			state = "STALE"
 		}
 		out = ReportView{Format: "outpost-management-report-view-1", Node: node, Tenant: tenant, Domain: domain, Sequence: report.Sequence, ConfigurationRevision: report.ConfigurationRevision, ObservedUnix: report.ObservedUnix, InventoryState: report.InventoryState, ExternalState: report.ExternalState, ExternalCopies: report.ExternalCopies, State: state, DocumentDigest: pointer.Digest, Generations: report.Generations, Jobs: report.Jobs, Commands: report.Commands, Space: report.Space}
+		if report.Format == RestoreControlReportFormat {
+			out.Format = "outpost-management-report-view-8"
+		}
 		if report.Format == PeerDiscoveryReportFormat {
 			out.Format = "outpost-management-report-view-7"
+		}
+		if report.PeerDiscoveryState != "" {
 			out.PeerDiscoveryState = "UNAVAILABLE"
 			if rows := r.peerDiscoveryView(ctx, s, report); len(rows) != 0 {
 				out.PeerDiscoveryState, out.PeerDiscovery = "OBSERVED", rows

@@ -6,6 +6,12 @@ export const terminal = (record) =>
   ["COMPLETE", "FAILED", "ABANDONED"].includes(record.receipt?.state);
 const copy = (value) => structuredClone(value);
 const maintenance = (r) => r?.type === "command" && r.body?.kind === "maintenance";
+const restoreControl = (r) =>
+  r?.type === "command" &&
+  (r.restoreControl === true ||
+    Object.hasOwn(r.body, "restoreOperationId") ||
+    Object.hasOwn(r.body, "restoreEnvelopeDigest"));
+const boundCommand = (r) => maintenance(r) || restoreControl(r);
 
 export async function hash(value) {
   return Array.from(
@@ -19,11 +25,22 @@ export async function hash(value) {
   ).join("");
 }
 
-// Match commandRequestDigest and the Go command.Request field order. Valid
-// maintenance requests only contain ASCII identifiers, fixed names, standard
-// base64 and safe integers. Preserve the request's original authority and expiry.
-async function maintenanceDigest(actor, record) {
+// Match commandRequestDigest and the Go command.Request field order. Optional
+// fields absent from these commands are omitted by JSON.stringify. Keep the
+// original authority and expiry even if the actor has since renewed a grant.
+async function commandDigest(actor, record) {
   const b = record.body;
+  if (
+    restoreControl(record) &&
+    (!["pause", "resume"].includes(b.kind) ||
+      !ID.test(b.restoreOperationId) ||
+      !ID.test(b.restoreEnvelopeDigest) ||
+      b.restoreOperationId === b.operationId ||
+      ["job", "generation", "preset", "versions", "maintenancePermit", "retentionGrant"].some(
+        (key) => Object.hasOwn(b, key),
+      ))
+  )
+    throw new Error("INVALID");
   return hash(
     JSON.stringify({
       Actor: actor,
@@ -35,6 +52,8 @@ async function maintenanceDigest(actor, record) {
         domain: b.domain,
         kind: b.kind,
         expectedConfigurationRevision: b.expectedConfigurationRevision,
+        restoreOperationId: b.restoreOperationId,
+        restoreEnvelopeDigest: b.restoreEnvelopeDigest,
         authority: b.authority,
         maintenancePermit: b.maintenancePermit,
         expiresUnix: b.expiresUnix,
@@ -141,20 +160,20 @@ export class OperationJournal {
     this.legacy = `outpost-operations-1-${actor}`;
     this.changed = changed;
   }
-  async checkMaintenanceTarget(record, target) {
-    if (maintenance(record) && (await maintenanceDigest(this.actor, record)) !== target)
+  async checkCommandTarget(record, target) {
+    if (boundCommand(record) && (await commandDigest(this.actor, record)) !== target)
       throw new Error("CONFLICT");
   }
-  async checkMaintenanceReceipt(record, receipt, resolution = null) {
-    if (!maintenance(record)) return;
+  async checkCommandReceipt(record, receipt, resolution = null) {
+    if (!boundCommand(record)) return;
     if (
       receipt.format !== "outpost-management-receipt-1" ||
       receipt.operationId !== (resolution ? resolution.operationId : record.operation) ||
       !["ADMITTED", "COMPLETE", "FAILED", "ABANDONED"].includes(receipt.state)
     )
       throw new Error("INVALID");
-    if (!resolution) return this.checkMaintenanceTarget(record, receipt.requestDigest);
-    await this.checkMaintenanceTarget(record, resolution.targetRequestDigest);
+    if (!resolution) return this.checkCommandTarget(record, receipt.requestDigest);
+    await this.checkCommandTarget(record, resolution.targetRequestDigest);
     if ((await resolutionDigest(this.actor, record, resolution)) !== receipt.requestDigest)
       throw new Error("CONFLICT");
   }
@@ -250,11 +269,11 @@ export class OperationJournal {
       }
       await this.locked(async (value) => {
         for (const record of records) {
-          if (record.receipt) await this.checkMaintenanceReceipt(record, record.receipt);
+          if (record.receipt) await this.checkCommandReceipt(record, record.receipt);
           if (record.resolution) {
             const { body, receipt } = record.resolution;
-            if (receipt) await this.checkMaintenanceReceipt(record, receipt, body);
-            else await this.checkMaintenanceTarget(record, body.targetRequestDigest);
+            if (receipt) await this.checkCommandReceipt(record, receipt, body);
+            else await this.checkCommandTarget(record, body.targetRequestDigest);
           }
           const old = value.records.find((r) => r.operation === record.operation);
           if (old) {
@@ -310,12 +329,17 @@ export class OperationJournal {
       return { write: true, value: record };
     });
   }
-  async receipt(operation, receipt) {
+  async receipt(operation, receipt, requested = null) {
     if (receipt.operationId !== operation) throw new Error("INVALID");
+    // Another tab can remove a terminal record or reuse its ID while a POST
+    // or GET is outstanding. Check both the request in flight and the record
+    // that would receive the response under the lock.
+    if (requested) await this.checkCommandReceipt(requested, receipt);
     return this.locked(async (value) => {
       const old = value.records.find((r) => r.operation === operation);
       if (!old) return { value: receipt }; // A different tab removed a terminal record.
-      await this.checkMaintenanceReceipt(old, receipt);
+      if (requested && boundCommand(requested) !== boundCommand(old)) throw new Error("CONFLICT");
+      await this.checkCommandReceipt(old, receipt);
       if (terminal(old)) return { value: old.receipt };
       old.receipt = receipt;
       return { write: true, value: receipt };
@@ -334,7 +358,7 @@ export class OperationJournal {
     return this.locked(async (value) => {
       const old = value.records.find((r) => r.operation === operation);
       if (!old) throw new Error("CONFLICT");
-      await this.checkMaintenanceTarget(old, body.targetRequestDigest);
+      await this.checkCommandTarget(old, body.targetRequestDigest);
       if (old.resolution) {
         if (old.resolution.body.targetRequestDigest !== body.targetRequestDigest)
           throw new Error("CONFLICT");
@@ -358,7 +382,7 @@ export class OperationJournal {
       if (!old) return {};
       if (old.resolution?.body.operationId !== receipt.operationId || receipt.state !== "COMPLETE")
         throw new Error("INVALID");
-      await this.checkMaintenanceReceipt(old, receipt, old.resolution.body);
+      await this.checkCommandReceipt(old, receipt, old.resolution.body);
       if (old.resolution.receipt) return {};
       old.resolution.receipt = receipt;
       return { write: true };

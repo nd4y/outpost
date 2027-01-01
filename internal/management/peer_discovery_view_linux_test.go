@@ -272,12 +272,13 @@ func TestManagementPeerDiscoveryReportPagesAndExternalAudit(t *testing.T) {
 	cfg, _ := discoveryPolicyFixture(t, f)
 	now := time.Now().Unix()
 	for i, format := range []string{ReportFormat, CommandReportFormat, RecoveryReportFormat, CatalogReportFormat,
-		ExternalReportFormat, ExternalAuditReportFormat, PeerDiscoveryReportFormat} {
+		ExternalReportFormat, ExternalAuditReportFormat, PeerDiscoveryReportFormat, RestoreControlReportFormat} {
 		version := i + 1
 		r := completeObservationReport(f, uint64(version), cfg.Revision, now)
 		r.Format = format
-		if version == 7 {
+		if version >= 7 {
 			r = discoveryReportFixture(f, cfg, r.Sequence, now)
+			r.Format = format
 		}
 		g := r.Generations[0]
 		g.Generation, g.Sequence = id("another-generation"), 4
@@ -289,6 +290,10 @@ func TestManagementPeerDiscoveryReportPagesAndExternalAudit(t *testing.T) {
 					Generation: gen.Generation, Kind: "scrub", Phase: "QUEUED", StartedUnix: now,
 				})
 			}
+		}
+		if version == 8 {
+			// Even the first page, which only contains a scrub, must use v3.
+			r.Commands[1].Kind, r.Commands[1].RestoreControl = "restore", "AVAILABLE"
 		}
 		if version >= 5 {
 			r.ExternalState = "OBSERVED"
@@ -327,6 +332,9 @@ func TestManagementPeerDiscoveryReportPagesAndExternalAudit(t *testing.T) {
 			if kind == "generations" && version >= 4 || kind == "command-status" && version >= 3 {
 				want = "outpost-management-" + kind + "-2"
 			}
+			if kind == "command-status" && version == 8 {
+				want = "outpost-management-command-status-3"
+			}
 			path := base + kind + "?limit=1"
 			cursor := ""
 			for page := 0; page < 2; page++ {
@@ -349,6 +357,13 @@ func TestManagementPeerDiscoveryReportPagesAndExternalAudit(t *testing.T) {
 				}
 				if len(result.Items) != 1 || (page == 0) != (result.NextCursor != "") {
 					t.Fatal("wrong page length or cursor", version, kind, page)
+				}
+				if kind == "command-status" && version == 8 {
+					var item CommandObservation
+					must(t, json.Unmarshal(result.Items[0], &item))
+					if item.Operation != r.Commands[page].Operation || item.RestoreControl != r.Commands[page].RestoreControl {
+						t.Fatal("restore control moved to another command")
+					}
 				}
 				cursor = "&cursor=" + result.NextCursor
 			}

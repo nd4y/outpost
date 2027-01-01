@@ -22,6 +22,7 @@ const CatalogReportFormat = "outpost-management-report-4"
 const ExternalReportFormat = "outpost-management-report-5"
 const ExternalAuditReportFormat = "outpost-management-report-6"
 const PeerDiscoveryReportFormat = "outpost-management-report-7"
+const RestoreControlReportFormat = "outpost-management-report-8"
 const CommandFormat = "outpost-management-command-1"
 const MaxEnrollment = 65536
 const MaxReport = 8 << 20
@@ -295,8 +296,21 @@ func stableCode(code string) bool {
 	}
 	return true
 }
+func (r Report) supportsExternalAudit() bool {
+	return oneOf(r.Format, ExternalAuditReportFormat, PeerDiscoveryReportFormat, RestoreControlReportFormat)
+}
+
+func (r Report) hasRestoreControl() bool {
+	for _, c := range r.Commands {
+		if c.RestoreControl != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (r Report) Validate(e Enrollment, now time.Time) error {
-	hasAudit := r.Format == ExternalAuditReportFormat || r.Format == PeerDiscoveryReportFormat
+	hasAudit := r.supportsExternalAudit()
 	hasExternal := r.Format == ExternalReportFormat || hasAudit
 	hasCatalog := hasExternal || r.Format == CatalogReportFormat
 	if e.Validate() != nil || (!hasCatalog && r.Format != ReportFormat && r.Format != CommandReportFormat && r.Format != RecoveryReportFormat) || r.Node != e.Node || r.Tenant != e.Tenant || r.EnrollmentRevision != e.Revision || r.Sequence == 0 || !safe(r.Sequence) || !safe(r.ConfigurationRevision) || !validTime(r.ObservedUnix) || r.ObservedUnix > now.Unix() || r.ObservedUnix < e.NotBefore || r.ObservedUnix >= e.ExpiresUnix || r.Generations == nil || r.Jobs == nil || len(r.Generations) > 256 || len(r.Jobs) > 4096 || !r.Space.valid(r.ObservedUnix) || !oneOf(r.InventoryState, "", "UNKNOWN", "OBSERVED", "UNAVAILABLE") || r.InventoryState == "UNAVAILABLE" && len(r.Generations) != 0 {
@@ -310,6 +324,9 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 	}
 	seen := map[string]bool{}
 	if len(r.Commands) > 2048 || r.Format == ReportFormat && len(r.Commands) > 0 {
+		return ErrInvalid
+	}
+	if (r.Format == RestoreControlReportFormat) != r.hasRestoreControl() || r.Format == RestoreControlReportFormat && r.ConfigurationRevision == 0 {
 		return ErrInvalid
 	}
 	for _, c := range r.Commands {

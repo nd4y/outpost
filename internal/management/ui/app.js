@@ -369,6 +369,19 @@ const words = {
       "Leave the job identifier empty to apply this action to the domain on this node. Pausing keeps backups and pending work. Current policy still applies on resume.",
     pauseDomain: "Pause this domain on this node.",
     pauseJob: "Pause only this job.",
+    restoreOperationId: "Original restore operation",
+    restoreEnvelopeDigest: "Signed restore envelope digest",
+    pauseRestoreHelp:
+      "Pause only this restore. Wait for the worker to stop the attempt and acknowledge the pause.",
+    resumeRestoreHelp:
+      "Resume only this restore. A domain pause still applies. The next attempt counts blocks from zero.",
+    restoreAttemptsExhausted:
+      "All three staging attempts were used. Check prior outputs and free space before requesting a new restore.",
+    restoreAvailable: "Individual pause available",
+    restorePausing: "Stopping this attempt. Wait for acknowledgement.",
+    restorePaused: "Individually paused",
+    restoreLocked: "Publication decision recorded. Check the restore receipt.",
+    restoreChanged: "The restore selection is no longer current. Refresh and choose again.",
     resumeDomain: "Resume this domain on this node. Individually paused jobs stay paused.",
     resumeJob: "Resume only this job. If the domain is paused, the job stays paused.",
     restoreHelp:
@@ -810,6 +823,19 @@ const words = {
       "Оставьте идентификатор задания пустым, чтобы применить действие ко всему домену на этой ноде. Пауза сохраняет копии и запланированную работу. При возобновлении действует текущая политика.",
     pauseDomain: "Приостановить работу домена на этой ноде.",
     pauseJob: "Приостановить только это задание.",
+    restoreOperationId: "Исходная операция восстановления",
+    restoreEnvelopeDigest: "Хеш подписанной команды восстановления",
+    pauseRestoreHelp:
+      "Приостановить только это восстановление. Дождитесь остановки попытки и подтверждения паузы узлом.",
+    resumeRestoreHelp:
+      "Возобновить только это восстановление. Пауза домена сохранится. В новой попытке отсчёт блоков начнётся с нуля.",
+    restoreAttemptsExhausted:
+      "Все три попытки копирования исчерпаны. Проверьте прежние результаты и свободное место перед новым восстановлением.",
+    restoreAvailable: "Доступна отдельная пауза",
+    restorePausing: "Попытка останавливается. Дождитесь подтверждения.",
+    restorePaused: "Действует отдельная пауза",
+    restoreLocked: "Решение о публикации принято. Проверьте квитанцию восстановления.",
+    restoreChanged: "Выбор восстановления устарел. Обновите данные и выберите операцию заново.",
     resumeDomain:
       "Снять паузу с домена на этой ноде. Отдельно приостановленные задания останутся на паузе.",
     resumeJob:
@@ -934,6 +960,8 @@ const stateNames = {
     recovery: "Восстановление",
     pause: "Приостановить",
     resume: "Возобновить",
+    pauseRestore: "Приостановить одно восстановление",
+    resumeRestore: "Возобновить одно восстановление",
     retry: "Повторить задание",
     scrub: "Проверить поколение",
     restore: "Восстановить",
@@ -947,6 +975,8 @@ const stateNames = {
     CURRENT: "Current when retrieved",
     pause: "Pause",
     resume: "Resume",
+    pauseRestore: "Pause one restore",
+    resumeRestore: "Resume one restore",
     retry: "Retry job",
     scrub: "Scrub generation",
     restore: "Restore",
@@ -1166,6 +1196,7 @@ function showError(e) {
   const keys = {
     DENIED: "denied",
     CONFLICT: "conflict",
+    RESTORE_CHANGED: "restoreChanged",
     PERMIT_USED: "permitUsed",
     PERMIT_WINDOW: "permitWindow",
     CAPACITY: "capacityError",
@@ -1385,6 +1416,7 @@ function resetView() {
   state.abort = new AbortController();
   state.policy = null;
   state.report = null;
+  state.controlHead = null;
   state.reportIssue = null;
   state.pull = null;
   state.schedule = null;
@@ -2039,6 +2071,33 @@ async function sendSourceSchedule() {
   view.busy = null;
   if (!signal.aborted) renderSchedule();
 }
+function checkReport(r, s) {
+  if (
+    r.node !== s.node ||
+    r.domain !== s.domain ||
+    r.tenant !== s.tenant ||
+    !Array.isArray(r.generations) ||
+    r.generations.length > 256 ||
+    !Array.isArray(r.jobs) ||
+    r.jobs.length > 4096 ||
+    (r.commands !== undefined && (!Array.isArray(r.commands) || r.commands.length > 2048)) ||
+    !/^outpost-management-report-view-[1-8]$/.test(r.format) ||
+    !validRestoreControls(r) ||
+    !validDiscovery(r) ||
+    (r.externalState !== undefined &&
+      (!/^outpost-management-report-view-[5678]$/.test(r.format) ||
+        r.externalState !== "OBSERVED")) ||
+    (r.externalCopies !== undefined &&
+      (!Array.isArray(r.externalCopies) ||
+        r.externalCopies.length > 4096 ||
+        r.externalState !== "OBSERVED" ||
+        r.externalCopies.some(
+          (c) => !c || (c.audit !== undefined && !validExternalAudit(c, r)),
+        ))) ||
+    (r.format === "outpost-management-report-view-6" && !r.externalCopies?.some((c) => c.audit))
+  )
+    throw new Error("INVALID");
+}
 async function loadDomain(pull = null) {
   if (!ID.test($("node").value) || !ID.test($("domain").value)) {
     notice("selectScope");
@@ -2051,6 +2110,7 @@ async function loadDomain(pull = null) {
   invalidateCommand();
   invalidateConfigPreview();
   state.loading = true;
+  clearRestoreControl();
   retentionPanel.sync();
   renderDiscovery();
   state.pull = pull;
@@ -2101,30 +2161,8 @@ async function loadDomain(pull = null) {
   try {
     const r = await api(`${domainPath(s)}/report`, { signal });
     if (epoch !== state.epoch || key !== scopeKey()) return;
-    if (
-      r.node !== s.node ||
-      r.domain !== s.domain ||
-      r.tenant !== s.tenant ||
-      !Array.isArray(r.generations) ||
-      r.generations.length > 256 ||
-      !Array.isArray(r.jobs) ||
-      r.jobs.length > 4096 ||
-      (r.commands !== undefined && (!Array.isArray(r.commands) || r.commands.length > 2048)) ||
-      !/^outpost-management-report-view-[1-7]$/.test(r.format) ||
-      !validDiscovery(r) ||
-      (r.externalState !== undefined &&
-        (!/^outpost-management-report-view-[567]$/.test(r.format) ||
-          r.externalState !== "OBSERVED")) ||
-      (r.externalCopies !== undefined &&
-        (!Array.isArray(r.externalCopies) ||
-          r.externalCopies.length > 4096 ||
-          r.externalState !== "OBSERVED" ||
-          r.externalCopies.some(
-            (c) => !c || (c.audit !== undefined && !validExternalAudit(c, r)),
-          ))) ||
-      (r.format === "outpost-management-report-view-6" && !r.externalCopies?.some((c) => c.audit))
-    )
-      throw new Error("INVALID");
+    checkReport(r, s);
+    rememberControlReport(r);
     r.verifiedRestores = new Map();
     if (r.commands?.some((c) => c?.kind === "restore" && c.phase === "COMPLETE")) {
       try {
@@ -2177,6 +2215,7 @@ function checkDomainDeadline() {
   invalidateCommand();
   clearRecoveryList();
   $("command-fields").disabled = true;
+  clearRestoreControl();
   renderQueueJobs();
   for (const button of $("generations").querySelectorAll("tbody button")) button.disabled = true;
   renderOperations();
@@ -2271,12 +2310,15 @@ function renderPolicy() {
         .flatMap((c) => c.kinds),
     ),
   ].filter((k) => ["pause", "resume", "retry", "scrub", "restore", "maintenance"].includes(k));
+  $("command-fields").disabled = commandsBlocked() || !kinds.length;
+  for (const action of ["pause", "resume"]) {
+    if (restoreChoices(action).length) kinds.push(action + "Restore");
+  }
   options(
     "kind",
     kinds.map((k) => [k, label(k)]),
     $("kind").value,
   );
-  $("command-fields").disabled = commandsBlocked() || !kinds.length;
   commandFields();
 }
 const coverageStates = {
@@ -2544,7 +2586,10 @@ const discoveryPhases = new Map([
 ]);
 
 function validDiscovery(report) {
-  if (report.format !== "outpost-management-report-view-7") {
+  if (
+    report.format !== "outpost-management-report-view-7" &&
+    !(report.format === restoreView && report.peerDiscoveryState !== undefined)
+  ) {
     return report.peerDiscoveryState === undefined && report.peerDiscovery === undefined;
   }
   if (
@@ -2681,7 +2726,7 @@ function renderDiscovery() {
 function validExternalAudit(copy, report) {
   const a = copy.audit;
   return (
-    /^outpost-management-report-view-[67]$/.test(report.format) &&
+    /^outpost-management-report-view-[678]$/.test(report.format) &&
     copy.state === "OBSERVED_COMPLETE" &&
     a &&
     externalAuditLabels.has(a.state) &&
@@ -3122,13 +3167,17 @@ function renderReport() {
     (r.commands || []).map((c, index) => [
       c.operationId,
       label(c.kind),
-      label(c.phase),
+      c.restoreControl && !state.reportIssue && r.state === "CURRENT"
+        ? label(c.phase) + " · " + tr(restoreLabels.get(c.restoreControl))
+        : label(c.phase),
       c.generation,
       progress[index],
       date(c.startedUnix),
       date(c.finishedUnix),
       c.attempts,
-      c.errorCode || "-",
+      c.kind === "restore" && c.errorCode === "RESTORE_ATTEMPTS_EXHAUSTED"
+        ? c.errorCode + " · " + tr("restoreAttemptsExhausted")
+        : c.errorCode || "-",
       () => {
         const d = el("details");
         const summary = el("summary", tr("workerResult"));
@@ -3142,6 +3191,198 @@ function renderReport() {
 function commandCapability(policy, kind) {
   return policy.capabilities.find(
     (c) => c.kinds.includes(kind) && c.expiresUnix > Math.floor(Date.now() / 1000) + 5,
+  );
+}
+
+// Keep the two individual actions separate from the optional job field.
+// An empty job means the entire domain, which is never a restore fallback.
+const restoreView = "outpost-management-report-view-8";
+const restoreLabels = new Map([
+  ["AVAILABLE", "restoreAvailable"],
+  ["PAUSING", "restorePausing"],
+  ["PAUSED", "restorePaused"],
+  ["LOCKED", "restoreLocked"],
+]);
+function validRestoreControls(r) {
+  const rows = r.commands || [];
+  if (r.format !== restoreView) return rows.every((c) => c && !Object.hasOwn(c, "restoreControl"));
+  if (
+    !Array.isArray(r.commands) ||
+    !positiveInteger(r.configurationRevision) ||
+    !positiveInteger(r.sequence) ||
+    !coverageID(r.documentDigest) ||
+    !coverageTime(r.observedUnix) ||
+    !["CURRENT", "STALE"].includes(r.state) ||
+    r.externalState !== "OBSERVED" ||
+    (Array.isArray(r.externalCopies) &&
+      r.externalCopies.filter((c) => c?.audit !== undefined).length > 128)
+  )
+    return false;
+  const seen = new Set();
+  let hasControl = false;
+  for (const c of rows) {
+    if (!coverageID(c?.operationId) || seen.has(c.operationId)) return false;
+    seen.add(c.operationId);
+    if (!Object.hasOwn(c, "restoreControl")) continue;
+    if (
+      c.kind !== "restore" ||
+      !restoreLabels.has(c.restoreControl) ||
+      !["QUEUED", "RETRY_WAIT", "RUNNING"].includes(c.phase) ||
+      (c.restoreControl === "PAUSING" && c.phase !== "RUNNING") ||
+      (c.restoreControl === "PAUSED" && c.phase === "RUNNING") ||
+      !coverageID(c.envelopeDigest) ||
+      !coverageID(c.generation) ||
+      !coverageTime(c.startedUnix) ||
+      c.startedUnix > r.observedUnix ||
+      c.finishedUnix !== 0 ||
+      c.verifiedUnix !== 0 ||
+      ![c.attempts, c.nextAttemptMillis].every((v) => Number.isSafeInteger(v) && v >= 0) ||
+      c.nextAttemptMillis > 2 ** 50 ||
+      (Object.hasOwn(c, "cleanupPending") ? c.cleanupPending : false) !== c.attempts > 0 ||
+      (c.attempts === 0 && (c.phase !== "QUEUED" || c.restoreControl === "LOCKED")) ||
+      (c.nextAttemptMillis !== 0) !== (c.phase === "RETRY_WAIT") ||
+      ["restore", "maintenance", "retentionProof", "resultDigest", "verification"].some((key) =>
+        Object.hasOwn(c, key),
+      ) ||
+      ((c.totalObjects !== 0 || c.verifiedObjects !== 0) && !runningRestoreProgress(c, r))
+    )
+      return false;
+    hasControl = true;
+  }
+  return hasControl;
+}
+function restoreAction() {
+  const value = $("kind").value;
+  return value === "pauseRestore" ? "pause" : value === "resumeRestore" ? "resume" : null;
+}
+function restoreChoices(action) {
+  const report = state.report;
+  if (
+    !["pause", "resume"].includes(action) ||
+    report?.format !== restoreView ||
+    queueJobDeadline(action) <= Date.now() ||
+    !state.nodes.some((n) => n.node === report.node && n.class === "trusted" && !n.revoked)
+  )
+    return [];
+  return report.commands.filter(
+    (c) => c.restoreControl === (action === "pause" ? "AVAILABLE" : "PAUSED"),
+  );
+}
+function followsReport(next, current) {
+  return next.sequence > current.sequence
+    ? next.observedUnix >= current.observedUnix
+    : next.sequence === current.sequence &&
+        next.documentDigest === current.documentDigest &&
+        next.observedUnix === current.observedUnix;
+}
+function rememberControlReport(r) {
+  if (!state.controlHead && r.format !== restoreView) return;
+  const previous = state.controlHead || state.report;
+  if (previous && !followsReport(r, previous)) throw new Error("RESTORE_CHANGED");
+  const { sequence, documentDigest, observedUnix } = r;
+  state.controlHead = { sequence, documentDigest, observedUnix };
+}
+function isRestoreControl(record) {
+  return (
+    record.type === "command" &&
+    (record.restoreControl === true ||
+      Object.hasOwn(record.body, "restoreOperationId") ||
+      Object.hasOwn(record.body, "restoreEnvelopeDigest"))
+  );
+}
+function sameControl(a, b) {
+  return (
+    isRestoreControl(a) &&
+    isRestoreControl(b) &&
+    a.node === b.node &&
+    a.fingerprint === b.fingerprint &&
+    [
+      "kind",
+      "tenant",
+      "domain",
+      "expectedConfigurationRevision",
+      "restoreOperationId",
+      "restoreEnvelopeDigest",
+    ].every((key) => a.body[key] === b.body[key])
+  );
+}
+function currentControl(record) {
+  const b = record.body;
+  return (
+    commandInView(record) &&
+    b.operationId !== b.restoreOperationId &&
+    b.expectedConfigurationRevision === state.policy?.configurationRevision &&
+    !["job", "generation", "preset", "versions", "maintenancePermit", "retentionGrant"].some(
+      (key) => Object.hasOwn(b, key),
+    ) &&
+    restoreChoices(b.kind).some(
+      (c) => c.operationId === b.restoreOperationId && c.envelopeDigest === b.restoreEnvelopeDigest,
+    )
+  );
+}
+// CURRENT describes the time of the read. A new report may advance progress,
+// but it must still authorize this exact operation and signed envelope.
+async function recheckControl(record, interrupted) {
+  const r = await api(`${domainPath(record)}/report`, { signal: state.abort.signal });
+  if (interrupted()) return;
+  checkReport(r, record);
+  rememberControlReport(r);
+  const b = record.body;
+  if (
+    r.format !== restoreView ||
+    r.state !== "CURRENT" ||
+    r.configurationRevision !== b.expectedConfigurationRevision ||
+    !r.commands.some(
+      (c) =>
+        c.operationId === b.restoreOperationId &&
+        c.envelopeDigest === b.restoreEnvelopeDigest &&
+        state.report.commands.some(
+          (old) => old.operationId === c.operationId && old.generation === c.generation,
+        ) &&
+        c.restoreControl === (b.kind === "pause" ? "AVAILABLE" : "PAUSED"),
+    )
+  )
+    throw new Error("RESTORE_CHANGED");
+}
+let restoreTimer;
+function clearRestoreControl() {
+  clearTimeout(restoreTimer);
+  const pick = $("restore-control");
+  pick.replaceChildren();
+  pick.closest("label").hidden = true;
+  pick.required = false;
+  pick.disabled = true;
+  if (restoreAction()) $("kind").value = "";
+}
+function renderRestoreControl() {
+  clearTimeout(restoreTimer);
+  const action = restoreAction();
+  if (!action) return clearRestoreControl();
+  const rows = restoreChoices(action);
+  const pick = $("restore-control");
+  if (!rows.length) {
+    invalidateCommand();
+    clearRestoreControl();
+    return;
+  }
+  options(
+    "restore-control",
+    rows.map((c) => [c.operationId, c.operationId + " · " + tr("generation") + " " + c.generation]),
+    pick.value,
+  );
+  pick.closest("label").hidden = false;
+  pick.required = true;
+  restoreTimer = setTimeout(
+    () => {
+      const focused = document.activeElement?.closest("#command-fields, #command-review");
+      renderPolicy();
+      if (!restoreAction()) {
+        invalidateCommand();
+        if (focused) ($("kind").matches(":disabled") ? $("commands-title") : $("kind")).focus();
+      }
+      renderOperations();
+    },
+    Math.min(2147483647, queueJobDeadline(action) - Date.now()),
   );
 }
 
@@ -3465,7 +3706,9 @@ function requireRestoreChoice(versions) {
 }
 
 function commandFields() {
+  renderRestoreControl();
   const kind = $("kind").value;
+  $("job").closest("label").hidden = !!restoreAction();
   for (const [id, enabled, required] of [
     ["generation", ["scrub", "restore"].includes(kind), true],
     ["job", ["retry", "pause", "resume"].includes(kind), kind === "retry"],
@@ -3492,7 +3735,9 @@ function commandFields() {
             ? "scrubHelp"
             : kind === "retry"
               ? "retryHelp"
-              : "pausedHelp",
+              : restoreAction()
+                ? kind + "Help"
+                : "pausedHelp",
   );
   syncRecoveryOptions();
   renderQueueJobs();
@@ -3557,14 +3802,21 @@ function renderPauseScope(record) {
     ["node", record.node],
     ["domain", record.domain],
   ];
-  if (job) values.push(["job", job]);
+  const single = isRestoreControl(record);
+  if (single)
+    values.push(
+      ["restoreOperationId", record.body.restoreOperationId],
+      ["restoreEnvelopeDigest", record.body.restoreEnvelopeDigest],
+    );
+  else if (job) values.push(["job", job]);
   pairs(target, values);
-  target.append(localized("p", kind + (job ? "Job" : "Domain")));
+  target.append(localized("p", kind + (single ? "RestoreHelp" : job ? "Job" : "Domain")));
   send.parentElement.before(target);
   send.setAttribute("aria-describedby", target.id);
 }
 function invalidateCommand() {
   state.edit++;
+  if (state.command && isRestoreControl(state.command)) $("command-summary").textContent = "";
   state.command = null;
   $("command-review").hidden = true;
   renderPauseScope(null);
@@ -3687,7 +3939,8 @@ async function reviewCommand() {
     key = scopeKey(),
     actor = state.session?.actor,
     p = state.policy,
-    kind = $("kind").value;
+    control = restoreAction(),
+    kind = control || $("kind").value;
   const current = () =>
     actor === state.session?.actor &&
     p === state.policy &&
@@ -3704,11 +3957,18 @@ async function reviewCommand() {
     kind,
     expectedConfigurationRevision: p.configurationRevision,
   };
-  for (const id of ["generation", "job", "preset"])
-    if (!$(id).disabled && $(id).value) {
-      if (!ID.test($(id).value)) throw new Error("INVALID");
-      body[id] = $(id).value;
-    }
+  if (control) {
+    const c = restoreChoices(control).find((row) => row.operationId === $("restore-control").value);
+    if (!c) throw new Error("RESTORE_CHANGED");
+    body.restoreOperationId = c.operationId;
+    body.restoreEnvelopeDigest = c.envelopeDigest;
+  } else {
+    for (const id of ["generation", "job", "preset"])
+      if (!$(id).disabled && $(id).value) {
+        if (!ID.test($(id).value)) throw new Error("INVALID");
+        body[id] = $(id).value;
+      }
+  }
   if (kind === "restore") {
     // Reject oversized pasted text in full. maxlength can silently turn
     // an oversized selection into a different, apparently valid one.
@@ -3741,6 +4001,7 @@ async function reviewCommand() {
   const candidate = {
     ...s,
     type: "command",
+    ...(control ? { restoreControl: true } : {}),
     operation,
     fingerprint,
     journalRevision: snapshot.revision,
@@ -3762,6 +4023,11 @@ async function reviewCommand() {
       ? latest
       : null;
   const record = existing || candidate;
+  if (
+    (control || isRestoreControl(record)) &&
+    (!sameControl(candidate, record) || !currentControl(record))
+  )
+    throw new Error("RESTORE_CHANGED");
   if (
     kind === "restore" &&
     (!restoreTarget(candidate) ||
@@ -3836,6 +4102,7 @@ function canApplyConfig() {
 async function submit(record, configBody, reviewed = false) {
   let draft = record;
   const edit = state.edit;
+  const control = isRestoreControl(record) ? record : null;
   const restore =
     record.type === "command" && record.body?.kind === "restore" ? restoreTarget(record) : null;
   if (record.body?.kind === "restore" && !restore) throw new Error("INVALID");
@@ -3846,6 +4113,11 @@ async function submit(record, configBody, reviewed = false) {
     !currentJournal(source, epoch) ||
     (reviewed && (state.edit !== edit || state.command !== draft)) ||
     record.tenant !== $("tenant").value ||
+    (control &&
+      (!currentControl(control) ||
+        (reviewed &&
+          (restoreAction() !== control.body.kind ||
+            $("restore-control").value !== control.body.restoreOperationId)))) ||
     (commandInView(record) && commandsBlocked()) ||
     (record.type === "config" &&
       (!state.config || state.config.reviewingRoutes || state.config.body !== configBody));
@@ -3874,6 +4146,23 @@ async function submit(record, configBody, reviewed = false) {
       if (state.storageInvalid) throw new Error("STORAGE");
       await currentAuthority(record);
       if (interrupted()) return;
+      if (control) {
+        try {
+          await recheckControl(control, interrupted);
+        } catch (e) {
+          if (interrupted()) return;
+          invalidateCommand();
+          clearRestoreControl();
+          state.reportIssue = e.absent ? "missing" : "failed";
+          if (e.message === "DENIED") state.report = null;
+          renderPolicy();
+          renderReport();
+          renderOperations();
+          $("commands-title").focus();
+          throw e;
+        }
+        if (interrupted()) return;
+      }
       if (record.type === "config" && (!configBody || configBody.previewDigest !== record.digest))
         throw new Error("FILE");
       let firstSubmission = false;
@@ -3882,6 +4171,14 @@ async function submit(record, configBody, reviewed = false) {
         firstSubmission = true;
       });
       if (interrupted()) return;
+      if (
+        (control || isRestoreControl(record)) &&
+        (!control ||
+          !sameControl(control, record) ||
+          !currentControl(record) ||
+          (control.saved && control.operation !== record.operation))
+      )
+        throw new Error("CONFLICT");
       if (
         (restore || record.body?.kind === "restore") &&
         (!restore || JSON.stringify(restoreTarget(record)) !== JSON.stringify(restore))
@@ -3906,7 +4203,7 @@ async function submit(record, configBody, reviewed = false) {
           { method: record.type === "command" ? "POST" : "PUT", body },
         );
         if (result.operationId !== record.operation) throw new Error("INVALID");
-        await saveResponse(source.receipt(record.operation, result));
+        await saveResponse(source.receipt(record.operation, result, record));
       } catch (e) {
         if (!currentJournal(source, epoch)) return;
         if (
@@ -4376,11 +4673,15 @@ async function prepareConfigPreview(s, signal, current) {
 async function readReceipt(record, epoch = state.epoch, source = journal) {
   if (!ID.test(record.tenant) || !ID.test(record.operation)) throw new Error("INVALID");
   if (!currentJournal(source)) return;
-  const attach =
-    source && (record.saved || state.journal.some((r) => r.operation === record.operation));
+  const retained = record.saved
+    ? record
+    : state.journal.find((r) => r.operation === record.operation);
   const result = await api(`/api/v1/tenants/${record.tenant}/operations/${record.operation}`);
   if (result.operationId !== record.operation) throw new Error("INVALID");
-  const confirmed = attach ? await saveResponse(source.receipt(record.operation, result)) : result;
+  const confirmed =
+    source && retained
+      ? await saveResponse(source.receipt(record.operation, result, retained))
+      : result;
   if (!currentJournal(source, epoch)) return;
   $("receipt-result").textContent = JSON.stringify(confirmed, null, 2);
   notice("admitted");
@@ -4440,9 +4741,9 @@ async function reviewResolution(record) {
     throw new Error("INVALID");
   const retained = journalSnapshot().records.find((r) => r.operation === record.operation);
   if (!retained) throw new Error("CONFLICT");
-  if (retained.body?.kind === "maintenance") {
+  if (retained.body?.kind === "maintenance" || isRestoreControl(retained)) {
     try {
-      await source.checkMaintenanceTarget(retained, preview.targetRequestDigest);
+      await source.checkCommandTarget(retained, preview.targetRequestDigest);
       if (
         retained.resolution &&
         retained.resolution.body.targetRequestDigest !== preview.targetRequestDigest
@@ -4557,7 +4858,9 @@ function renderOperations() {
     records.map((r, index) => [
       r.operation,
       r.node,
-      r.type === "command" ? label(r.body?.kind) : tr("configuration"),
+      r.type === "command"
+        ? label(r.body.kind + (isRestoreControl(r) ? "Restore" : ""))
+        : tr("configuration"),
       r.receipt ? label(r.receipt.state) : tr("pending"),
       () => {
         const box = el("div", undefined, "actions");
@@ -4568,7 +4871,23 @@ function renderOperations() {
           operationActions.set(control, { operation: r.operation, key });
           if (!control.disabled && focused?.operation === r.operation && focused.key === key)
             replacement = control;
-          if (key === "retry" && r.type === "command" && r.body?.kind === "restore") {
+          if (key === "retry" && isRestoreControl(r)) {
+            if (!currentControl(r)) return;
+            const review = el("details", undefined, "control-retry");
+            const scope = localized("p", r.body.kind + "RestoreHelp");
+            scope.id = "control-retry-scope-" + index;
+            control.setAttribute("aria-describedby", scope.id);
+            review.append(el("summary", label(r.body.kind + "Restore")), scope);
+            pairs(review, [
+              ["node", r.node],
+              ["domain", r.domain],
+              ["restoreOperationId", r.body.restoreOperationId],
+              ["restoreEnvelopeDigest", r.body.restoreEnvelopeDigest],
+            ]);
+            review.append(control);
+            if (replacement === control) review.open = true;
+            box.append(review);
+          } else if (key === "retry" && r.type === "command" && r.body?.kind === "restore") {
             // A saved request can predate explicit whole-generation consent.
             // Keep its exact bytes and expose the scope before the retry button.
             const target = restoreTarget(r);
@@ -4712,8 +5031,10 @@ on("generation-coverage", "submit", checkCopies);
 on("kind", "change", () => {
   clearRecoveryList();
   invalidateCommand();
+  $("restore-control").value = "";
   commandFields();
 });
+on("restore-control", "change", invalidateCommand);
 on("queue-job", "change", chooseQueueJob);
 on("job", "input", () => {
   invalidateCommand();
@@ -4779,6 +5100,7 @@ $("restore-picker").addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("pagehide", () => {
+  clearRestoreControl();
   clearRecoveryList();
   invalidateCommand();
   syncRecoveryOptions();

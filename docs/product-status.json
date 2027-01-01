@@ -2303,7 +2303,14 @@
         "internal/peer/recovery_read_linux.go",
         "internal/peer/server_linux.go",
         "internal/worker/peer_recovery_linux.go",
-        "scripts/peer_recovery_console.py"
+        "scripts/peer_recovery_console.py",
+        "internal/worker/restore_control_linux.go",
+        "internal/command/model.go",
+        "internal/management/restore_control_linux.go",
+        "internal/management/ui/journal.js",
+        "internal/control/cache_linux.go",
+        "internal/worker/recovery_linux.go",
+        "internal/recovery/executor_linux.go"
       ],
       "checks": [
         {
@@ -3617,6 +3624,62 @@
         {
           "path": "scripts/test_peer_recovery_view.py",
           "name": "test_busy_or_failed_never_offers_a_retry"
+        },
+        {
+          "path": "internal/command/restore_control_test.go",
+          "name": "TestRestoreControlEnvelopeBindsOneTarget"
+        },
+        {
+          "path": "internal/control/cache_clock_linux_test.go",
+          "name": "TestCacheLiveAdmissionChecksClockUnderLock"
+        },
+        {
+          "path": "internal/management/restore_control_http_linux_test.go",
+          "name": "TestRestoreControlHTTPNeverWidensSelectors"
+        },
+        {
+          "path": "internal/management/restore_control_http_linux_test.go",
+          "name": "TestRestoreControlHTTPSRequiresCurrentMatchingEvidence"
+        },
+        {
+          "path": "internal/management/restore_control_http_linux_test.go",
+          "name": "TestRestoreControlReconcilesDurableIntentOnly"
+        },
+        {
+          "path": "internal/recovery/attempts_linux_test.go",
+          "name": "TestRecoveryFinalStageReconcilesBeforeAttemptLimit"
+        },
+        {
+          "path": "internal/worker/restore_attempt_limit_linux_test.go",
+          "name": "TestWorkerRestoreControlExhaustionIsTerminal"
+        },
+        {
+          "path": "internal/worker/restore_cleanup_control_linux_test.go",
+          "name": "TestWorkerRestoreControlPauseWhileCleanupWaitsForExecutor"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlScopeLegacyAndDomain"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlWaitsForAttemptAndPreservesSibling"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlSIGKILLPublicationFence"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlReplayRechecksAuthority"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlIntentDeadlineAtCommit"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlRejectsContradictorySignedState"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -6989,7 +7052,12 @@
         "cmd/outpost/retention_step_linux.go",
         "internal/management/retention_step_build_linux.go",
         "scripts/peer_recovery_console.py",
-        "scripts/peer_recovery_view.py"
+        "scripts/peer_recovery_view.py",
+        "internal/worker/restore_control_linux.go",
+        "internal/management/restore_control_linux.go",
+        "internal/management/command_observation.go",
+        "internal/management/ui/journal.js",
+        "internal/worker/recovery_linux.go"
       ],
       "checks": [
         {
@@ -7791,10 +7859,42 @@
         {
           "path": "scripts/test_peer_recovery_view.py",
           "name": "test_verified_shows_original_audit_time_and_zero_bytes"
+        },
+        {
+          "path": "internal/management/restore_control_http_linux_test.go",
+          "name": "TestRestoreControlHTTPSRequiresCurrentMatchingEvidence"
+        },
+        {
+          "path": "internal/management/restore_control_report_linux_test.go",
+          "name": "TestRestoreControlReportPhasesAndSignature"
+        },
+        {
+          "path": "internal/management/restore_control_report_linux_test.go",
+          "name": "TestRestoreControlReportOptionalDiscovery"
+        },
+        {
+          "path": "internal/worker/restore_cleanup_control_linux_test.go",
+          "name": "TestWorkerRestoreControlPauseWhileCleanupWaitsForExecutor"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlScopeLegacyAndDomain"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlWaitsForAttemptAndPreservesSibling"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlSIGKILLPublicationFence"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "individual restore controls bind the observed command and never fall back to a domain"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -9290,6 +9390,10 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_receipt_requires_both_selected_images_and_the_full_native_sequence"
+        },
+        {
+          "path": "internal/worker/report_upgrade_linux_test.go",
+          "name": "TestWorkerRestoreReportUpgradeActualCLI"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
@@ -10798,7 +10902,10 @@
         "scripts/management_socket.py",
         "internal/sourceorder",
         "internal/management/source_schedule_http_linux.go",
-        "internal/management/peer_discovery.go"
+        "internal/management/peer_discovery.go",
+        "internal/command/model.go",
+        "internal/management/restore_control_linux.go",
+        "internal/management/command_observation.go"
       ],
       "checks": [
         {
@@ -11340,6 +11447,54 @@
         {
           "path": "internal/management/peer_discovery_view_linux_test.go",
           "name": "TestManagementPeerDiscoveryReportPagesAndExternalAudit"
+        },
+        {
+          "path": "internal/command/restore_control_test.go",
+          "name": "TestRestoreControlEnvelopeBindsOneTarget"
+        },
+        {
+          "path": "internal/management/restore_control_http_linux_test.go",
+          "name": "TestRestoreControlHTTPNeverWidensSelectors"
+        },
+        {
+          "path": "internal/management/restore_control_http_linux_test.go",
+          "name": "TestRestoreControlHTTPSRequiresCurrentMatchingEvidence"
+        },
+        {
+          "path": "internal/management/restore_control_http_linux_test.go",
+          "name": "TestRestoreControlReconcilesDurableIntentOnly"
+        },
+        {
+          "path": "internal/management/restore_control_report_linux_test.go",
+          "name": "TestRestoreControlReportPhasesAndSignature"
+        },
+        {
+          "path": "internal/management/restore_control_report_linux_test.go",
+          "name": "TestRestoreControlReportPendingReplayAndFallback"
+        },
+        {
+          "path": "internal/management/restore_control_report_linux_test.go",
+          "name": "TestRestoreControlReportOptionalDiscovery"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlReplayRechecksAuthority"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlIntentDeadlineAtCommit"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlRejectsContradictorySignedState"
+        },
+        {
+          "path": "internal/worker/report_upgrade_linux_test.go",
+          "name": "TestWorkerRestoreReportUpgradeActualCLI"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "individual restore controls bind the observed command and never fall back to a domain"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -12840,7 +12995,9 @@
         "internal/capture/job_linux.go",
         "internal/capture/read_progress_linux.go",
         "internal/filekit/backup_linux.go",
-        "internal/sourceagent/runtime_linux.go"
+        "internal/sourceagent/runtime_linux.go",
+        "internal/worker/restore_control_linux.go",
+        "internal/management/ui/journal.js"
       ],
       "checks": [
         {
@@ -13486,10 +13643,22 @@
         {
           "path": "scripts/test_source_manual_ui.py",
           "name": "test_manual_pause_remains_available_when_policy_blocks_new_work"
+        },
+        {
+          "path": "internal/worker/restore_attempt_limit_linux_test.go",
+          "name": "TestWorkerRestoreControlExhaustionIsTerminal"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlWaitsForAttemptAndPreservesSibling"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "individual restore controls bind the observed command and never fall back to a domain"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",
@@ -13510,7 +13679,8 @@
         "scripts/testdata/registry/predecessor_linux_test.go",
         "scripts/check-downloaded-install.py",
         "scripts/test_downloaded_install.py",
-        "cmd/outpost/main_linux.go"
+        "cmd/outpost/main_linux.go",
+        "internal/management/command_observation.go"
       ],
       "checks": [
         {
@@ -13696,6 +13866,22 @@
         {
           "path": "internal/telemetry/discovery_test.go",
           "name": "TestPeerDiscoveryLegacyFrame"
+        },
+        {
+          "path": "internal/management/restore_control_report_linux_test.go",
+          "name": "TestRestoreControlReportPendingReplayAndFallback"
+        },
+        {
+          "path": "internal/management/restore_control_report_linux_test.go",
+          "name": "TestRestoreControlReportOptionalDiscovery"
+        },
+        {
+          "path": "internal/worker/restore_control_linux_test.go",
+          "name": "TestWorkerRestoreControlScopeLegacyAndDomain"
+        },
+        {
+          "path": "internal/worker/report_upgrade_linux_test.go",
+          "name": "TestWorkerRestoreReportUpgradeActualCLI"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -13888,6 +14074,10 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_receipt_requires_both_selected_images_and_the_full_native_sequence"
+        },
+        {
+          "path": "internal/worker/report_upgrade_linux_test.go",
+          "name": "TestWorkerRestoreReportUpgradeActualCLI"
         }
       ],
       "acceptance": ["AT-34"],

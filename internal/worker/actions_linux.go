@@ -52,7 +52,7 @@ func (w *Worker) actionEnvelope(ctx context.Context, id string, op CommandRecord
 }
 
 func (w *Worker) actionPolicy(ctx context.Context, v *view, env command.Envelope) error {
-	return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, raw []byte) error {
+	return w.cache.WithCurrentNow(ctx, func(cfg control.Config, raw []byte) error {
 		if e := w.commandPolicy(ctx, cfg, raw, env); e != nil {
 			return e
 		}
@@ -105,7 +105,7 @@ func (w *Worker) scheduleActions(v *view, s Status, running map[string]bool, res
 			}
 			policyErr = err
 		}
-		if policyErr == nil && (v.paused(op.Domain, "") || s.Controls.paused(op.Domain, "") || op.Work.NextMillis > time.Now().UnixMilli()) {
+		if policyErr == nil && (op.Work.restorePaused() || v.paused(op.Domain, "") || s.Controls.paused(op.Domain, "") || op.Work.NextMillis > time.Now().UnixMilli()) {
 			continue
 		}
 		var attempt uint64
@@ -120,6 +120,17 @@ func (w *Worker) scheduleActions(v *view, s Status, running map[string]bool, res
 			}
 			if len(old.Ack) > 0 {
 				return nil
+			}
+			if old.Work.restorePaused() {
+				if policyErr == nil || old.Work.RestoreControl == "PAUSING" {
+					return nil
+				}
+				// No I/O is admitted for a withdrawn or expired command.
+				// Finalize it without releasing its individual hold to a retry.
+				if env.Active(time.Now()) == nil && !errors.Is(policyErr, ErrDenied) && !errors.Is(policyErr, control.ErrDenied) && !errors.Is(policyErr, control.ErrInactive) && !errors.Is(policyErr, control.ErrRollback) {
+					return policyErr
+				}
+				return w.failInactiveAction(raw, env, &old, current.Controls, env.Active(time.Now()) != nil)
 			}
 			if old.Work.Attempts >= command.MaxSafeInteger {
 				return ErrCapacity
@@ -148,7 +159,13 @@ func (w *Worker) scheduleActions(v *view, s Status, running map[string]bool, res
 			if policyErr == nil {
 				deadline := min(time.Now().Add(v.cfg.Limits.OperationTimeout()).UnixMilli(), env.Request.ExpiresUnix*1000, v.cfg.DomainDeadlineUnix(env.Request.Domain)*1000)
 				ctx, cancel := context.WithDeadline(v.ctx, time.UnixMilli(deadline))
+				if env.Request.Kind == "restore" && op.Work.RestoreControl == "AVAILABLE" {
+					v.restoreAttempts.Store(env.Request.Operation, restoreAttempt{attempt, cancel})
+				}
 				out.result, out.err = w.executeAction(ctx, v, env, raw, attempt)
+				if env.Request.Kind == "restore" {
+					v.restoreAttempts.Delete(env.Request.Operation)
+				}
 				cancel()
 			}
 			results <- result{action: out}
@@ -232,6 +249,13 @@ func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) e
 		}
 		code := errorCode(out.err)
 		switch {
+		case op.Work.RestoreControl == "PAUSING":
+			if out.err == nil {
+				return ErrDenied
+			}
+			op.Work.stopRestore()
+			s.Controls.Operations[id] = op
+			return nil
 		case out.err == nil:
 			op.Result = out.result
 			op.Work.Phase = "COMPLETE"
@@ -245,7 +269,7 @@ func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) e
 		case out.envelope.Active(time.Now()) != nil:
 			op.Work.Phase = "FAILED"
 			code = "COMMAND_EXPIRED"
-			if out.envelope.Request.Kind == "maintenance" || out.envelope.Request.Kind == "retention" {
+			if out.envelope.Request.Kind == "maintenance" || out.envelope.Request.Kind == "retention" || op.Work.RestoreControl == "LOCKED" {
 				code = "EFFECT_UNCONFIRMED"
 			}
 		case errors.Is(out.err, generation.ErrMaintenanceWindow), errors.Is(out.err, generation.ErrRetirementClosed):
@@ -254,6 +278,9 @@ func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) e
 		case errors.Is(out.err, generation.ErrUpgradeRequired):
 			op.Work.Phase = "FAILED"
 			code = "UPGRADE_REQUIRED"
+		case errors.Is(out.err, recovery.ErrAttemptsExhausted):
+			op.Work.Phase = "FAILED"
+			code = "RESTORE_ATTEMPTS_EXHAUSTED"
 		case errors.Is(out.err, recovery.ErrInvalid), errors.Is(out.err, recovery.ErrConflict), errors.Is(out.err, recovery.ErrStopped):
 			op.Work.Phase = "FAILED"
 			code = "RESTORE_BLOCKED"
@@ -284,6 +311,7 @@ func (w *Worker) finishAction(ctx context.Context, v *view, out *actionResult) e
 			return e
 		}
 		op.Work.Phase = receipt.State
+		op.Work.RestoreControl = ""
 		op.Work.ErrorCode = receipt.ErrorCode
 		op.Work.NextMillis = 0
 		if receipt.State != "COMPLETE" {

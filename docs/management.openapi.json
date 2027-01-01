@@ -7439,6 +7439,33 @@
               "allOf": [
                 {
                   "if": {
+                    "properties": { "attempts": { "const": 0 } }
+                  },
+                  "then": {
+                    "properties": {
+                      "phase": { "const": "QUEUED" },
+                      "restoreControl": { "enum": ["AVAILABLE", "PAUSED"] },
+                      "cleanupPending": { "const": false }
+                    }
+                  },
+                  "else": {
+                    "required": ["cleanupPending"],
+                    "properties": { "cleanupPending": { "const": true } }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": { "phase": { "const": "RETRY_WAIT" } }
+                  },
+                  "then": {
+                    "properties": { "nextAttemptMillis": { "minimum": 1 } }
+                  },
+                  "else": {
+                    "properties": { "nextAttemptMillis": { "const": 0 } }
+                  }
+                },
+                {
+                  "if": {
                     "properties": {
                       "restoreControl": {
                         "const": "PAUSING"

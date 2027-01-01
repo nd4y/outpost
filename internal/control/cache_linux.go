@@ -173,19 +173,37 @@ func (c *Cache) Current(ctx context.Context, now time.Time) (Config, error) {
 // WithCurrent serializes a short local admission with policy replacement.
 // The callback must not re-enter this cache or perform network/long-running I/O.
 func (c *Cache) WithCurrent(ctx context.Context, now time.Time, fn func(Config, []byte) error) error {
-	var cfg Config
+	return c.withCurrent(ctx, func() time.Time { return now }, fn)
+}
+
+// WithCurrentNow samples the wall clock under the cache lock. An admission
+// that waited across a second boundary must compare the persisted clock to
+// the time of this transaction, not to an instant before its predecessor.
+func (c *Cache) WithCurrentNow(ctx context.Context, fn func(Config, []byte) error) error {
+	return c.withCurrent(ctx, time.Now, fn)
+}
+
+// CurrentNow uses the same serialized clock as live admissions.
+func (c *Cache) CurrentNow(ctx context.Context) (Config, error) {
+	var out Config
+	err := c.WithCurrentNow(ctx, func(cfg Config, _ []byte) error { out = cfg; return nil })
+	return out, err
+}
+
+func (c *Cache) withCurrent(ctx context.Context, clock func() time.Time, fn func(Config, []byte) error) error {
 	return c.store.WithLock(ctx, func() error {
 		s, e := c.load()
 		if e != nil {
 			return e
 		}
+		now := clock()
 		if now.Unix() < s.ObservedUnix {
 			return ErrRollback
 		}
 		if len(s.Current) == 0 {
 			return ErrInactive
 		}
-		cfg, e = Verify(s.Current, c.owner, c.node)
+		cfg, e := Verify(s.Current, c.owner, c.node)
 		if e != nil {
 			return e
 		}

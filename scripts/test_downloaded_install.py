@@ -21,7 +21,7 @@ spec.loader.exec_module(checks)
 COMMIT = "a" * 40
 ARCHIVE = b"synthetic archive bytes\x00\xff"
 MEMBER = "outpost-candidate-amd64.tar.gz"
-REPORT_READERS = [f"outpost-management-report-{i}" for i in range(1, 8)]
+REPORT_READERS = [f"outpost-management-report-{i}" for i in range(1, 9)]
 
 
 def sha256(data):
@@ -32,7 +32,7 @@ def incompatible_report_contracts(formats):
     yield {key: value for key, value in formats.items() if key != "managementReportRead"}
     for readers in (
         REPORT_READERS[:-1], REPORT_READERS[1:], REPORT_READERS[::-1],
-        REPORT_READERS[:-1] + [REPORT_READERS[-2]], REPORT_READERS + ["outpost-management-report-8"],
+        REPORT_READERS[:-1] + [REPORT_READERS[-2]], REPORT_READERS + ["outpost-management-report-9"],
         REPORT_READERS[-1], None,
     ):
         yield dict(formats, managementReportRead=readers)

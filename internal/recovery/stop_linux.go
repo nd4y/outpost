@@ -3,13 +3,22 @@ package recovery
 import (
 	"context"
 	"errors"
-	"github.com/nd4y/outpost/internal/generation"
 	"os"
+	"time"
+
+	"github.com/nd4y/outpost/internal/generation"
 )
 
 // Stop is local terminal reconciliation. It cannot remove or replace output,
 // and can release only a pin bound to this exact request and replica scope.
 func (x *Executor) Stop(ctx context.Context, r Request, source *generation.Replica) error {
+	return x.StopWithLockDeadline(ctx, r, source, time.Time{})
+}
+
+// StopWithLockDeadline limits only the wait for the shared executor lock.
+// Once acquired, reconciliation and pin release use the caller's full context.
+// A zero deadline uses the original context throughout.
+func (x *Executor) StopWithLockDeadline(ctx context.Context, r Request, source *generation.Replica, deadline time.Time) error {
 	p, e := x.validate(r)
 	if e != nil || source == nil {
 		return ErrInvalid
@@ -18,7 +27,13 @@ func (x *Executor) Stop(ctx context.Context, r Request, source *generation.Repli
 	if t.Domain != p.Domain || t.Repository != p.Repository || t.Epoch != p.Epoch {
 		return ErrConflict
 	}
-	e = x.admission.state.WithLock(ctx, func() error {
+	acquire := ctx
+	if !deadline.IsZero() {
+		var cancel context.CancelFunc
+		acquire, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	e = x.admission.state.WithLock(acquire, func() error {
 		if e := x.guard(ctx); e != nil {
 			return e
 		}

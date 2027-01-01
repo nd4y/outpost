@@ -194,6 +194,43 @@ func decodeHTTP(raw []byte, out any, max int) error {
 	if d.Decode(out) != nil || d.Decode(new(any)) != io.EOF {
 		return ErrInvalid
 	}
+	if input, ok := out.(*command.Request); ok {
+		return checkCommandSelectors(raw, *input)
+	}
+	return nil
+}
+
+// An omitted selector means the whole domain. Go's JSON decoder also accepts
+// case-folded keys and null strings. Do not lose that distinction before
+// verifying and signing a narrower request.
+func checkCommandSelectors(raw []byte, input command.Request) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return ErrInvalid
+	}
+	_, operation := fields["restoreOperationId"]
+	_, envelope := fields["restoreEnvelopeDigest"]
+	_, job := fields["job"]
+	if job && !storage.ID(input.Job) {
+		return ErrInvalid
+	}
+	for name := range fields {
+		switch name {
+		case "operationId", "reason", "tenant", "domain", "kind", "expectedConfigurationRevision", "authority", "expiresUnix", "restoreOperationId", "restoreEnvelopeDigest":
+		case "job", "generation", "preset", "versions", "maintenancePermit", "retentionGrant":
+			if operation || envelope {
+				return ErrInvalid
+			}
+		default:
+			return ErrInvalid
+		}
+	}
+	if operation || envelope {
+		if !operation || !envelope || !oneOf(input.Kind, "pause", "resume") ||
+			!storage.ID(input.RestoreOperation) || !storage.ID(input.RestoreEnvelopeDigest) || input.Operation == input.RestoreOperation {
+			return ErrInvalid
+		}
+	}
 	return nil
 }
 func readHTTP(w http.ResponseWriter, r *http.Request, out any, max int) error {
@@ -809,7 +846,7 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				failHTTP(w, e)
 				return
 			}
-			out, e := h.registry.AdmitCommand(ctx, p, tenant, node, input)
+			out, e := h.registry.admitCommandAt(ctx, p, tenant, node, input, h.maxAge)
 			if e != nil {
 				failHTTP(w, e)
 				return
@@ -899,7 +936,7 @@ func (h *httpService) reportPage(p Principal, r *http.Request, view ReportView, 
 	if kind == "generations" {
 		format := "outpost-management-generations-1"
 		if oneOf(view.Format, "outpost-management-report-view-4", "outpost-management-report-view-5",
-			"outpost-management-report-view-6", "outpost-management-report-view-7") {
+			"outpost-management-report-view-6", "outpost-management-report-view-7", "outpost-management-report-view-8") {
 			format = "outpost-management-generations-2"
 		}
 		return struct {
@@ -917,6 +954,8 @@ func (h *httpService) reportPage(p Principal, r *http.Request, view ReportView, 
 		if oneOf(view.Format, "outpost-management-report-view-3", "outpost-management-report-view-4",
 			"outpost-management-report-view-5", "outpost-management-report-view-6", "outpost-management-report-view-7") {
 			format = "outpost-management-command-status-2"
+		} else if view.Format == "outpost-management-report-view-8" {
+			format = "outpost-management-command-status-3"
 		}
 		items := view.Commands[offset:end]
 		if items == nil {

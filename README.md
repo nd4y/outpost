@@ -50,7 +50,7 @@ The [preparation step](docs/en/worker-install.md#prepare-the-worker-image-and-di
 
 [Install a worker](docs/en/worker-install.md) with its own TLS identity and an owner-signed policy. Installation leaves it stopped. Configure [recipients and routes](docs/en/peer-transfer.md#trust-and-routes) and the [source agent](docs/en/source-agent.md) separately. A local restore checks the file kit only. [Full system acceptance](docs/en/roadmap.md) is still open.
 
-The [individual restore control contract](docs/en/management-api.md#pause-one-restore) defines when one pending restore can be paused without stopping backup. Check reader compatibility before enabling it.
+Use the web console to [pause or resume one restore](docs/en/trusted-recovery.md#pause-one-restore) without suspending backup of its domain. The [command contract](docs/en/management-api.md#pause-one-restore) binds each action to the original request and signed observation. Check reader compatibility before enabling it.
 
 ## Planned workflows
 

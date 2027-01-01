@@ -5,7 +5,7 @@ const id = () => randomBytes(32).toString("hex");
 const jsonDigest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 // Independent of the browser implementation. Match the Go command.Request
-// field order for pause and maintenance, including the original expiry.
+// field order for pause, resume and maintenance, including the original expiry.
 function commandDigest(actor, node, body) {
   return jsonDigest({
     Actor: actor,
@@ -17,11 +17,116 @@ function commandDigest(actor, node, body) {
       domain: body.domain,
       kind: body.kind,
       expectedConfigurationRevision: body.expectedConfigurationRevision,
+      restoreOperationId: body.restoreOperationId,
+      restoreEnvelopeDigest: body.restoreEnvelopeDigest,
       authority: body.authority,
       maintenancePermit: body.maintenancePermit,
       expiresUnix: body.expiresUnix,
     },
   });
+}
+
+// Exercise the real persistent journal with independent Node SHA-256 vectors.
+// A GET for a visible operation can return an entirely valid receipt issued
+// for another actor or a different command under the same ID.
+async function checkRestoreControlJournal(page, actor, node, pending) {
+  const vectors = ["pause", "resume"].map((kind) => {
+    const operation = id();
+    const fields = {
+      reason: "OPERATOR_REQUEST",
+      tenant: pending.tenant,
+      domain: pending.domain,
+      kind,
+      expectedConfigurationRevision: pending.expectedConfigurationRevision,
+      restoreOperationId: id(),
+      restoreEnvelopeDigest: id(),
+    };
+    const body = {
+      ...fields,
+      operationId: operation,
+      authority: pending.authority,
+      expiresUnix: pending.expiresUnix,
+    };
+    const record = {
+      type: "command",
+      tenant: body.tenant,
+      domain: body.domain,
+      node,
+      operation,
+      fingerprint: jsonDigest({ node, ...fields }),
+      ...(kind === "pause" ? { restoreControl: true } : {}),
+      body,
+    };
+    const expected = commandDigest(actor, node, body);
+    const foreign = [
+      commandDigest(id(), node, body),
+      commandDigest(actor, id(), body),
+      ...[
+        { restoreOperationId: id() },
+        { restoreEnvelopeDigest: id() },
+        { restoreOperationId: undefined, restoreEnvelopeDigest: undefined },
+        { kind: kind === "pause" ? "resume" : "pause" },
+        { expectedConfigurationRevision: body.expectedConfigurationRevision + 1 },
+        { expiresUnix: body.expiresUnix - 1 },
+        { authority: Buffer.from("renewed").toString("base64") },
+      ].map((change) => commandDigest(actor, node, { ...body, ...change })),
+    ];
+    assert.equal(new Set([expected, ...foreign]).size, foreign.length + 1);
+    return { record, expected, foreign };
+  });
+  await page.evaluate(
+    async ({ actor, vectors }) => {
+      const { OperationJournal, terminal } = await import("/ui/journal.js");
+      const journal = new OperationJournal(actor, () => {});
+      const saved = () => localStorage.getItem(journal.key);
+      const conflict = async (action) => {
+        const before = saved();
+        try {
+          await action();
+        } catch (error) {
+          if (error.message === "CONFLICT" && saved() === before) return;
+        }
+        throw new Error("foreign restore receipt changed the journal or was accepted");
+      };
+      for (const { record, expected, foreign } of vectors) {
+        const { operation } = record;
+        const receipt = (requestDigest, state = "COMPLETE") => ({
+          format: "outpost-management-receipt-1",
+          operationId: operation,
+          state,
+          requestDigest,
+        });
+        const request = await journal.admit({
+          ...record,
+          journalRevision: journal.snapshot().revision,
+        });
+        await conflict(() => journal.receipt(operation, receipt(foreign[0], "ADMITTED"), request));
+        // Simulate reopening after a lost reply. Even an ID-only lookup
+        // must verify the record found under the lock.
+        const reopened = new OperationJournal(actor, () => {});
+        await reopened.open();
+        for (const digest of foreign)
+          await conflict(() => reopened.receipt(operation, receipt(digest)));
+        const current = () => reopened.snapshot().records.find((r) => r.operation === operation);
+        if (terminal(current()) || current().receipt) throw new Error("lost intent");
+        await conflict(() =>
+          reopened.prepareResolution(operation, {
+            operationId: record.body.restoreOperationId,
+            targetRequestDigest: foreign[0],
+            reason: "ABANDON_UNPUBLISHED",
+          }),
+        );
+        await reopened.receipt(operation, receipt(expected, "ADMITTED"), request);
+        await conflict(() => reopened.receipt(operation, receipt(foreign[0]), request));
+        await reopened.receipt(operation, receipt(expected), request);
+        if (!terminal(current()) || current().receipt.requestDigest !== expected)
+          throw new Error("own restore receipt not retained");
+        await reopened.remove(operation);
+        await conflict(() => journal.receipt(operation, receipt(foreign[0]), request));
+      }
+    },
+    { actor, vectors },
+  );
 }
 
 // Hold the actor's Web Lock until both tabs have called the real admit() with
@@ -304,6 +409,7 @@ export async function checkMaintenanceJournal(page, meta) {
         resolveDigest,
       },
     );
+    await checkRestoreControlJournal(page, actor, node, pendingCommand);
   } finally {
     await other.close();
     await page.evaluate(({ key, legacy }) => {

@@ -267,7 +267,7 @@ func run(ctx context.Context, args []string) (any, error) {
 			"managementReportRead": []string{
 				management.ReportFormat, management.CommandReportFormat, management.RecoveryReportFormat,
 				management.CatalogReportFormat, management.ExternalReportFormat, management.ExternalAuditReportFormat,
-				management.PeerDiscoveryReportFormat,
+				management.PeerDiscoveryReportFormat, management.RestoreControlReportFormat,
 			},
 			"managementService":     managementservice.Format,
 			"managementSnapshot":    management.SnapshotFormat,

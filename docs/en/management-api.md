@@ -392,6 +392,8 @@ The worker records the publication decision under the same lock as the pause. It
 
 ### Report compatibility for restore controls
 
+When `restoreControl` is present, a restore with zero attempts must be `QUEUED` and either `AVAILABLE` or `PAUSED`. Only a restore with at least one attempt carries `cleanupPending: true`. A positive `nextAttemptMillis` is required exactly in `RETRY_WAIT`. The timer never overrides a pause.
+
 The signed `outpost-management-report-8` and projected `outpost-management-report-view-8` require at least one pending restore with `restoreControl` and a positive configuration revision. Older reports omit that property. Every command page of a v8 report uses `outpost-management-command-status-3`. A single page may contain no controlled restores. Generation pages keep version 2. External copies and audit bounds follow v7. Peer discovery is optional and follows v7 when present. The signed limit stays at 8 MiB.
 
 Replay old pending reports byte for byte. Never feed an enabled queue or volume to an older command client. One unknown envelope may prevent that client from processing the rest of the page. Before enabling, retain a verified pre-upgrade snapshot of the worker state and management registry. Once a new intent, report or control has been recorded, keep a compatible reader. Do not downgrade in place. Reconcile queued deliveries, holds and visible outputs before using a coordinated rollback snapshot.

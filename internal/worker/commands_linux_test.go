@@ -16,6 +16,14 @@ import (
 
 func workerCommandFixture(t *testing.T, f *fixture, index int, jobs []control.Job) (control.Config, func(string, string, uint64) []byte) {
 	t.Helper()
+	cfg, sign := workerCommandSigner(t, f, index, jobs)
+	return cfg, func(kind, job string, seq uint64) []byte {
+		return sign(kind, job, seq, nil)
+	}
+}
+
+func workerCommandSigner(t *testing.T, f *fixture, index int, jobs []control.Job) (control.Config, func(string, string, uint64, func(*command.Request)) []byte) {
+	t.Helper()
 	w := f.nodes[index]
 	service, signer := key(t)
 	c := f.cfg
@@ -28,7 +36,7 @@ func workerCommandFixture(t *testing.T, f *fixture, index int, jobs []control.Jo
 	raw, e := control.Sign(c, f.owner)
 	must(t, e)
 	must(t, w.Accept(context.Background(), raw))
-	return c, func(kind, job string, seq uint64) []byte {
+	return c, func(kind, job string, seq uint64, selectRestore func(*command.Request)) []byte {
 		now := time.Now().Unix()
 		env := command.Envelope{Format: command.EnvelopeFormat, Actor: storage.Hash([]byte("operator")), Service: command.Identity(service), Node: w.node, Sequence: seq, ConfigurationDigest: storage.Hash(raw), AdmittedUnix: now, Request: command.Request{Operation: storage.Hash([]byte(kind + "/" + job + "/" + string(rune(seq)))), Reason: "OPERATOR_REQUEST", Tenant: storage.Hash([]byte("tenant")), Domain: f.domain.Trust.Domain, Kind: kind, Job: job, ExpectedRevision: c.Revision, Authority: grant, ExpiresUnix: min(now+120, c.ExpiresUnix)}}
 		if kind == "restore" {
@@ -38,6 +46,9 @@ func workerCommandFixture(t *testing.T, f *fixture, index int, jobs []control.Jo
 		if kind == "scrub" || kind == "restore" {
 			env.Request.Job = ""
 			env.Request.Generation = job
+		}
+		if selectRestore != nil {
+			selectRestore(&env.Request)
 		}
 		out, e := command.SignEnvelope(env, f.owner.Public().(ed25519.PublicKey), signer)
 		must(t, e)

@@ -31,6 +31,7 @@ type CommandObservation struct {
 	CleanupPending    bool                           `json:"cleanupPending,omitempty"`
 	Maintenance       *generation.MaintenanceReceipt `json:"maintenance,omitempty"`
 	RetentionProof    []byte                         `json:"retentionProof,omitempty"`
+	RestoreControl    string                         `json:"restoreControl,omitempty"`
 }
 
 func (c CommandObservation) Validate(observed int64) error {
@@ -38,6 +39,15 @@ func (c CommandObservation) Validate(observed int64) error {
 		return ErrInvalid
 	}
 	terminal := c.Phase == "COMPLETE" || c.Phase == "FAILED"
+	if c.RestoreControl != "" {
+		if c.Kind != "restore" || terminal || !oneOf(c.RestoreControl, "AVAILABLE", "PAUSING", "PAUSED", "LOCKED") ||
+			c.CleanupPending != (c.Attempts > 0) || c.Attempts == 0 && (c.Phase != "QUEUED" || c.RestoreControl == "LOCKED") ||
+			(c.NextAttemptMillis != 0) != (c.Phase == "RETRY_WAIT") ||
+			c.RestoreControl == "PAUSING" && c.Phase != "RUNNING" ||
+			c.RestoreControl == "PAUSED" && c.Phase == "RUNNING" {
+			return ErrInvalid
+		}
+	}
 	if terminal && (c.FinishedUnix < c.StartedUnix || c.NextAttemptMillis != 0) || !terminal && c.FinishedUnix != 0 {
 		return ErrInvalid
 	}

@@ -84,7 +84,7 @@ function observeTable(wrap) {
   const rows = [...table.tBodies[0].rows];
   const seen = headers.map(() => new Set());
   const range = document.createRange();
-  return () => {
+  const read = () => {
     if (
       innerWidth !== 320 ||
       document.documentElement.scrollWidth > innerWidth ||
@@ -136,6 +136,24 @@ function observeTable(wrap) {
       rowHeight: Math.ceil(rows[0].getBoundingClientRect().height),
     };
   };
+  // Chromium can paint intermediate rows while Playwright is delivering
+  // a burst of real key presses. Apply the same hit tests on those scroll
+  // events and surface any failure to the driver on its next observation.
+  let failure;
+  const onScroll = () => {
+    try {
+      read();
+    } catch (error) {
+      failure ??= error;
+    }
+  };
+  wrap.addEventListener("scroll", onScroll, { passive: true });
+  const sample = () => {
+    if (failure) throw failure;
+    return read();
+  };
+  sample.cleanup = () => wrap.removeEventListener("scroll", onScroll);
+  return sample;
 }
 
 async function sweep(page, region, rows, counts, deadline, locale) {
@@ -198,7 +216,10 @@ async function sweep(page, region, rows, counts, deadline, locale) {
         end++;
       while (point.edges[end][1] > 1) {
         assert(point.x < point.maxX, "column inaccessible on right");
-        await move("ArrowRight", 1, true);
+        // Batch only complete Chromium arrow steps. Leave the final
+        // approach to a separate keystroke and check both column edges.
+        const steps = Math.max(1, Math.min(4, Math.floor(point.edges[end][1] / 40) - 1));
+        await move("ArrowRight", steps, true);
       }
       assert(point.edges[start][0] >= -1, "column inaccessible on left");
       const pass = async (forward, fine) => {
@@ -228,7 +249,8 @@ async function sweep(page, region, rows, counts, deadline, locale) {
             nearingEdge = true;
             continue;
           }
-          await move(forward ? "ArrowDown" : "ArrowUp", near || fine ? 1 : 2, near);
+          const steps = near || fine ? 1 : distance > 480 ? 3 : 2;
+          await move(forward ? "ArrowDown" : "ArrowUp", steps, near);
         }
       };
       await pass(down, false);
@@ -261,6 +283,7 @@ async function sweep(page, region, rows, counts, deadline, locale) {
     }
     counts.visibleCells += point.counts.reduce((sum, n) => sum + n, 0);
   } finally {
+    await probe.evaluate((read) => read.cleanup());
     await probe.dispose();
   }
 }

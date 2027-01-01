@@ -59,9 +59,13 @@ func (w *Worker) commandPolicy(ctx context.Context, cfg control.Config, raw []by
 }
 
 // ExecuteCommand returns only a durable signed result. Pause/resume admission
-// changes the desired holds atomically; completion waits for the execution
-// lease owner to cancel and join every old task and incoming request.
+// changes the desired holds atomically. Domain and job controls join the old
+// view. An individual pause waits only for that restore attempt to stop.
 func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error) {
+	return w.executeCommand(ctx, raw, time.Now)
+}
+
+func (w *Worker) executeCommand(ctx context.Context, raw []byte, intentNow func() time.Time) ([]byte, error) {
 	env, _, e := command.VerifyEnvelope(raw, w.owner)
 	if e != nil || env.Node != w.node {
 		return nil, ErrDenied
@@ -91,7 +95,7 @@ func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error)
 		digest := storage.Hash(raw)
 		name := "command-" + digest + ".json"
 		if exists {
-			if op.Envelope != digest {
+			if op.Envelope != digest || op.RestoreOperation != env.Request.RestoreOperation || op.RestoreEnvelopeDigest != env.Request.RestoreEnvelopeDigest {
 				return ErrDenied
 			}
 			saved, e := journal.Read(name)
@@ -148,26 +152,35 @@ func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error)
 				return e
 			}
 			op = CommandRecord{Tenant: env.Request.Tenant, Envelope: digest, Service: env.Service, Sequence: env.Sequence, Domain: env.Request.Domain, Kind: env.Request.Kind, Job: env.Request.Job}
+			op.RestoreOperation, op.RestoreEnvelopeDigest = env.Request.RestoreOperation, env.Request.RestoreEnvelopeDigest
 			// Lock order is cache, then worker state. Policy cannot be replaced between
 			// checking the owner grant and committing its short local desired-state change.
-			e = state.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, policy []byte) error {
+			e = state.cache.WithCurrentNow(ctx, func(cfg control.Config, policy []byte) error {
 				if e = w.commandPolicy(ctx, cfg, policy, env); e != nil {
 					return e
 				}
 				return state.update(ctx, func(s *Status) error {
-					if s.Controls == nil || s.Controls.Revision >= command.MaxSafeInteger || !cfg.DomainActive(env.Request.Domain, time.Now()) || env.Active(time.Now()) != nil {
+					if s.Controls == nil || s.Controls.lastRevision() >= command.MaxSafeInteger {
 						return ErrDenied
 					}
-					if command.Scheduled(env.Request.Kind) {
-						op.Generation = env.Request.Generation
-						op.Work = &CommandWork{Phase: "QUEUED"}
+					// Keep any queued work and retry binding out of a negative ACK
+					// if the deadline passes while verifying the signed inputs.
+					candidate := op
+					var work *CommandWork
+					var original command.Envelope
+					var maintenanceEnd int64
+					switch {
+					case command.Scheduled(env.Request.Kind):
+						candidate.Generation = env.Request.Generation
+						candidate.Work = &CommandWork{Phase: "QUEUED"}
 						if env.Request.Kind == "maintenance" {
 							p, err := cfg.MaintenancePermit(env.Request)
 							if err != nil {
 								return err
 							}
 							if p.Window != nil {
-								op.Work.NextMillis = p.Window.StartUnix * 1000
+								candidate.Work.NextMillis = p.Window.StartUnix * 1000
+								maintenanceEnd = p.Window.ExpiresUnix
 							}
 						}
 						if env.Request.Kind == "retention" {
@@ -175,49 +188,70 @@ func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error)
 							if err != nil {
 								return err
 							}
-							op.Work.NextMillis = grant.NotBefore * 1000
+							candidate.Work.NextMillis = grant.NotBefore * 1000
 						}
 						if env.Request.Kind == "restore" {
 							s.Format = RecoveryFormat
+							if w.enableRestoreControl {
+								candidate.Work.RestoreControl = "AVAILABLE"
+							}
 						}
-						op.StartedUnix = time.Now().Unix()
-						s.Controls.Operations[env.Request.Operation] = op
-						s.Controls.Sequences[scope] = env.Sequence
-						return nil
-					}
-					if env.Request.Kind == "retry" {
-						job, e := w.retryJob(cfg, s, env.Request.Job)
-						if e != nil {
-							return e
+					case env.Request.Kind == "retry":
+						job, err := w.retryJob(cfg, s, env.Request.Job)
+						if err != nil {
+							return err
 						}
-						op.JobBinding = job.Binding
-						op.StartedUnix = time.Now().Unix()
-						s.Controls.Operations[env.Request.Operation] = op
-						s.Controls.Sequences[scope] = env.Sequence
-						return nil
+						candidate.JobBinding = job.Binding
+					case op.RestoreOperation != "":
+						var err error
+						work, original, err = w.restoreControlTarget(ctx, s.Controls, cfg, policy, env, op)
+						if err != nil {
+							return err
+						}
 					}
-					if env.Request.Job == "" {
-						if env.Request.Kind == "pause" {
-							s.Controls.Domains[env.Request.Domain] = true
+
+					// The verified grants bound both envelopes. Use one instant
+					// for the final window checks and the signed start time, so
+					// even a later failure can always be acknowledged.
+					now := intentNow()
+					if !cfg.DomainActive(env.Request.Domain, now) || env.Active(now) != nil ||
+						op.RestoreOperation != "" && original.Active(now) != nil {
+						return ErrDenied
+					}
+					if maintenanceEnd != 0 && now.Unix() >= maintenanceEnd {
+						return generation.ErrMaintenanceWindow
+					}
+					if command.Control(env.Request.Kind) {
+						if op.RestoreOperation != "" {
+							if err := work.admitRestoreControl(op.Kind); err != nil {
+								return err
+							}
+						} else if env.Request.Job == "" {
+							if env.Request.Kind == "pause" {
+								s.Controls.Domains[env.Request.Domain] = true
+							} else {
+								delete(s.Controls.Domains, env.Request.Domain)
+							}
 						} else {
-							delete(s.Controls.Domains, env.Request.Domain)
+							if env.Request.Kind == "pause" {
+								s.Controls.Jobs[env.Request.Job] = env.Request.Domain
+							} else {
+								delete(s.Controls.Jobs, env.Request.Job)
+							}
 						}
-					} else {
-						if env.Request.Kind == "pause" {
-							s.Controls.Jobs[env.Request.Job] = env.Request.Domain
+						if len(s.Controls.Domains) > 128 || len(s.Controls.Jobs) > MaxJobs {
+							return ErrCapacity
+						}
+						candidate.Revision = s.Controls.lastRevision() + 1
+						if op.RestoreOperation != "" {
+							s.Controls.LastControlRevision = candidate.Revision
 						} else {
-							delete(s.Controls.Jobs, env.Request.Job)
+							s.Controls.Revision = candidate.Revision
+							s.Controls.LastControlRevision = 0
 						}
 					}
-					if len(s.Controls.Domains) > 128 || len(s.Controls.Jobs) > MaxJobs {
-						return ErrCapacity
-					}
-					s.Controls.Revision++
-					op.Revision = s.Controls.Revision
-					op.StartedUnix = time.Now().Unix()
-					if env.Request.Kind == "restore" {
-						s.Format = RecoveryFormat
-					}
+					candidate.StartedUnix = now.Unix()
+					op = candidate
 					s.Controls.Operations[env.Request.Operation] = op
 					s.Controls.Sequences[scope] = env.Sequence
 					return nil
@@ -279,6 +313,10 @@ func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error)
 			out, e = w.finishRetryCommand(ctx, state, raw, env, op)
 			return e
 		}
+		if op.RestoreOperation != "" {
+			out, e = w.finishRestoreControl(ctx, state, raw, env, op)
+			return e
+		}
 		wait, done := context.WithDeadline(ctx, time.Unix(env.Request.ExpiresUnix, 0))
 		defer done()
 		e = w.waitControls(wait, state, op.Revision)
@@ -319,7 +357,9 @@ func (w *Worker) ExecuteCommand(ctx context.Context, raw []byte) ([]byte, error)
 	return out, e
 }
 func (w *Worker) commandResult(raw []byte, env command.Envelope, op CommandRecord, status, code string) ([]byte, error) {
-	now := time.Now()
+	return w.commandResultAt(raw, env, op, status, code, time.Now())
+}
+func (w *Worker) commandResultAt(raw []byte, env command.Envelope, op CommandRecord, status, code string, now time.Time) ([]byte, error) {
 	if status == "COMPLETE" && now.Unix() >= env.Request.ExpiresUnix {
 		status, code = "FAILED", "EFFECT_UNCONFIRMED"
 	}

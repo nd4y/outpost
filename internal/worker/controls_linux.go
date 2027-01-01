@@ -19,20 +19,22 @@ const maxCommands = 2048
 const maxRestoreProgressBlocks = uint64(filekit.MaxRecoveryKits) * filekit.MaxBlocks
 
 type CommandRecord struct {
-	Tenant      string       `json:"tenant,omitempty"`
-	Envelope    string       `json:"envelope"`
-	Service     string       `json:"service"`
-	Sequence    uint64       `json:"sequence"`
-	Domain      string       `json:"domain"`
-	Kind        string       `json:"kind"`
-	Job         string       `json:"job,omitempty"`
-	JobBinding  string       `json:"jobBinding,omitempty"`
-	Generation  string       `json:"generation,omitempty"`
-	Work        *CommandWork `json:"work,omitempty"`
-	Result      []byte       `json:"result,omitempty"`
-	StartedUnix int64        `json:"startedUnix"`
-	Revision    uint64       `json:"revision"`
-	Ack         []byte       `json:"ack,omitempty"`
+	Tenant                string       `json:"tenant,omitempty"`
+	Envelope              string       `json:"envelope"`
+	Service               string       `json:"service"`
+	Sequence              uint64       `json:"sequence"`
+	Domain                string       `json:"domain"`
+	Kind                  string       `json:"kind"`
+	Job                   string       `json:"job,omitempty"`
+	RestoreOperation      string       `json:"restoreOperationId,omitempty"`
+	RestoreEnvelopeDigest string       `json:"restoreEnvelopeDigest,omitempty"`
+	JobBinding            string       `json:"jobBinding,omitempty"`
+	Generation            string       `json:"generation,omitempty"`
+	Work                  *CommandWork `json:"work,omitempty"`
+	Result                []byte       `json:"result,omitempty"`
+	StartedUnix           int64        `json:"startedUnix"`
+	Revision              uint64       `json:"revision"`
+	Ack                   []byte       `json:"ack,omitempty"`
 }
 type CommandWork struct {
 	Phase           string `json:"phase"`
@@ -41,6 +43,7 @@ type CommandWork struct {
 	VerifiedObjects int    `json:"verifiedObjects"`
 	TotalObjects    int    `json:"totalObjects"`
 	CleanupPending  bool   `json:"cleanupPending,omitempty"`
+	RestoreControl  string `json:"restoreControl,omitempty"`
 	ErrorCode       string `json:"errorCode,omitempty"`
 }
 
@@ -51,15 +54,17 @@ func (op CommandRecord) runningRestore() bool {
 }
 
 type Controls struct {
-	Format     string                   `json:"format"`
-	Node       string                   `json:"node"`
-	Revision   uint64                   `json:"revision"`
-	Applied    uint64                   `json:"appliedRevision"`
-	Domains    map[string]bool          `json:"pausedDomains"`
-	Jobs       map[string]string        `json:"pausedJobs"`
-	Sequences  map[string]uint64        `json:"sequences"`
-	Operations map[string]CommandRecord `json:"operations"`
-	Delivery   *CommandDelivery         `json:"delivery,omitempty"`
+	Format   string `json:"format"`
+	Node     string `json:"node"`
+	Revision uint64 `json:"revision"`
+	Applied  uint64 `json:"appliedRevision"`
+	// Targeted controls advance the ACK sequence without replacing the view.
+	LastControlRevision uint64                   `json:"lastControlRevision,omitempty"`
+	Domains             map[string]bool          `json:"pausedDomains"`
+	Jobs                map[string]string        `json:"pausedJobs"`
+	Sequences           map[string]uint64        `json:"sequences"`
+	Operations          map[string]CommandRecord `json:"operations"`
+	Delivery            *CommandDelivery         `json:"delivery,omitempty"`
 	// A dedicated reader never schedules its signed PULL as a full replica.
 	// Omit the zero value to preserve existing signed controls byte for byte.
 	PeerRecoveryOnly bool   `json:"peerRecoveryOnly,omitempty"`
@@ -111,8 +116,11 @@ func (w *Worker) validateControls(c *Controls) error {
 		}
 	}
 	pendingControl, pendingWork, pauses := 0, 0, 0
+	if !c.validRestoreControls() {
+		return ErrDenied
+	}
 	for id, op := range c.Operations {
-		if !storage.ID(id) || !storage.ID(op.Envelope) || !storage.ID(op.Service) || op.Sequence == 0 || op.Sequence > c.Sequences[command.SequenceScope(op.Service, op.Kind)] || !storage.ID(op.Domain) || !command.Kind(op.Kind) || op.Job != "" && !storage.ID(op.Job) || op.StartedUnix < 0 || op.StartedUnix > time.Now().Unix() || op.Revision > c.Revision || len(op.Ack) > command.MaxAck {
+		if !storage.ID(id) || !storage.ID(op.Envelope) || !storage.ID(op.Service) || op.Sequence == 0 || op.Sequence > c.Sequences[command.SequenceScope(op.Service, op.Kind)] || !storage.ID(op.Domain) || !command.Kind(op.Kind) || op.Job != "" && !storage.ID(op.Job) || op.StartedUnix < 0 || op.StartedUnix > time.Now().Unix() || op.Revision > c.Revision && op.RestoreOperation == "" || len(op.Ack) > command.MaxAck {
 			return ErrDenied
 		}
 		if op.JobBinding != "" && (op.Kind != "retry" || !storage.ID(op.JobBinding)) || op.Kind == "retry" && op.StartedUnix > 0 && op.JobBinding == "" {

@@ -31,7 +31,7 @@ func (w *Worker) executeRestore(ctx context.Context, v *view, env command.Envelo
 		if err := w.check(ctx); err != nil {
 			return err
 		}
-		return w.cache.WithCurrent(ctx, time.Now(), func(cfg control.Config, policy []byte) error {
+		return w.cache.WithCurrentNow(ctx, func(cfg control.Config, policy []byte) error {
 			if e := w.commandPolicy(ctx, cfg, policy, env); e != nil {
 				return e
 			}
@@ -60,12 +60,30 @@ func (w *Worker) executeRestore(ctx context.Context, v *view, env command.Envelo
 					op.Service != env.Service || op.Sequence != env.Sequence {
 					return ErrDenied
 				}
+				if op.Work.restorePaused() {
+					return context.Canceled
+				}
 				return apply(current, op.Work)
 			})
 		})
 	}
 	commit := func(ctx context.Context, publish func() error) error {
-		return withAttempt(ctx, func(Status, *CommandWork) error { return publish() })
+		return withAttempt(ctx, func(s Status, work *CommandWork) error {
+			// A crash or error after rename can leave a visible bundle with
+			// only a PREPARED executor record. Fence control before rename,
+			// under the same lock as pause admission, through all retries.
+			if work.RestoreControl == "AVAILABLE" {
+				work.RestoreControl = "LOCKED"
+				s.UpdatedUnix = time.Now().Unix()
+				if err := w.save(s); err != nil {
+					return err
+				}
+				if err := w.point("worker-restore-publication-locked"); err != nil {
+					return err
+				}
+			}
+			return publish()
+		})
 	}
 	var last time.Time
 	progress := func(checked, total int) error {
@@ -107,7 +125,14 @@ func (w *Worker) cleanupRecoveries(v *view, s Status) error {
 	if w.recovery == nil || s.Controls == nil {
 		return nil
 	}
+	// A different restore can hold the executor lock for an entire copy.
+	// Share one wait budget per scheduler pass so other results (including
+	// a stopped attempt awaiting its pause ACK) can still be processed.
+	var deadline time.Time
 	for id, op := range s.Controls.Operations {
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			return v.ctx.Err()
+		}
 		if op.Kind != "restore" || op.Work == nil || !op.Work.CleanupPending || len(op.Ack) == 0 {
 			continue
 		}
@@ -122,7 +147,10 @@ func (w *Worker) cleanupRecoveries(v *view, s Status) error {
 		if !w.recovery.PresetDomain(env.Request.Preset, op.Domain) {
 			continue
 		}
-		if e = w.recovery.Stop(v.ctx, recoveryRequest(env, raw), local.replica); e != nil {
+		if deadline.IsZero() {
+			deadline = time.Now().Add(40 * time.Millisecond)
+		}
+		if e = w.recovery.StopWithLockDeadline(v.ctx, recoveryRequest(env, raw), local.replica, deadline); e != nil {
 			continue
 		}
 		if e = w.update(v.ctx, func(s *Status) error {

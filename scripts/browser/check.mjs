@@ -256,6 +256,252 @@ async function checkQueueSelection(view, role, meta) {
   }
 }
 
+async function checkRestoreControl(view, meta, domainURL, role) {
+  const ru = role === "operator";
+  const principal = await readStartupSession(view, meta.url);
+  assert.deepEqual(principal.roles, [role]);
+  const kind = view.locator("#kind");
+  const pick = view.locator("#restore-control");
+  const send = view.locator("#send-command");
+  const review = view.locator("#command-form button[type=submit]");
+  const reportURL = domainURL + "/report";
+  const commandURL =
+    meta.url + "/api/v1/tenants/" + meta.tenant + "/nodes/" + meta.node + "/commands";
+  const sent = [];
+  await view.route("**/commands", (route) => {
+    sent.push(route.request());
+    return route.abort("failed");
+  });
+  const noControl = async () => {
+    assert(await pick.isHidden());
+    assert(await pick.isDisabled());
+    assert.equal(await pick.locator("option").count(), 0);
+    assert.equal(await kind.locator('option[value$="Restore"]').count(), 0);
+    assert(await view.locator("#command-review").isHidden());
+  };
+  await view.locator("#node").selectOption(meta.node);
+  if (role === "owner") await view.locator("#domain").selectOption(meta.domain);
+  await contains(view, "#report-state", "STALE");
+  await noControl();
+  if (ru) await view.locator("#language").selectOption("ru");
+  // Keep the installed v6 report and receipt registry untouched. Project a
+  // newer v8 view with the fixture's policy revision, audit and job list.
+  const controls = ["AVAILABLE", "PAUSED", "PAUSING", "LOCKED"].map((restoreControl, i) => ({
+    operationId: String(i + 1).repeat(64),
+    envelopeDigest: String(i + 5).repeat(64),
+    generation: meta.generation,
+    kind: "restore",
+    restoreControl,
+    phase: i === 1 ? "QUEUED" : "RUNNING",
+    startedUnix: meta.observedUnix,
+    finishedUnix: 0,
+    attempts: i === 1 ? 0 : 1,
+    ...(i === 1 ? {} : { cleanupPending: true }),
+    nextAttemptMillis: 0,
+    verifiedUnix: 0,
+    verifiedObjects: 0,
+    totalObjects: 0,
+  }));
+  let report;
+  let reply;
+  await view.route(reportURL, async (route) => {
+    if (!report) {
+      const base = await (await route.fetch()).json();
+      report = {
+        ...base,
+        format: "outpost-management-report-view-8",
+        sequence: base.sequence + 1,
+        documentDigest: "a".repeat(64),
+        observedUnix: Math.floor(Date.now() / 1000),
+        state: "CURRENT",
+        commands: controls,
+        ...(ru ? { peerDiscoveryState: "UNAVAILABLE" } : {}),
+      };
+    }
+    return route.fulfill(reply ?? { json: report });
+  });
+  const refresh = async () => {
+    await Promise.all([view.waitForResponse(reportURL), view.locator("#refresh").press("Enter")]);
+    await contains(view, "#notice", ru ? "Представление загружено" : "View loaded");
+  };
+  await refresh();
+  await contains(
+    view,
+    "#command-results",
+    ru ? "Попытка останавливается" : "Stopping this attempt",
+  );
+  await contains(
+    view,
+    "#command-results",
+    ru ? "Решение о публикации принято" : "Publication decision recorded",
+  );
+  if (role === "recovery") {
+    await noControl();
+    assert.equal(sent.length, 0);
+    return;
+  }
+  await kind.selectOption("pause");
+  await view.locator("#job").fill(report.jobs[1].operationId);
+  const choose = async (action, row) => {
+    await kind.selectOption(action + "Restore");
+    await kind.press("Tab");
+    assert(await pick.evaluate((item) => item.matches(":focus-visible") && item.required));
+    assert(await view.locator("#job").isDisabled());
+    await checkQueueUnavailable(view);
+    assert.deepEqual(await pick.locator("option").evaluateAll((opts) => opts.map((o) => o.value)), [
+      "",
+      row.operationId,
+    ]);
+    await review.press("Enter");
+    assert(await view.locator("#command-review").isHidden());
+    assert(await pick.evaluate((item) => item.validity.valueMissing));
+    await pick.press("ArrowDown");
+    await review.press("Enter");
+    await send.waitFor({ state: "visible" });
+    assert.equal(await send.getAttribute("aria-describedby"), "command-scope");
+    assert.deepEqual(await view.locator("#command-scope dd").allTextContents(), [
+      meta.node,
+      meta.domain,
+      row.operationId,
+      row.envelopeDigest,
+    ]);
+    const body = JSON.parse(await view.locator("#command-summary").innerText());
+    assert.equal(body.kind, action);
+    assert.equal(body.restoreOperationId, row.operationId);
+    assert.equal(body.restoreEnvelopeDigest, row.envelopeDigest);
+    assert.equal(body.expectedConfigurationRevision, report.configurationRevision);
+    assert.equal(body.job, undefined);
+    assert.match(body.operationId, /^[0-9a-f]{64}$/);
+    assert.notEqual(body.operationId, row.operationId);
+    return body.operationId;
+  };
+  const action = ru ? "resume" : "pause";
+  const row = controls[ru ? 1 : 0];
+  await choose(action, row);
+  // A changed envelope or a response older than the reviewed report must
+  // invalidate even a still eligible operation before local admission.
+  reply = {
+    json: ru
+      ? { ...report, sequence: report.sequence - 1 }
+      : {
+          ...report,
+          sequence: report.sequence + 1,
+          documentDigest: "b".repeat(64),
+          commands: controls.map((c) => (c === row ? { ...c, envelopeDigest: "f".repeat(64) } : c)),
+        },
+  };
+  await send.press("Enter");
+  await contains(
+    view,
+    "#notice",
+    ru ? "Выбор восстановления устарел" : "The restore selection is no longer current",
+  );
+  await noControl();
+  assert.equal(await view.locator("#operations tbody tr").count(), 0);
+  assert.equal(sent.length, 0);
+  report = { ...report, sequence: report.sequence + 2, documentDigest: "c".repeat(64) };
+  reply = null;
+  await refresh();
+  const operation = await choose(action, row);
+  await send.press("Enter");
+  await contains(view, "#notice", ru ? "Ответ недоступен" : "Reply unavailable");
+  assert.equal(sent.length, 1);
+  const request = sent[0];
+  assert.equal(request.url(), commandURL);
+  assert.equal(request.method(), "POST");
+  assert.equal(request.headers()["x-outpost-request"], "1");
+  assert.equal(request.headers()["content-type"], "application/json");
+  const body = request.postDataJSON();
+  assert.deepEqual(Object.keys(body).sort(), [
+    "authority",
+    "domain",
+    "expectedConfigurationRevision",
+    "expiresUnix",
+    "kind",
+    "operationId",
+    "reason",
+    "restoreEnvelopeDigest",
+    "restoreOperationId",
+    "tenant",
+  ]);
+  assert.equal(body.tenant, meta.tenant);
+  assert.equal(body.domain, meta.domain);
+  assert.equal(body.kind, action);
+  assert.equal(body.operationId, operation);
+  assert.equal(body.restoreOperationId, row.operationId);
+  assert.equal(body.restoreEnvelopeDigest, row.envelopeDigest);
+  assert.equal(body.expectedConfigurationRevision, report.configurationRevision);
+  const receiptURL = meta.url + "/api/v1/tenants/" + meta.tenant + "/operations/" + operation;
+  await view.route(receiptURL, (route) =>
+    route.fulfill({
+      json: {
+        format: "outpost-management-receipt-1",
+        operationId: operation,
+        state: "COMPLETE",
+        requestDigest: "f".repeat(64),
+        observedUnix: report.observedUnix,
+        resultDigest: "e".repeat(64),
+      },
+    }),
+  );
+  const refreshReceipt = view.locator("#operations").getByRole("button", {
+    name: ru ? /^Обновить квитанцию/ : /^Refresh receipt/,
+  });
+  await Promise.all([view.waitForResponse(receiptURL), refreshReceipt.press("Enter")]);
+  await contains(view, "#notice", ru ? "Состояние изменилось" : "State changed");
+  assert.doesNotMatch(await view.locator("#receipt-result").innerText(), /f{64}/);
+  const retry = view.locator("#operations details.control-retry");
+  await retry.locator("summary").press("Enter");
+  assert.deepEqual(await retry.locator("dd").allTextContents(), [
+    meta.node,
+    meta.domain,
+    row.operationId,
+    row.envelopeDigest,
+  ]);
+  await Promise.all([view.waitForRequest(commandURL), retry.locator("button").press("Enter")]);
+  await view.waitForFunction(() => !document.querySelector("#send-command").disabled);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].postData(), request.postData());
+  const exhausted = {
+    ...row,
+    phase: "FAILED",
+    attempts: 4,
+    errorCode: "RESTORE_ATTEMPTS_EXHAUSTED",
+    finishedUnix: report.observedUnix,
+    operationId: "9".repeat(64),
+    envelopeDigest: "a".repeat(64),
+  };
+  delete exhausted.restoreControl;
+  delete exhausted.cleanupPending;
+  reply = { json: { ...report, commands: [...controls, exhausted] } };
+  await refresh();
+  await contains(
+    view,
+    "#command-results",
+    ru ? "Все три попытки копирования" : "All three staging attempts",
+  );
+  reply = ru ? { json: { ...report, state: "STALE" } } : { status: 404, json: unavailableError };
+  await refresh();
+  await noControl();
+  assert.equal(await retry.count(), 0);
+  assert.equal(await view.locator("#command-summary").textContent(), "");
+  reply = {
+    json: {
+      ...report,
+      commands: controls.map((c) => (c === row ? { ...c, envelopeDigest: "" } : c)),
+    },
+  };
+  await view.locator("#refresh").press("Enter");
+  await contains(view, "#notice", ru ? "Некорректный ввод" : "Invalid input");
+  await noControl();
+  if (!ru) {
+    await view.locator("#domain").selectOption(meta.otherDomain);
+    await noControl();
+    assert.equal(await retry.count(), 0);
+  }
+  assert.equal(sent.length, 2);
+}
+
 async function selectScope(page, meta) {
   await page.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
   await page.locator("#node").selectOption(meta.node);
@@ -1598,6 +1844,18 @@ try {
       }
     }
     assert.equal(actors.size, 2);
+  });
+  await test("individual restore controls bind the observed command and never fall back to a domain", async () => {
+    for (const role of ["operator", "owner", "recovery"]) {
+      const session = await context(role);
+      try {
+        const view = await session.newPage();
+        observePage(view);
+        await checkRestoreControl(view, meta, domainURL, role);
+      } finally {
+        await session.close();
+      }
+    }
   });
   await test("owner exports a Go selection and reconciles a real signed hold after response loss", async () => {
     const m = meta.retention;

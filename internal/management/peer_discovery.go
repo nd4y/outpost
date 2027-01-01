@@ -38,12 +38,12 @@ func (o PeerDiscoveryObservation) Valid(observedUnix int64) bool {
 }
 
 // The registry checks completeness against the matching configuration.
-// A missing section in a legacy report carries no discovery information.
+// Version 7 requires discovery, version 8 can also describe a restore alone.
 func (r Report) validPeerDiscovery() bool {
-	if r.Format != PeerDiscoveryReportFormat {
-		return r.PeerDiscoveryState == "" && r.PeerDiscovery == nil
+	if r.PeerDiscoveryState == "" {
+		return r.Format != PeerDiscoveryReportFormat && r.PeerDiscovery == nil
 	}
-	if r.ConfigurationRevision == 0 {
+	if !oneOf(r.Format, PeerDiscoveryReportFormat, RestoreControlReportFormat) || r.ConfigurationRevision == 0 {
 		return false
 	}
 	if r.PeerDiscoveryState == "UNAVAILABLE" {
