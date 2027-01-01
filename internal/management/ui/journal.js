@@ -1,6 +1,13 @@
 const ID = /^[a-f0-9]{64}$/;
 const FORMAT = "outpost-browser-journal-2";
 const MAX = 3 * 1024 * 1024;
+const ORDINARY_LIMIT = 16;
+const pause = (r) => r?.type === "command" && r.body?.kind === "pause";
+// The extra slot is append-only. A read or receipt update must preserve it.
+// Removing an earlier terminal record moves the pause into the ordinary set.
+const withinLimit = (records) =>
+  records.length <= ORDINARY_LIMIT ||
+  (records.length === ORDINARY_LIMIT + 1 && pause(records[ORDINARY_LIMIT]));
 const oversized = (raw) => raw.length > MAX || new TextEncoder().encode(raw).byteLength > MAX;
 export const terminal = (record) =>
   ["COMPLETE", "FAILED", "ABANDONED"].includes(record.receipt?.state);
@@ -118,7 +125,7 @@ export function retainedMaintenance(records, candidate) {
 function recordsValid(records) {
   return (
     Array.isArray(records) &&
-    records.length <= 16 &&
+    withinLimit(records) &&
     new Set(records.map((r) => r?.operation)).size === records.length &&
     records.every(
       (r) =>
@@ -263,7 +270,7 @@ export class OperationJournal {
       try {
         if (oversized(raw)) throw new Error();
         records = JSON.parse(raw);
-        if (!recordsValid(records)) throw new Error();
+        if (!recordsValid(records) || records.length > ORDINARY_LIMIT) throw new Error();
       } catch {
         throw new Error("STORAGE");
       }
@@ -292,7 +299,7 @@ export class OperationJournal {
             if (!terminal(old) && terminal(record)) old.receipt = record.receipt;
           } else value.records.push({ ...record, saved: true });
         }
-        if (value.records.length > 16) throw new Error("LIMIT");
+        if (!withinLimit(value.records)) throw new Error("LIMIT");
         return { write: true };
       });
       try {
@@ -319,7 +326,8 @@ export class OperationJournal {
       if (latest && (latest.operation !== candidate.basedOn || !terminal(latest)))
         return { value: latest };
       if (candidate.journalRevision !== value.revision) throw new Error("CONFLICT");
-      if (value.records.length >= 16) throw new Error("LIMIT");
+      if (value.records.length > ORDINARY_LIMIT) throw new Error("PAUSE_LIMIT");
+      if (value.records.length === ORDINARY_LIMIT && !pause(candidate)) throw new Error("LIMIT");
       // Only a new request needs a live window. A concurrent tab may
       // already have saved and submitted the exact request.
       beforeSave?.();

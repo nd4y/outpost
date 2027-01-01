@@ -7401,6 +7401,258 @@ try {
     assert.equal(resolved.state, "COMPLETE");
     await resolving.close();
   });
+  await test("browser pause reserve preserves unresolved history and replays a lost receipt", async () => {
+    const shared = await context("operator");
+    const release = Promise.withResolvers();
+    const admitted = Promise.withResolvers();
+    const base = `${meta.url}/api/v1/tenants/${meta.tenant}`;
+    const commands = `${base}/nodes/${meta.node}/commands`;
+    const sent = [];
+    const size = 16;
+    const records = Array.from({ length: size }, (_, index) => {
+      const operation = createHash("sha256")
+        .update(`unresolved browser command ${index}`)
+        .digest("hex");
+      return {
+        tenant: meta.tenant,
+        node: meta.node,
+        domain: meta.domain,
+        type: "command",
+        operation,
+        fingerprint: operation,
+        body: { ...meta.pendingCommand, kind: "resume", operationId: operation },
+        receipt: {
+          format: "outpost-management-receipt-1",
+          operationId: operation,
+          requestDigest: operation,
+          state: "ADMITTED",
+          observedUnix: meta.observedUnix,
+        },
+        saved: true,
+      };
+    });
+    try {
+      const sessionResponse = await shared.request.get(`${meta.url}/api/v1/session`);
+      assert.equal(sessionResponse.status(), 200);
+      const principal = await sessionResponse.json();
+      assert.deepEqual(principal.roles, ["operator"]);
+      assert.deepEqual(principal.scopes, [{ tenant: meta.tenant, domain: meta.domain }]);
+      const key = `outpost-operations-2-${principal.actor}`;
+      const format = "outpost-browser-journal-2";
+      await shared.addInitScript(
+        ({ key, origin, value }) => {
+          if (location.origin === origin && localStorage.getItem(key) === null)
+            localStorage.setItem(key, value);
+        },
+        { key, origin: meta.url, value: JSON.stringify({ format, revision: 1, records }) },
+      );
+      const open = async () => {
+        const view = await shared.newPage();
+        observePage(view);
+        await view.goto(meta.url);
+        await selectScope(view, meta);
+        return view;
+      };
+      const prepare = async (view, job) => {
+        await view.locator("#kind").selectOption("pause");
+        if (job) await view.locator("#job").fill(job);
+        await view.locator("#command-form button[type=submit]").click();
+        await view.locator("#send-command").waitFor({ state: "visible" });
+        return JSON.parse(await view.locator("#command-summary").innerText());
+      };
+      const readJournal = (view) => view.evaluate((name) => localStorage.getItem(name), key);
+      const checkJournal = (raw) => {
+        assert(Buffer.byteLength(raw, "utf8") <= 3 * 1024 * 1024);
+        const value = JSON.parse(raw);
+        assert.equal(value.format, format);
+        assert.equal(value.records.length, size + 1);
+        assert.deepEqual(value.records.slice(0, size), records);
+        return value.records[size];
+      };
+      const a = await open();
+      const b = await open();
+      for (const view of [a, b]) {
+        assert.equal(await view.locator("#operations tbody tr").count(), size);
+        assert.equal(
+          await view.getByRole("button", { name: /^Remove completed local record/ }).count(),
+          0,
+        );
+      }
+      const { operationId } = await prepare(a);
+      assert.notEqual((await prepare(b)).operationId, operationId);
+      shared.on("request", (request) => {
+        if (request.method() === "POST" && request.url() === commands)
+          sent.push(request.postData());
+      });
+      const loseReply = async (route, view) => {
+        // Check the durable browser record before any bytes reach the service.
+        const raw = route.request().postData();
+        const saved = checkJournal(await readJournal(view));
+        assert.equal(saved.operation, operationId);
+        assert.equal(saved.saved, true);
+        assert.equal(saved.receipt, undefined);
+        assert.equal(JSON.stringify(saved.body), raw);
+        const response = await route.fetch();
+        assert.equal(response.status(), 202);
+        const receipt = await response.json();
+        if (view === a) {
+          admitted.resolve(receipt);
+          await release.promise;
+        } else assert.deepEqual(receipt, await admitted.promise);
+        await route.abort("failed");
+      };
+      await a.route(commands, (route) => loseReply(route, a), { times: 1 });
+      await b.route(commands, (route) => loseReply(route, b), { times: 1 });
+      await a.locator("#send-command").click();
+      const original = await sessionDeadline(admitted.promise);
+      assert.equal(original.format, "outpost-management-receipt-1");
+      assert.equal(original.operationId, operationId);
+      assert.equal(original.state, "ADMITTED");
+      assert.match(original.requestDigest, /^[a-f0-9]{64}$/);
+      await b.locator("#send-command").click();
+      await b.waitForFunction(
+        async (name) => (await navigator.locks.query()).pending.some((lock) => lock.name === name),
+        `${key}-dispatch`,
+        { timeout: 5000 },
+      );
+      assert.equal(sent.length, 1);
+      release.resolve();
+      for (const view of [a, b]) {
+        await contains(view, "#notice", "Reply unavailable");
+        await view.close();
+      }
+      assert.equal(sent.length, 2);
+      assert.equal(sent[1], sent[0]);
+
+      const reopened = await open();
+      const row = reopened.locator("#operations tbody tr").filter({ hasText: operationId });
+      assert.equal(await reopened.locator("#operations tbody tr").count(), size + 1);
+      const saved = checkJournal(await readJournal(reopened));
+      assert.equal(saved.operation, operationId);
+      assert.equal(saved.receipt, undefined);
+      assert.equal(JSON.stringify(saved.body), sent[0]);
+      const replay = await readReply(
+        reopened,
+        commands,
+        "POST",
+        202,
+        () => row.getByRole("button", { name: /^Retry same request/ }).click(),
+        (request) => assert.equal(request.postData(), sent[0]),
+      );
+      assert.deepEqual(replay, original);
+      await contains(reopened, "#notice", "Receipt received");
+      assert.equal(sent.length, 3);
+      assert.equal(sent[2], sent[0]);
+
+      const receiptURL = `${base}/operations/${operationId}`;
+      const refresh = () => row.getByRole("button", { name: /^Refresh receipt/ }).click();
+      assert.deepEqual(await readReply(reopened, receiptURL, "GET", 200, refresh), original);
+      await row.locator('[data-command-stage="PUBLISHED"]').waitFor({ state: "visible" });
+      await fs.writeFile(path.join(fixture, "ack-pause"), operationId, { flag: "wx", mode: 0o600 });
+      assert(child.kill("SIGUSR1"));
+      const done = path.join(fixture, "ack-pause-done");
+      const deadline = performance.now() + 5000;
+      let acknowledged;
+      while (performance.now() < deadline) {
+        try {
+          acknowledged = await fs.readFile(done, "utf8");
+          break;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+        await delay(50);
+      }
+      assert.equal(acknowledged, operationId, "fixture did not acknowledge the exact pause");
+      const completed = await readReply(reopened, receiptURL, "GET", 200, refresh);
+      assert.equal(completed.operationId, operationId);
+      assert.equal(completed.requestDigest, original.requestDigest);
+      assert.equal(completed.state, "COMPLETE");
+      assert.match(completed.resultDigest, /^[a-f0-9]{64}$/);
+      await row.locator('[data-command-stage="ACKNOWLEDGED"]').waitFor({ state: "visible" });
+      const final = await readJournal(reopened);
+      assert.deepEqual(checkJournal(final).receipt, completed);
+
+      const job = createHash("sha256").update("second browser pause reserve request").digest("hex");
+      const next = await prepare(reopened, job);
+      assert.notEqual(next.operationId, operationId);
+      assert.equal(next.job, job);
+      await reopened.locator("#send-command").click();
+      await contains(reopened, '#notice[data-level="error"]', "pause reserve is in use");
+      assert.equal(await readJournal(reopened), final);
+      assert.equal(sent.length, 3);
+      // Readback must reject a relabeled or oversized history, even when
+      // the actor has enough browser storage and the JSON is well formed.
+      const checks = await reopened.evaluate(
+        async ({ final, actor }) => {
+          const { OperationJournal } = await import("/ui/journal.js");
+          const journal = new OperationJournal(actor, () => {});
+          const snapshot = JSON.parse(final);
+          const invalid = (mutate) => {
+            const value = structuredClone(snapshot);
+            mutate(value);
+            localStorage.setItem(journal.key, JSON.stringify(value));
+            try {
+              journal.snapshot();
+              return false;
+            } catch (error) {
+              return error.message === "STORAGE";
+            }
+          };
+          try {
+            const tamper = invalid((v) => {
+              v.records.at(-1).body.kind = "resume";
+            });
+            const reorder = invalid((v) => v.records.reverse());
+            const extra = invalid((v) => {
+              const row = structuredClone(v.records.at(-1));
+              row.operation = row.body.operationId = "e".repeat(64);
+              delete row.receipt;
+              v.records.push(row);
+            });
+            snapshot.records.pop();
+            localStorage.setItem(journal.key, JSON.stringify(snapshot));
+            const before = localStorage.getItem(journal.key);
+            const op = "f".repeat(64);
+            const row = structuredClone(snapshot.records[0]);
+            delete row.saved;
+            delete row.receipt;
+            row.journalRevision = snapshot.revision;
+            row.operation = row.fingerprint = row.body.operationId = op;
+            row.body.kind = "pause";
+            // Code units fit. UTF-8 bytes would exceed the unchanged journal bound.
+            row.body.reason = "ж".repeat(1536 * 1024);
+            let tooLarge = false;
+            try {
+              await journal.admit(row);
+            } catch (error) {
+              tooLarge = error.message === "STORAGE";
+            }
+            return {
+              tamper,
+              reorder,
+              extra,
+              tooLarge,
+              preserved: before === localStorage.getItem(journal.key),
+            };
+          } finally {
+            localStorage.removeItem(journal.key);
+          }
+        },
+        { final, actor: randomBytes(32).toString("hex") },
+      );
+      assert.deepEqual(checks, {
+        tamper: true,
+        reorder: true,
+        extra: true,
+        tooLarge: true,
+        preserved: true,
+      });
+      assert.equal(await readJournal(reopened), final);
+    } finally {
+      release.resolve();
+      await shared.close();
+    }
+  });
   await test("operation journal keeps keyboard focus across receipt and tab updates in both languages", async () => {
     // Reopen two real fixture operations as if neither final receipt had reached this browser.
     const { key, config } = await page.evaluate(() => {
@@ -8253,7 +8505,7 @@ try {
     });
     await view.goto(meta.url);
     await selectScope(view, meta);
-    await view.locator("#kind").selectOption("pause");
+    await view.locator("#kind").selectOption("resume");
     await view.locator("#command-form button[type=submit]").click();
     await view.locator("#send-command").click();
     await contains(view, "#notice", "holds 16 operations");

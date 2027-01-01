@@ -38,7 +38,13 @@ If the set is incomplete, refresh the sender report and supply matching catalogs
 
 To size one generation, select its writer-signed catalog and enter the operation ID from the signed job. For an autonomous PUSH or PULL, use the operation derived for this catalog by [the route audit](peer-transfer.md). The trusted sender must have a fresh report of the complete local generation. Use an owner-held copy of the exact signed file, stored as `catalogs/<generation>` in the replica. The preview shows sending and receiving nodes, direction, unique ciphertext objects and catalog bytes. The catalog is used only for a fresh preview. A retained preview displays that peer volume is unavailable and preserves the original configuration digest and revision for retry. Changing the catalog, operation or scope cancels the superseded preview.
 
-Every mutation receives an operation identifier before transmission. An actor-scoped local browser journal retains up to 16 operations and 3 MiB across closed tabs and browser restarts. Web Locks serialize journal writes and bound waiting for same-actor dispatch to 15 seconds. Concurrent matching drafts reuse the retained request bytes and identifier; unrelated writes cannot replace another tab's records. New work requires working local storage and Web Locks. This coordination covers one browser profile and origin, not independent devices.
+The browser assigns an operation ID and saves the request before sending it.
+Each actor has 16 ordinary slots and one additional slot reserved for `pause`.
+The entire journal must fit in 3 MiB. The browser keeps it across tabs and
+restarts. Web Locks serialize updates and limit the wait to send a request
+for the same actor to 15 seconds. Concurrent matching drafts use the same
+saved ID and request bytes. Coordination covers one browser profile and
+origin. Other devices have their own journals.
 
 Old session-storage records migrate only after the merged persistent journal is written and read back. A missing lock API, corrupt/full storage or interrupted migration blocks admission. Uncertain records cannot be removed; a terminal receipt can be removed locally without deleting its remote operation. A stale tab cannot resurrect a removed record. After capacity changes, review the draft again.
 
@@ -169,6 +175,19 @@ Stage details are temporary. Read the receipt again after closing the page or ch
 
 ## Pause while reports are slow
 
+At 16 saved operations a new pause can still be recorded before sending.
+Other new commands, including `resume`, must wait. When all 17 slots are
+occupied, check the original requests and retry the same ID if needed.
+Only remove a local record with a terminal receipt. A saved request does not
+prove that the worker stopped. Check the acknowledgement and the latest
+worker report. The reserve does not provide extra local storage, extend an
+authorization or guarantee delivery while offline.
+
+Before opening a build that only understands 16 records, refresh all tabs
+on the current build and reduce the count to 16 by removing a completed
+local record. If all records are unresolved, keep using the current build.
+The older client refuses to open a 17-record journal.
+
 Keep the selected node and domain in view. Choose Pause and confirm the scope. The private management socket can refresh your identity and send the command while three ordinary API requests are still waiting for replies. The browser checks the current session first. The service still checks your role, scope and the signed policy. `ADMITTED` records acceptance by the controller. Check the original operation for the worker's acknowledgment before assuming that transfer has stopped.
 
 The proxy accepts up to ten concurrent clients. It has independent limits of one command POST and one session GET. At most one ordinary request can read more than 1 MiB at a time. The command limit is 2 MiB. A busy request class returns `429 BUSY`. A connection beyond the client limit closes before parsing. A full command slot, a blocked transport or an offline worker can still delay a pause. If the reply is lost, look up the original operation before trying again. Setup and recovery listeners remain serial.
@@ -273,7 +292,7 @@ Version5 [external-copy observations](external-copy-reporting.md) now carry orig
 
 An owner first requests a resolution preview. Only confirmed absence permits another configuration preview or a separate refusal preview for an unseen request. Ambiguous HTTP 404 replies, HTTP 503 and transport errors preserve the unconfirmed record. The original command bytes remain in the journal. For a configuration, select the same signed file again. Its SHA-256 and the retained expected revision must match. Changing the file invalidates its preview.
 
-Explicit confirmation first saves the same resolution identifier inside the existing browser-journal2 record, even when all16 slots are occupied. If the refusal reply is lost, reload reads the durable server fence and retries the ordinary resolution route with the identical resolution fields; it does not submit a new command. The service repeats current authority and ID checks under lock. Only a confirmed terminal receipt permits local removal. These bounded browser checks do not establish whole-environment recovery freshness or installed-service acceptance.
+Explicit confirmation first saves the same resolution identifier inside the existing browser journal record, even when every slot is occupied. If the refusal reply is lost, reload reads the durable server fence and retries the ordinary resolution route with the identical resolution fields; it does not submit a new command. The service repeats current authority and ID checks under lock. Only a confirmed terminal receipt permits local removal. These bounded browser checks do not establish whole-environment recovery freshness or installed-service acceptance.
 
 ## Interactive keyboard review
 

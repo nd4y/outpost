@@ -562,7 +562,9 @@ export const words = {
       "Cannot load the authenticated session. Check the client certificate and reload.",
     newReady: "New operation draft. Review the identifiers before sending.",
     recordLimit:
-      "The browser holds 16 operations. Remove a completed local record before submitting another.",
+      "The browser holds 16 operations. You can still submit a pause. For other work remove a completed local record first.",
+    pauseLimit:
+      "The pause reserve is in use. Check the existing requests or remove a completed local record.",
     storageError:
       "The browser cannot safely retain the operation. Enable local storage and Web Locks or free space. Keep the original operation identifier if another tab already sent it.",
     storageAfterReply:
@@ -1164,7 +1166,9 @@ export const words = {
       "Не удалось открыть сессию. Проверьте клиентский сертификат и перезагрузите страницу.",
     newReady: "Новый черновик операции. Проверьте идентификаторы перед отправкой.",
     recordLimit:
-      "В браузере сохранено 16 операций. Уберите завершённую локальную запись перед отправкой новой.",
+      "В браузере сохранено 16 операций. Можно отправить команду паузы. Для остальных действий сначала уберите завершённую локальную запись.",
+    pauseLimit:
+      "Резерв для паузы уже занят. Проверьте прежние запросы или уберите завершённую локальную запись.",
     storageError:
       "Браузер не может надёжно сохранить операцию. Разрешите local storage и Web Locks или освободите место. Сохраните исходный идентификатор, если другая вкладка уже отправила запрос.",
     storageAfterReply:

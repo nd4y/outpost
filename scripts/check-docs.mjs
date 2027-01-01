@@ -205,6 +205,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-48", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "browser pause reserve preserves unresolved history and replays a lost receipt",
+  ],
+  [
     ["REQ-17", "REQ-18", "REQ-19", "REQ-37"],
     "internal/sourceagent/dispatch_now_process_linux_test.go",
     "TestSourcePausedAssignmentReplaysUnacceptedReceipt",

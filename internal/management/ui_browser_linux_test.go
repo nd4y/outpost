@@ -240,12 +240,71 @@ func TestManagementBrowserFixture(t *testing.T) {
 	meta["latestLogical"] = latestLogicalBrowserFixture(t, dir)
 	raw, e = json.Marshal(meta)
 	must(t, e)
+	// The isolated parent can ask the fixture's test node to acknowledge one
+	// browser pause. No testing route or signing key is exposed to the UI.
+	pauseSignal := make(chan os.Signal, 1)
+	signal.Notify(pauseSignal, syscall.SIGUSR1)
+	defer signal.Stop(pauseSignal)
 	must(t, os.WriteFile(filepath.Join(dir, "ready.json"), raw, 0600))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	select {
-	case <-ctx.Done():
-	case <-time.After(6 * time.Minute):
-		t.Fatal("browser runner deadline")
+	deadline := time.After(6 * time.Minute)
+	acknowledged := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline:
+			t.Fatal("browser runner deadline")
+		case <-pauseSignal:
+			if acknowledged {
+				t.Fatal("duplicate acknowledgement trigger")
+			}
+			acknowledgeBrowserPause(t, h, dir)
+			acknowledged = true
+		}
+	}
+}
+
+func acknowledgeBrowserPause(t *testing.T, h *httpFixture, dir string) {
+	t.Helper()
+	operation, err := os.ReadFile(filepath.Join(dir, "ack-pause"))
+	must(t, err)
+	if len(operation) != 64 {
+		t.Fatal("invalid pause identifier")
+	}
+	f := h.f
+	cfg := h.node.Transport.(*http.Transport).TLSClientConfig
+	client, err := NewReportClient(h.server.URL, identity(f.options.Signer.Public().(ed25519.PublicKey)), f.e.Node, cfg.Certificates[0], cfg.RootCAs, 5*time.Second)
+	must(t, err)
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var cursor string
+	for {
+		page, err := client.Commands(ctx, f.e, f.options.Owner, 32, cursor)
+		must(t, err)
+		for _, item := range page.Commands {
+			env, _, err := command.VerifyEnvelope(item.Document, f.options.Owner)
+			must(t, err)
+			if env.Request.Operation != string(operation) {
+				continue
+			}
+			if env.Request.Kind != "pause" || env.Request.Domain != id("domain") {
+				t.Fatal("wrong pause scope")
+			}
+			ack := commandAck(t, f, item.Document)
+			receipt, err := client.AcknowledgeCommand(ctx, f.e, f.options.Owner, item.Document, ack)
+			must(t, err)
+			if receipt.Operation != string(operation) || receipt.State != "COMPLETE" {
+				t.Fatal("missing terminal pause receipt")
+			}
+			must(t, os.Rename(filepath.Join(dir, "ack-pause"), filepath.Join(dir, "ack-pause-done")))
+			return
+		}
+		if len(page.Commands) == 0 || page.NextCursor == "" || page.NextCursor == cursor {
+			t.Fatal("pause missing from authenticated queue")
+		}
+		cursor = page.NextCursor
 	}
 }

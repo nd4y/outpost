@@ -11127,6 +11127,10 @@
         {
           "path": "internal/sourceagent/dispatch_now_process_linux_test.go",
           "name": "TestSourcePausedAssignmentReplaysUnacceptedReceipt"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "browser pause reserve preserves unresolved history and replays a lost receipt"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -16099,7 +16103,10 @@
         "scripts/source_console_schedule.py",
         "scripts/source_console_ui.py",
         "cmd/outpost/btrfs_producer_linux.go",
-        "internal/worker/ingress_body_observation_linux.go"
+        "internal/worker/ingress_body_observation_linux.go",
+        "internal/management/ui/journal.js",
+        "internal/management/ui/app.js",
+        "internal/management/ui/locales.js"
       ],
       "checks": [
         {
@@ -17549,6 +17556,10 @@
         {
           "path": "internal/worker/body_observation_pressure_linux_test.go",
           "name": "TestObjectBodyWriterToleratesSlowAdmissionAndStopsWithView"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "browser pause reserve preserves unresolved history and replays a lost receipt"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -18906,6 +18917,10 @@
         {
           "path": "scripts/test_management_socket.py",
           "name": "test_command_stage_drops_invalid_and_unrelated_metadata"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "browser pause reserve preserves unresolved history and replays a lost receipt"
         }
       ],
       "acceptance": ["AT-31"],

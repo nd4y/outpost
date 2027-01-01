@@ -285,6 +285,7 @@ function showError(e) {
     STORAGE: "storageError",
     STORAGE_AFTER: "storageAfterReply",
     LIMIT: "recordLimit",
+    PAUSE_LIMIT: "pauseLimit",
     OFFLINE: "offline",
     RETAINED_FILES: "retainedFiles",
     RETAINED_UNAVAILABLE: "retainedUnavailable",
