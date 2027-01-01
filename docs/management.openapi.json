@@ -6905,7 +6905,7 @@
           },
           "observedUnix": {
             "type": "integer",
-            "minimum": 0,
+            "minimum": 1,
             "maximum": 1099511627776
           },
           "state": {
