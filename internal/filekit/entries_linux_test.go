@@ -25,9 +25,12 @@ func TestTypedIndependentDirectoryAndSymlinkRecovery(t *testing.T) {
 	source := filepath.Join(base, "tree")
 	entryOK(t, os.Mkdir(source, 0700))
 	entryOK(t, os.Mkdir(filepath.Join(source, "private-directory"), 0750))
+	// Test the requested permissions even with a restrictive test-runner umask.
+	entryOK(t, os.Chmod(filepath.Join(source, "private-directory"), 0750))
 	entryOK(t, unix.Setxattr(filepath.Join(source, "private-directory"), "user.outpost-test", []byte("directory attribute"), 0))
 	outside := filepath.Join(base, "outside-sensitive-target")
 	entryOK(t, os.WriteFile(outside, []byte("must remain unchanged"), 0640))
+	entryOK(t, os.Chmod(outside, 0640))
 	when := time.Unix(1700000000, 123456789)
 	entryOK(t, os.Chtimes(outside, when, when))
 	entryOK(t, os.Chtimes(filepath.Join(source, "private-directory"), when, when))

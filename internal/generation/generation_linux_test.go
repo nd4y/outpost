@@ -352,6 +352,8 @@ func TestSealedReplicaSurvivesSourceRepackAndAbsence(t *testing.T) {
 	_, e = rand.Read(old)
 	ok(t, e)
 	ok(t, os.WriteFile(path, old, 0640))
+	// The fixture checks this exact source mode after each independent restore.
+	ok(t, os.Chmod(path, 0640))
 	first, e := source.Backup(ctx, path, filekit.BackupOptions{Names: []string{"private/name.bin", "alias.bin"}})
 	ok(t, e)
 	trust, key, maintenance := trust(t)
