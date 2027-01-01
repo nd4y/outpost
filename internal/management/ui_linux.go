@@ -11,9 +11,8 @@ import (
 //go:embed ui/index.html ui/app.js ui/app.css ui/journal.js ui/recovery-list.js ui/retention.js ui/retention-panel.js
 var interfaceFiles embed.FS
 
-func (h *httpService) serveUI(w http.ResponseWriter, r *http.Request, p Principal) bool {
-	var path, media string
-	switch r.URL.Path {
+func uiAsset(route string) (path, media string) {
+	switch route {
 	case "/":
 		path, media = "ui/index.html", "text/html; charset=utf-8"
 	case "/ui/app.js":
@@ -28,7 +27,13 @@ func (h *httpService) serveUI(w http.ResponseWriter, r *http.Request, p Principa
 		path, media = "ui/retention-panel.js", "text/javascript; charset=utf-8"
 	case "/ui/app.css":
 		path, media = "ui/app.css", "text/css; charset=utf-8"
-	default:
+	}
+	return path, media
+}
+
+func (h *httpService) serveUI(w http.ResponseWriter, r *http.Request, p Principal) bool {
+	path, media := uiAsset(r.URL.Path)
+	if path == "" {
 		return false
 	}
 	if r.Method != http.MethodGet || r.URL.RawQuery != "" {

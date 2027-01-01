@@ -53,6 +53,27 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-48"],
+    "internal/management/ui_admission_linux_test.go",
+    "TestManagementUIParallelModuleAdmission",
+  ],
+  [
+    ["REQ-48"],
+    "internal/management/ui_admission_linux_test.go",
+    "TestManagementUIWaiterLimitAndCancellation",
+  ],
+  [["REQ-48"], "internal/management/ui_admission_linux_test.go", "TestManagementUIWaiterDeadlines"],
+  [
+    ["REQ-37", "REQ-48"],
+    "internal/management/ui_admission_linux_test.go",
+    "TestManagementUIWaiterEligibility",
+  ],
+  [
+    ["REQ-37", "REQ-48"],
+    "scripts/browser/check.mjs",
+    "two tabs load authenticated modules in parallel within the request limit",
+  ],
+  [
     ["REQ-41", "REQ-50", "REQ-51"],
     "internal/worker/report_upgrade_linux_test.go",
     "TestWorkerReportUpgradeActualCLI",

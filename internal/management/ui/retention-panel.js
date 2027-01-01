@@ -673,10 +673,11 @@ export function createRetentionPanel({
   }
   async function detail(v) {
     const signal = v.abort.signal;
-    const [status, steps] = await Promise.all([
-      api(v.url, { signal }),
-      api(v.url + "/steps", { signal }),
-    ]);
+    // Both reads use the service's single large-response slot. Check the
+    // revision pair after sequential reads and discard a superseded selection.
+    const status = await api(v.url, { signal });
+    check(current(v));
+    const steps = await api(v.url + "/steps", { signal });
     return checkPlan(
       status,
       steps,

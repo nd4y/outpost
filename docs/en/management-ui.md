@@ -51,6 +51,12 @@ An operator can still read a receipt if the policy request succeeds but the node
 
 Under **Copies**, an owner can [request a receiver report or change its schedule](report-pull.md) when a collector is installed for the selected scope. The last delivery time describes the exchange. Use the original observation time to judge freshness. A failed delivery leaves the previous signed report visible. Refresh after an interrupted request before deciding whether to retry.
 
+## Loading the console in several tabs
+
+A browser requests several scripts together. When all ordinary request slots are in use, up to 12 requests for the embedded interface can wait within the original timeout. Only configured users with an interface role can wait, and only for exact GET routes without a query string or a body. The limit on active requests stays the same. Ordinary API calls still return HTTP 429 immediately when busy. Submitting or delivering a command uses separate capacity.
+
+If the page stops loading, wait for the busy period to end, then reload it. After an interrupted operation, inspect the original receipt before submitting anything else. The console reads plan status and step receipts in sequence because both share the same large-response slot. If their registry revisions differ, refresh the plan.
+
 ## Before a transfer enters the queue
 
 Select a worker and a domain. Under **Peer discovery**, look for the peer and direction on each replication rule. PUSH sends to that peer. PULL receives from it. The time is the last check saved by the worker. A pending rule has no check time or count yet. A retry or a blocked check shows the reason and may include generations found before the error. A successful scan can find zero generations.

@@ -39,6 +39,7 @@ type httpService struct {
 	origin                                  string
 	timeout, maxAge                         time.Duration
 	slots, controls, commandDelivery, large chan struct{}
+	uiWaiters                               chan struct{}
 }
 
 func Handler(r *Registry, o HTTPOptions) (http.Handler, error) {
@@ -52,7 +53,8 @@ func Handler(r *Registry, o HTTPOptions) (http.Handler, error) {
 		registry: r, principals: map[string]Principal{}, relays: map[string]map[string]bool{},
 		origin: o.Origin, timeout: o.Timeout, maxAge: o.ReportMaxAge, reportPull: o.ReportPull,
 		slots: make(chan struct{}, o.Concurrency), large: make(chan struct{}, 1),
-		controls: make(chan struct{}, 1), commandDelivery: make(chan struct{}, 1),
+		uiWaiters: make(chan struct{}, maxUIWaiters),
+		controls:  make(chan struct{}, 1), commandDelivery: make(chan struct{}, 1),
 	}
 	for _, p := range o.Principals {
 		if p.Validate() != nil {
@@ -250,6 +252,45 @@ func pageQuery(r *http.Request) (int, string, error) {
 	}
 	return limit, token, nil
 }
+
+// Browsers request a module graph concurrently. A transient 429 for just one
+// dependency prevents the console from booting. Bound the number of waiting
+// reads separately from active requests. No API request enters this queue.
+const maxUIWaiters = 12
+
+func (h *httpService) admitHTTP(r *http.Request, slots chan struct{}, p Principal, configured bool) bool {
+	select {
+	case slots <- struct{}{}:
+		return true
+	default:
+	}
+	if slots != h.slots || !configured || r.Method != http.MethodGet ||
+		r.URL.RawQuery != "" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 ||
+		!oneOfRole(p, "owner", "operator", "viewer", "recovery") {
+		return false
+	}
+	if path, _ := uiAsset(r.URL.Path); path == "" {
+		return false
+	}
+	select {
+	case h.uiWaiters <- struct{}{}:
+		defer func() { <-h.uiWaiters }()
+	default:
+		return false
+	}
+	ctx := r.Context()
+	select {
+	case slots <- struct{}{}:
+		if ctx.Err() != nil {
+			<-slots
+			return false
+		}
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -298,14 +339,12 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slots = h.commandDelivery
 		}
 	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	default:
+	if !h.admitHTTP(r, slots, p, configured) {
 		w.Header().Set("Retry-After", "1")
 		writeHTTP(w, 429, httpFailure{"outpost-management-error-1", "BUSY"})
 		return
 	}
+	defer func() { <-slots }()
 	if actor == "" {
 		failHTTP(w, ErrDenied)
 		return

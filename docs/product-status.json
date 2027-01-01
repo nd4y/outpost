@@ -6677,7 +6677,9 @@
         "internal/management/ui/retention-panel.js",
         "internal/management/peer_discovery.go",
         "internal/management/peer_discovery_view_linux.go",
-        "internal/worker/report_discovery_linux.go"
+        "internal/worker/report_discovery_linux.go",
+        "internal/management/http_linux.go",
+        "internal/management/ui_linux.go"
       ],
       "checks": [
         {
@@ -7415,6 +7417,18 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "peer discovery explains empty queues without certifying a copy"
+        },
+        {
+          "path": "internal/management/ui_admission_linux_test.go",
+          "name": "TestManagementUIParallelModuleAdmission"
+        },
+        {
+          "path": "internal/management/ui_admission_linux_test.go",
+          "name": "TestManagementUIWaiterEligibility"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "two tabs load authenticated modules in parallel within the request limit"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -11029,7 +11043,9 @@
         "internal/management/retention_dispatch_linux.go",
         "internal/management/ui/retention.js",
         "internal/management/peer_discovery.go",
-        "internal/management/peer_discovery_view_linux.go"
+        "internal/management/peer_discovery_view_linux.go",
+        "internal/management/http_linux.go",
+        "internal/management/ui_linux.go"
       ],
       "checks": [
         {
@@ -12203,6 +12219,26 @@
         {
           "path": "internal/management/peer_discovery_view_linux_test.go",
           "name": "TestManagementPeerDiscoveryHidesAllRoutesOnLostAuthority"
+        },
+        {
+          "path": "internal/management/ui_admission_linux_test.go",
+          "name": "TestManagementUIParallelModuleAdmission"
+        },
+        {
+          "path": "internal/management/ui_admission_linux_test.go",
+          "name": "TestManagementUIWaiterLimitAndCancellation"
+        },
+        {
+          "path": "internal/management/ui_admission_linux_test.go",
+          "name": "TestManagementUIWaiterDeadlines"
+        },
+        {
+          "path": "internal/management/ui_admission_linux_test.go",
+          "name": "TestManagementUIWaiterEligibility"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "two tabs load authenticated modules in parallel within the request limit"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

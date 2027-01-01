@@ -1269,9 +1269,38 @@ async function readReply(view, url, method, status, action, checkPost) {
   }
 }
 
+// A failed module can prevent the first session read. Retain bounded categories
+// and HTTP statuses only, even when the browser error includes private content.
+let startupFailure = "";
+function observeStartup(view) {
+  function mark(request, code) {
+    if (startupFailure || request.method() !== "GET") return;
+    const path = new URL(request.url()).pathname;
+    const kind =
+      path === "/"
+        ? "document"
+        : path.startsWith("/ui/")
+          ? "asset"
+          : path === "/api/v1/session"
+            ? "session"
+            : path.endsWith("/nodes")
+              ? "nodes"
+              : "";
+    if (kind) startupFailure = kind + "-" + code;
+  }
+  view.on("requestfailed", (request) => mark(request, "transport"));
+  view.on("response", (response) => {
+    if (response.status() >= 400) mark(response.request(), response.status());
+  });
+  view.on("pageerror", () => {
+    startupFailure ||= "page-error";
+  });
+}
+
 let activeCase = "fixture";
 async function test(name, fn) {
   activeCase = name;
+  startupFailure = "";
   await fn();
   activeCase = "fixture";
   cases.push(name);
@@ -4552,11 +4581,53 @@ try {
     await contains(view, "#receipt-result", "ADMITTED");
     await limited.close();
   });
+  await test("two tabs load authenticated modules in parallel within the request limit", async () => {
+    const shared = await context("viewer");
+    try {
+      const tabs = [await shared.newPage(), await shared.newPage()];
+      for (const view of tabs) {
+        observePage(view);
+        observeStartup(view);
+        await view.goto(meta.url);
+        await view.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
+      }
+      const reads = await Promise.all(
+        tabs.map((view) =>
+          view.evaluate(async () =>
+            Promise.all(
+              ["journal", "recovery-list", "retention", "retention-panel"].map(async (name) => {
+                const res = await fetch("/ui/" + name + ".js", {
+                  cache: "no-store",
+                  redirect: "error",
+                });
+                const body = await res.arrayBuffer();
+                return [
+                  res.status,
+                  res.headers.get("content-type"),
+                  res.headers.get("cache-control"),
+                  body.byteLength > 0,
+                ];
+              }),
+            ),
+          ),
+        ),
+      );
+      for (const row of reads) {
+        assert.equal(row.length, 4);
+        for (const entry of row)
+          assert.deepEqual(entry, [200, "text/javascript; charset=utf-8", "no-store", true]);
+      }
+      assert.equal(startupFailure, "");
+    } finally {
+      await shared.close();
+    }
+  });
   await test("simultaneous tabs reuse one request and retain independent operations", async () => {
     const shared = await context("owner");
     const a = await shared.newPage(),
       b = await shared.newPage();
     const prepare = async (view, kind) => {
+      observeStartup(view);
       await view.goto(meta.url);
       await selectScope(view, meta);
       await view.locator("#kind").selectOption(kind);
@@ -5002,7 +5073,10 @@ try {
       /\b(?:check|table-access|maintenance-form|maintenance-journal|painted-contrast|cell-paint|session-observation|restore-choice)\.mjs:\d{1,5}:\d{1,5}\b/g,
     ) ?? [];
   const location = source.slice(0, 3).join(", ") || "check.mjs";
-  const failure = `BROWSER_FAIL ${activeCase} (${location})`;
+  const diagnostic = startupFailure ? " " + startupFailure : "";
+  const fixtureState =
+    child.exitCode !== null || child.signalCode !== null ? " fixture-exited" : "";
+  const failure = `BROWSER_FAIL ${activeCase} (${location})${diagnostic}${fixtureState}`;
   await fs.writeFile(
     path.join(root, "result.json"),
     JSON.stringify({ state: "FAIL", cases, error: failure }, null, 2),
