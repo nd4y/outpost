@@ -71,6 +71,7 @@ type view struct {
 	err                   error
 	requests              sync.WaitGroup
 	restoreAttempts       sync.Map // operation -> restoreAttempt, scoped to this view
+	peerHeads             sync.Map // peerLane -> last advertised current operation in this view
 	metadata              chan struct{}
 	domains               map[string]*domainState
 	controls              *Controls

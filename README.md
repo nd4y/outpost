@@ -136,6 +136,8 @@ The [maintenance report](docs/en/file-kit-format.md) shows how many encoded byte
 
 Before signing a new generation, the source checks that its roots and file descriptions fit the [64 MiB recovery limit](docs/en/generation-replicas.md). When restoring a local replica, choose a new directory outside the replica so decrypted files stay separate from the encrypted copy.
 
+After a reconnect, a successful [inventory](docs/en/generation-replicas.md#retained-history-admission) gives the newest available generation a turn ahead of older pending copies on the same route. A separate turn keeps history moving when more changes arrive.
+
 The [history test](docs/en/generation-replicas.md) restores the old version while the next transfer is interrupted. The [operator interface](docs/en/component-acceptance.md) keeps the last report visible when the reporting service is unavailable.
 
 The [retention check](docs/en/generation-replicas.md) protects unfinished transfers even when a signed permit names them. You can [list retained generations by external target](docs/en/external-upload.md) without contacting storage.

@@ -60,6 +60,7 @@ func jobRetryDelay(kind string, attempts uint64) time.Duration {
 
 func (w *Worker) jobs(v *view) error {
 	windows := uploadWindows(v.cfg.Jobs)
+	turns := make(peerTurns)
 	results := make(chan result, v.cfg.Limits.Parallel)
 	running := map[string]bool{}
 	coverageNext := map[string]time.Time{}
@@ -214,7 +215,9 @@ func (w *Worker) jobs(v *view) error {
 		if preferCapture && scheduleCapture(1) {
 			preferCapture = false
 		}
-		w.preferUploadTargets(v, s, desired, running, time.Now(), windows)
+		now := time.Now()
+		choices := turns.prefer(v, s, desired[len(v.cfg.Jobs):], running, now)
+		w.preferUploadTargets(v, s, desired, running, now, windows)
 		var release *peerCleanup
 		for _, j := range desired {
 			if j.Executor != w.node || s.Rejected[j.Operation] != "" || running[j.Operation] || len(running) >= v.cfg.Limits.Parallel || v.paused(j.Domain, j.Operation) || s.Controls.paused(j.Domain, j.Operation) {
@@ -246,6 +249,9 @@ func (w *Worker) jobs(v *view) error {
 				return errors.Join(e, joined)
 			}
 			running[j.Operation] = true
+			if !known[j.Operation] {
+				turns.started(choices, j)
+			}
 			preferCapture = true
 			go func(job control.Job) {
 				ctx, cancel := context.WithTimeout(v.ctx, v.cfg.Limits.OperationTimeout())

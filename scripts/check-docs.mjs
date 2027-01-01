@@ -135,6 +135,21 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-26"],
+    "internal/worker/current_order_linux_test.go",
+    "TestCurrentFirstPeerScopeAndHistoryTurn",
+  ],
+  [
+    ["REQ-26"],
+    "internal/worker/current_order_linux_test.go",
+    "TestCurrentFirstSkipsUnavailableAndKeepsExistingOrder",
+  ],
+  [
+    ["REQ-26"],
+    "internal/worker/current_first_integration_linux_test.go",
+    "TestWorkerAutonomousPeerCurrentFirstPushAndPull",
+  ],
+  [
     ["REQ-26", "REQ-35", "REQ-44"],
     "internal/worker/repair_linux_test.go",
     "TestIntegrityRepairWithSeparateOperationWindow",

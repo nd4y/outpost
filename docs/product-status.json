@@ -6038,7 +6038,10 @@
         "internal/worker/report_discovery_linux.go",
         "internal/worker/discovery_linux.go",
         "internal/peer/journal_pages_linux.go",
-        "internal/peer/server_linux.go"
+        "internal/peer/server_linux.go",
+        "internal/worker/current_order_linux.go",
+        "internal/worker/jobs_linux.go",
+        "internal/worker/worker_linux.go"
       ],
       "checks": [
         {
@@ -6136,10 +6139,22 @@
         {
           "path": "internal/worker/repair_linux_test.go",
           "name": "TestCatalogRepairWithSeparateOperationWindow"
+        },
+        {
+          "path": "internal/worker/current_order_linux_test.go",
+          "name": "TestCurrentFirstPeerScopeAndHistoryTurn"
+        },
+        {
+          "path": "internal/worker/current_order_linux_test.go",
+          "name": "TestCurrentFirstSkipsUnavailableAndKeepsExistingOrder"
+        },
+        {
+          "path": "internal/worker/current_first_integration_linux_test.go",
+          "name": "TestWorkerAutonomousPeerCurrentFirstPushAndPull"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
-      "remaining": "A peer journal can retain more than 1024 operations across multiple receivers. The independent limits of 1024 unfinished operations, 64 pages per journal, the worker queue and the available spool still apply. The six-receiver journal check models distinct leases and does not establish a six-node throughput result. Installation, long-outage and complete process-level acceptance. The existing offline-history test is directly linked. Its ordinary default is three updates; the explicit admitted-HDD OUTPOST_OFFLINE_180 profile selects180. The recorded180-update receipt is not180wallclockdays or100GiB per generation."
+      "remaining": "A fresh peer inventory gives the current generation precedence within its autonomous route while alternating with history. Queue entries can resume before rediscovery after a restart. No preemption, scheduling guarantee across routes or claim of current coverage without verification. A peer journal can retain more than 1024 operations across multiple receivers. The independent limits of 1024 unfinished operations, 64 pages per journal, the worker queue and the available spool still apply. The six-receiver journal check models distinct leases and does not establish a six-node throughput result. Installation, long-outage and complete process-level acceptance. The existing offline-history test is directly linked. Its ordinary default is three updates; the explicit admitted-HDD OUTPOST_OFFLINE_180 profile selects180. The recorded180-update receipt is not180wallclockdays or100GiB per generation."
     },
     {
       "id": "REQ-27",

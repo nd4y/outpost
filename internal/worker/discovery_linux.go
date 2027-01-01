@@ -375,6 +375,7 @@ func (w *Worker) admitDiscovered(ctx context.Context, v *view, rule control.Repl
 	for _, item := range entries {
 		jobs = append(jobs, rule.Job(d.Trust, item.Generation))
 	}
+	v.rememberCurrent(rule, jobs)
 	if !rule.Repair {
 		return w.admitDerived(ctx, v, jobs)
 	}

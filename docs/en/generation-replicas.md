@@ -84,6 +84,12 @@ Set `TMPDIR` and `OUTPOST_TEST_ROOT` to the admitted test volume. If the build u
 
 The [machine trace](../g2-trace.json) connects the scoped G2 requirements to checks. Five additional child-process tests confirm actual SIGKILL at object durability, pre-COMPLETE, completed-state durability, retirement durability and object deletion, followed by reopen/retry and verified complete closure. These are process-failure tests, not hardware power-loss certification. A bounded external DeepSeek review identified malformed maintenance-key validation; a negative regression now covers it. Revision-zero permits are valid only for the initial empty state, and replay protection is enforced against persisted state.
 
+## Which copy starts first after a reconnect
+
+A valid automatic PUSH or PULL inventory identifies the newest advertised complete generation on that route. When both current and older transfers can start, the worker gives that generation the first available place among the route's ordinary jobs. When changes keep arriving, the next contested place goes to waiting history. A paused or delayed retry does not hold a place. A running transfer continues. With several slots, completion order can differ from launch order.
+
+The worker keeps one scheduling hint per route in memory for the active configuration. At startup or after a configuration change, queued work can run before a fresh inventory arrives. Explicit owner jobs, repair jobs and unrelated routes keep their positions. The hint has no authority to admit work or mark a replica complete. Keep the last verified copy until the new generation passes verification.
+
 ## Retained history admission
 
 Ordinary `Begin` keeps its rollback guard. Explicit `BeginHistorical`, reserved for owner-authorized retained-history acquisition, can admit an older signed catalog without lowering the highest accepted sequence or latest complete generation. It rejects an already known conflicting sequence and locally retired catalog IDs. Catch-up validates independent catalogs without requiring every intervening catalog to remain available. Inventory exposes recorded complete publications in sequence order; it is not a fresh integrity check.
