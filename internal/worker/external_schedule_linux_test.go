@@ -328,16 +328,27 @@ func TestWorkerScheduledExternalRepairReplaysDurableMissingPart(t *testing.T) {
 	}
 }
 
-func TestWorkerScheduledExternalAuditChecksOptedInHistory(t *testing.T) {
-	f := newFixture(t)
+type externalHistoryRun struct {
+	firstOp, nextOp          string
+	cfg                      control.Config
+	target                   *teststore.Server
+	writes                   map[string]int
+	stop                     func()
+	armed                    *atomic.Bool
+	auditRead, auditCanceled <-chan struct{}
+}
+
+// Upload two genuine generations, lose a part used only by the older one,
+// then extend the signed audit policy. The caller owns the running worker.
+func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHistoryRun {
+	t.Helper()
 	f.cfg.Limits.AttemptMillis = 60000
 	f.cfg.Limits.Parallel = 1
 	w := f.nodes[0]
-	bindFixture(t, f, w)
 	ctx := context.Background()
 	pub, planner := key(t)
 	f.domain.Planner = pub
-	f.domain.ExternalAuditIntervalSeconds = 3
+	f.domain.ExternalAuditIntervalSeconds = interval
 	f.domain.ExternalRepairMissing = true
 	f.domain.Placement.Edges = nil
 	f.domain.Placement.AllowedClasses = append(f.domain.Placement.AllowedClasses, "external")
@@ -435,17 +446,30 @@ func TestWorkerScheduledExternalAuditChecksOptedInHistory(t *testing.T) {
 		historic, err = w.ScheduledExternalAuditStatus(ctx, firstOp)
 		return err == nil && historic.State == "MISSING" && historic.Repair == nil
 	})
+	return externalHistoryRun{
+		firstOp: firstOp, nextOp: nextOp, cfg: cfg, target: target, writes: writes, stop: stop,
+		armed: &armed, auditRead: auditRead, auditCanceled: auditCanceled,
+	}
+}
+
+func TestWorkerScheduledExternalAuditChecksOptedInHistory(t *testing.T) {
+	f := newFixture(t)
+	w := f.nodes[0]
+	bindFixture(t, f, w)
+	ctx := t.Context()
+	run := startExternalHistory(t, f, 3)
+	cfg := run.cfg
 	cfg.Domains[0].ExternalAuditGenerations = 17
-	if _, err = control.Sign(cfg, f.owner); !errors.Is(err, control.ErrDenied) {
+	if _, err := control.Sign(cfg, f.owner); !errors.Is(err, control.ErrDenied) {
 		t.Fatal("unbounded historical scope admitted", err)
 	}
-	armed.Store(true)
+	run.armed.Store(true)
 	select {
-	case <-auditRead:
+	case <-run.auditRead:
 	case <-time.After(25 * time.Second):
 		t.Fatal("older-generation reread did not reach the held request")
 	}
-	historic, err = w.ScheduledExternalAuditStatus(ctx, firstOp)
+	historic, err := w.ScheduledExternalAuditStatus(ctx, run.firstOp)
 	must(t, err)
 	if historic.State != "MISSING" {
 		t.Fatal("previous historical result absent at withdrawal", historic.State)
@@ -454,21 +478,21 @@ func TestWorkerScheduledExternalAuditChecksOptedInHistory(t *testing.T) {
 	f.cfg.Revision++
 	f.config(t, 0, nil)
 	select {
-	case <-auditCanceled:
+	case <-run.auditCanceled:
 	case <-time.After(3 * time.Second):
 		t.Fatal("narrowed scope did not cancel the old request")
 	}
 	waitFor(t, 25*time.Second, func() bool {
-		report, err := w.ScheduledExternalAuditStatus(ctx, nextOp)
+		report, err := w.ScheduledExternalAuditStatus(ctx, run.nextOp)
 		return err == nil && report.State == "VERIFIED_CIPHERTEXT" && report.FinishedUnix > historic.FinishedUnix+f.domain.ExternalAuditIntervalSeconds
 	})
-	stop()
-	final, err := w.ScheduledExternalAuditStatus(ctx, firstOp)
+	run.stop()
+	final, err := w.ScheduledExternalAuditStatus(ctx, run.firstOp)
 	must(t, err)
 	status, err := w.Status(ctx)
 	must(t, err)
 	if final.FinishedUnix != historic.FinishedUnix || final.State != "MISSING" || len(status.Jobs) != 2 ||
-		!reflect.DeepEqual(writes, target.Snapshot().Writes) {
+		!reflect.DeepEqual(run.writes, run.target.Snapshot().Writes) {
 		t.Fatal("history refreshed after withdrawal or authorized a write", historic, final)
 	}
 }

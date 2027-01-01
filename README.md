@@ -114,7 +114,7 @@ Original project material is [MIT licensed](LICENSE). The vendored toolkit retai
 <details>
 <summary>Development notes and verification history</summary>
 
-The [external audit history contract](docs/en/management-api.md#scheduled-external-audits-across-generations-v10) defines how to show a missing older generation alongside a healthy new copy. Upgrade all readers before enabling version 10.
+The [external audit history](docs/en/management-api.md#scheduled-external-audits-across-generations-v10) can show a missing older generation alongside a healthy newer copy on the same target. Upgrade all readers before enabling `enableExternalHistoryReport` on the worker.
 
 Set [an offline deadline per domain](docs/en/management-api.md) to pause one domain while other backups continue.
 

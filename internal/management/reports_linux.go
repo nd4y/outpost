@@ -134,12 +134,17 @@ func (r *Registry) PublishReport(ctx context.Context, actor, tenant, node string
 		}
 		// A pending report may outlive its policy. Check a matching revision
 		// before touching either slot, after returning any original receipt.
-		if next.PeerDiscoveryState != "" && s.Configurations[node].Revision == next.ConfigurationRevision {
+		if (next.PeerDiscoveryState != "" || next.Format == ExternalHistoryReportFormat) && s.Configurations[node].Revision == next.ConfigurationRevision {
 			cfg, _, e := r.configuration(ctx, s, node)
 			if e != nil {
 				return e
 			}
-			if _, ok := peerDiscoveryRules(cfg, next); !ok {
+			if next.PeerDiscoveryState != "" {
+				if _, ok := peerDiscoveryRules(cfg, next); !ok {
+					return ErrInvalid
+				}
+			}
+			if next.Format == ExternalHistoryReportFormat && !next.allowedHistoryTargets(cfg) {
 				return ErrInvalid
 			}
 		}
@@ -200,6 +205,15 @@ func (r *Registry) report(ctx context.Context, p Principal, tenant, node, domain
 			state = "STALE"
 		}
 		out = ReportView{Format: "outpost-management-report-view-1", Node: node, Tenant: tenant, Domain: domain, Sequence: report.Sequence, ConfigurationRevision: report.ConfigurationRevision, ObservedUnix: report.ObservedUnix, InventoryState: report.InventoryState, ExternalState: report.ExternalState, ExternalCopies: report.ExternalCopies, State: state, DocumentDigest: pointer.Digest, Generations: report.Generations, Jobs: report.Jobs, Commands: report.Commands, Space: report.Space}
+		if report.Format == ExternalHistoryReportFormat {
+			out.Format = externalHistoryViewFormat
+			if state == "CURRENT" && !r.externalHistoryCurrent(ctx, s, report, time.Now()) {
+				out.State = "STALE"
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		if report.Format == PeerCapacityReportFormat {
 			out.Format = "outpost-management-report-view-9"
 			// A pending observation may outlive its policy. Keep it as

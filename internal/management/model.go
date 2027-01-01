@@ -24,6 +24,7 @@ const ExternalAuditReportFormat = "outpost-management-report-6"
 const PeerDiscoveryReportFormat = "outpost-management-report-7"
 const RestoreControlReportFormat = "outpost-management-report-8"
 const PeerCapacityReportFormat = "outpost-management-report-9"
+const ExternalHistoryReportFormat = "outpost-management-report-10"
 const CommandFormat = "outpost-management-command-1"
 const MaxEnrollment = 65536
 const MaxReport = 8 << 20
@@ -299,7 +300,50 @@ func stableCode(code string) bool {
 	return true
 }
 func (r Report) supportsExternalAudit() bool {
-	return oneOf(r.Format, ExternalAuditReportFormat, PeerDiscoveryReportFormat, RestoreControlReportFormat, PeerCapacityReportFormat)
+	return oneOf(r.Format, ExternalAuditReportFormat, PeerDiscoveryReportFormat, RestoreControlReportFormat, PeerCapacityReportFormat, ExternalHistoryReportFormat)
+}
+
+// The writer and reader must agree on the highest extension required. Count
+// only scheduled results, never additional receipts for the same upload target.
+func (r Report) observationFormat() (string, error) {
+	if len(r.ExternalCopies) > 4096 {
+		return "", ErrInvalid
+	}
+	pairs := map[[2]string]bool{}
+	targets := map[string]bool{}
+	generations := map[string]bool{}
+	for _, c := range r.ExternalCopies {
+		if c.Audit == nil {
+			continue
+		}
+		key := [2]string{c.Target, c.Generation}
+		if pairs[key] || len(pairs) >= 2048 {
+			return "", ErrInvalid
+		}
+		pairs[key], targets[c.Target], generations[c.Generation] = true, true, true
+		if len(targets) > 128 {
+			return "", ErrInvalid
+		}
+	}
+	switch {
+	case len(pairs) > len(targets):
+		if len(generations) > 16 {
+			return "", ErrInvalid
+		}
+		return ExternalHistoryReportFormat, nil
+	case r.hasPeerCapacity():
+		return PeerCapacityReportFormat, nil
+	case r.hasRestoreControl():
+		return RestoreControlReportFormat, nil
+	case r.PeerDiscoveryState != "" || r.PeerDiscovery != nil:
+		return PeerDiscoveryReportFormat, nil
+	case len(pairs) > 0:
+		return ExternalAuditReportFormat, nil
+	case r.ExternalState != "" || len(r.ExternalCopies) > 0:
+		return ExternalReportFormat, nil
+	default:
+		return "", nil
+	}
 }
 
 func (r Report) hasRestoreControl() bool {
@@ -328,11 +372,9 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 	if len(r.Commands) > 2048 || r.Format == ReportFormat && len(r.Commands) > 0 {
 		return ErrInvalid
 	}
-	// Emit only the highest format actually required by this snapshot.
-	hasCapacity := r.hasPeerCapacity()
-	if (r.Format == PeerCapacityReportFormat) != hasCapacity ||
-		(r.Format == RestoreControlReportFormat) != (!hasCapacity && r.hasRestoreControl()) ||
-		oneOf(r.Format, RestoreControlReportFormat, PeerCapacityReportFormat) && r.ConfigurationRevision == 0 {
+	format, err := r.observationFormat()
+	if err != nil || (hasExternal || format != "") && r.Format != format ||
+		oneOf(r.Format, RestoreControlReportFormat, PeerCapacityReportFormat, ExternalHistoryReportFormat) && r.ConfigurationRevision == 0 {
 		return ErrInvalid
 	}
 	for _, c := range r.Commands {
@@ -380,7 +422,7 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 			return ErrInvalid
 		}
 	} else {
-		if r.ExternalState != "OBSERVED" || len(r.ExternalCopies) > 4096 {
+		if r.ExternalState != "OBSERVED" {
 			return ErrInvalid
 		}
 		jobs := map[string]Job{}
@@ -388,7 +430,6 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 			jobs[j.Operation] = j
 		}
 		copies := map[string]bool{}
-		audits := map[string]bool{}
 		for _, copy := range r.ExternalCopies {
 			j, ok := jobs[copy.Operation]
 			if !ok || j.Kind != "UPLOAD" || j.Generation != copy.Generation || !storage.ID(copy.Target) || copies[copy.Operation] || !oneOf(copy.State, "UNCONFIRMED", "OBSERVED_COMPLETE", "UNAVAILABLE") || !stableCode(copy.ErrorCode) {
@@ -403,15 +444,11 @@ func (r Report) Validate(e Enrollment, now time.Time) error {
 			}
 			if a := copy.Audit; a != nil {
 				if !hasAudit || copy.State != "OBSERVED_COMPLETE" || j.Phase != "COMPLETE" ||
-					audits[copy.Target] || len(audits) >= 128 || a.ObservedUnix < copy.VerifiedUnix || !a.valid(r.ObservedUnix) {
+					a.ObservedUnix < copy.VerifiedUnix || !a.valid(r.ObservedUnix) {
 					return ErrInvalid
 				}
-				audits[copy.Target] = true
 			}
 			copies[copy.Operation] = true
-		}
-		if r.Format == ExternalAuditReportFormat && len(audits) == 0 {
-			return ErrInvalid
 		}
 		for _, j := range r.Jobs {
 			if j.Kind == "UPLOAD" && !copies[j.Operation] {

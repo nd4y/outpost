@@ -9,6 +9,7 @@ type externalCoverage map[string]GenerationCoverageItem
 
 type coverageAuditWindow struct {
 	notBefore, deadline, interval int64
+	generations                   int
 }
 
 // The signed report can shorten, but never extend, the observer's own audit
@@ -22,6 +23,9 @@ func (ext externalCoverage) observe(report Report, digest, selected string, now 
 	if report.InventoryState != "OBSERVED" || report.ExternalState != "OBSERVED" || report.ObservedUnix > now {
 		return
 	}
+	// A receipt outside the current audit window remains historical, even if
+	// its scheduled result has not expired. Evaluate each generation separately.
+	inWindow := report.Format != ExternalHistoryReportFormat || report.recentAuditGenerations(window.generations)[selected]
 	completed := make(map[string]int64)
 	for _, job := range report.Jobs {
 		if job.Domain == report.Domain && job.Generation == selected && job.Kind == "UPLOAD" && job.Phase == "COMPLETE" {
@@ -38,7 +42,7 @@ func (ext externalCoverage) observe(report Report, digest, selected string, now 
 			Target: copy.Target, Class: "external", State: "HISTORICAL", Verification: "NONE",
 			Observer: report.Node, ReportDigest: digest, ObservedUnix: report.ObservedUnix, VerifiedUnix: copy.VerifiedUnix,
 		}
-		if a := copy.Audit; a != nil && report.supportsExternalAudit() && a.valid(report.ObservedUnix) &&
+		if a := copy.Audit; a != nil && inWindow && report.supportsExternalAudit() && a.valid(report.ObservedUnix) &&
 			a.ObservedUnix >= copy.VerifiedUnix && window.current(a, now) {
 			item.VerifiedUnix, item.ExpiresUnix = a.ObservedUnix, a.ExpiresUnix
 			switch a.State {

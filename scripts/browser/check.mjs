@@ -509,6 +509,217 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
+async function checkExternalHistory(view, meta, domainURL) {
+  await view.goto(meta.url);
+  const url = domainURL + "/report";
+  let policy;
+  const base = await readReply(view, url, "GET", 200, async () => {
+    policy = await readReply(view, domainURL + "/policy", "GET", 200, () =>
+      selectScope(view, meta),
+    );
+  });
+  const now = Math.floor(Date.now() / 1000);
+  const id = (n) => n.toString(16).padStart(64, "0");
+  const old = {
+    ...base.externalCopies.find((c) => c.target === meta.cloudTarget),
+    target: policy.placement.cloudEdges.find((e) => e.node === meta.node).target,
+  };
+  const upload = base.jobs.find((j) => j.operationId === old.operationId);
+  assert.equal(old.audit.state, "MISSING");
+  const newer = {
+    ...old,
+    operationId: id(2),
+    generation: id(3),
+    receiptDigest: id(4),
+    verifiedUnix: now - 7,
+    audit: {
+      state: "VERIFIED_CIPHERTEXT",
+      observedUnix: now - 3,
+      finishedUnix: now - 1,
+      expiresUnix: now + 600,
+    },
+  };
+  // A separate receipt on the same pair does not inherit the audit.
+  const receipt = { ...newer, operationId: id(1), receiptDigest: id(5) };
+  delete receipt.audit;
+  const job = (copy) => ({
+    ...upload,
+    operationId: copy.operationId,
+    generation: copy.generation,
+    updatedUnix: now - 6,
+  });
+  const plain = {
+    ...base,
+    format: "outpost-management-report-view-10",
+    state: "CURRENT",
+    observedUnix: now,
+    generations: [
+      ...base.generations,
+      {
+        ...base.generations[0],
+        generation: newer.generation,
+        sequence: 2,
+        createdUnix: now - 12,
+        verifiedUnix: now - 9,
+      },
+    ],
+    jobs: [upload, job(receipt), job(newer)],
+    externalCopies: [old, receipt, newer],
+  };
+  const mixed = {
+    ...plain,
+    peerDiscoveryState: "UNAVAILABLE",
+    jobs: [
+      ...plain.jobs,
+      {
+        ...base.jobs[2],
+        phase: "BLOCKED",
+        errorCode: "CAPACITY_BLOCKED",
+        peerCapacity: {
+          direction: "PULL",
+          attempt: 1,
+          dataBytes: "1",
+          spoolBytes: "0",
+          sharedBytes: "0",
+        },
+      },
+    ],
+    commands: [
+      {
+        operationId: id(8),
+        envelopeDigest: id(9),
+        generation: old.generation,
+        kind: "restore",
+        restoreControl: "AVAILABLE",
+        phase: "QUEUED",
+        startedUnix: now - 1,
+        finishedUnix: 0,
+        verifiedUnix: 0,
+        attempts: 0,
+        nextAttemptMillis: 0,
+        verifiedObjects: 0,
+        totalObjects: 0,
+      },
+    ],
+  };
+  const copies = view.locator("#external-copies");
+  const rows = copies.locator("tbody tr").filter({ hasText: old.target });
+  const cell = (i, j) => rows.nth(i).locator("td").nth(j).innerText();
+  let reply;
+  let sequence = base.sequence;
+  await view.route(url, (route) => {
+    assert.equal(route.request().method(), "GET");
+    return reply ? route.fulfill({ json: reply }) : route.abort("failed");
+  });
+  const refresh = async (data, error) => {
+    sequence++;
+    reply = data && { ...data, sequence, documentDigest: id(500 + sequence) };
+    await Promise.all([view.waitForRequest(url), view.locator("#refresh").press("Enter")]);
+    await contains(view, error ? '#notice[data-level="error"]' : "#notice", error || "View loaded");
+  };
+  await refresh(mixed);
+  for (const ru of [false, true]) {
+    if (ru) await view.locator("#language").selectOption("ru");
+    assert.equal(await rows.count(), 3);
+    await contains(view, "#external-state", ru ? "Сравните поколения" : "Compare generations");
+    const number = ru ? "Номер поколения" : "Generation number";
+    assert.equal(await cell(0, 1), number + " 2 · " + newer.generation);
+    assert.equal(await cell(0, 2), ru ? "Шифротекст проверен" : "Ciphertext verified");
+    assert.equal(await cell(1, 2), ru ? "Неизвестно" : "Unknown");
+    assert.equal(await cell(2, 1), number + " 1 · " + old.generation);
+    assert.equal(await cell(2, 2), ru ? "Данные отсутствуют" : "Missing data");
+    assert.equal(await cell(2, 7), old.operationId);
+    assert.equal(await view.locator("#peer-capacity").count(), 1);
+    assert.equal(await view.locator('#kind option[value="pauseRestore"]').count(), 1);
+    assert.equal(
+      await view.locator("#discovery-state").getAttribute("data-state"),
+      "discoveryUnknown",
+    );
+    assert(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await view.locator("#language").selectOption("en");
+  const copiesWith = (first, last = newer) => ({
+    ...plain,
+    externalCopies: [first, receipt, last],
+  });
+  await refresh(copiesWith({ ...old, audit: { ...old.audit, state: "UNAVAILABLE" } }));
+  assert.equal(await cell(2, 2), "Audit unavailable");
+  assert.equal(await view.locator("#peer-capacity").count(), 0);
+  assert.equal(await view.locator('#kind option[value="pauseRestore"]').count(), 0);
+  await refresh(
+    copiesWith({ ...old, audit: { ...old.audit, expiresUnix: old.audit.finishedUnix + 1 } }),
+  );
+  assert.equal(await cell(2, 2), "Stale observation · Missing data");
+  assert.equal(await cell(0, 2), "Ciphertext verified");
+  await refresh({ ...plain, state: "STALE" });
+  assert.equal(await cell(0, 2), "Stale observation · Ciphertext verified");
+  for (const changed of [
+    { ...plain, configurationRevision: plain.configurationRevision + 1 },
+    { ...plain, generations: base.generations },
+    {
+      ...plain,
+      externalCopies: plain.externalCopies.map((c) => ({ ...c, target: meta.otherTarget })),
+    },
+  ]) {
+    await refresh(changed);
+    await contains(view, "#report-state", "STALE");
+    await contains(view, "#external-copies", "Stale observation · Ciphertext verified");
+  }
+  await refresh(plain);
+  await refresh(null, "Connection unavailable");
+  await contains(view, "#external-state", "Only historical results");
+  assert.equal(await cell(2, 2), "Stale observation · Missing data");
+
+  const extra = (count, distinctTargets) => {
+    const more = Array.from({ length: count }, (_, i) => ({
+      ...newer,
+      operationId: id(1000 + i),
+      target: distinctTargets ? id(2000 + i) : old.target,
+      generation: distinctTargets ? newer.generation : id(3000 + i),
+      receiptDigest: id(4000 + i),
+    }));
+    return {
+      ...plain,
+      jobs: [...plain.jobs, ...more.map(job)],
+      externalCopies: [...plain.externalCopies, ...more],
+    };
+  };
+  // 129 audits on 128 targets are legal in v10. Check the full report across pages.
+  await refresh({ ...extra(127, true), state: "STALE" });
+  assert.equal(await copies.locator("tbody tr").count(), 50);
+  await copies.getByRole("button", { name: "Next page" }).press("Enter");
+  await copies.locator('.table-wrap[data-page="2 / 3"]').waitFor();
+  const noRepeat = copiesWith({ ...old, target: meta.pendingTarget });
+  for (const invalid of [
+    extra(128, true),
+    extra(15, false),
+    noRepeat,
+    { ...plain, configurationRevision: 0 },
+    { ...plain, externalCopies: [old, newer] },
+    { ...plain, externalCopies: [old, { ...receipt, audit: newer.audit }, newer] },
+    { ...plain, externalCopies: [old, { ...receipt, operationId: newer.operationId }, newer] },
+    { ...plain, jobs: [upload, job(receipt), { ...job(newer), domain: meta.otherDomain }] },
+    { ...plain, jobs: [upload, job(receipt), { ...job(newer), phase: "QUEUED" }] },
+    copiesWith(old, { ...newer, generation: old.generation }),
+    copiesWith(old, { ...newer, target: "wrong" }),
+    copiesWith(old, { ...newer, verifiedUnix: now - 5 }),
+    copiesWith({ ...old, audit: { ...old.audit, finishedUnix: old.audit.observedUnix + 1 } }),
+    ...[6, 7, 8, 9].map((version) => ({
+      ...(version === 9 ? mixed : plain),
+      ...(version === 7 ? { peerDiscoveryState: "UNAVAILABLE" } : {}),
+      ...(version === 8 ? { commands: mixed.commands } : {}),
+      format: "outpost-management-report-view-" + version,
+    })),
+  ])
+    await refresh(invalid, "Invalid input or response");
+  await refresh(plain);
+  assert.equal(await cell(0, 2), "Ciphertext verified");
+  await view.locator("#domain").selectOption(meta.otherDomain);
+  await contains(view, "#report-state", "No signed report");
+  assert.equal(await rows.count(), 0);
+  assert.doesNotMatch(await view.locator("#external-state").innerText(), /Compare generations/);
+}
+
 async function checkPeerCapacity(view, meta, domainURL) {
   await view.goto(meta.url);
   const url = domainURL + "/report";
@@ -2451,6 +2662,16 @@ try {
     observePage(view);
     try {
       await checkPeerDiscovery(view, meta, domainURL, selectScope);
+    } finally {
+      await isolated.close();
+    }
+  });
+  await test("external audit history separates missing and verified generations per target", async () => {
+    const isolated = await context("owner", { viewport: { width: 320, height: 800 } });
+    const view = await isolated.newPage();
+    observePage(view);
+    try {
+      await checkExternalHistory(view, meta, domainURL);
     } finally {
       await isolated.close();
     }

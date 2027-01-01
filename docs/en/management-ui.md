@@ -95,6 +95,8 @@ As the owner, select a node and domain. Under **Copies of one generation**, ente
 
 For two assigned holders, **Confirmed copies 1/2** means one confirmation is missing. **Older copy** identifies a holder that has an earlier complete generation. **Unknown** can mean that the report expired. Check its time and refresh before deciding to transfer data. A claim from an untrusted holder or an old external receipt cannot increase the count. The [coverage response](management-api.md#check-the-assignments-of-one-generation) distinguishes stored data from additional verification.
 
+With [audit history](management-api.md#scheduled-external-audits-across-generations-v10), compare results by both target and generation. A missing part in an older generation can appear beside a successful check of a later generation on the same target. Match the ID when choosing a restore point. An expired check, a receipt alone or an older configuration cannot confirm current coverage. Refresh the report and use **Check copies** for the selected generation. A missing result does not mean the target lost a copy.
+
 ## Choose what to restore
 
 With the owner or recovery role, choose **Restore**. Check the node, domain, exact generation and local recovery preset. An empty version field alone cannot start a restore.

@@ -278,7 +278,9 @@ func (w *Worker) TelemetryOnce(ctx context.Context, p TelemetryProfile, q *Telem
 	if e != nil {
 		return out, e
 	}
-	snapshot, e := w.ManagementSnapshot(ctx, raw, p.Domain)
+	// Target-only metrics have no generation dimension. Keep the newest
+	// complete generation even when management reports include history.
+	snapshot, e := w.managementSnapshot(ctx, raw, p.Domain, false)
 	if e != nil {
 		return out, e
 	}

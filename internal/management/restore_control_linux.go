@@ -2,6 +2,7 @@ package management
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 // Called with the registry locked after the requesting principal, grant,
 // enrollment and policy have been checked. The report alone must never
 // authorize an unknown command or one already acknowledged by this service.
-func (r *Registry) restoreControlDeadline(s registryState, enrollment Enrollment, configuration string, input command.Request, maxAge time.Duration, replay bool) (int64, error) {
+func (r *Registry) restoreControlDeadline(ctx context.Context, s registryState, enrollment Enrollment, configuration string, input command.Request, maxAge time.Duration, replay bool) (int64, error) {
 	if enrollment.Class != "trusted" {
 		return 0, ErrDenied
 	}
@@ -43,9 +44,12 @@ func (r *Registry) restoreControlDeadline(s registryState, enrollment Enrollment
 		return 0, err
 	}
 	now := time.Now()
-	if !oneOf(report.Format, RestoreControlReportFormat, PeerCapacityReportFormat) || report.Tenant != input.Tenant ||
+	if !oneOf(report.Format, RestoreControlReportFormat, PeerCapacityReportFormat, ExternalHistoryReportFormat) || report.Tenant != input.Tenant ||
 		report.EnrollmentRevision != enrollment.Revision || report.ConfigurationRevision != input.ExpectedRevision ||
 		!enrollment.Active(now) || now.Unix()-report.ObservedUnix > int64(maxAge/time.Second) {
+		return 0, ErrConflict
+	}
+	if report.Format == ExternalHistoryReportFormat && !r.externalHistoryCurrent(ctx, s, report, now) {
 		return 0, ErrConflict
 	}
 	for _, observed := range report.Commands {

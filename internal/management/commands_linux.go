@@ -285,7 +285,7 @@ func (r *Registry) admitCommandAt(ctx context.Context, p Principal, tenant, node
 		}
 		publishUntil := input.ExpiresUnix
 		if input.RestoreOperation != "" {
-			deadline, err := r.restoreControlDeadline(s, enrollment, configuration, input, reportMaxAge, exists)
+			deadline, err := r.restoreControlDeadline(ctx, s, enrollment, configuration, input, reportMaxAge, exists)
 			if err != nil {
 				return err
 			}

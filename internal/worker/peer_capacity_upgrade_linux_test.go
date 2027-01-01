@@ -22,7 +22,7 @@ func TestWorkerPeerCapacityReportUpgradeActualCLI(t *testing.T) {
 		t.Fatal("both OUTPOST_PREVIOUS_V8_CLI and OUTPOST_CURRENT_CLI are required")
 	}
 	old := reportUpgradeBinary(t, oldPath, 8)
-	current := reportUpgradeBinary(t, newPath, 9)
+	current := reportUpgradeBinary(t, newPath, 10)
 	for _, direction := range []string{"push", "pull"} {
 		t.Run(direction, func(t *testing.T) {
 			checkPeerCapacityUpgrade(t, old, current, direction)

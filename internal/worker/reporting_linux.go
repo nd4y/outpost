@@ -129,6 +129,10 @@ func (w *Worker) OpenReporter(ctx context.Context, target, domain string, enroll
 // writes through the existing worker budget. It reads no payloads. Inventory absence
 // is explicit; it cannot turn a missing mount/journal into an empty healthy copy.
 func (w *Worker) ManagementSnapshot(ctx context.Context, enrollment []byte, domain string) (management.Snapshot, error) {
+	return w.managementSnapshot(ctx, enrollment, domain, w.enableExternalHistoryReport)
+}
+
+func (w *Worker) managementSnapshot(ctx context.Context, enrollment []byte, domain string, externalHistory bool) (management.Snapshot, error) {
 	out := management.Snapshot{Generations: []management.Generation{}, Jobs: []management.Job{}, Space: management.Space{State: "UNKNOWN"}, InventoryState: "UNAVAILABLE"}
 	grant, e := management.VerifyEnrollment(enrollment, w.owner)
 	if e != nil {
@@ -208,7 +212,13 @@ func (w *Worker) ManagementSnapshot(ctx context.Context, enrollment []byte, doma
 			// not count as a current inventory witness for retirement.
 			out.InventoryState = "UNKNOWN"
 		}
-		w.addExternalAuditObservations(ctx, cfg, d, status, recentRecordedComplete(recorded, 1), out.ExternalCopies)
+		limit := 1
+		if externalHistory && conflict == nil {
+			// Use precisely the scheduler's bounded generation window. A
+			// disputed inventory cannot extend the prior single-copy view.
+			limit = max(1, d.ExternalAuditGenerations)
+		}
+		w.addExternalAuditObservations(ctx, cfg, d, status, recentRecordedComplete(recorded, limit), out.ExternalCopies)
 		for _, g := range recorded {
 			state := "INCOMPLETE"
 			if g.Complete {

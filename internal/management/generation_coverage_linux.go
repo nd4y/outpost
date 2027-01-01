@@ -200,7 +200,8 @@ func (r *Registry) GenerationCoverage(ctx context.Context, p Principal, tenant, 
 					current.domain.Placement.PermitsCloud(member.ID, target)
 			}
 			start := max(anchor.cfg.NotBefore, current.cfg.NotBefore, anchor.enrollment.NotBefore, current.enrollment.NotBefore)
-			window := coverageAuditWindow{notBefore: start, deadline: current.cfg.DomainDeadlineUnix(domain), interval: current.domain.ExternalAuditIntervalSeconds}
+			window := coverageAuditWindow{notBefore: start, deadline: current.cfg.DomainDeadlineUnix(domain),
+				interval: current.domain.ExternalAuditIntervalSeconds, generations: current.domain.ExternalAuditGenerations}
 			ext.observe(report, pointer.Digest, generation, now.Unix(), window, allowed)
 		}
 		if seconds := anchor.domain.PeerReadbackMaxAgeSeconds; seconds > 0 {

@@ -57,6 +57,46 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-23", "REQ-37", "REQ-45"],
+    "internal/management/external_history_linux_test.go",
+    "TestExternalHistoryReportExactSignedBounds",
+  ],
+  [
+    ["REQ-37", "REQ-45"],
+    "internal/management/external_history_linux_test.go",
+    "TestExternalHistoryReportReplayAndPages",
+  ],
+  [
+    ["REQ-23", "REQ-37", "REQ-49"],
+    "internal/management/external_history_linux_test.go",
+    "TestExternalHistoryGenerationCoverage",
+  ],
+  [
+    ["REQ-37", "REQ-49"],
+    "internal/management/external_history_linux_test.go",
+    "TestExternalHistoryReportRestoreScope",
+  ],
+  [
+    ["REQ-23", "REQ-37"],
+    "internal/worker/external_history_report_linux_test.go",
+    "TestWorkerExternalHistoryReportSignedWindow",
+  ],
+  [
+    ["REQ-23", "REQ-37", "REQ-45"],
+    "internal/worker/external_history_report_linux_test.go",
+    "TestWorkerExternalHistoryReportBindsScheduledOperation",
+  ],
+  [
+    ["REQ-23", "REQ-37", "REQ-45", "REQ-51"],
+    "internal/worker/external_history_upgrade_linux_test.go",
+    "TestWorkerExternalHistoryReportUpgradeActualCLI",
+  ],
+  [
+    ["REQ-23", "REQ-37", "REQ-44", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "external audit history separates missing and verified generations per target",
+  ],
+  [
     ["REQ-37", "REQ-45"],
     "internal/sourceorder/observation_test.go",
     "TestSourceObservationWireAndSignature",

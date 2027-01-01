@@ -44,11 +44,12 @@ type Options struct {
 	Fetcher              *control.Fetcher
 	PeerBodies           peer.BodyBudgets
 
-	EnablePeerCapacityReport   bool
-	ObserveIngressObjectBodies bool
-	ObservePeerObjectBodies    bool
-	ObservePeerAttempts        bool
-	ObserveLocalPublication    bool
+	EnablePeerCapacityReport    bool
+	EnableExternalHistoryReport bool
+	ObserveIngressObjectBodies  bool
+	ObservePeerObjectBodies     bool
+	ObservePeerAttempts         bool
+	ObserveLocalPublication     bool
 	// Resolve is local, bounded and context-aware. No secrets enter shared state.
 	Resolve func(context.Context, storage.Profile) (*storage.Backend, error)
 }
@@ -99,12 +100,13 @@ type Worker struct {
 	resolve      func(context.Context, storage.Profile) (*storage.Backend, error)
 	peerBodies   peer.BodyBudgets
 
-	enableRestoreControl       bool
-	enablePeerCapacityReport   bool
-	observeIngressObjectBodies bool
-	observePeerObjectBodies    bool
-	observePeerAttempts        bool
-	observeLocalPublication    bool
+	enableRestoreControl        bool
+	enablePeerCapacityReport    bool
+	enableExternalHistoryReport bool
+	observeIngressObjectBodies  bool
+	observePeerObjectBodies     bool
+	observePeerAttempts         bool
+	observeLocalPublication     bool
 	// Only the execution lease owner replaces this map. Each view reads its own map.
 	requestGates map[string]*storage.RequestGate
 	mu           sync.Mutex
@@ -131,7 +133,7 @@ func Open(o Options) (*Worker, error) {
 	if !ok || !publicOK || len(private) != ed25519.PrivateKeySize || !bytes.Equal(public, private.Public().(ed25519.PublicKey)) {
 		return nil, ErrDenied
 	}
-	w := &Worker{enablePeerCapacityReport: o.EnablePeerCapacityReport, enableRestoreControl: o.EnableRestoreControl, recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts, observeLocalPublication: o.ObserveLocalPublication}
+	w := &Worker{enableExternalHistoryReport: o.EnableExternalHistoryReport, enablePeerCapacityReport: o.EnablePeerCapacityReport, enableRestoreControl: o.EnableRestoreControl, recovery: o.Recovery, guard: o.Guard, dir: o.Directory, node: o.Node, cert: o.Certificate, roots: o.Roots.Clone(), fetcher: o.Fetcher, resolve: o.Resolve, owner: append(ed25519.PublicKey(nil), o.Owner...), peerBodies: o.PeerBodies, observeIngressObjectBodies: o.ObserveIngressObjectBodies, observePeerObjectBodies: o.ObservePeerObjectBodies, observePeerAttempts: o.ObservePeerAttempts, observeLocalPublication: o.ObserveLocalPublication}
 	if e = w.check(context.Background()); e != nil {
 		return nil, e
 	}

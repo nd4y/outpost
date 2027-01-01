@@ -273,24 +273,13 @@ func (r *Reporter) enqueue(ctx context.Context, in Snapshot, check func(reporter
 				break
 			}
 		}
-		if in.ExternalState != "" || len(in.ExternalCopies) > 0 {
-			report.Format = ExternalReportFormat
-			for _, copy := range in.ExternalCopies {
-				if copy.Audit != nil {
-					report.Format = ExternalAuditReportFormat
-					break
-				}
-			}
+		report.PeerDiscoveryState, report.PeerDiscovery = in.PeerDiscoveryState, in.PeerDiscovery
+		format, e := report.observationFormat()
+		if e != nil {
+			return e
 		}
-		if in.PeerDiscoveryState != "" || in.PeerDiscovery != nil {
-			report.Format = PeerDiscoveryReportFormat
-			report.PeerDiscoveryState = in.PeerDiscoveryState
-			report.PeerDiscovery = in.PeerDiscovery
-		}
-		if report.hasPeerCapacity() {
-			report.Format = PeerCapacityReportFormat
-		} else if report.hasRestoreControl() {
-			report.Format = RestoreControlReportFormat
+		if format != "" {
+			report.Format = format
 		}
 		raw, e := SignReport(report, grant, r.signer, time.Now())
 		if e != nil {

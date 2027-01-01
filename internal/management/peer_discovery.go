@@ -43,7 +43,7 @@ func (r Report) validPeerDiscovery() bool {
 	if r.PeerDiscoveryState == "" {
 		return r.Format != PeerDiscoveryReportFormat && r.PeerDiscovery == nil
 	}
-	if !oneOf(r.Format, PeerDiscoveryReportFormat, RestoreControlReportFormat, PeerCapacityReportFormat) || r.ConfigurationRevision == 0 {
+	if !oneOf(r.Format, PeerDiscoveryReportFormat, RestoreControlReportFormat, PeerCapacityReportFormat, ExternalHistoryReportFormat) || r.ConfigurationRevision == 0 {
 		return false
 	}
 	if r.PeerDiscoveryState == "UNAVAILABLE" {

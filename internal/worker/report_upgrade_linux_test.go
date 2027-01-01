@@ -75,7 +75,7 @@ func reportUpgradeBinary(t *testing.T, path string, reader int) reportUpgradeCLI
 	// actual boundary below by producing v6 and refusing the pending v7.
 	want := []string{management.ReportFormat, management.CommandReportFormat, management.RecoveryReportFormat,
 		management.CatalogReportFormat, management.ExternalReportFormat, management.ExternalAuditReportFormat,
-		management.PeerDiscoveryReportFormat, management.RestoreControlReportFormat, management.PeerCapacityReportFormat}
+		management.PeerDiscoveryReportFormat, management.RestoreControlReportFormat, management.PeerCapacityReportFormat, management.ExternalHistoryReportFormat}
 	if (reader != 6 || version.ManagementReportRead != nil) && !slices.Equal(version.ManagementReportRead, want[:reader]) {
 		t.Fatal("unexpected management report reader formats", version.ManagementReportRead)
 	}
@@ -251,7 +251,7 @@ func checkReportUpgradeCLI(t *testing.T, oldPath, newPath string, restore bool) 
 		previous = 7
 	}
 	old := reportUpgradeBinary(t, oldPath, previous)
-	current := reportUpgradeBinary(t, newPath, 9)
+	current := reportUpgradeBinary(t, newPath, 10)
 	f := newFixture(t)
 	bootstrap := reportUpgradeAudit(t, f)
 	w := f.nodes[0]

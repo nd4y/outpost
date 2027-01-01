@@ -121,6 +121,11 @@ const words = {
     auditInvalid: "Invalid content",
     auditUnavailable: "Audit unavailable",
     auditStale: "Stale observation",
+    externalHistory:
+      "Compare generations for each target. A successful check of a newer generation cannot confirm an older one. An unknown result or an unavailable check does not establish data loss.",
+    externalReceipt: "Upload readback",
+    externalHistorical:
+      "Only historical results are available. Refresh to check the latest report.",
     externalHelp:
       "These are historical worker readbacks, not current cloud health. Repeated observations of the same target are not extra copies. No receipt means unknown, not absent.",
     observedComplete: "Complete at the recorded check time",
@@ -615,6 +620,11 @@ const words = {
     auditInvalid: "Содержимое повреждено",
     auditUnavailable: "Проверка недоступна",
     auditStale: "Наблюдение устарело",
+    externalHistory:
+      "Сравните поколения для каждой цели. Успешная проверка нового поколения не подтверждает сохранность старого. Неизвестный результат или недоступность проверки не означают потерю данных.",
+    externalReceipt: "Проверка при загрузке",
+    externalHistorical:
+      "Доступны только прежние результаты. Обновите представление, чтобы проверить последний отчёт.",
     externalHelp:
       "Это исторические проверки воркера, а не текущее здоровье облака. Повторные наблюдения одного назначения не увеличивают число копий. Нет квитанции - неизвестно, а не отсутствует.",
     observedComplete: "Полнота подтверждена в указанное время",
@@ -1441,7 +1451,7 @@ function table(container, headers, rows, start = 0) {
     for (const value of row) {
       if (typeof value === "function") {
         const cell = el("td");
-        cell.append(value());
+        cell.append(value(cell));
         line.append(cell);
       } else line.append(valueCell("td", value));
     }
@@ -1477,6 +1487,7 @@ function table(container, headers, rows, start = 0) {
   }
   labelTable(wrap);
   if (container.id === "jobs") renderPeerCapacity(container, grid, start);
+  if (container.id === "external-copies") refreshAuditTimes();
   return wrap;
 }
 function button(key, action) {
@@ -2351,11 +2362,13 @@ async function sendSourceSchedule() {
 }
 
 const capacityView = "outpost-management-report-view-9";
+const historyView = "outpost-management-report-view-10";
+const supportsCapacity = (r) => r?.format === capacityView || r?.format === historyView;
 const peerRefused = (job) =>
   job.kind === "PEER" && job.phase === "BLOCKED" && job.errorCode === "CAPACITY_BLOCKED";
 
 function validPeerCapacity(report) {
-  if (report.format !== capacityView)
+  if (!supportsCapacity(report))
     return report.jobs.every((job) => job && !Object.hasOwn(job, "peerCapacity"));
   const amount = (value, limit) =>
     typeof value === "string" && /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= limit;
@@ -2392,7 +2405,7 @@ function validPeerCapacity(report) {
       return false;
     measured = true;
   }
-  return measured;
+  return measured || report.format === historyView;
 }
 
 // Keep the seven keyboard-navigable columns intact. A page turn replaces
@@ -2443,23 +2456,18 @@ function checkReport(r, s) {
     !Array.isArray(r.jobs) ||
     r.jobs.length > 4096 ||
     (r.commands !== undefined && (!Array.isArray(r.commands) || r.commands.length > 2048)) ||
-    !/^outpost-management-report-view-[1-9]$/.test(r.format) ||
+    typeof r.format !== "string" ||
+    !/^outpost-management-report-view-([1-9]|10)$/.test(r.format) ||
     !validPeerCapacity(r) ||
     !validRestoreControls(r) ||
     !validDiscovery(r) ||
-    (r.externalState !== undefined &&
-      (!/^outpost-management-report-view-[56789]$/.test(r.format) ||
-        r.externalState !== "OBSERVED")) ||
-    (r.externalCopies !== undefined &&
-      (!Array.isArray(r.externalCopies) ||
-        r.externalCopies.length > 4096 ||
-        r.externalState !== "OBSERVED" ||
-        r.externalCopies.some(
-          (c) => !c || (c.audit !== undefined && !validExternalAudit(c, r)),
-        ))) ||
-    (r.format === "outpost-management-report-view-6" && !r.externalCopies?.some((c) => c.audit))
+    !validExternalCopies(r)
   )
     throw new Error("INVALID");
+  // The policy and report are separate reads. A policy change between them
+  // can only downgrade a view, never turn historical evidence into current.
+  if (r.format === historyView && r.state === "CURRENT" && !historyMatchesPolicy(r, state.policy))
+    r.state = "STALE";
 }
 async function loadDomain(pull = null) {
   if (!ID.test($("node").value) || !ID.test($("domain").value)) {
@@ -3088,15 +3096,143 @@ function renderDiscovery() {
   );
 }
 
+const copyFields = new Set([
+  "operationId",
+  "generation",
+  "target",
+  "state",
+  "verification",
+  "verifiedUnix",
+  "receiptDigest",
+  "errorCode",
+  "audit",
+]);
+function validUploadReceipt(copy, job) {
+  if (copy.state === "OBSERVED_COMPLETE")
+    return (
+      ["full-target-readback", "cached-target-readback"].includes(copy.verification) &&
+      coverageTime(copy.verifiedUnix) &&
+      copy.verifiedUnix <= job.updatedUnix &&
+      coverageID(copy.receiptDigest) &&
+      copy.errorCode === undefined
+    );
+  return (
+    copy.verification === "NONE" &&
+    copy.verifiedUnix === 0 &&
+    copy.receiptDigest === undefined &&
+    copy.audit === undefined &&
+    (copy.state === "UNCONFIRMED"
+      ? copy.errorCode === undefined
+      : copy.state === "UNAVAILABLE" &&
+        typeof copy.errorCode === "string" &&
+        /^[A-Z0-9_]{1,48}$/.test(copy.errorCode))
+  );
+}
+
+function validExternalCopies(report) {
+  if (/^outpost-management-report-view-[1-4]$/.test(report.format))
+    return report.externalState === undefined && report.externalCopies === undefined;
+  const { externalCopies: copies = [] } = report;
+  if (
+    report.externalState !== "OBSERVED" ||
+    !Array.isArray(copies) ||
+    copies.length > 4096 ||
+    !coverageTime(report.observedUnix) ||
+    !["CURRENT", "STALE"].includes(report.state)
+  )
+    return false;
+  const history = report.format === historyView;
+  const uploads = new Map();
+  const operations = new Set();
+  for (const job of report.jobs) {
+    if (!coverageID(job?.operationId) || operations.has(job.operationId)) return false;
+    operations.add(job.operationId);
+    if (job.kind !== "UPLOAD") continue;
+    if (
+      job.domain !== report.domain ||
+      !coverageID(job.generation) ||
+      !coverageTime(job.updatedUnix) ||
+      job.updatedUnix > report.observedUnix
+    )
+      return false;
+    uploads.set(job.operationId, job);
+  }
+  if (copies.length !== uploads.size) return false;
+  const audited = new Set();
+  const targets = new Set();
+  const generations = new Set();
+  for (const copy of copies) {
+    const job = uploads.get(copy?.operationId);
+    if (
+      !job ||
+      job.generation !== copy.generation ||
+      !coverageID(copy.target) ||
+      Object.keys(copy).some((key) => !copyFields.has(key)) ||
+      !validUploadReceipt(copy, job)
+    )
+      return false;
+    uploads.delete(copy.operationId);
+    // The scheduler excludes repairs, which are indistinguishable from normal
+    // uploads here. Bind the audit to its exact operation, never infer a winner.
+    if (copy.audit === undefined) continue;
+    const pair = copy.target + "/" + copy.generation;
+    if (
+      job.phase !== "COMPLETE" ||
+      !validExternalAudit(copy, report) ||
+      audited.has(pair) ||
+      (!history && targets.has(copy.target))
+    )
+      return false;
+    audited.add(pair);
+    targets.add(copy.target);
+    generations.add(copy.generation);
+    if (targets.size > 128 || (history && (generations.size > 16 || audited.size > 2048)))
+      return false;
+  }
+  if (!history) return report.format !== "outpost-management-report-view-6" || audited.size > 0;
+  return audited.size > targets.size;
+}
+
+function historyMatchesPolicy(report, policy) {
+  if (
+    !policy ||
+    policy.configurationState !== "ACTIVE" ||
+    policy.configurationRevision !== report.configurationRevision ||
+    !Array.isArray(policy.placement?.cloudEdges) ||
+    report.inventoryState !== "OBSERVED"
+  )
+    return false;
+  const targets = new Set(
+    policy.placement.cloudEdges.filter((e) => e?.node === report.node).map((e) => e.target),
+  );
+  const complete = new Map();
+  for (const g of report.generations) {
+    if (g.target !== report.node || g.status !== "COMPLETE" || g.metadataState) continue;
+    if (!coverageID(g.generation) || !positiveInteger(g.sequence) || complete.has(g.sequence))
+      return false;
+    complete.set(g.sequence, g.generation);
+  }
+  // The service knows the configured window. The UI can enforce its maximum.
+  const recent = new Set(
+    [...complete.keys()]
+      .sort((a, b) => b - a)
+      .slice(0, 16)
+      .map((seq) => complete.get(seq)),
+  );
+  return report.externalCopies.every(
+    (c) => !c.audit || (targets.has(c.target) && recent.has(c.generation)),
+  );
+}
+
 function validExternalAudit(copy, report) {
   const a = copy.audit;
   return (
-    /^outpost-management-report-view-[6789]$/.test(report.format) &&
+    report.format !== "outpost-management-report-view-5" &&
     copy.state === "OBSERVED_COMPLETE" &&
     a &&
+    Object.keys(a).length === 4 &&
     externalAuditLabels.has(a.state) &&
-    [a.observedUnix, a.finishedUnix, a.expiresUnix].every(Number.isSafeInteger) &&
-    a.observedUnix > 0 &&
+    [a.observedUnix, a.finishedUnix, a.expiresUnix].every(coverageTime) &&
     a.observedUnix >= copy.verifiedUnix &&
     a.finishedUnix >= a.observedUnix &&
     a.finishedUnix <= report.observedUnix &&
@@ -3106,64 +3242,110 @@ function validExternalAudit(copy, report) {
   );
 }
 
-function externalAuditLabel(audit, report) {
-  if (!audit) return tr("unknown");
-  const state = tr(externalAuditLabels.get(audit.state));
-  const stale = report.state === "STALE" || Date.now() >= audit.expiresUnix * 1000;
-  return stale ? `${tr("auditStale")} · ${state}` : state;
+function historicalAudits(report) {
+  return (
+    report.state !== "CURRENT" ||
+    state.reportIssue ||
+    !state.policy ||
+    state.policy.configurationState !== "ACTIVE" ||
+    (supportsCapacity(report) &&
+      state.policy.configurationRevision !== report.configurationRevision)
+  );
+}
+
+// Update only the visible cells, preserving the current page and keyboard focus.
+let auditTimer;
+function refreshAuditTimes() {
+  clearTimeout(auditTimer);
+  const report = state.report;
+  if (!report) return;
+  const now = Date.now();
+  let next = Infinity;
+  for (const cell of $("external-copies").querySelectorAll("[data-audit-expires]")) {
+    const expires = Number(cell.dataset.auditExpires) * 1000;
+    if (historicalAudits(report) || expires <= now || expires <= report.observedUnix * 1000) {
+      cell.textContent = `${tr("auditStale")} · ${cell.textContent}`;
+      delete cell.dataset.auditExpires;
+    } else next = Math.min(next, expires);
+  }
+  if (Number.isFinite(next))
+    auditTimer = setTimeout(refreshAuditTimes, Math.min(next - now, 2147483647));
 }
 
 function renderExternalCopies() {
+  clearTimeout(auditTimer);
   const report = state.report;
-  const supported = report?.externalState === "OBSERVED";
-  $("external-state").textContent = supported ? tr("externalHelp") : tr("externalUnknown");
+  const supported = report?.externalState === "OBSERVED" && state.reportIssue !== "missing";
+  const history = supported && report.format === historyView;
+  const help = $("external-state");
+  help.textContent = supported ? tr("externalHelp") : tr("externalUnknown");
+  if (history) {
+    help.append(" " + tr("externalHistory"));
+    if (historicalAudits(report)) help.prepend(tr("externalHistorical") + " ");
+  }
   const desired = new Set((state.policy?.targets || []).map((t) => t.id));
-  const observations = supported ? report.externalCopies || [] : [];
+  const observations = supported ? [...(report.externalCopies || [])] : [];
+  const local = new Map();
+  if (history) {
+    // A generation may have left this node. Never infer its order from a receipt time.
+    for (const g of report.generations)
+      if (g.target === report.node && coverageID(g.generation) && positiveInteger(g.sequence))
+        local.set(g.generation, local.has(g.generation) ? null : g);
+    const sequence = (c) => local.get(c.generation)?.sequence || 0;
+    observations.sort(
+      (a, b) =>
+        a.target.localeCompare(b.target) ||
+        sequence(b) - sequence(a) ||
+        a.generation.localeCompare(b.generation) ||
+        Number(Boolean(b.audit)) - Number(Boolean(a.audit)),
+    );
+  }
   const seen = new Set(observations.map((c) => c.target));
-  const rows = observations.map((c) => [
-    c.target,
-    c.generation,
-    c.state === "OBSERVED_COMPLETE"
-      ? tr("observedComplete")
-      : c.state === "UNCONFIRMED"
-        ? tr("unconfirmedCopy")
-        : label(c.state),
-    label(c.verification),
-    date(c.verifiedUnix),
-    c.operationId,
-    desired.has(c.target) ? tr("currentAssignment") : tr("historicalAssignment"),
-    c.errorCode || "-",
-    externalAuditLabel(c.audit, report),
-    date(c.audit?.observedUnix),
-  ]);
-  for (const target of desired)
-    if (!seen.has(target))
-      rows.push([
-        target,
-        null,
-        tr("unknown"),
-        tr("unknown"),
-        tr("unknown"),
-        null,
-        tr("currentAssignment"),
-        "-",
-        tr("unknown"),
-        tr("unknown"),
-      ]);
+  for (const target of desired) if (!seen.has(target)) observations.push({ target });
+  const rows = observations.map((c) => {
+    const generation = local.get(c.generation);
+    const status =
+      c.state === "OBSERVED_COMPLETE"
+        ? tr("observedComplete")
+        : c.state === "UNCONFIRMED"
+          ? tr("unconfirmedCopy")
+          : c.state
+            ? label(c.state)
+            : tr("unknown");
+    const audit = [
+      (cell) => {
+        if (!c.audit) return tr("unknown");
+        cell.dataset.auditExpires = c.audit.expiresUnix;
+        return tr(externalAuditLabels.get(c.audit.state));
+      },
+      () => date(c.audit?.observedUnix),
+    ];
+    const receipt = [
+      status,
+      c.verification ? label(c.verification) : tr("unknown"),
+      () => date(c.verifiedUnix),
+      c.operationId,
+      desired.has(c.target) ? tr("currentAssignment") : tr("historicalAssignment"),
+      c.errorCode || "-",
+    ];
+    return [
+      c.target,
+      generation ? generationLabel(generation) : c.generation,
+      ...(history ? [...audit, ...receipt] : [...receipt, ...audit]),
+    ];
+  });
+  const audit = ["externalAudit", "externalAuditObserved"];
+  const receipt = [
+    history ? "externalReceipt" : "status",
+    "verification",
+    "verified",
+    "operationId",
+    "assignment",
+    "error",
+  ];
   table(
     $("external-copies"),
-    [
-      "target",
-      "generation",
-      "status",
-      "verification",
-      "verified",
-      "operationId",
-      "assignment",
-      "error",
-      "externalAudit",
-      "externalAuditObserved",
-    ],
+    ["target", "generation", ...(history ? [...audit, ...receipt] : [...receipt, ...audit])],
     rows,
   );
 }
@@ -3562,7 +3744,7 @@ function commandCapability(policy, kind) {
 // Keep the two individual actions separate from the optional job field.
 // An empty job means the entire domain, which is never a restore fallback.
 const restoreView = "outpost-management-report-view-8";
-const supportsRestoreControl = (r) => r?.format === restoreView || r?.format === capacityView;
+const supportsRestoreControl = (r) => r?.format === restoreView || supportsCapacity(r);
 const restoreLabels = new Map([
   ["AVAILABLE", "restoreAvailable"],
   ["PAUSING", "restorePausing"],
@@ -3580,9 +3762,7 @@ function validRestoreControls(r) {
     !coverageID(r.documentDigest) ||
     !coverageTime(r.observedUnix) ||
     !["CURRENT", "STALE"].includes(r.state) ||
-    r.externalState !== "OBSERVED" ||
-    (Array.isArray(r.externalCopies) &&
-      r.externalCopies.filter((c) => c?.audit !== undefined).length > 128)
+    r.externalState !== "OBSERVED"
   )
     return false;
   const seen = new Set();
@@ -3616,7 +3796,7 @@ function validRestoreControls(r) {
       return false;
     hasControl = true;
   }
-  return hasControl || r.format === capacityView;
+  return hasControl || supportsCapacity(r);
 }
 function restoreAction() {
   const value = $("kind").value;

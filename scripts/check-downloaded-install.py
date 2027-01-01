@@ -92,7 +92,7 @@ def unpack_download(selection, metadata, artifact, output):
 READ_RANGES = {
     "workerRead": ("worker", 1, 4), "configRead": ("control", 1, 2),
     "ingressRegistryRead": ("ingress-registry", 1, 2), "fileKitRead": ("filekit", 1, 2),
-    "managementReportRead": ("management-report", 1, 9),
+    "managementReportRead": ("management-report", 1, 10),
     "replicaStateRead": ("replica-state", 2, 6),
 }
 FORMAT_KEYS = {

@@ -37,7 +37,7 @@ Run `outpost version` from the verified installation. Check `revision` separatel
 
 Each `Read` array lists formats the corresponding reader accepts subject to its normal validation. A single identifier names a base format or profile. For example, `worker` identifies version 2 while `workerRead` includes versions 1 through 4. An older reader may reject data written by this candidate.
 
-`managementReportRead` lists signed node report formats 1 through 9 in order. Upgrade the management service and offline snapshot readers first. Verify their lists with `outpost version` before upgrading workers. Peer discovery can emit v7. A pending restore with [individual controls](trusted-recovery.md#pause-one-restore) requires at least v8. A measured space shortfall on a blocked peer job requires v9. Set `enablePeerCapacityReport` only after all readers are ready. The writer still selects the older compatible format when these fields are absent. New controls also require a compatible command client and executor.
+`managementReportRead` lists signed node report formats 1 through 10 in order. Upgrade the management service and offline snapshot readers first. Verify their lists with `outpost version` before upgrading workers. Peer discovery can emit v7. A pending restore with [individual controls](trusted-recovery.md#pause-one-restore) requires at least v8. A measured space shortfall on a blocked peer job requires v9 or later. Two scheduled audit results for different generations on one target require v10. Set `enablePeerCapacityReport` and `enableExternalHistoryReport` only after all readers are ready. The worker selects the earliest compatible format. Clearing an option does not convert queued reports. New controls also require a compatible command client and executor.
 
 Before rollback, check that the earlier readers support the reports in worker queues, the management registry and retained snapshots. Acknowledging a pending report can leave a copy in the registry. If compatibility is unknown or a newer format is present that the earlier build cannot read, keep a compatible reader. Preserve the queue, sequence and original signed bytes for retry.
 
@@ -68,7 +68,8 @@ For paired checks on Linux, set `OUTPOST_PREVIOUS_CLI`, `OUTPOST_PREVIOUS_V7_CLI
     "outpost-management-report-6",
     "outpost-management-report-7",
     "outpost-management-report-8",
-    "outpost-management-report-9"
+    "outpost-management-report-9",
+    "outpost-management-report-10"
   ],
   "managementService": "outpost-management-service-1",
   "managementSnapshot": "outpost-management-snapshot-1",
