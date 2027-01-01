@@ -86,6 +86,7 @@ func (r *Registry) PreviewRetentionCoverage(ctx context.Context, p Principal, te
 	out = RetentionCoverage{Format: "outpost-retention-coverage-1", Tenant: tenant, Domain: domain, Repository: fence.Repository, Epoch: fence.Epoch, RegistryRevision: state.Revision, EvaluatedUnix: now.Unix(), MinimumCopies: input.MinimumCopies, Authorization: "NONE", Generations: make([]RetentionGenerationCoverage, len(input.Generations))}
 	positions := make(map[string]int, len(input.Generations))
 	seen := make(map[string]Generation, len(input.Generations))
+	var expiresUnix int64
 	for i, gen := range input.Generations {
 		positions[gen] = i
 		out.Generations[i] = RetentionGenerationCoverage{Generation: gen, State: "INSUFFICIENT_EVIDENCE", Witnesses: []RetentionWitness{}}
@@ -97,14 +98,19 @@ func (r *Registry) PreviewRetentionCoverage(ctx context.Context, p Principal, te
 		if slices.Contains(input.RetiringNodes, node) {
 			continue
 		}
-		report, pointer, minimumVerified, ok := r.retentionReport(ctx, state, node, domain, fence, now, maxAge)
+		report, pointer, window, ok := r.retentionReport(ctx, state, node, domain, now, maxAge)
 		if !ok {
 			continue
 		}
 		for _, gen := range report.Generations {
 			pos, wanted := positions[gen.Generation]
-			if !wanted || gen.Target != node || gen.Status != "COMPLETE" || gen.MetadataState != "" || !gen.Pinned || gen.Verification != "CIPHERTEXT" || gen.VerifiedUnix < max(minimumVerified, gen.CreatedUnix) {
+			if !wanted || gen.Target != node || gen.Status != "COMPLETE" || gen.MetadataState != "" || !gen.Pinned || gen.Verification != "CIPHERTEXT" || gen.VerifiedUnix < max(window.cutoff, gen.CreatedUnix) {
 				continue
+			}
+			// A fresh report does not renew the original ciphertext check.
+			until := min(window.expiresUnix, gen.VerifiedUnix+window.maxAgeSeconds+1)
+			if expiresUnix == 0 || until < expiresUnix {
+				expiresUnix = until
 			}
 			result := &out.Generations[pos]
 			if previous, exists := seen[gen.Generation]; exists && (previous.Sequence != gen.Sequence || previous.CreatedUnix != gen.CreatedUnix || previous.Objects != gen.Objects) {
@@ -123,15 +129,46 @@ func (r *Registry) PreviewRetentionCoverage(ctx context.Context, p Principal, te
 	if e != nil {
 		return RetentionCoverage{}, e
 	}
+	out.EvaluatedUnix = time.Now().Unix()
+	if !safe(out.RegistryRevision) || !safe(out.Epoch) || out.RegistryRevision == 0 || out.Epoch == 0 ||
+		!validTime(out.EvaluatedUnix) || out.EvaluatedUnix < now.Unix() || expiresUnix != 0 && out.EvaluatedUnix >= expiresUnix {
+		return RetentionCoverage{}, ErrUnavailable
+	}
 	return out, nil
 }
 
-func (r *Registry) retentionReport(ctx context.Context, s registryState, node, domain string, fence domainFence, now time.Time, maxAge time.Duration) (Report, reportPointer, int64, bool) {
-	enrollment, cfg, d, ok := r.retentionHolder(ctx, s, node, domain, fence, now)
+// Retention previews and unsigned drafts require a settled, currently active
+// policy. Registration and dispatch have separate admission rules.
+func (r *Registry) retentionWitnessPolicy(ctx context.Context, s registryState, node, domain string, now time.Time) (coveragePolicy, bool) {
+	p, err := r.coveragePolicy(ctx, s, node, domain, now)
+	return p, err == nil && p.enrollment.Class == "trusted" && p.cfg.Active(now) == nil &&
+		slices.Contains(p.domain.Placement.Holders, node)
+}
+
+type retentionWindow struct {
+	cutoff        int64
+	expiresUnix   int64
+	maxAgeSeconds int64
+}
+
+func (r *Registry) retentionReport(ctx context.Context, s registryState, node, domain string, now time.Time, maxAge time.Duration) (Report, reportPointer, retentionWindow, bool) {
+	p, ok := r.retentionWitnessPolicy(ctx, s, node, domain, now)
 	if !ok {
-		return Report{}, reportPointer{}, 0, false
+		return Report{}, reportPointer{}, retentionWindow{}, false
 	}
-	return r.retainedHolderReport(s, enrollment, cfg, d, now, maxAge)
+	if seconds := p.domain.PeerReadbackMaxAgeSeconds; seconds > 0 {
+		maxAge = min(maxAge, time.Duration(seconds)*time.Second)
+	}
+	report, pointer, cutoff, ok := r.retainedHolderReport(s, p.enrollment, p.cfg, p.domain, now, maxAge)
+	cutoff = max(cutoff, p.enrollment.NotBefore)
+	if !ok || report.ObservedUnix < cutoff {
+		return Report{}, reportPointer{}, retentionWindow{}, false
+	}
+	// Age limits include the cutoff second. Enrollment and domain deadlines
+	// are already exclusive, and the domain cannot outlive its configuration.
+	age := int64(maxAge / time.Second)
+	until := min(p.enrollment.ExpiresUnix, p.cfg.DomainDeadlineUnix(domain), report.ObservedUnix+age+1)
+	return report, pointer, retentionWindow{cutoff: cutoff, expiresUnix: until, maxAgeSeconds: age}, true
 }
 
 func (r *Registry) retainedHolderReport(s registryState, enrollment Enrollment, cfg control.Config, d control.Domain, now time.Time, maxAge time.Duration) (Report, reportPointer, int64, bool) {

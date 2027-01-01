@@ -194,6 +194,12 @@ In `outpost-management-generation-coverage-1`, `assigned` counts all configured 
 
 The preview counts distinct, currently enrolled trusted holders outside the retirement set. Their signed reports must match the current owner configuration and repository epoch, show an explicit pin and a complete copy, and carry a fresh ciphertext verification time. The response lists the signed report digest and original observation and verification times. Matching evidence can meet the requested threshold, while missing evidence and conflicting catalog observations are shown separately. The response always carries `authorization: NONE`. Actual retention requires separate admission and pins that remain in force during execution. Physical failure-domain independence and external copies are outside this preview.
 
+The `DomainPolicy` view exposes `retirementMinimumCopies` only for a configured minimum (1-8). The owner and operator panel fixes the requested threshold to that value and excludes the selected node. The API also supports exploratory thresholds. Neither changes the signed minimum for a removal.
+
+Keep the JSON body within 8192 bytes. Each holder must have an active enrollment, matching trusted placement and active domain authority. Unsettled enrollment and configuration changes disqualify that holder. Apply the tighter of the service age limit and a configured peer readback window to the observation and the original ciphertext check independently. Publishing a new report cannot refresh an old verification. A change of registry revision or expiry of evidence during evaluation invalidates the response. Resolve a conflict or refresh the inputs and evaluate again.
+
+A draft based on a signed hold requires a current, settled holder and a fresh report of the held generation. Its durable hold proof remains separate from the preview's ciphertext evidence.
+
 #### Protect a surviving generation on a holder
 
 Prepare an `outpost-retention-protection-1` grant with `node`, `domain`, `repository`, `epoch`, `operationId`, `generation`, `action: HOLD` and a validity window (`notBefore`, `expiresUnix` in Unix seconds, up to 24 hours). Sign it with `outpost retention-protection-sign --key PRIVATE_MAINTENANCE_KEY --input PRIVATE_GRANT --output NEW_SIGNED_GRANT`. Apply it on the stopped trusted holder with `outpost replica-retention-protect --bootstrap FILE --domain ID --input SIGNED_GRANT`.

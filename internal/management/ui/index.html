@@ -124,6 +124,35 @@
           <p id="coverage-summary" role="status" aria-atomic="true"></p>
           <div id="coverage-results"></div>
         </form>
+        <form id="survival" aria-labelledby="survival-title" hidden>
+          <h3 id="survival-title" data-retention="survivalHeading">
+            Copies after excluding this node
+          </h3>
+          <p data-retention="survivalHelp">
+            Choose the generations and other trusted holders to check. Only complete, pinned copies
+            with a recent ciphertext check count. This check grants no permission to delete or
+            release a copy.
+          </p>
+          <div id="survival-scope"></div>
+          <div id="survival-inputs" hidden>
+            <fieldset>
+              <legend data-retention="survivalHolders">Other trusted holders (up to 7)</legend>
+              <div id="survival-holders"></div>
+            </fieldset>
+            <fieldset>
+              <legend data-retention="survivalGenerations">
+                Generations on this node (up to 64)
+              </legend>
+              <div id="survival-generations"></div>
+            </fieldset>
+            <button type="submit" id="survival-check" data-retention="survivalSubmit">
+              Check remaining copies
+            </button>
+          </div>
+          <p id="survival-message" aria-atomic="true" role="status"></p>
+          <div id="survival-results"></div>
+        </form>
+
         <h3 data-i18n="externalCopies">External target observations</h3>
         <p id="external-state" class="muted"></p>
         <div id="external-copies"></div>

@@ -1,4 +1,81 @@
 const messages = {
+  survivalHeading: ["Copies after excluding this node", "Копии без выбранной ноды"],
+  survivalHelp: [
+    "Choose the generations and other trusted holders to check. Only complete, pinned copies with a recent ciphertext check count. This check grants no permission to delete or release a copy.",
+    "Выберите поколения и другие доверенные ноды. Учитываются полные закреплённые копии со свежей проверкой шифротекста. Проверка не разрешает удалять копии или снимать закрепление.",
+  ],
+  survivalHolders: ["Other trusted holders (up to 7)", "Другие доверенные ноды (до 7)"],
+  survivalGenerations: ["Generations on this node (up to 64)", "Поколения на этой ноде (до 64)"],
+  survivalSubmit: ["Check remaining copies", "Проверить оставшиеся копии"],
+  survivalExcluded: ["Excluded node", "Исключённая нода"],
+  survivalMinimum: ["Minimum in the signed policy", "Минимум по подписанной политике"],
+  survivalNoPolicy: [
+    "No minimum for removing generations is set in this policy. The check is unavailable.",
+    "В политике не задан минимум для вывода поколений. Проверка недоступна.",
+  ],
+  survivalNoHistory: [
+    "No complete local generations were reported for this node.",
+    "В отчёте этой ноды нет полных локальных поколений.",
+  ],
+  survivalNoHolders: [
+    "The policy lists no other trusted holders for this domain.",
+    "В политике домена нет других доверенных нод для хранения копий.",
+  ],
+  survivalStale: [
+    "Refresh the policy and the selected node’s inventory before checking the other copies.",
+    "Перед проверкой других копий обновите политику и опись выбранной ноды.",
+  ],
+  survivalSelect: [
+    "Choose 1 to 7 other holders and 1 to 64 generations.",
+    "Выберите от 1 до 7 других нод и от 1 до 64 поколений.",
+  ],
+  survivalStaging: [
+    "Checking the selected holders and the current policy…",
+    "Идёт проверка выбранных нод и действующей политики…",
+  ],
+  survivalRead: [
+    "Check complete. The result describes the observation time only.",
+    "Проверка завершена. Результат относится к моменту наблюдения.",
+  ],
+  survivalMissing: [
+    "The registry cannot confirm a current observation. Refresh and retry.",
+    "Реестр не смог подтвердить актуальность наблюдения. Обновите данные и повторите проверку.",
+  ],
+  survivalChanged: [
+    "The policy or evidence changed. Refresh before checking again.",
+    "Политика или подтверждения изменились. Обновите данные перед повторной проверкой.",
+  ],
+  survivalFailed: [
+    "The result does not match the selected generations or policy. Refresh and retry.",
+    "Ответ не соответствует выбранным поколениям или политике. Обновите данные и повторите проверку.",
+  ],
+  survivalDenied: ["Access to this check was denied.", "Нет прав на эту проверку."],
+  survivalOffline: [
+    "The service is unreachable. The remaining copies are unknown.",
+    "Сервис недоступен. Число оставшихся копий неизвестно.",
+  ],
+  survivalTime: ["Checked at", "Время проверки"],
+  survivalRevision: ["Registry revision", "Ревизия реестра"],
+  survivalReport: ["Signed report digest", "Хеш подписанного отчёта"],
+  survivalReportTime: ["Reported at", "Время отчёта"],
+  survivalReportSequence: ["Report sequence", "Номер отчёта"],
+  survivalConfig: ["Holder policy revision", "Ревизия политики ноды"],
+  survivalVerified: ["Ciphertext checked at", "Время проверки шифротекста"],
+  survivalHolder: ["Trusted holder", "Доверенная нода"],
+  survivalCount: ["Holders with evidence", "Нод с подтверждениями"],
+  survivalInfo: ["Show holder reports", "Показать отчёты нод"],
+  survivalNoEvidence: [
+    "No qualifying report. The copy may still exist.",
+    "Подходящих отчётов нет. Копия может существовать.",
+  ],
+  OBSERVED_MINIMUM_MET: ["Minimum observed", "Минимум подтверждён"],
+  INSUFFICIENT_EVIDENCE: ["Insufficient evidence", "Недостаточно подтверждений"],
+  CONFLICTING_EVIDENCE: [
+    "Conflicting reports. Do not rely on the count.",
+    "Отчёты противоречат друг другу. На число копий полагаться нельзя.",
+  ],
+
+  survivalGeneration: ["Generation", "Поколение"],
   selectionTitle: ["Prepare a step offline", "Подготовить шаг вне браузера"],
   selectionHint: [
     "Choose a command for the selected node. Save the private selection file in a protected folder. Combine it with a separately signed grant or permit using retention-step-build. This download sends no command.",
@@ -499,6 +576,95 @@ export function retentionOptions(status, steps, policy, selected, nowUnix) {
   return options;
 }
 
+// A retention preview is an observation, even if every generation meets the
+// minimum. Validate the returned scope and the exact set of requested rows.
+function checkSurvival(data, s, policy, request) {
+  indexBody(data, s, "outpost-retention-coverage-1");
+  const exact = (entry, keys) =>
+    entry &&
+    typeof entry === "object" &&
+    !Array.isArray(entry) &&
+    Object.keys(entry).length === keys.length &&
+    keys.every((k) => Object.hasOwn(entry, k));
+  check(
+    exact(data, [
+      "format",
+      "authorization",
+      "tenant",
+      "domain",
+      "repository",
+      "epoch",
+      "registryRevision",
+      "minimumCopies",
+      "evaluatedUnix",
+      "generations",
+    ]) &&
+      id(data.repository) &&
+      data.repository === policy.repository &&
+      positive(data.epoch) &&
+      data.epoch === policy.writerEpoch &&
+      positive(data.registryRevision) &&
+      instant(data.evaluatedUnix) &&
+      data.minimumCopies === request.minimumCopies &&
+      bounded(data.generations, 64) &&
+      data.generations.length === request.generations.length,
+  );
+  const reports = new Map(),
+    digests = new Set();
+  for (const [i, row] of data.generations.entries()) {
+    check(
+      exact(row, ["generation", "state", "witnesses"]) &&
+        row.generation === request.generations[i] &&
+        bounded(row.witnesses, 7),
+    );
+    const n = row.witnesses.length;
+    check(
+      row.state === "CONFLICTING_EVIDENCE"
+        ? n >= 2
+        : row.state ===
+            (n >= request.minimumCopies ? "OBSERVED_MINIMUM_MET" : "INSUFFICIENT_EVIDENCE"),
+    );
+    let previous = "";
+    for (const w of row.witnesses) {
+      check(
+        exact(w, [
+          "node",
+          "reportDigest",
+          "reportSequence",
+          "observedUnix",
+          "verifiedUnix",
+          "configurationRevision",
+        ]) &&
+          id(w.node) &&
+          w.node > previous &&
+          w.node !== s.node &&
+          request.nodes.includes(w.node) &&
+          id(w.reportDigest) &&
+          positive(w.reportSequence) &&
+          positive(w.configurationRevision) &&
+          instant(w.observedUnix) &&
+          instant(w.verifiedUnix) &&
+          w.verifiedUnix <= w.observedUnix &&
+          w.observedUnix <= data.evaluatedUnix,
+      );
+      previous = w.node;
+      const report = JSON.stringify([
+        w.reportDigest,
+        w.reportSequence,
+        w.observedUnix,
+        w.configurationRevision,
+      ]);
+      if (reports.has(w.node)) check(reports.get(w.node) === report);
+      else {
+        check(!digests.has(w.reportDigest));
+        digests.add(w.reportDigest);
+        reports.set(w.node, report);
+      }
+    }
+  }
+  return data;
+}
+
 export function createRetentionPanel({
   api,
   scope,
@@ -506,6 +672,8 @@ export function createRetentionPanel({
   language,
   blocked,
   currentAuthority,
+  checkReport,
+  readDomainPolicy,
   journal,
   readRetentionStep,
   encodeRetentionInput,
@@ -877,7 +1045,310 @@ export function createRetentionPanel({
     if (v.outcome) feedback($("result"), v.outcome.key, v.outcome.ref);
     enable(v);
   }
+  const survival = document.getElementById("survival");
+  const field = (part) => document.getElementById("survival-" + part);
+  let snapshot = null;
+  function resetSurvival() {
+    snapshot?.pending?.abort();
+    snapshot = null;
+    survival.hidden = true;
+    for (const part of ["scope", "holders", "generations", "results", "message"])
+      field(part).replaceChildren();
+    field("message").dataset.state = "";
+    field("inputs").hidden = true;
+    field("check").disabled = true;
+  }
+  function options(part, items, max) {
+    const labels = items.map((value) => {
+      const label = element("label");
+      const input = element("input");
+      input.type = "checkbox";
+      input.value = value;
+      input.checked = items.length <= max;
+      label.append(input, element("span", value));
+      return label;
+    });
+    field(part).replaceChildren(...labels);
+  }
+  function survivalChoice(part, allowed, max) {
+    const selected = Array.from(
+      field(part).querySelectorAll("input:checked"),
+      (input) => input.value,
+    );
+    return selected.length <= max && ids(selected) && selected.every((x) => allowed.has(x))
+      ? selected
+      : null;
+  }
+  function survivalRequest(v) {
+    const holders = survivalChoice("holders", v.holders, 7),
+      generations = survivalChoice("generations", v.generations, 64);
+    if (!holders || !generations) return null;
+    return {
+      format: "outpost-retention-coverage-request-1",
+      nodes: [v.s.node, ...holders].sort(),
+      retiringNodes: [v.s.node],
+      generations,
+      minimumCopies: v.policy.retirementMinimumCopies,
+    };
+  }
+  function survivalIdentity(s) {
+    const p = state.policy,
+      u = state.session;
+    return (
+      !state.loading &&
+      id(u?.actor) &&
+      id(s.node) &&
+      id(s.tenant) &&
+      id(s.domain) &&
+      u.roles.some((role) => role === "owner" || role === "operator") &&
+      u.scopes.some((x) => x.tenant === s.tenant && x.domain === s.domain) &&
+      p?.node === s.node &&
+      p.domain === s.domain &&
+      p.tenant === s.tenant &&
+      Array.isArray(p.placement?.holders) &&
+      p.placement.holders.includes(s.node) &&
+      p.nodes.some((x) => x.id === s.node && x.class === "trusted")
+    );
+  }
+  function sameSelection(v) {
+    const s = scope();
+    return (
+      snapshot === v &&
+      survivalIdentity(s) &&
+      v.s.tenant === s.tenant &&
+      v.s.domain === s.domain &&
+      v.s.node === s.node &&
+      v.actor === state.session.actor &&
+      v.epoch === state.epoch &&
+      v.policy === state.policy &&
+      v.report === state.report &&
+      v.issue === state.reportIssue
+    );
+  }
+  function readable(v) {
+    const p = v.policy,
+      r = v.report;
+    return (
+      !blocked() &&
+      !v.issue &&
+      p.transferState === "ACTIVE" &&
+      id(p.configurationDigest) &&
+      positive(p.configurationRevision) &&
+      r?.node === v.s.node &&
+      r.domain === v.s.domain &&
+      r.tenant === v.s.tenant &&
+      r.configurationRevision === p.configurationRevision &&
+      r.inventoryState === "OBSERVED" &&
+      r.state === "CURRENT" &&
+      Array.isArray(r.generations)
+    );
+  }
+  function renderSurvival(v) {
+    const target = field("results"),
+      status = field("message");
+    const enabled = !v.reason && !!survivalRequest(v);
+    const message = v.reason || v.outcome || (enabled ? "" : "survivalSelect");
+    field("check").disabled = !!v.pending || !enabled;
+    field("inputs").hidden = !!v.reason;
+    status.dataset.state = message;
+    status.textContent = message ? tr(message) : "";
+    field("scope").replaceChildren();
+    const facts = [["survivalExcluded", v.s.node]];
+    if (v.reason !== "survivalNoPolicy")
+      facts.push(["survivalMinimum", v.policy.retirementMinimumCopies]);
+    rows(field("scope"), facts);
+    const open = new Set(
+      Array.from(
+        target.querySelectorAll("article details[open]"),
+        (n) => n.parentElement.dataset.generation,
+      ),
+    );
+    target.replaceChildren();
+    if (!v.result) return;
+    rows(target, [
+      ["survivalTime", date(v.result.evaluatedUnix)],
+      ["survivalRevision", v.result.registryRevision],
+    ]);
+    for (const row of v.result.generations) {
+      const line = element("article");
+      line.dataset.generation = row.generation;
+      line.dataset.state = row.state;
+      line.dataset.count = String(row.witnesses.length);
+      line.append(element("h4", tr(row.state)));
+      rows(line, [
+        ["survivalGeneration", row.generation],
+        ["survivalCount", row.witnesses.length],
+      ]);
+      if (!row.witnesses.length) line.append(element("p", tr("survivalNoEvidence")));
+      else {
+        const detail = element("details");
+        detail.open = open.has(row.generation);
+        detail.append(element("summary", tr("survivalInfo")));
+        for (const w of row.witnesses)
+          rows(detail, [
+            ["survivalHolder", w.node],
+            ["survivalVerified", date(w.verifiedUnix)],
+            ["survivalReportTime", date(w.observedUnix)],
+            ["survivalConfig", w.configurationRevision],
+            ["survivalReportSequence", w.reportSequence],
+            ["survivalReport", w.reportDigest],
+          ]);
+        line.append(detail);
+      }
+      target.append(line);
+    }
+  }
+  function syncSurvival() {
+    const s = scope(),
+      policy = state.policy,
+      report = state.report;
+    if (!survivalIdentity(s)) return resetSurvival();
+    for (const n of survival.querySelectorAll("[data-retention]"))
+      n.textContent = tr(n.dataset.retention);
+    if (snapshot && sameSelection(snapshot) && !snapshot.reason && readable(snapshot))
+      return renderSurvival(snapshot);
+    resetSurvival();
+    survival.hidden = false;
+    const v = (snapshot = {
+      s,
+      policy,
+      report,
+      epoch: state.epoch,
+      actor: state.session.actor,
+      issue: state.reportIssue,
+    });
+    if (!positive(policy.retirementMinimumCopies) || policy.retirementMinimumCopies > 8)
+      v.reason = "survivalNoPolicy";
+    else if (!readable(v)) v.reason = "survivalStale";
+    else {
+      const holders = policy.nodes
+        .filter(
+          (n) =>
+            n.class === "trusted" && policy.placement.holders.includes(n.id) && n.id !== s.node,
+        )
+        .map((n) => n.id)
+        .sort();
+      const generations = report.generations
+        .filter((g) => g.target === s.node && g.status === "COMPLETE" && !g.metadataState)
+        .map((g) => g.generation)
+        .sort();
+      v.holders = new Set(holders);
+      v.generations = new Set(generations);
+      if (!holders.length) v.reason = "survivalNoHolders";
+      else if (!generations.length) v.reason = "survivalNoHistory";
+      else if (
+        !holders.every(id) ||
+        !generations.every(id) ||
+        v.holders.size !== holders.length ||
+        v.generations.size !== generations.length
+      )
+        v.reason = "survivalStale";
+      else {
+        options("holders", holders, 7);
+        options("generations", generations, 64);
+      }
+    }
+    renderSurvival(v);
+  }
+  function changeSurvival() {
+    const v = snapshot;
+    if (!v || !sameSelection(v) || !readable(v)) return syncSurvival();
+    v.pending?.abort();
+    v.pending = v.outcome = v.result = null;
+    renderSurvival(v);
+  }
+  async function submitSurvival(event) {
+    event.preventDefault();
+    const v = snapshot;
+    if (!v || v.reason || v.pending || !sameSelection(v) || !readable(v)) return syncSurvival();
+    const request = survivalRequest(v);
+    if (!request) return changeSurvival();
+    const controller = new AbortController(),
+      { signal } = controller;
+    v.pending = controller;
+    v.result = null;
+    v.outcome = "survivalStaging";
+    renderSurvival(v);
+    const active = () =>
+      v.pending === controller &&
+      !signal.aborted &&
+      sameSelection(v) &&
+      readable(v) &&
+      JSON.stringify(request) === JSON.stringify(survivalRequest(v));
+    const s = v.s;
+    const authority = () =>
+      currentAuthority(
+        { ...s, actor: v.actor, type: "retention-coverage", accessDomains: [s.domain] },
+        signal,
+      );
+    try {
+      await authority();
+      if (!active()) return;
+      const reply = await api(`/api/v1/tenants/${s.tenant}/domains/${s.domain}/retention/preview`, {
+        method: "POST",
+        body: request,
+        signal,
+      });
+      if (!active()) return;
+      const result = checkSurvival(reply, s, v.policy, request);
+      const policy = await readDomainPolicy(s, signal);
+      if (!active()) return;
+      if (
+        policy.configurationDigest !== v.policy.configurationDigest ||
+        policy.configurationRevision !== v.policy.configurationRevision ||
+        policy.retirementMinimumCopies !== v.policy.retirementMinimumCopies ||
+        policy.configurationState !== "ACTIVE" ||
+        policy.transferState !== "ACTIVE" ||
+        policy.repository !== v.policy.repository ||
+        policy.writerEpoch !== v.policy.writerEpoch
+      )
+        throw new Error("CONFLICT");
+      const latest = await api(
+        `/api/v1/tenants/${s.tenant}/nodes/${s.node}/domains/${s.domain}/report`,
+        { signal },
+      );
+      if (!active()) return;
+      checkReport(latest, s, policy);
+      if (
+        latest.state !== "CURRENT" ||
+        latest.inventoryState !== "OBSERVED" ||
+        !id(latest.documentDigest) ||
+        latest.documentDigest !== v.report.documentDigest ||
+        latest.configurationRevision !== policy.configurationRevision
+      )
+        throw new Error("CONFLICT");
+      await authority();
+      if (!active()) return;
+      v.result = result;
+      v.outcome = "survivalRead";
+    } catch (error) {
+      if (!active()) return;
+      v.outcome =
+        {
+          DENIED: "survivalDenied",
+          UNAVAILABLE: "survivalMissing",
+          BUSY: "survivalMissing",
+          CONFLICT: "survivalChanged",
+          OFFLINE: "survivalOffline",
+        }[error.message] || "survivalFailed";
+    } finally {
+      if (snapshot === v && v.pending === controller) {
+        const current = active();
+        v.pending = null;
+        if (current) renderSurvival(v);
+        else if (sameSelection(v) && readable(v)) changeSurvival();
+        else syncSurvival();
+      }
+    }
+  }
+  survival.addEventListener("change", changeSurvival);
+  survival.addEventListener("submit", submitSurvival);
+  window.addEventListener("pagehide", resetSurvival);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) syncSurvival();
+  });
   function sync() {
+    syncSurvival();
     const enabled = permitted();
     if (!enabled || (view && !present(view))) clear();
     panel.hidden = !enabled;

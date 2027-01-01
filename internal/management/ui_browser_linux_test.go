@@ -231,6 +231,7 @@ func TestManagementBrowserFixture(t *testing.T) {
 	}
 	meta := map[string]any{"url": h.server.URL, "clients": clients, "tenant": f.e.Tenant, "node": f.e.Node, "domain": id("domain"), "otherDomain": id("second-domain"), "generation": id("generation"), "preset": id("browser-recovery-preset"), "config": config, "futureConfig": future, "observedUnix": view.ObservedUnix, "pendingCommand": pending, "cloudTarget": id("browser-cloud-target"), "pendingTarget": id("browser-pending-target"), "cloudVerifiedUnix": view.ObservedUnix - 300, "otherTarget": cfg.Targets[1].ID}
 	meta["maintenancePermit"], meta["maintenanceOperation"] = permit, operation
+	meta["retentionWitness"] = retentionWitnessBrowserFixture(t, dir)
 	meta["otherPermit"] = other
 	meta["routeConfig"] = routeConfig
 	meta["retainedVolume"] = retainedVolumeBrowserFixture(t, dir)

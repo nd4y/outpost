@@ -3070,7 +3070,8 @@
     "/api/v1/tenants/{tenant}/domains/{domain}/retention/preview": {
       "post": {
         "operationId": "retentionCoveragePreview",
-        "summary": "Preview trusted pinned copies surviving a proposed retirement",
+        "summary": "Check reported pins on trusted holders outside a proposed retirement",
+        "description": "An owner or operator with access to this tenant and domain can evaluate stored signed reports without contacting the nodes. This read-only operation creates no plan, pin, command or permission to delete data. It accepts no query parameters.",
         "x-required-roles": ["owner", "operator"],
         "parameters": [
           {
@@ -3100,6 +3101,7 @@
         ],
         "requestBody": {
           "required": true,
+          "description": "Send at most 8192 bytes of JSON.",
           "content": {
             "application/json": {
               "schema": {
@@ -3110,7 +3112,7 @@
         },
         "responses": {
           "200": {
-            "description": "Observed surviving coverage at one registry revision",
+            "description": "Coverage at one registry revision. Check the state of each generation, including when the request succeeds with missing or conflicting evidence.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3120,7 +3122,7 @@
             }
           },
           "400": {
-            "description": "Invalid bounded input",
+            "description": "Invalid request, including unsorted or duplicate IDs or a retiring node outside the supplied list",
             "content": {
               "application/json": {
                 "schema": {
@@ -3140,7 +3142,7 @@
             }
           },
           "404": {
-            "description": "Domain unavailable",
+            "description": "The domain is unavailable, the clock moved backwards or a witness expired during evaluation. Request a fresh preview.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5625,12 +5627,14 @@
       "RetentionCoverageRequest": {
         "type": "object",
         "additionalProperties": false,
+        "description": "Sort each of the three ID lists in strictly increasing lexicographic order.",
         "properties": {
           "format": {
             "const": "outpost-retention-coverage-request-1"
           },
           "nodes": {
             "type": "array",
+            "description": "The full list to consider, including all retiring nodes. The service evaluates only the nodes in this list.",
             "items": {
               "$ref": "#/components/schemas/ID"
             },
@@ -5640,6 +5644,7 @@
           },
           "retiringNodes": {
             "type": "array",
+            "description": "A nonempty subset of nodes. These nodes cannot contribute evidence for any requested generation. The subset may include every listed node.",
             "items": {
               "$ref": "#/components/schemas/ID"
             },
@@ -5649,6 +5654,7 @@
           },
           "generations": {
             "type": "array",
+            "description": "Exact generation IDs to evaluate independently.",
             "items": {
               "$ref": "#/components/schemas/ID"
             },
@@ -5658,6 +5664,7 @@
           },
           "minimumCopies": {
             "type": "integer",
+            "description": "Requested number of distinct surviving witnesses per generation. The request remains valid when fewer nodes can contribute.",
             "minimum": 1,
             "maximum": 8
           }
@@ -5667,6 +5674,7 @@
       "RetentionCoverage": {
         "type": "object",
         "additionalProperties": false,
+        "description": "A point-in-time observation of pinned copies. The service checks the registry revision again before returning. A witness describes a past verification and carries no guarantee of future availability.",
         "properties": {
           "format": {
             "const": "outpost-retention-coverage-1"
@@ -5682,15 +5690,19 @@
           },
           "epoch": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 9007199254740991
           },
           "registryRevision": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 9007199254740991
           },
           "evaluatedUnix": {
             "type": "integer",
-            "minimum": 1
+            "description": "Time in Unix seconds of the final witness freshness check.",
+            "minimum": 1,
+            "maximum": 1099511627776
           },
           "minimumCopies": {
             "type": "integer",
@@ -5702,6 +5714,8 @@
           },
           "generations": {
             "type": "array",
+            "description": "One result per requested generation, in request order.",
+            "uniqueItems": true,
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -5710,10 +5724,13 @@
                   "$ref": "#/components/schemas/ID"
                 },
                 "state": {
+                  "description": "OBSERVED_MINIMUM_MET means enough distinct witnesses agree. INSUFFICIENT_EVIDENCE means fewer than minimumCopies qualify. CONFLICTING_EVIDENCE takes precedence when witnesses disagree on the generation sequence, snapshot time or object count. The response retains the conflicting witnesses for inspection.",
                   "enum": ["OBSERVED_MINIMUM_MET", "INSUFFICIENT_EVIDENCE", "CONFLICTING_EVIDENCE"]
                 },
                 "witnesses": {
                   "type": "array",
+                  "description": "At most one entry per non-retiring node, ordered by node ID. Only trusted holders with current enrollment and configuration, an active domain window and no pending enrollment or configuration change qualify. The signed report must match those revisions and report OBSERVED inventory. It must identify a local pinned COMPLETE generation with available catalog metadata and fresh CIPHERTEXT verification. Missing or stale evidence contributes no entry.",
+                  "uniqueItems": true,
                   "items": {
                     "type": "object",
                     "additionalProperties": false,
@@ -5722,23 +5739,31 @@
                         "$ref": "#/components/schemas/ID"
                       },
                       "reportDigest": {
+                        "description": "SHA-256 of the signed node report.",
                         "$ref": "#/components/schemas/ID"
                       },
                       "reportSequence": {
                         "type": "integer",
-                        "minimum": 1
+                        "description": "Sequence of that node's report for this domain.",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
                       },
                       "observedUnix": {
                         "type": "integer",
-                        "minimum": 1
+                        "description": "Report observation time in Unix seconds, no later than evaluatedUnix. The service applies its maximum report age or the domain's peer readback age if shorter. The cutoff second is included.",
+                        "minimum": 1,
+                        "maximum": 1099511627776
                       },
                       "verifiedUnix": {
                         "type": "integer",
-                        "minimum": 1
+                        "description": "Ciphertext verification time in Unix seconds, no earlier than the snapshot, enrollment start or configuration start and no later than observedUnix. The same age limit applies independently to this time. A new report cannot refresh an older check.",
+                        "minimum": 1,
+                        "maximum": 1099511627776
                       },
                       "configurationRevision": {
                         "type": "integer",
-                        "minimum": 1
+                        "minimum": 1,
+                        "maximum": 9007199254740991
                       }
                     },
                     "required": [
@@ -5751,7 +5776,7 @@
                     ]
                   },
                   "minItems": 0,
-                  "maxItems": 8
+                  "maxItems": 7
                 }
               },
               "required": ["generation", "state", "witnesses"]
@@ -8883,6 +8908,12 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 1099511627776
+          },
+          "retirementMinimumCopies": {
+            "description": "Minimum number of surviving copies in the selected node's signed policy. Omitted when retirement protection is not configured. This projection does not authorize removal.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
           },
           "placement": {
             "type": "object",

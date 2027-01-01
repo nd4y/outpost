@@ -161,6 +161,64 @@ label > span {
   min-width: 0;
   max-width: 100%;
 }
+#survival {
+  margin-block: 1.4rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#survival article {
+  border-inline-start: 0.25rem solid #617588;
+  padding-inline-start: 0.9rem;
+  margin-block: 1.2rem;
+}
+#survival article[data-state="CONFLICTING_EVIDENCE"] {
+  border-color: #9c381c;
+}
+#survival h4 {
+  margin-bottom: 0.6rem;
+}
+#survival summary {
+  padding-block: 0.6rem;
+  cursor: pointer;
+}
+#survival fieldset {
+  margin-bottom: 1rem;
+}
+#survival-holders,
+#survival-generations {
+  max-height: 18rem;
+  overflow: auto;
+  padding: 0.45rem;
+}
+#survival label {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.6rem;
+  cursor: pointer;
+  padding-block: 0.55rem;
+  margin: 0;
+}
+#survival input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  min-height: 0;
+  margin: 0.12rem 0;
+}
+#survival label + label {
+  border-top: 1px solid #c3ced6;
+}
+#survival label span {
+  font:
+    0.9rem/1.5 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+#survival [data-state="survivalFailed"],
+#survival [data-state="survivalChanged"],
+#survival [data-state="survivalDenied"] {
+  font-weight: 600;
+}
 .restore-option {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;

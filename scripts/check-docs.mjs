@@ -147,6 +147,36 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-31", "REQ-45"],
+    "internal/management/retention_policy_linux_test.go",
+    "TestManagementDomainPolicyReportsSignedRetirementMinimum",
+  ],
+  [
+    ["REQ-31", "REQ-45", "REQ-38"],
+    "internal/management/retention_witness_linux_test.go",
+    "TestManagementRetentionWitnessPolicyWindows",
+  ],
+  [
+    ["REQ-31", "REQ-45"],
+    "internal/management/retention_witness_linux_test.go",
+    "TestManagementRetentionWitnessFreshReportCannotRenewOldVerification",
+  ],
+  [
+    ["REQ-31", "REQ-45", "REQ-38"],
+    "internal/management/retention_witness_linux_test.go",
+    "TestManagementRetentionWitnessUnsettledPolicyAndRevocation",
+  ],
+  [
+    ["REQ-31", "REQ-45"],
+    "internal/management/retention_witness_linux_test.go",
+    "TestManagementRetentionWitnessRechecksAfterReads",
+  ],
+  [
+    ["REQ-31", "REQ-37", "REQ-38", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owners and operators check remaining pinned copies without authorizing retirement",
+  ],
+  [
     ["REQ-16", "REQ-44"],
     "internal/management/config_retained_volume_linux_test.go",
     "TestManagementRetainedVolumePreviewCountsSharedObjectsOnce",

@@ -4121,6 +4121,238 @@ try {
       await isolated.close();
     }
   });
+  await test("owners and operators check remaining pinned copies without authorizing retirement", async () => {
+    const m = meta.retentionWitness;
+    const url =
+      m.url + "/api/v1/tenants/" + m.tenant + "/domains/" + m.domain + "/retention/preview";
+    const states = {
+      OBSERVED_MINIMUM_MET: ["Minimum observed", "Минимум подтверждён"],
+      INSUFFICIENT_EVIDENCE: ["Insufficient evidence", "Недостаточно подтверждений"],
+      CONFLICTING_EVIDENCE: [
+        "Conflicting reports. Do not rely on the count.",
+        "Отчёты противоречат друг другу. На число копий полагаться нельзя.",
+      ],
+    };
+    assert.deepEqual(
+      m.expected.generations.map((g) => g.state),
+      Object.keys(states),
+    );
+    assert.equal(m.expected.authorization, "NONE");
+    assert.equal(m.request.minimumCopies, 2);
+    assert.deepEqual(m.request.retiringNodes, [m.node]);
+    const peers = m.request.nodes.filter((node) => node !== m.node);
+    for (const role of ["viewer", "owner", "operator"]) {
+      const ru = role === "operator";
+      const isolated = await context(role, {
+        viewport: { width: 320, height: 800 },
+        clientCertificates: [{ origin: m.url, ...m[role] }],
+      });
+      try {
+        const view = await isolated.newPage();
+        const field = (name) => view.locator("#" + name);
+        const panel = field("survival");
+        const submit = field("survival-check");
+        const rows = field("survival-results").locator("article");
+        const holders = view.locator('#survival-holders input[type="checkbox"]');
+        const generations = view.locator('#survival-generations input[type="checkbox"]');
+        const requests = [];
+        let unexpected = 0;
+        view.on("pageerror", () => pageErrors++);
+        view.on("request", (req) => {
+          if (!req.url().startsWith(m.url + "/")) remote++;
+          if (req.method() === "POST" && req.url() === url) requests.push(req);
+          else if (req.method() !== "GET") unexpected++;
+        });
+        const principal = await readStartupSession(view, m.url);
+        assert.deepEqual(principal.roles, [role]);
+        await view.route("**/*", (route) => {
+          const req = route.request();
+          return (req.method() === "GET" && req.url().startsWith(m.url + "/")) ||
+            (req.method() === "POST" && req.url() === url)
+            ? route.continue()
+            : route.abort("blockedbyclient");
+        });
+        await field("node").selectOption(m.node);
+        if ((await field("domain").inputValue()) !== m.domain)
+          await field("domain").selectOption(m.domain);
+        await contains(view, "#policy-state", "ACTIVE");
+        if (role === "viewer") {
+          assert(await panel.isHidden());
+          assert.equal(requests.length + unexpected, 0);
+          continue;
+        }
+        await panel.waitFor();
+        if (ru) await field("language").selectOption("ru");
+        await contains(view, "#survival-scope", m.node);
+        const scope = (await field("survival-scope").innerText()).replaceAll(m.node, "");
+        assert.match(scope, /(?:^|\D)2(?:\D|$)/);
+        const checked = (items) =>
+          items.evaluateAll((list) =>
+            list
+              .filter((el) => el.checked)
+              .map((el) => el.value)
+              .sort(),
+          );
+        assert.equal(await holders.count(), 2);
+        assert.equal(await generations.count(), 3);
+        assert.deepEqual(await checked(holders), peers);
+        assert.deepEqual(await checked(generations), m.request.generations);
+        const preview = async (input, expected) => {
+          const reply = await readReply(
+            view,
+            url,
+            "POST",
+            200,
+            () => submit.press("Enter"),
+            (req) => assert.deepEqual(req.postDataJSON(), input),
+          );
+          assert(
+            Number.isSafeInteger(reply.evaluatedUnix) &&
+              reply.evaluatedUnix >= m.expected.evaluatedUnix &&
+              reply.evaluatedUnix <= 2 ** 40,
+          );
+          assert.deepEqual(reply, { ...expected, evaluatedUnix: reply.evaluatedUnix });
+          await contains(
+            view,
+            '#survival-message[data-state="survivalRead"]',
+            ru ? "Проверка завершена" : "Check complete",
+          );
+          assert.deepEqual(
+            await rows.evaluateAll((list) =>
+              list.map(({ dataset: d }) => [d.generation, d.state, d.count]),
+            ),
+            expected.generations.map((g) => [g.generation, g.state, String(g.witnesses.length)]),
+          );
+        };
+        assert.equal(requests.length, 0);
+        await preview(m.request, m.expected);
+        for (const [i, item] of m.expected.generations.entries()) {
+          const row = rows.nth(i);
+          assert((await row.locator("h4").innerText()).includes(states[item.state][Number(ru)]));
+          const evidence = row.locator("details");
+          assert.equal(await evidence.count(), 1);
+          if (!(await evidence.evaluate((el) => el.open)))
+            await evidence.locator("summary").press("Enter");
+          const text = await evidence.innerText();
+          for (const w of item.witnesses) {
+            assert.equal(w.configurationRevision, m.configurationRevision);
+            assert(text.includes(w.node) && text.includes(w.reportDigest));
+          }
+          assert(!text.includes(m.node));
+          assert(
+            await row.evaluate((el) => {
+              const box = el.getBoundingClientRect();
+              return (
+                innerWidth === 320 &&
+                box.left >= 0 &&
+                box.right <= innerWidth &&
+                el.scrollWidth <= el.clientWidth
+              );
+            }),
+          );
+        }
+        assert((await field("survival-results").locator("dd").count()) > 0);
+        const clear = async () => {
+          assert.equal(await rows.count(), 0);
+          const text = (await field("survival-results").allTextContents()).join("");
+          assert(
+            m.expected.generations.every((g) =>
+              g.witnesses.every((w) => !text.includes(w.reportDigest)),
+            ),
+          );
+        };
+        if (role === "owner") {
+          const omitted = await holders.first().inputValue();
+          const skipped = await generations.first().inputValue();
+          await holders.first().press("Space");
+          await clear();
+          await generations.first().press("Space");
+          const chosen = {
+            ...m.request,
+            nodes: m.request.nodes.filter((n) => n !== omitted),
+            generations: m.request.generations.filter((g) => g !== skipped),
+          };
+          assert.equal(requests.length, 1);
+          await preview(chosen, {
+            ...m.expected,
+            generations: m.expected.generations
+              .filter((g) => g.generation !== skipped)
+              .map((g) => ({
+                ...g,
+                state: "INSUFFICIENT_EVIDENCE",
+                witnesses: g.witnesses.filter((w) => w.node !== omitted),
+              })),
+          });
+          await generations.and(view.locator('[value="' + skipped + '"]')).press("Space");
+          await clear();
+          await holders.and(view.locator('[value="' + omitted + '"]')).press("Space");
+          // A rejected reply must also remove a prior success for the same selection.
+          await preview(m.request, m.expected);
+          const error = (code) => ({ format: "outpost-management-error-1", code });
+          for (const [state, reply] of [
+            ["survivalFailed", { json: { ...m.expected, authorization: "GRANTED" } }],
+            ["survivalDenied", { status: 403, json: error("DENIED") }],
+            ["survivalMissing", { status: 503, json: error("UNAVAILABLE") }],
+            ["survivalOffline", null],
+          ]) {
+            await view.route(
+              url,
+              (route) => (reply ? route.fulfill(reply) : route.abort("failed")),
+              { times: 1 },
+            );
+            await submit.press("Enter");
+            await view.locator('#survival-message[data-state="' + state + '"]').waitFor();
+            await clear();
+          }
+          assert.equal(requests.length, 7);
+          for (const req of requests.slice(2)) assert.deepEqual(req.postDataJSON(), m.request);
+        } else {
+          // Deliver a real, fully read reply after scope reset, even when aborting
+          // an in-flight network request would normally hide that race.
+          const delayed = await view.evaluateHandle((target) => {
+            const original = window.fetch;
+            const ready = Promise.withResolvers(),
+              gate = Promise.withResolvers();
+            window.fetch = async (...args) => {
+              const reply = await original(...args);
+              if (reply.url !== target) return reply;
+              const bytes = await reply.arrayBuffer();
+              ready.resolve(reply.status);
+              await gate.promise;
+              return new Response(bytes, { status: reply.status, headers: reply.headers });
+            };
+            return {
+              ready: ready.promise,
+              release() {
+                window.fetch = original;
+                gate.resolve();
+              },
+            };
+          }, url);
+          try {
+            await submit.press("Enter");
+            assert.equal(await sessionDeadline(delayed.evaluate((d) => d.ready)), 200);
+            await field("domain").selectOption("");
+            await clear();
+          } finally {
+            await delayed.evaluate((d) => d.release());
+            await delayed.dispose();
+          }
+          await view.evaluate(
+            () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+          );
+          assert.equal(await field("domain").inputValue(), "");
+          assert(await panel.isHidden());
+          await clear();
+          assert.equal(requests.length, 2);
+          assert.deepEqual(requests[1].postDataJSON(), m.request);
+        }
+        assert.equal(unexpected, 0);
+      } finally {
+        await isolated.close();
+      }
+    }
+  });
   await test("external audit history separates missing and verified generations per target", async () => {
     const isolated = await context("owner", { viewport: { width: 320, height: 800 } });
     const view = await isolated.newPage();

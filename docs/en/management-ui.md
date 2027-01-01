@@ -158,6 +158,16 @@ Leave **Job identifier** empty to pause or resume the selected domain on the sel
 
 Resuming a domain leaves individual job pauses in effect. Resuming a job while its domain is paused leaves the job waiting until the domain resumes. Both actions still depend on current policy. In the offline exercise, try each scope as the owner. Final submission is disabled.
 
+## Check copies without the selected node
+
+Choose a trusted holder and a domain in **Copies** as an owner or operator. Under **Copies after excluding this node**, check the excluded identifier and the minimum from its signed policy. If the policy sets no minimum, the inventory is stale or no other trusted holder is available, refresh or review the policy first.
+
+Select up to seven other holders and 64 complete local generations. Each list starts fully selected when it fits. For a longer list, choose the entries to include. Use Space to toggle an item and Enter on **Check remaining copies**. A smaller selection can undercount the available copies. A missing observation does not prove that the copy is gone.
+
+Check the evaluation time and registry revision. Each generation shows the number of qualifying holders. Open **Show holder reports** to compare the report digest, sequence, policy revision, observation time and original ciphertext check. If reports disagree about the catalog, investigate before relying on any count. A change to the selection clears the results. After a scope change or failed refresh, repeat the check with current evidence.
+
+A positive result records an observation only. The check neither reserves a copy nor checks whether holders share a physical failure domain. External targets do not count. To protect a surviving copy during removal, review the separate signed retention steps.
+
 ## Review a retention plan and its signed steps
 
 Count one hold command per generation and required surviving copy. For two generations with a minimum of two other copies, supply at least four distinct command IDs. The signed placement must name at least two other trusted holders. An offline holder can be included, but the plan waits for confirmation. If the count is too small, correct the plan before saving it. Registration alone never authorizes deletion.

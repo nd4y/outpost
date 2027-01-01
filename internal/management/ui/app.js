@@ -5580,6 +5580,8 @@ const retentionPanel = createRetentionPanel({
   language: () => lang,
   blocked: commandsBlocked,
   currentAuthority,
+  checkReport,
+  readDomainPolicy,
   journal: () => journal,
   readRetentionStep,
   matchesRetentionReceipt,

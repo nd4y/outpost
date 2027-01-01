@@ -89,12 +89,14 @@ func (r *Registry) prepareRetentionDraft(ctx context.Context, s registryState, t
 	if commandUsed || enrollmentUsed || configurationUsed || hasPlannedClose(s, tenant, permit) {
 		return out, ErrConflict
 	}
-	_, cfg, target, ok := r.retentionHolder(ctx, s, permit.Window.Node, domain, fence, now)
+	policy, ok := r.retentionWitnessPolicy(ctx, s, permit.Window.Node, domain, now)
+	cfg, target := policy.cfg, policy.domain
 	if !ok || target.RetirementMinimumCopies == 0 || !cfg.DomainActive(domain, now) || permit.Window.StartUnix >= cfg.DomainDeadlineUnix(domain) ||
 		permit.Repository != fence.Repository || permit.Epoch != fence.Epoch ||
 		expected != nil && (!bytes.Equal(target.Trust.Writer, expected.Writer) || !bytes.Equal(target.Trust.Maintenance, expected.Maintenance)) {
 		return out, ErrDenied
 	}
+	startedUnix, expiresUnix := now.Unix(), policy.enrollment.ExpiresUnix
 	minimum := target.RetirementMinimumCopies
 	if len(permit.Retire)*minimum > 64 {
 		return out, ErrInvalid
@@ -123,8 +125,8 @@ func (r *Registry) prepareRetentionDraft(ctx context.Context, s registryState, t
 		if e := ctx.Err(); e != nil {
 			return out, e
 		}
-		report, pointer, cutoff, ok := r.retentionReport(ctx, s, node, domain, fence, now, maxAge)
-		if !ok || report.ObservedUnix < cutoff {
+		report, pointer, window, ok := r.retentionReport(ctx, s, node, domain, now, maxAge)
+		if !ok {
 			continue
 		}
 		observations := make(map[string]CommandObservation, len(report.Commands))
@@ -150,6 +152,9 @@ func (r *Registry) prepareRetentionDraft(ctx context.Context, s registryState, t
 				len(chosen[proof.Generation]) >= minimum || !slices.Contains(permit.Retire, proof.Generation) {
 				continue
 			}
+			// A durable HOLD needs a current report of the pinned copy, not
+			// a fresh ciphertext verification or a newly issued HOLD receipt.
+			expiresUnix = min(expiresUnix, window.expiresUnix)
 			seen[proof.Generation] = true
 			chosen[proof.Generation] = append(chosen[proof.Generation], draftWitness{proof, RetentionDraftSource{
 				Generation: proof.Generation, Node: node, Command: c.Operation, ReportDigest: pointer.Digest,
@@ -166,6 +171,9 @@ func (r *Registry) prepareRetentionDraft(ctx context.Context, s registryState, t
 	}
 	if !cfg.DomainActive(domain, now) {
 		return out, ErrDenied
+	}
+	if now.Unix() < startedUnix || now.Unix() >= expiresUnix {
+		return out, ErrUnavailable
 	}
 	out = RetentionDraft{
 		Format: "outpost-retention-draft-1", State: "INSUFFICIENT_EVIDENCE", Authorization: "NONE",

@@ -39,23 +39,24 @@ type CommandCapability struct {
 	ExpiresUnix int64    `json:"expiresUnix"`
 }
 type DomainPolicy struct {
-	Format                string              `json:"format"`
-	Tenant                string              `json:"tenant"`
-	Node                  string              `json:"node"`
-	Domain                string              `json:"domain"`
-	Repository            string              `json:"repository"`
-	WriterEpoch           uint64              `json:"writerEpoch"`
-	ConfigurationRevision uint64              `json:"configurationRevision"`
-	ConfigurationDigest   string              `json:"configurationDigest"`
-	ConfigurationState    string              `json:"configurationState"`
-	ExpiresUnix           int64               `json:"expiresUnix"`
-	OfflineUntilUnix      int64               `json:"offlineUntilUnix"`
-	TransferState         string              `json:"transferState"`
-	Placement             policy.Placement    `json:"placement"`
-	Nodes                 []PolicyNode        `json:"nodes"`
-	Targets               []PolicyTarget      `json:"targets"`
-	Sources               []PolicySource      `json:"sources"`
-	Capabilities          []CommandCapability `json:"capabilities"`
+	Format                  string              `json:"format"`
+	Tenant                  string              `json:"tenant"`
+	Node                    string              `json:"node"`
+	Domain                  string              `json:"domain"`
+	Repository              string              `json:"repository"`
+	WriterEpoch             uint64              `json:"writerEpoch"`
+	ConfigurationRevision   uint64              `json:"configurationRevision"`
+	ConfigurationDigest     string              `json:"configurationDigest"`
+	ConfigurationState      string              `json:"configurationState"`
+	ExpiresUnix             int64               `json:"expiresUnix"`
+	OfflineUntilUnix        int64               `json:"offlineUntilUnix"`
+	TransferState           string              `json:"transferState"`
+	RetirementMinimumCopies int                 `json:"retirementMinimumCopies,omitempty"`
+	Placement               policy.Placement    `json:"placement"`
+	Nodes                   []PolicyNode        `json:"nodes"`
+	Targets                 []PolicyTarget      `json:"targets"`
+	Sources                 []PolicySource      `json:"sources"`
+	Capabilities            []CommandCapability `json:"capabilities"`
 }
 
 // DomainPolicy is an operator view, not a signed configuration. It exposes no
@@ -111,6 +112,7 @@ func (r *Registry) DomainPolicy(ctx context.Context, p Principal, tenant, node, 
 		if active {
 			out.TransferState = "ACTIVE"
 		}
+		out.RetirementMinimumCopies = d.RetirementMinimumCopies
 		out.Placement = d.Placement
 		// Nil lists are explicit empty arrays in the public contract.
 		out.Placement.AllowedClasses = append([]string{}, d.Placement.AllowedClasses...)
