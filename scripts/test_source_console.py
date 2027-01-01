@@ -570,8 +570,17 @@ class SourceConsoleTests(unittest.TestCase):
         self.assertEqual(self.request("/action", body, host="localhost")[0], 409)
         self.assertEqual(self.request("/action", body + "&profile=other")[0], 409)
         self.assertEqual(self.agent.calls, [])
-        status, headers, _ = self.request("/action", body)
+        send = socket.socket.sendall
+
+        def send_nonempty(sock, payload, *args):
+            if not payload:
+                raise BrokenPipeError("client closed after the redirect headers")
+            return send(sock, payload, *args)
+
+        with mock.patch.object(socket.socket, "sendall", send_nonempty):
+            status, headers, page = self.request("/action", body)
         self.assertEqual((status, headers["Location"]), (303, "/?lang=en"))
+        self.assertEqual((headers["Content-Length"], page), ("0", ""))
         self.assertEqual(self.request("/action", body)[0], 409)
         self.assertIn('<html lang="ru">', self.request("/?lang=ru")[2])
         self.assertEqual(self.agent.calls, ["initialize"])

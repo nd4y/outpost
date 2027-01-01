@@ -997,7 +997,10 @@ class Request(BaseHTTPRequestHandler):
         if location:
             self.send_header("Location", location)
         self.end_headers()
-        self.wfile.write(data)
+        # A client may close the socket immediately after a zero-length
+        # response. Do not send an empty buffer after the final header.
+        if data:
+            self.wfile.write(data)
 
     def do_GET(self):
         app = self.server.app
