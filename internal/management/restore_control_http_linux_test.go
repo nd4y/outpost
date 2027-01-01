@@ -15,6 +15,10 @@ import (
 
 func TestRestoreControlHTTPNeverWidensSelectors(t *testing.T) {
 	h := newHTTPFixture(t)
+	// Positive controls commit signed state to disk before replying. Use a
+	// bounded durable-write window so those controls test actual delivery.
+	h.handler.(*httpService).timeout = 10 * time.Second
+	h.owner.Timeout = 12 * time.Second
 	_, input, node := commandFixture(t, h.f)
 	path := h.base() + "/commands"
 	payload, err := json.Marshal(input)
@@ -50,9 +54,26 @@ func TestRestoreControlHTTPNeverWidensSelectors(t *testing.T) {
 	if status, _ := h.request(t, h.owner, "POST", path, input); status != http.StatusAccepted {
 		t.Fatal("domain pause no longer works", status)
 	}
+	domainOperation := input.Operation
 	input.Operation, input.Job = id("transfer-control"), id("transfer")
 	if status, _ := h.request(t, h.owner, "POST", path, input); status != http.StatusAccepted {
 		t.Fatal("job pause no longer works", status)
+	}
+	queued, _, err = h.f.r.Commands(context.Background(), node, h.f.e.Tenant, h.f.e.Node, 0, 16)
+	must(t, err)
+	want := map[string]string{domainOperation: "", input.Operation: input.Job}
+	for _, queuedControl := range queued {
+		env, _, err := command.VerifyEnvelope(queuedControl.Document, h.f.options.Owner)
+		must(t, err)
+		req := env.Request
+		job, ok := want[req.Operation]
+		if !ok || req.Kind != "pause" || req.Job != job || req.RestoreOperation != "" || req.RestoreEnvelopeDigest != "" {
+			t.Fatal("positive control changed scope at delivery")
+		}
+		delete(want, req.Operation)
+	}
+	if len(want) != 0 {
+		t.Fatal("accepted control missing from queue")
 	}
 }
 

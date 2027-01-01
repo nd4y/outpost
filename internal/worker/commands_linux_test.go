@@ -63,6 +63,9 @@ func verifyWorkerAck(t *testing.T, w *Worker, envelope, raw []byte) command.Ack 
 }
 func TestWorkerCommandPauseSurvivesRestartAndPolicyThenResumeAndReplay(t *testing.T) {
 	f := newFixture(t)
+	// A resumed transfer performs multiple durable writes and RPCs. Keep the
+	// five-second limit on each request, with a separate whole-job window.
+	f.cfg.Limits.OperationMillis = (60 * time.Second).Milliseconds()
 	f.endpoint(t, nil)
 	push, _ := f.jobs()
 	c, makeCommand := workerCommandFixture(t, f, 0, []control.Job{push})
@@ -77,7 +80,9 @@ func TestWorkerCommandPauseSurvivesRestartAndPolicyThenResumeAndReplay(t *testin
 	}
 	other, e := Open(Options{Directory: w.dir, Node: w.node, Owner: w.owner, Certificate: w.cert, Roots: w.roots})
 	must(t, e)
-	defer other.Close()
+	// Cleanup is LIFO. Join every started worker before closing its state,
+	// including on a failed assertion in a later restart.
+	t.Cleanup(func() { other.Close() })
 	start(t, f.nodes[1])
 	stop := start(t, other)
 	wait(t, func() bool { s, e := other.Status(ctx); return e == nil && s.Phase == "ACTIVE" })
@@ -127,8 +132,14 @@ func TestWorkerCommandPauseSurvivesRestartAndPolicyThenResumeAndReplay(t *testin
 		t.Fatal("old pause replayed its effect")
 	}
 	stop = start(t, other)
-	wait(t, func() bool { return complete(other, push.Operation) })
+	waitFor(t, 90*time.Second, func() bool { return complete(other, push.Operation) })
 	stop()
+	s, e = other.Status(ctx)
+	must(t, e)
+	finished := s.Jobs[push.Operation]
+	if finished.Phase != "COMPLETE" || finished.Job.Generation != push.Generation || len(finished.Receipt) == 0 || finished.Attempts == 0 {
+		t.Fatal("resumed transfer lost its generation or receipt", finished.Phase, finished.Attempts)
+	}
 }
 func TestWorkerCommandIntentRestartAndNoFalseFailureOnCancellation(t *testing.T) {
 	f := newFixture(t)
