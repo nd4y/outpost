@@ -1193,17 +1193,20 @@ async function checkFocusContrast(page, action, locale, control, row) {
 }
 // The application consumes a no-store response stream. Keep a copy of that
 // same response before the reader starts, even if DevTools evicts the body.
-function captureReply({ url, method, status, startup = false }) {
+function captureReply({ url, method, status, startup = false, sessionURL = "" }) {
   if (startup && window !== window.top) return;
   const original = window.fetch;
-  const copies = [];
+  const copies = new Map([[url, []]]);
+  if (sessionURL) copies.set(sessionURL, []);
   window.fetch = function (input, init) {
     const result = original.call(this, input, init);
     const target = input instanceof Request ? input.url : new URL(input, location.href).href;
     const verb = init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (target === url && verb === method) {
-      if (startup) window.fetch = original;
-      copies.push(result.then((reply) => reply.clone()).catch(() => null));
+    if (copies.has(target) && verb === method) {
+      if (startup && !sessionURL) window.fetch = original;
+      const matches = copies.get(target);
+      // A duplicate is a failed assertion. Keep at most one body per URL.
+      matches.push(matches.length ? null : result.then((reply) => reply.clone()).catch(() => null));
     }
     return result;
   };
@@ -1211,12 +1214,13 @@ function captureReply({ url, method, status, startup = false }) {
     restore() {
       window.fetch = original;
     },
-    async read() {
-      if (copies.length !== 1) throw new Error("expected one API reply");
-      const reply = await copies[0];
+    async read(target = url) {
+      const matches = copies.get(target);
+      if (matches?.length !== 1) throw new Error("expected one API reply");
+      const reply = await matches[0];
       if (
         !reply ||
-        reply.url !== url ||
+        reply.url !== target ||
         reply.redirected ||
         reply.status !== status ||
         reply.headers.get("content-type") !== "application/json"
@@ -1273,11 +1277,9 @@ async function readReply(view, url, method, status, action, checkPost) {
 // A failed module can prevent the first session read. Retain bounded categories
 // and HTTP statuses only, even when the browser error includes private content.
 let startupFailure = "";
-function observeStartup(view, listURL = "") {
+function observeStartup(view, listURL = "", sessionURL = "") {
+  const expected = new Map([listURL, sessionURL].filter(Boolean).map((url) => [url, { calls: 0 }]));
   let first = "",
-    calls = 0,
-    requestSeen,
-    responseSeen,
     complete = false;
   function fail(code) {
     first ||= code;
@@ -1299,25 +1301,35 @@ function observeStartup(view, listURL = "") {
     if (kind) fail(kind + "-" + code);
   }
   view.on("request", (request) => {
-    if (request.method() === "GET" && request.url() === listURL) {
-      calls++;
-      requestSeen = request;
+    const match = expected.get(request.url());
+    if (match && request.method() === "GET") {
+      match.calls++;
+      match.request = request;
     }
   });
   view.on("requestfailed", (request) => {
     // This event alone cannot establish whether the page consumed a no-store
-    // stream. Only this one response has a second, in-page check to EOF.
-    if (request === responseSeen) return;
+    // stream. Only the exact responses checked in-page to EOF qualify.
+    if (request === expected.get(request.url())?.response) return;
     mark(request, "transport");
   });
   view.on("response", (response) => {
-    if (response.request() === requestSeen && response.status() === 200) responseSeen = requestSeen;
+    const request = response.request();
+    const match = expected.get(request.url());
+    if (match && request === match.request && response.status() === 200) match.response = request;
     if (response.status() >= 400) mark(response.request(), response.status());
   });
   view.on("pageerror", () => fail("page-error"));
   return {
-    async confirm(read, node) {
-      const body = await read();
+    async confirm(read, node, tenant, domain) {
+      const body = await read(listURL);
+      if (sessionURL) {
+        const session = await read(sessionURL);
+        assert.equal(session?.format, "outpost-management-session-1");
+        assert.match(session.actor, /^[0-9a-f]{64}$/);
+        assert.deepEqual(session.roles, ["viewer"]);
+        assert(session.scopes.some((scope) => scope.tenant === tenant && scope.domain === domain));
+      }
       assert.equal(body?.format, "outpost-management-nodes-1");
       assert(
         Array.isArray(body.items) && body.items.filter((item) => item?.node === node).length === 1,
@@ -1326,8 +1338,11 @@ function observeStartup(view, listURL = "") {
     },
     check() {
       assert.equal(first, "");
-      assert.equal(calls, 1);
-      assert(responseSeen && responseSeen === requestSeen && complete);
+      assert(complete && expected.size > 0);
+      for (const match of expected.values()) {
+        assert.equal(match.calls, 1);
+        assert(match.response && match.request === match.response);
+      }
     },
   };
 }
@@ -4767,6 +4782,45 @@ try {
     other.view.emit("requestfailed", req());
     assert.throws(() => other.record.check());
     record.check();
+
+    const sessionURL = meta.url + "/api/v1/session";
+    const viewer = {
+      format: "outpost-management-session-1",
+      actor: meta.node,
+      roles: ["viewer"],
+      scopes: [{ tenant: meta.tenant, domain: meta.domain }],
+    };
+    const pair = async (count, status, session) => {
+      const view = new EventEmitter();
+      const tracked = observeStartup(view, url, sessionURL);
+      for (const target of [url, ...Array(count).fill(sessionURL)]) {
+        const request = { method: () => "GET", url: () => target };
+        view.emit("request", request);
+        view.emit("response", {
+          request: () => request,
+          status: () => (target === url ? 200 : status),
+        });
+        view.emit("requestfailed", request);
+      }
+      await tracked.confirm(
+        (target) => (target === url ? full() : session()),
+        meta.node,
+        meta.tenant,
+        meta.domain,
+      );
+      tracked.check();
+    };
+    await pair(1, 200, () => viewer);
+    await assert.rejects(
+      pair(1, 200, () => {
+        throw new Error("truncated");
+      }),
+    );
+    await assert.rejects(pair(1, 200, () => ({ ...viewer, roles: ["owner"] })));
+    await assert.rejects(pair(1, 200, () => ({ ...viewer, scopes: [] })));
+    await assert.rejects(pair(0, 200, () => viewer));
+    await assert.rejects(pair(2, 200, () => viewer));
+    await assert.rejects(pair(1, 429, () => viewer));
   });
   await test("two tabs load authenticated modules in parallel within the request limit", async () => {
     const shared = await context("viewer");
@@ -4776,21 +4830,34 @@ try {
       const records = [];
       for (const view of tabs) {
         observePage(view);
-        const record = observeStartup(view, url);
+        const sessionURL = meta.url + "/api/v1/session";
+        const record = observeStartup(view, url, sessionURL);
         records.push(record);
-        await view.addInitScript(captureReply, { url, method: "GET", status: 200, startup: true });
+        await view.addInitScript(captureReply, {
+          url,
+          method: "GET",
+          status: 200,
+          startup: true,
+          sessionURL,
+        });
         await view.goto(meta.url);
         await view.waitForSelector(`#node option[value="${meta.node}"]`, { state: "attached" });
+        const responses = await sessionDeadline(
+          view.evaluate(
+            async (targets) => {
+              const probe = window.outpostStartupReply;
+              delete window.outpostStartupReply;
+              probe.restore();
+              return Promise.all(targets.map((target) => probe.read(target)));
+            },
+            [url, sessionURL],
+          ),
+        );
         await record.confirm(
-          () =>
-            sessionDeadline(
-              view.evaluate(() => {
-                const probe = window.outpostStartupReply;
-                delete window.outpostStartupReply;
-                return probe.read();
-              }),
-            ),
+          (target) => (target === url ? responses[0] : responses[1]),
           meta.node,
+          meta.tenant,
+          meta.domain,
         );
       }
       const reads = await Promise.all(
