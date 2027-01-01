@@ -721,9 +721,17 @@ async function checkExternalHistory(view, meta, domainURL) {
 }
 
 async function checkPeerTransferGuidance(view, meta, domainURL) {
-  await view.goto(meta.url);
+  const principal = await readStartupSession(view, meta.url);
+  assert.deepEqual(principal.roles, ["operator"]);
+  assert.deepEqual(principal.scopes, [{ tenant: meta.tenant, domain: meta.domain }]);
   const url = domainURL + "/report";
-  const report = await readReply(view, url, "GET", 200, () => selectScope(view, meta));
+  const report = await readReply(view, url, "GET", 200, async () => {
+    // The operator has one domain. Selecting the node already loads it.
+    await view.locator("#node").selectOption(meta.node);
+    await contains(view, "#policy-state", "ACTIVE");
+    await contains(view, "#report-state", "STALE");
+    assert.equal(await view.locator("#domain").inputValue(), meta.domain);
+  });
   // Keep the fixture's authenticated operator scope and both external jobs.
   const cases = [
     ["BLOCKED", "UPGRADE_REQUIRED", "blocked", "upgrade the node", "обновите узел"],
