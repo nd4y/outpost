@@ -1152,14 +1152,67 @@ async function loadSourceObservation(view, s, signal) {
   renderSourceObservation();
 }
 
+// Only a fresh capture waits a full interval. A pending operation may resume
+// sooner, so timing guidance must never disable submission or change consent.
+function renderFirstStart(order, now) {
+  const due = $("schedule-first-due");
+  due.hidden = !order?.enabled || order.phase !== "APPLIED";
+  if (due.hidden) {
+    due.textContent = "";
+    delete due.dataset.unix;
+    delete due.dataset.state;
+  } else {
+    const first = order.appliedUnix + order.intervalMinutes * 60;
+    const late = first >= order.expiresUnix;
+    due.dataset.unix = String(first);
+    due.dataset.state = late ? "insufficient" : "possible";
+    const message =
+      tr("scheduleFirstDue").replace("{time}", date(first)) +
+      (late ? " " + tr("scheduleFirstWarning") : "");
+    if (due.textContent !== message) due.textContent = message;
+  }
+
+  const warning = $("schedule-first-warning");
+  const minutes = $("schedule-minutes").valueAsNumber;
+  const cutoff =
+    order &&
+    $("schedule-mode").value === "enable" &&
+    scheduleInterval(minutes) &&
+    minutes >= (order.minimumMinutes ?? 15)
+      ? order.expiresUnix - minutes * 60
+      : null;
+  warning.hidden = cutoff === null || now < cutoff;
+  if (warning.hidden) {
+    warning.textContent = "";
+    delete warning.dataset.state;
+  } else {
+    warning.dataset.state = "insufficient";
+    const message = tr("scheduleFirstWarning") + " " + tr("scheduleFirstDraft");
+    if (warning.textContent !== message) warning.textContent = message;
+  }
+  return cutoff;
+}
+
 let scheduleTimer;
 function checkScheduleDeadline() {
   clearTimeout(scheduleTimer);
   const view = state.schedule;
+  const now = Date.now();
+  const seconds = Math.floor(now / 1000);
+  const current =
+    view?.status &&
+    !view.busy &&
+    !view.error &&
+    !view.expired &&
+    view.policy === state.policy &&
+    view.grant === scheduleGrant(scope()) &&
+    seconds < view.status.expiresUnix;
+  const cutoff = renderFirstStart(current ? view.status : null, seconds);
   if (!view?.status || view.expired) return;
-  const remaining = view.status.expiresUnix * 1000 - Date.now();
+  const remaining = view.status.expiresUnix * 1000 - now;
   if (remaining > 0) {
-    scheduleTimer = setTimeout(checkScheduleDeadline, Math.min(remaining, 60000));
+    const delay = cutoff !== null && cutoff > seconds ? cutoff * 1000 - now : remaining;
+    scheduleTimer = setTimeout(checkScheduleDeadline, Math.min(delay, 60000));
     return;
   }
   // Earlier enrollment deadlines affect this panel alone. A clock rollback
@@ -1170,7 +1223,6 @@ function checkScheduleDeadline() {
 document.addEventListener("visibilitychange", checkScheduleDeadline);
 window.addEventListener("pageshow", checkScheduleDeadline);
 function renderSchedule() {
-  clearTimeout(scheduleTimer);
   const view = state.schedule;
   const panel = $("source-schedule");
   const details = $("schedule-details");
@@ -1195,6 +1247,7 @@ function renderSchedule() {
     : tr("scheduleMinutes");
   if (refused) interval.setAttribute("aria-describedby", "schedule-status");
   else interval.removeAttribute("aria-describedby");
+  checkScheduleDeadline();
   if (!active) {
     resetScheduleForm(null);
     return;
@@ -1242,7 +1295,6 @@ function renderSchedule() {
   if (view.operation && view.operation !== p.operationId)
     rows.push(["scheduleLastRequest", view.operation]);
   pairs(details, rows);
-  checkScheduleDeadline();
 }
 function scheduleError(e) {
   if (e.message === "CONFLICT") return "scheduleChanged";
@@ -5243,6 +5295,7 @@ on("schedule-form", "submit", sendSourceSchedule);
 for (const id of ["schedule-mode", "schedule-minutes"]) {
   $(id).addEventListener("input", () => {
     $("schedule-confirm").checked = false;
+    checkScheduleDeadline();
   });
 }
 $("coverage-generation").addEventListener("input", clearCoverage);

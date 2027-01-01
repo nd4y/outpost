@@ -142,6 +142,7 @@
           <h3 id="schedule-title" data-i18n="scheduleTitle">Source backup schedule</h3>
           <p id="schedule-status" role="status" aria-atomic="true"></p>
           <div id="schedule-details"></div>
+          <p id="schedule-first-due" role="status" aria-atomic="true" hidden></p>
           <div id="source-observation" role="group" aria-labelledby="observation-title" hidden>
             <h4 id="observation-title" data-i18n="observationTitle">
               Local schedule on the source
@@ -150,9 +151,9 @@
             <div id="observation-details"></div>
           </div>
           <p id="schedule-help" data-i18n="scheduleHelp">
-            The source owner must approve this service and a minimum interval locally. The first
-            backup waits one interval after activation. An offline source may keep running until it
-            receives the pause. Installation alone does not confirm a backup.
+            The source owner must approve this service and a minimum interval locally. A new backup
+            must wait at least one interval after installation. An offline source may keep running
+            until it receives the pause. Installation alone does not confirm a backup.
           </p>
           <form id="schedule-form" aria-labelledby="schedule-title" autocomplete="off">
             <div class="fields">
@@ -177,12 +178,13 @@
                 />
               </label>
             </div>
+            <p id="schedule-first-warning" role="status" aria-atomic="true" hidden></p>
             <label for="schedule-confirm" class="schedule-confirm">
               <input
                 id="schedule-confirm"
                 type="checkbox"
                 required
-                aria-describedby="schedule-help"
+                aria-describedby="schedule-help schedule-first-warning"
               />
               <span id="schedule-confirm-text"></span>
             </label>

@@ -21,7 +21,11 @@ export const words = {
     pullHeading: "Report collection",
     scheduleTitle: "Source backup schedule",
     scheduleHelp:
-      "The source owner must approve this service and a minimum interval locally. The first backup waits one interval after activation. An offline source may keep running until it receives the pause. Installation alone does not confirm a backup.",
+      "The source owner must approve this service and a minimum interval locally. A new backup must wait at least one interval after installation. An offline source may keep running until it receives the pause. Installation alone does not confirm a backup.",
+    scheduleFirstDue: "First possible new backup based on the installed interval - {time}.",
+    scheduleFirstWarning:
+      "No time for a new backup to start before authorization expires. Check the expiry date or choose a shorter permitted interval. The source may still resume an unfinished backup while authorized.",
+    scheduleFirstDraft: "This estimate uses the selected interval and this device’s clock.",
     scheduleMode: "Requested action",
     scheduleIntent: "Owner's request",
     scheduleEnable: "Enable scheduled backups",
@@ -585,7 +589,11 @@ export const words = {
     pullHeading: "Получение отчётов",
     scheduleTitle: "Расписание резервного копирования на источнике",
     scheduleHelp:
-      "Владелец источника должен разрешить этот сервис и задать минимальный интервал на самом источнике. Первое копирование начнётся через один интервал. Без связи источник может продолжать работу, пока не получит запрос на паузу. Подтверждение установки расписания не означает, что копия создана.",
+      "Владелец источника должен разрешить этот сервис и задать минимальный интервал на самом источнике. Новый запуск возможен не раньше чем через один интервал после установки расписания. Без связи источник может продолжать работу, пока не получит запрос на паузу. Подтверждение установки расписания не означает, что копия создана.",
+    scheduleFirstDue: "Первый возможный новый запуск по установленному интервалу - {time}.",
+    scheduleFirstWarning:
+      "Нет времени для нового запуска до истечения полномочий. Проверьте срок действия или выберите более короткий допустимый интервал. Пока полномочия действуют, источник может возобновить прерванное копирование.",
+    scheduleFirstDraft: "Расчёт учитывает выбранный интервал и часы этого устройства.",
     scheduleMode: "Что сделать",
     scheduleIntent: "Запрос владельца",
     scheduleEnable: "Включить копирование по расписанию",

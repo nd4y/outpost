@@ -135,6 +135,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-37", "REQ-45", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner checks the first scheduled start against exclusive authorization expiry",
+  ],
+  [
     ["REQ-29", "REQ-35"],
     "internal/control/external_repair_window_linux_test.go",
     "TestExternalRepairWindowSignedBounds",

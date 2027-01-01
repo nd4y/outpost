@@ -32,6 +32,8 @@ The optional [assigned backup exercise](docs/en/source-scheduling.md) runs throu
 
 The owner can authorize [repair of missing external parts](docs/en/external-upload.md) for a bounded set of retained generations. The latest complete generation remains the default when repair is enabled. Older copies require explicit coverage in both the audit and repair windows.
 
+The [source schedule](docs/en/source-scheduling.md) warns the owner when a new backup cannot start before the current authorization expires. Check the actual capture result separately.
+
 The [owner preview](docs/en/management-api.md) shows which data routes a policy allows or removes. [Uploads](docs/en/external-upload.md#choosing-the-next-upload-target) can start on another target while one is busy. Use exactly one version ID when checking or restoring an offline kit.
 
 The [asymmetric transfer check](docs/en/asymmetric-source.md) counts only successful primary object writes for that capture. Each must finish before the catalog becomes durable. Later replication to the slower holder is measured separately.

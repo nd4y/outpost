@@ -1906,6 +1906,177 @@ async function checkScheduleRefusal(view, meta, domainURL) {
   assert.deepEqual(unexpected, []);
 }
 
+async function checkScheduleFirstDue(view, meta, domainURL) {
+  const url = domainURL + "/source-schedule";
+  const policyURL = domainURL + "/policy";
+  const field = (name) => view.locator("#schedule-" + name);
+  const warning = field("first-warning");
+  const due = field("first-due");
+  const mode = field("mode");
+  const minutes = field("minutes");
+  const language = view.locator("#language");
+  const unexpected = [];
+  let status;
+  await view.clock.install();
+  await view.route(/\/source-schedule(?:[/?]|$)/, (route) => {
+    const req = route.request();
+    if (req.method() === "GET") {
+      if (req.url() === url) return status ? route.fulfill({ json: status }) : route.continue();
+      if (req.url() === url + "/observation")
+        return route.fulfill({ status: 404, json: unavailableError });
+    }
+    unexpected.push([req.method(), req.url()]);
+    return route.abort("blockedbyclient");
+  });
+  await view.goto(meta.url);
+  await language.selectOption("en");
+  let policy;
+  await readReply(view, url, "GET", 404, async () => {
+    policy = await readReply(view, policyURL, "GET", 200, () => selectScope(view, meta));
+  });
+  // Keep the receiver's synthetic policy active beyond the schedule deadline.
+  // Neither fixture lifetime nor host load should decide a one-second boundary.
+  const now = Math.floor((await view.evaluate(() => Date.now())) / 1000) + 60;
+  const expiresUnix = now + 31 * 60 + 1;
+  const until = expiresUnix + 3600;
+  const [grant] = policy.sources;
+  await view.route(policyURL, (route) =>
+    route.fulfill({
+      json: {
+        ...policy,
+        expiresUnix: until,
+        offlineUntilUnix: until,
+        sources: [{ ...grant, expiresUnix: until }],
+      },
+    }),
+  );
+  const order = {
+    format: "outpost-source-schedule-status-1",
+    tenant: meta.tenant,
+    node: meta.node,
+    domain: meta.domain,
+    source: grant.node,
+    profile: grant.profile,
+    configurationDigest: policy.configurationDigest,
+    service: "f".repeat(64),
+    issuedUnix: now - 120,
+    expiresUnix,
+    enabled: true,
+  };
+  status = {
+    ...order,
+    revision: 1,
+    operationId: "1".repeat(64),
+    orderDigest: "2".repeat(64),
+    phase: "REFUSED",
+    refusalReason: "INTERVAL_BELOW_LOCAL_MINIMUM",
+    intervalMinutes: 15,
+    minimumMinutes: 30,
+  };
+  await view.locator("#refresh").press("Enter");
+  await contains(view, "#schedule-status", "local minimum of 30 min");
+  await view.clock.pauseAt(new Date(now * 1000));
+  const clear = async (item) => {
+    assert(await item.isHidden());
+    assert.equal(await item.textContent(), "");
+    assert.equal(await item.getAttribute("data-state"), null);
+  };
+  const noTime = (ru) =>
+    ru ? "Нет времени для нового запуска" : "No time for a new backup to start";
+  await clear(due);
+  await mode.press("ArrowDown");
+  assert.equal(await mode.inputValue(), "enable");
+  await mode.press("Tab");
+  assert.equal(await view.evaluate(() => document.activeElement.id), "schedule-minutes");
+  await view.keyboard.type("31");
+  await clear(warning);
+  await minutes.press("Tab");
+  assert.equal(await view.evaluate(() => document.activeElement.id), "schedule-confirm");
+  await view.keyboard.press("Space");
+  assert(await field("confirm").isChecked());
+  await view.clock.fastForward(999);
+  await clear(warning);
+  await view.clock.fastForward(1);
+  assert(await field("confirm").isChecked());
+  assert(await field("send").isEnabled());
+  // No edit or refresh at equality. A warning must not silently submit or block a pause.
+  assert(await warning.isVisible());
+  assert.equal(await warning.getAttribute("role"), "status");
+  assert.equal(await warning.getAttribute("data-state"), "insufficient");
+  const describedBy = await field("confirm").getAttribute("aria-describedby");
+  assert.match(describedBy, /\bschedule-first-warning\b/);
+  for (const locale of ["en", "ru"]) {
+    const ru = locale === "ru";
+    await language.selectOption(locale);
+    assert((await warning.innerText()).includes(noTime(ru)));
+    assert((await warning.innerText()).includes(ru ? "возобновить" : "resume"));
+    await minutes.fill("32");
+    assert(!(await field("confirm").isChecked()));
+    assert(await warning.isVisible());
+    await mode.press("ArrowDown");
+    assert.equal(await mode.inputValue(), "pause");
+    await clear(warning);
+    await mode.press("ArrowUp");
+    assert(await warning.isVisible());
+    await minutes.fill("29");
+    assert(await minutes.evaluate((el) => el.validity.rangeUnderflow));
+    await clear(warning);
+    await minutes.fill("30");
+    await clear(warning);
+    assert.equal(await minutes.getAttribute("min"), "30");
+    assert((await minutes.evaluate((el) => el.labels[0].innerText)).includes("30-525600"));
+    const minimum = field("details").locator('dt[data-i18n="scheduleMinimum"] + dd');
+    assert.equal(await minimum.innerText(), "30");
+    await minutes.fill("31");
+    assert(await warning.isVisible());
+  }
+  await view.clock.resume();
+  // Same interval, three installation times. Using issue time or current time
+  // would incorrectly collapse all three outcomes into one.
+  for (const [index, offset] of [-1, 0, 1, null].entries()) {
+    const appliedUnix = offset === null ? now : expiresUnix - 32 * 60 + offset;
+    status = {
+      ...order,
+      phase: "APPLIED",
+      enabled: offset !== null,
+      revision: index + 2,
+      localRevision: index + 5,
+      operationId: String(2 * index + 3).repeat(64),
+      orderDigest: (2 * index + 4).toString(16).repeat(64),
+      intervalMinutes: 32,
+      appliedUnix,
+    };
+    await field("refresh").press("Enter");
+    await contains(view, "#schedule-details", status.operationId);
+    await clear(warning);
+    assert.equal(await minutes.getAttribute("min"), "15");
+    if (offset === null) {
+      await clear(due);
+      assert.equal(await due.getAttribute("data-unix"), null);
+      continue;
+    }
+    assert(await due.isVisible());
+    assert.equal(await due.getAttribute("data-state"), offset < 0 ? "possible" : "insufficient");
+    assert.equal(await due.getAttribute("data-unix"), String(expiresUnix + offset));
+    for (const locale of ["en", "ru"]) {
+      const ru = locale === "ru";
+      await language.selectOption(locale);
+      const text = await due.textContent();
+      const when = await view.evaluate(
+        (unix) =>
+          new Date(unix * 1000).toLocaleString(document.documentElement.lang, {
+            timeZoneName: "short",
+          }),
+        expiresUnix + offset,
+      );
+      assert(text.includes(when));
+      assert(text.includes(ru ? "Первый возможный новый запуск" : "First possible new backup"));
+      assert.equal(text.includes(noTime(ru)), offset >= 0);
+    }
+  }
+  assert.deepEqual(unexpected, []);
+}
+
 async function checkSchedulePairs(view, meta) {
   const tenant = meta.tenant,
     source = "a".repeat(64),
@@ -3883,6 +4054,16 @@ try {
       const view = await isolated.newPage();
       observePage(view);
       await checkScheduleRefusal(view, meta, domainURL);
+    } finally {
+      await isolated.close();
+    }
+  });
+  await test("owner checks the first scheduled start against exclusive authorization expiry", async () => {
+    const isolated = await context("owner", { viewport: { width: 320, height: 800 } });
+    try {
+      const view = await isolated.newPage();
+      observePage(view);
+      await checkScheduleFirstDue(view, meta, domainURL);
     } finally {
       await isolated.close();
     }

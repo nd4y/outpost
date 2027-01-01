@@ -8397,7 +8397,8 @@
         "scripts/external_recovery_console.py",
         "scripts/external_recovery_state.py",
         "internal/management/enrollment_review_linux.go",
-        "internal/management/ui/locales.js"
+        "internal/management/ui/locales.js",
+        "internal/management/ui/index.html"
       ],
       "checks": [
         {
@@ -9539,10 +9540,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner reviews signed enrollment renewal and revocation without repeating a lost reply"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner checks the first scheduled start against exclusive authorization expiry"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "An owner can prepare a local restore on a current trusted holder from a generation coverage result. The operator must select the destination preset and scope on that node and confirm separately. The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "Before dispatch, an owner can see when the first fresh capture cannot fit within the current authorization. An applied schedule does not prove a successful capture. An owner can prepare a local restore on a current trusted holder from a generation coverage result. The operator must select the destination preset and scope on that node and confirm separately. The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -12885,7 +12890,8 @@
         "scripts/source_dispatch.py",
         "scripts/source_control.py",
         "internal/management/enrollment_review_linux.go",
-        "internal/management/registry_linux.go"
+        "internal/management/registry_linux.go",
+        "internal/management/ui/index.html"
       ],
       "checks": [
         {
@@ -13815,6 +13821,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner reviews signed enrollment renewal and revocation without repeating a lost reply"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner checks the first scheduled start against exclusive authorization expiry"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -15362,7 +15372,8 @@
         "scripts/peer_recovery_view.py",
         "internal/management/enrollment_review_linux.go",
         "internal/management/ui/locales.js",
-        "scripts/management_socket.py"
+        "scripts/management_socket.py",
+        "internal/management/ui/index.html"
       ],
       "checks": [
         {
@@ -16276,6 +16287,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner reviews signed enrollment renewal and revocation without repeating a lost reply"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner checks the first scheduled start against exclusive authorization expiry"
         }
       ],
       "acceptance": ["AT-31"],
