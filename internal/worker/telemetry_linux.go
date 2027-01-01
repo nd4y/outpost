@@ -35,6 +35,7 @@ type TelemetryProfile struct {
 	ObserveLatestCompleteSnapshot bool `json:"observeLatestCompleteSnapshot,omitempty"`
 	ObservePeerAttempts           bool `json:"observePeerAttempts,omitempty"`
 	ObserveLocalPublication       bool `json:"observeLocalPublication,omitempty"`
+	ObservePeerDiscovery          bool `json:"observePeerDiscovery,omitempty"`
 }
 
 func (p TelemetryProfile) Validate() error {
@@ -252,6 +253,17 @@ type TelemetryStep struct {
 	Sample string           `json:"sample"`
 }
 
+func (p TelemetryProfile) externalMetricPage(peerAttempts bool) int {
+	if peerAttempts {
+		return peerMetricPage
+	}
+	if p.ObserveLocalPublication || p.ObservePeerDiscovery {
+		// Five external targets leave room for both optional pairs and their known markers.
+		return publicationExternalPage
+	}
+	return maxExternalHTTPMetricTargets
+}
+
 func (w *Worker) TelemetryOnce(ctx context.Context, p TelemetryProfile, q *Telemetry, sender telemetry.Sender) (TelemetryStep, error) {
 	out := TelemetryStep{Sample: "PAUSED"}
 	if q == nil || p.Validate() != nil || p.Identity != q.profile.Identity || p.Domain != q.profile.Domain || p.Endpoint != q.profile.Endpoint || p.MaxBytes != q.profile.MaxBytes || p.MaxItems != q.profile.MaxItems {
@@ -283,14 +295,11 @@ func (w *Worker) TelemetryOnce(ctx context.Context, p TelemetryProfile, q *Telem
 	if p.ObserveLocalPublication {
 		record.Metrics = append(record.Metrics, w.localPublicationMetrics(ctx, p.Domain, snapshot)...)
 	}
-	if p.ObservePeerAttempts && w.addPeerAttemptMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record) {
-		w.addExternalHTTPPage(ctx, p.Domain, p.IntervalSeconds, snapshot, &record, peerMetricPage)
-	} else if p.ObserveLocalPublication {
-		// Reserve space for the two local gauges and their known markers.
-		w.addExternalHTTPPage(ctx, p.Domain, p.IntervalSeconds, snapshot, &record, publicationExternalPage)
-	} else {
-		w.addExternalHTTPMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record)
+	if p.ObservePeerDiscovery {
+		w.appendPeerDiscoveryMetrics(ctx, p.Domain, snapshot, &record)
 	}
+	peerAttempts := p.ObservePeerAttempts && w.addPeerAttemptMetrics(ctx, p.Domain, p.IntervalSeconds, snapshot, &record)
+	w.addExternalHTTPPage(ctx, p.Domain, p.IntervalSeconds, snapshot, &record, p.externalMetricPage(peerAttempts))
 	sampled, e := q.Observe(ctx, record, time.Duration(p.IntervalSeconds)*time.Second)
 	out.Sample = "UNCHANGED"
 	if sampled {

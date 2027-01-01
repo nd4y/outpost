@@ -1512,7 +1512,8 @@
         "internal/peer",
         "internal/observation",
         "cmd/outpost",
-        "internal/management/peer_discovery_view_linux.go"
+        "internal/management/peer_discovery_view_linux.go",
+        "internal/worker/telemetry_discovery_linux.go"
       ],
       "checks": [
         {
@@ -1614,6 +1615,10 @@
         {
           "path": "scripts/test_source_exclusions.py",
           "name": "test_setup_review_loses_authority_and_never_uses_an_old_confirmation"
+        },
+        {
+          "path": "internal/worker/telemetry_discovery_linux_test.go",
+          "name": "TestWorkerTelemetryDiscoveryRequiresCompleteScope"
         }
       ],
       "acceptance": ["AT-06", "AT-07", "AT-08", "AT-19", "AT-27"],
@@ -9308,7 +9313,10 @@
         "internal/telemetry",
         "packaging",
         "scripts/build-release.py",
-        "scripts/verify-release.py"
+        "scripts/verify-release.py",
+        "internal/telemetry/model.go",
+        "internal/worker/telemetry_discovery_linux.go",
+        "internal/worker/telemetry_linux.go"
       ],
       "checks": [
         {
@@ -9718,10 +9726,42 @@
         {
           "path": "internal/worker/publication_flow_linux_test.go",
           "name": "TestWorkerLocalPublicationAfterPeerPushAndReopen"
+        },
+        {
+          "path": "internal/worker/telemetry_discovery_linux_test.go",
+          "name": "TestWorkerTelemetryDiscoveryRequiresCompleteScope"
+        },
+        {
+          "path": "internal/worker/telemetry_discovery_linux_test.go",
+          "name": "TestWorkerTelemetryDiscoveryEmptyQueueRecoversWithoutRepoll"
+        },
+        {
+          "path": "internal/worker/telemetry_discovery_linux_test.go",
+          "name": "TestWorkerTelemetryDiscoveryProfilePreservesPendingFrame"
+        },
+        {
+          "path": "internal/worker/telemetry_discovery_linux_test.go",
+          "name": "TestWorkerTelemetryDiscoveryFrameBounds"
+        },
+        {
+          "path": "internal/telemetry/discovery_test.go",
+          "name": "TestPeerDiscoveryMetricValidation"
+        },
+        {
+          "path": "internal/telemetry/discovery_test.go",
+          "name": "TestPeerDiscoveryLegacyFrame"
+        },
+        {
+          "path": "internal/telemetry/discovery_test.go",
+          "name": "TestPeerDiscoveryOTLPUnknownAndZero"
+        },
+        {
+          "path": "internal/telemetry/discovery_test.go",
+          "name": "TestPeerDiscoveryOTLPFrameBounds"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
-      "remaining": "Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. Source status exposes the durable provider-release observation and ciphertext verification times from the signed checkpoint. The management API can project the earliest retained authenticated whole restore per node and generation. Owners can also read the original retained COMPLETE time for a selected assigned trusted holder. The view does not maintain first-observation history. Full-scale snapshot retention, globally first independent restore and continuous readiness timing for every assigned replica remain open. The in-process asymmetric fixture separates the verification times of serial full restores from ciphertext receipts and follower completion. Deferred fresh processes and earlier runs have no such timing record. Opt-in per-attempt PUSH and PULL measurements have a bounded implementation. Network framing, traffic across separate jobs, and a lifetime aggregate still require separate evidence. Opt-in local publication time and lag cover the highest complete sequence with a matching observation. Historical publication times for every generation and cross-holder time alignment remain unverified."
+      "remaining": "Optional peer discovery metrics include the oldest check and failed route count even with an empty transfer queue. Freshness and a complete signed scope are required. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. Source status exposes the durable provider-release observation and ciphertext verification times from the signed checkpoint. The management API can project the earliest retained authenticated whole restore per node and generation. Owners can also read the original retained COMPLETE time for a selected assigned trusted holder. The view does not maintain first-observation history. Full-scale snapshot retention, globally first independent restore and continuous readiness timing for every assigned replica remain open. The in-process asymmetric fixture separates the verification times of serial full restores from ciphertext receipts and follower completion. Deferred fresh processes and earlier runs have no such timing record. Opt-in per-attempt PUSH and PULL measurements have a bounded implementation. Network framing, traffic across separate jobs, and a lifetime aggregate still require separate evidence. Opt-in local publication time and lag cover the highest complete sequence with a matching observation. Historical publication times for every generation and cross-holder time alignment remain unverified."
     },
     {
       "id": "REQ-43",
@@ -13648,6 +13688,14 @@
         {
           "path": "scripts/test_source_manual_agent.py",
           "name": "test_manual_cli_requires_the_correct_progress_protocol"
+        },
+        {
+          "path": "internal/worker/telemetry_discovery_linux_test.go",
+          "name": "TestWorkerTelemetryDiscoveryProfilePreservesPendingFrame"
+        },
+        {
+          "path": "internal/telemetry/discovery_test.go",
+          "name": "TestPeerDiscoveryLegacyFrame"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -13861,7 +13909,8 @@
         "scripts/build-release.py",
         "scripts/verify-release.py",
         "packaging/monitoring/outpost.rules.yml",
-        "scripts/check-monitoring-delivery.py"
+        "scripts/check-monitoring-delivery.py",
+        "internal/worker/telemetry_discovery_linux.go"
       ],
       "checks": [
         {
@@ -13963,10 +14012,58 @@
         {
           "path": "scripts/test_monitoring_delivery.py",
           "name": "test_external_audit_unknown_rejects_false_recovery"
+        },
+        {
+          "path": "internal/worker/telemetry_discovery_linux_test.go",
+          "name": "TestWorkerTelemetryDiscoveryEmptyQueueRecoversWithoutRepoll"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO unknown covers missing mixed and duplicate snapshot evidence"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO unknown requires an observed positive count from the same report"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Local RPO unknown requires fresh original telemetry and one positive RPO"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Peer discovery fails with an empty queue and recovers after a fresh scan"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Peer discovery unknown rejects missing stale and mixed observations"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Peer discovery rejects duplicate evidence mixed collectors and invalid counts"
+        },
+        {
+          "path": "packaging/monitoring/rules.test.yml",
+          "name": "Peer discovery requires owner opt in and suppresses alerts during telemetry loss"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_local_rpo_unknown_and_discovery_delivery_samples"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_local_rpo_unknown_and_discovery_reject_invalid_delivery"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_local_rpo_unknown_and_discovery_require_evaluator_evidence"
+        },
+        {
+          "path": "scripts/test_monitoring_delivery.py",
+          "name": "test_peer_discovery_failure_requires_pending_quiet_and_fresh_recovery"
         }
       ],
       "acceptance": ["AT-26", "AT-35"],
-      "remaining": "The primary rules distinguish current observations from missing telemetry. A separate evaluator detects stale authenticated heartbeat receipt, with firing and resolved notifications verified through separate paths in a synthetic lab. Admit real thresholds, endpoints and recipients and verify both actual delivery routes and the operational drills."
+      "remaining": "A separate inventory can require current peer discovery evidence. An unknown local snapshot time and a known RPO breach have distinct warnings. The primary rules distinguish current observations from missing telemetry. A separate evaluator detects stale authenticated heartbeat receipt, with firing and resolved notifications verified through separate paths in a synthetic lab. Admit real thresholds, endpoints and recipients and verify both actual delivery routes and the operational drills."
     },
     {
       "id": "REQ-53",

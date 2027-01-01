@@ -17,11 +17,19 @@ REPLICA = SCOPE + ',outpost_target="replica"'
 OVERDUE = "OutpostReplicaVerificationOverdue"
 AUDIT = SCOPE + ',outpost_target="external"'
 AUDIT_UNKNOWN = "OutpostExternalAuditUnknown"
+RPO_UNKNOWN = "OutpostLocalRPOUnknown"
+DISCOVERY_FAILED = "OutpostPeerDiscoveryFailed"
+DISCOVERY_UNKNOWN = "OutpostPeerDiscoveryUnknown"
 # Alert, source reading, healthy, first fault, continued fault.
 PRIMARY = (
     ("OutpostInventoryUnknown", "inventory_available", 1, 0, 0),
     ("OutpostSpaceUnknown", "space_free_bytes_known", 1, 0, 0),
     (OVERDUE, "copy_lag_seconds", 10, 240, 360),
+)
+OBSERVATIONS = (
+    (RPO_UNKNOWN, "snapshot_state", "known", "unknown", "missing"),
+    (DISCOVERY_FAILED, "discovery_unavailable", 0, 1, 2),
+    (DISCOVERY_UNKNOWN, "discovery_state", "known", "unknown", "expired"),
 )
 
 
@@ -32,6 +40,9 @@ def notification(alert, phase):
         labels["outpost_target"] = "replica"
     elif alert == AUDIT_UNKNOWN:
         labels["outpost_target"] = "external"
+    elif alert in (RPO_UNKNOWN, DISCOVERY_FAILED, DISCOVERY_UNKNOWN):
+        labels["severity"] = "warning"
+        return {"commonLabels": labels, "status": phase, "alerts": [{"labels": labels.copy(), "status": phase}]}
     return {"commonLabels": labels, "status": phase}
 
 
@@ -251,6 +262,163 @@ class MonitoringDeliveryTests(unittest.TestCase):
             clock.time.return_value += 1
             self.assert_audit_metrics(fixture, clock.time.return_value, "known")
             self.assertTrue(fixture.receive("/primary", resolved))
+
+    def test_local_rpo_unknown_and_discovery_delivery_samples(self):
+        for alert, key, healthy, fault, changed in OBSERVATIONS:
+            with self.subTest(alert=alert), mock.patch.object(checks, "time") as clock:
+                fixture = checks.Fixture()
+                self.assertEqual(checks.PRIMARY_TRANSITIONS[alert], (key, fault, changed, None))
+                self.assertEqual(fixture.samples[key], healthy)
+                firing, resolved = (notification(alert, phase) for phase in ("firing", "resolved"))
+                for step, value in enumerate((healthy, fault, changed, healthy)):
+                    observed = NOW + 100 * step
+                    clock.time.return_value = observed
+                    fixture.samples[key] = value
+                    # The receiver trusts the last scrape, never the next requested input.
+                    self.assertFalse(fixture.receive("/primary", firing if step <= 1 else resolved))
+                    lines = fixture.metrics("/primary-metrics").splitlines()
+                    stamp = observed * 1000
+                    self.assertIn(f"outpost_expected_peer_discovery_max_age_seconds{{{SCOPE}}} 90", lines)
+                    for metric, expected in (("jobs_blocked", 0), ("jobs_queued", 0), ("jobs_running", 0),
+                                             ("jobs_retry_wait", 0), ("inventory_available", 1),
+                                             ("complete_generations", 2), ("complete_generations_known", 1)):
+                        self.assertIn(f"outpost_{metric}{{{SCOPE}}} {expected} {stamp}", lines)
+                    snapshot = fixture.samples["snapshot_state"]
+                    discovery = fixture.samples["discovery_state"]
+                    known = discovery != "unknown"
+                    age = 91 if discovery == "expired" else 10
+                    for name, measurement, marker in (
+                        ("latest_complete_snapshot_timestamp_seconds", observed - 10,
+                         None if snapshot == "missing" else int(snapshot == "known")),
+                        ("peer_discovery_oldest_check_timestamp_seconds", observed - age, int(known)),
+                        ("peer_discovery_unavailable_routes", fixture.samples["discovery_unavailable"], int(known)),
+                    ):
+                        expected = []
+                        if marker is not None:
+                            expected.append(f"outpost_{name}_known{{{SCOPE}}} {marker} {stamp}")
+                        if marker:
+                            expected.append(f"outpost_{name}{{{SCOPE}}} {measurement} {stamp}")
+                        self.assertCountEqual([line for line in lines if line.startswith("outpost_" + name)], expected)
+                    if step == 1:
+                        self.assertTrue(fixture.receive("/primary", firing))
+                    if step == 3:
+                        self.assertTrue(fixture.receive("/primary", resolved))
+                    self.assertFalse(fixture.receive("/primary", firing))
+                    self.assertFalse(fixture.receive("/primary", resolved))
+                self.assertEqual(fixture.events, [(alert, "firing"), (alert, "resolved")])
+
+    def test_local_rpo_unknown_and_discovery_reject_invalid_delivery(self):
+        for alert, key, healthy, fault, _ in OBSERVATIONS:
+            with self.subTest(alert=alert), mock.patch.object(checks, "time") as clock:
+                fixture = checks.Fixture()
+                for phase, value, observed in (("firing", fault, NOW), ("resolved", healthy, NOW + 100)):
+                    fixture.samples[key] = value
+                    valid = notification(alert, phase)
+                    if phase == "resolved":
+                        for sample, invalid in (("inventory_available", 0), ("complete_generations", 0),
+                                                ("snapshot_lag_seconds", 240), ("discovery_state", "expired"),
+                                                ("discovery_unavailable", 1)):
+                            fixture.samples[sample] = invalid
+                            clock.time.return_value = observed
+                            fixture.metrics("/primary-metrics")
+                            self.assertFalse(fixture.receive("/primary", valid), sample)
+                            fixture.samples[sample] = checks.HEALTHY_SAMPLES[sample]
+                        clock.time.return_value = NOW
+                        fixture.metrics("/primary-metrics")
+                        self.assertFalse(fixture.receive("/primary", valid))
+                    clock.time.return_value = observed
+                    fixture.metrics("/primary-metrics")
+                    self.assertFalse(fixture.receive("/watchdog", valid))
+                    for field in ("outpost_monitor", "outpost_node", "outpost_domain", "outpost_target",
+                                  "severity", "instance"):
+                        bad = notification(alert, phase)
+                        bad["commonLabels"][field] = "unexpected"
+                        self.assertFalse(fixture.receive("/primary", bad), field)
+                    bad = notification(alert, phase)
+                    bad["alerts"][0]["labels"]["outpost_domain"] = "different"
+                    self.assertFalse(fixture.receive("/primary", bad))
+                    for alerts in ([], [None], valid["alerts"] * 2):
+                        bad["alerts"] = alerts
+                        self.assertFalse(fixture.receive("/primary", bad))
+                    for age in (-1, checks.TELEMETRY_MAX_AGE + 1):
+                        clock.time.return_value = observed + age
+                        self.assertFalse(fixture.receive("/primary", valid))
+                    clock.time.return_value = observed + 1
+                    fixture.replay_report = True
+                    fixture.metrics("/primary-metrics")
+                    self.assertFalse(fixture.receive("/primary", valid))
+                    fixture.replay_report = False
+                    self.assertTrue(fixture.receive("/primary", valid))
+                    self.assertFalse(fixture.receive("/primary", valid))
+
+    def test_local_rpo_unknown_and_discovery_require_evaluator_evidence(self):
+        yes = [{"metric": {}, "value": [NOW, "1"]}]
+        for alert, sample, healthy, fault, changed in OBSERVATIONS:
+            for value in (healthy, fault, changed):
+                with self.subTest(alert=alert, value=value):
+                    unknown = alert != DISCOVERY_FAILED and value != healthy
+                    expected = [] if unknown else yes
+                    for raw, record, accepted in ((yes, expected, True), ([], expected, False),
+                                                  (yes, None, False), (yes, yes if unknown else [], False)):
+                        with mock.patch.object(checks, "primary_query", side_effect=[raw, record]) as query:
+                            self.assertEqual(checks.primary_fresh_observation(123, sample, value, NOW - 1), accepted)
+                            expression = query.call_args_list[0].args[1]
+                            self.assertIn(f"outpost_report_observed_timestamp_seconds{{{SCOPE}}} > {NOW - 1}", expression)
+                            self.assertIn('up{job="fixture"} == 1', expression)
+                            if alert == RPO_UNKNOWN:
+                                self.assertIn("outpost_complete_generations_known", expression)
+                                self.assertIn("timestamp(outpost_latest_complete_snapshot_timestamp_seconds", expression)
+                            else:
+                                self.assertIn("outpost_peer_discovery_oldest_check_timestamp_seconds_known", expression)
+                                self.assertIn("timestamp(outpost_peer_discovery_unavailable_routes", expression)
+                                for phase in ("queued", "running", "retry_wait", "blocked"):
+                                    self.assertIn(f"outpost_jobs_{phase}{{{SCOPE}}} == 0", expression)
+
+    def test_peer_discovery_failure_requires_pending_quiet_and_fresh_recovery(self):
+        def simulate(fault=None):
+            fixture = checks.Fixture()
+            elapsed = 0
+
+            def observed(port, sample, value, after=0):
+                return fixture.report[0] > after and fixture.report[3][sample] == value
+
+            def query(port, expression):
+                self.assertIn(DISCOVERY_FAILED, expression)
+                count = fixture.report[3]["discovery_unavailable"]
+                pending = 'alertstate="pending"' in expression
+                if not count or (pending and fault == "no-pending") or pending != (elapsed < 60):
+                    return []
+                return [{"metric": {}, "value": [NOW + elapsed, "1"]}]
+
+            def tick(delay):
+                nonlocal elapsed
+                elapsed += 1
+                fixture.metrics("/primary-metrics")
+                if fault != "no-heartbeat":
+                    self.assertTrue(fixture.receive("/heartbeat", notification("OutpostMonitorHeartbeat", "firing")))
+                if elapsed == 60:
+                    self.assertTrue(fixture.receive("/primary", notification(DISCOVERY_FAILED, "firing")))
+                if elapsed == 63 and fault == "duplicate":
+                    fixture.events.append((DISCOVERY_FAILED, "firing"))
+                if not fixture.samples["discovery_unavailable"] and fault != "no-recovery":
+                    self.assertTrue(fixture.receive("/primary", notification(DISCOVERY_FAILED, "resolved")))
+
+            with mock.patch.object(checks, "time") as clock, mock.patch.object(checks, "primary_query", query), \
+                    mock.patch.object(checks, "primary_fresh_observation", observed):
+                clock.time.side_effect = lambda: NOW + elapsed
+                clock.monotonic.side_effect = lambda: elapsed
+                clock.sleep.side_effect = tick
+                fixture.metrics("/primary-metrics")
+                checks.check_primary_alert(fixture, 123, DISCOVERY_FAILED, *checks.PRIMARY_TRANSITIONS[DISCOVERY_FAILED])
+                self.assertEqual(fixture.count(DISCOVERY_FAILED, "firing"), 1)
+                self.assertEqual(fixture.count(DISCOVERY_FAILED, "resolved"), 1)
+                self.assertGreaterEqual(elapsed, 64)
+
+        simulate()
+        for fault, reason in (("no-pending", "was not pending"), ("duplicate", "unexpected notification"),
+                              ("no-heartbeat", "did not remain active"), ("no-recovery", "did not resolve")):
+            with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, reason):
+                simulate(fault)
 
     def test_watchdog_delivery_requires_observed_heartbeat_age(self):
         alert = "OutpostMonitoringDeliveryMissing"

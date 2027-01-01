@@ -24,8 +24,16 @@ SPACE_MINIMUM = 10
 COMPLETE_MINIMUM = 2
 COMPLETE_ALERT = "OutpostLocalCompleteCopyMissing"
 RPO_ALERT = "OutpostLocalRPOExceeded"
+RPO_UNKNOWN_ALERT = "OutpostLocalRPOUnknown"
 RPO_SECONDS = 120
 SNAPSHOT = "outpost_latest_complete_snapshot_timestamp_seconds"
+DISCOVERY_FAILED_ALERT = "OutpostPeerDiscoveryFailed"
+DISCOVERY_UNKNOWN_ALERT = "OutpostPeerDiscoveryUnknown"
+DISCOVERY_MAX_AGE = 90
+DISCOVERY_HOLD = 60
+DISCOVERY_CHECK = "outpost_peer_discovery_oldest_check_timestamp_seconds"
+DISCOVERY_COUNT = "outpost_peer_discovery_unavailable_routes"
+OBSERVATION_ALERTS = (RPO_UNKNOWN_ALERT, DISCOVERY_FAILED_ALERT, DISCOVERY_UNKNOWN_ALERT)
 INVENTORY_ALERT = "OutpostInventoryUnknown"
 SPACE_UNKNOWN_ALERT = "OutpostSpaceUnknown"
 VERIFICATION_ALERT = "OutpostReplicaVerificationOverdue"
@@ -38,6 +46,9 @@ PRIMARY_TRANSITIONS = {
     SPACE_UNKNOWN_ALERT: ("space_free_bytes_known", 0, 0, None),
     VERIFICATION_ALERT: ("copy_lag_seconds", VERIFICATION_SECONDS * 2, VERIFICATION_SECONDS * 3, REPLICA_TARGET),
     AUDIT_UNKNOWN_ALERT: ("external_audit_state", "missing", "expired", AUDIT_TARGET),
+    RPO_UNKNOWN_ALERT: ("snapshot_state", "unknown", "missing", None),
+    DISCOVERY_FAILED_ALERT: ("discovery_unavailable", 1, 2, None),
+    DISCOVERY_UNKNOWN_ALERT: ("discovery_state", "unknown", "expired", None),
 }
 HEALTHY_SAMPLES = {
     "inventory_available": 1,
@@ -48,6 +59,9 @@ HEALTHY_SAMPLES = {
     "external_audit_state": "known",
     "complete_generations": COMPLETE_MINIMUM,
     "snapshot_lag_seconds": 10,
+    "snapshot_state": "known",
+    "discovery_state": "known",
+    "discovery_unavailable": 0,
 }
 USER = "synthetic"
 PASSWORD = secrets.token_urlsafe(24)
@@ -73,6 +87,7 @@ class Fixture:
         self.replay_report = False
         self.replayed_scrapes = 0
         self.audit_unknown_fired_at = None
+        self.observation_firings = {}
         self.last_heartbeat = None
         self.watchdog_scrapes = 0
         self.events = []
@@ -96,8 +111,13 @@ class Fixture:
                     measurement = f"{metric}{{{scope}}} {value} {observed * 1000}\n" if known else ""
                     return measurement + f"{metric}_known{{{scope}}} {int(known)} {observed * 1000}\n"
 
-                snapshot = optional(SNAPSHOT, observed - samples["snapshot_lag_seconds"],
-                                    inventory and samples["complete_generations"] > 0)
+                snapshot = "" if samples["snapshot_state"] == "missing" else optional(
+                    SNAPSHOT, observed - samples["snapshot_lag_seconds"],
+                    inventory and samples["complete_generations"] > 0 and samples["snapshot_state"] == "known")
+                discovery = samples["discovery_state"]
+                oldest = observed - (DISCOVERY_MAX_AGE + 1 if discovery == "expired" else 10)
+                checks = optional(DISCOVERY_CHECK, oldest, discovery != "unknown")
+                routes = optional(DISCOVERY_COUNT, samples["discovery_unavailable"], discovery != "unknown")
                 copies = optional("outpost_complete_generations", samples["complete_generations"], inventory)
                 damage = optional("outpost_damaged_local_generations", damaged, inventory)
                 space = optional("outpost_space_free_bytes", samples["space_free_bytes"], samples["space_free_bytes_known"])
@@ -115,6 +135,11 @@ class Fixture:
                     f"{copies}"
                     f"outpost_expected_rpo_seconds{{{scope}}} {RPO_SECONDS}\n"
                     f"{snapshot}"
+                    f"outpost_expected_peer_discovery_max_age_seconds{{{scope}}} {DISCOVERY_MAX_AGE}\n"
+                    f"{checks}{routes}"
+                    f"outpost_jobs_queued{{{scope}}} 0 {observed * 1000}\n"
+                    f"outpost_jobs_running{{{scope}}} 0 {observed * 1000}\n"
+                    f"outpost_jobs_retry_wait{{{scope}}} 0 {observed * 1000}\n"
                     f"outpost_expected_free_bytes{{{scope}}} {SPACE_MINIMUM}\n"
                     f"{space}"
                     f"outpost_expected_copy_max_age_seconds{{{replica}}} {VERIFICATION_SECONDS}\n"
@@ -159,11 +184,19 @@ class Fixture:
             expected_target = PRIMARY_TRANSITIONS[alert][3]
         if labels.get("outpost_target") != expected_target:
             return False
+        if alert in OBSERVATION_ALERTS:
+            expected_labels = {"alertname": alert, "outpost_monitor": MONITOR, "outpost_node": "node",
+                               "outpost_domain": "domain", "severity": "warning"}
+            alerts = message.get("alerts")
+            if (labels != expected_labels or not isinstance(alerts, list) or len(alerts) != 1
+                    or not isinstance(alerts[0], dict)
+                    or alerts[0].get("labels") != expected_labels or alerts[0].get("status") != phase):
+                return False
         with self.lock:
             if alert in PRIMARY_TRANSITIONS:
                 if self.report is None:
                     return False
-                observed, _, _, samples = self.report
+                observed, blocked, damaged, samples = self.report
                 sample, fault, _, _ = PRIMARY_TRANSITIONS[alert]
                 expected_value = fault if phase == "firing" else HEALTHY_SAMPLES[sample]
                 previous = [status for name, status in self.events if name == alert]
@@ -171,6 +204,15 @@ class Fixture:
                         or samples[sample] != expected_value
                         or not 0 <= time.time() - observed <= TELEMETRY_MAX_AGE):
                     return False
+                if alert in OBSERVATION_ALERTS:
+                    # The expected resolution requires a new healthy report.
+                    # Losing telemetry, inventory or a different signal cannot clear this drill.
+                    if self.replay_report or blocked or damaged or samples != {**HEALTHY_SAMPLES, sample: expected_value}:
+                        return False
+                    if phase == "firing":
+                        self.observation_firings[alert] = observed
+                    elif alert not in self.observation_firings or observed <= self.observation_firings[alert]:
+                        return False
                 if alert == AUDIT_UNKNOWN_ALERT:
                     # A lost report or a new, known failure can also clear
                     # Unknown. Neither is the successful recovery under test.
@@ -397,6 +439,55 @@ def primary_complete_observation(port, count):
     return matches_sample(primary_query(port, current_age), 1, None)
 
 
+def primary_snapshot_or_discovery(port, sample, value, after, scope, report, fresh):
+    """Compare the original scrape with the evaluator's independent recording rule."""
+    fields = {}
+    if sample == "snapshot_state":
+        if value not in ("known", "unknown", "missing"):
+            return False
+        limit, seconds = "outpost_expected_rpo_seconds", RPO_SECONDS
+        fields["outpost_inventory_available"] = 1
+        fields["outpost_complete_generations"] = COMPLETE_MINIMUM
+        fields["outpost_complete_generations_known"] = 1
+        fields[SNAPSHOT + "_known"] = None if value == "missing" else int(value == "known")
+        lag = HEALTHY_SAMPLES["snapshot_lag_seconds"]
+        fields[SNAPSHOT] = f"({report} - {lag})" if value == "known" else None
+        record = f"outpost:local_complete_snapshot_age_seconds{{{scope}}}"
+        unknown = value != "known"
+        confirmed = f"(({record} >= {lag}) <= bool {lag + TELEMETRY_MAX_AGE})"
+    else:
+        state = value if sample == "discovery_state" else "known"
+        count = value if sample == "discovery_unavailable" else 0
+        if state not in ("known", "unknown", "expired") or type(count) is not int or not 0 <= count <= 128:
+            return False
+        limit, seconds = "outpost_expected_peer_discovery_max_age_seconds", DISCOVERY_MAX_AGE
+        for phase in ("queued", "running", "retry_wait", "blocked"):
+            fields["outpost_jobs_" + phase] = 0
+        lag = DISCOVERY_MAX_AGE + 1 if state == "expired" else 10
+        fields[DISCOVERY_COUNT] = None if state == "unknown" else count
+        fields[DISCOVERY_CHECK] = None if state == "unknown" else f"({report} - {lag})"
+        fields[DISCOVERY_COUNT + "_known"] = fields[DISCOVERY_CHECK + "_known"] = int(state != "unknown")
+        record = f"outpost:peer_discovery_observed_unavailable_routes{{{scope}}}"
+        unknown = state != "known"
+        confirmed = f"({record} == bool {count})"
+
+    query = f"({report} > bool 0) and ({fresh}) and ({limit}{{{scope}}} == {seconds})"
+    for name, expected in fields.items():
+        field = f"{name}{{{scope}}}"
+        if expected is None:
+            # A prior value can remain in lookback after a field disappears.
+            query += f" unless (timestamp({field}) >= {report})"
+        else:
+            query += f" and ({field} == {expected}) and (timestamp({field}) == {report})"
+    if not matches_sample(primary_query(port, query), 1, None):
+        return False
+    if unknown:
+        return primary_query(port, record) == []
+    current = (f"{confirmed} and (timestamp({record}) > {after}) "
+               f"and ((time() - timestamp({record}) >= 0) <= {TELEMETRY_MAX_AGE})")
+    return matches_sample(primary_query(port, current), 1, None)
+
+
 def primary_fresh_observation(port, sample, value, after=0):
     scope = 'outpost_node="node",outpost_domain="domain"'
     report = f"outpost_report_observed_timestamp_seconds{{{scope}}}"
@@ -405,6 +496,8 @@ def primary_fresh_observation(port, sample, value, after=0):
         f"and ((time() - {report} >= 0) <= {TELEMETRY_MAX_AGE}) "
         'and on (job, instance) (up{job="fixture"} == 1)'
     )
+    if sample in ("snapshot_state", "discovery_state", "discovery_unavailable"):
+        return primary_snapshot_or_discovery(port, sample, value, after, scope, report, fresh)
     if sample == "external_audit_state":
         if value not in ("known", "missing", "expired"):
             return False
@@ -498,16 +591,24 @@ def check_primary_alert(fixture, port, alert, sample, fault, changed, target=Non
             if (fixture.events.count((alert, "firing")), fixture.events.count((alert, "resolved"))) != (firing, resolved):
                 raise AssertionError(f"{alert} expected {firing} firing and {resolved} resolved notifications")
             fixture.samples[sample] = value
-            return time.time() if alert == AUDIT_UNKNOWN_ALERT else 0
+            return time.time() if alert in (AUDIT_UNKNOWN_ALERT, *OBSERVATION_ALERTS) else 0
 
     with fixture.lock:
         healthy = fixture.samples[sample]
     wait_for(lambda: observed(healthy) and primary_query(port, active) == [], f"{alert} baseline missing")
     transition(fault, 0, 0)
+    if alert == DISCOVERY_FAILED_ALERT:
+        pending = active.replace('alertstate="firing"', 'alertstate="pending"')
+        wait_for(
+            lambda: observed(fault) and matches_sample(primary_query(port, pending), 1, None)
+            and fixture.count(alert, "firing") == 0,
+            f"{alert} was not pending before delivery",
+        )
     wait_for(
         lambda: observed(fault) and matches_sample(primary_query(port, active), 1, target)
         and fixture.count(alert, "firing") == 1,
         f"{alert} was not active and delivered",
+        seconds=24 + DISCOVERY_HOLD if alert == DISCOVERY_FAILED_ALERT else 24,
     )
     transition(changed, 1, 0)
     wait_for(lambda: observed(changed), f"evaluator did not observe {sample}={changed}")
@@ -754,6 +855,12 @@ def test_delivery(prometheus, alertmanager, rules, work):
                 "localCompleteCopyMissingResolved": fixture.count(COMPLETE_ALERT, "resolved"),
                 "localRPOExceededFiring": fixture.count(RPO_ALERT, "firing"),
                 "localRPOExceededResolved": fixture.count(RPO_ALERT, "resolved"),
+                "localRPOUnknownFiring": fixture.count(RPO_UNKNOWN_ALERT, "firing"),
+                "localRPOUnknownResolved": fixture.count(RPO_UNKNOWN_ALERT, "resolved"),
+                "peerDiscoveryFailedFiring": fixture.count(DISCOVERY_FAILED_ALERT, "firing"),
+                "peerDiscoveryFailedResolved": fixture.count(DISCOVERY_FAILED_ALERT, "resolved"),
+                "peerDiscoveryUnknownFiring": fixture.count(DISCOVERY_UNKNOWN_ALERT, "firing"),
+                "peerDiscoveryUnknownResolved": fixture.count(DISCOVERY_UNKNOWN_ALERT, "resolved"),
                 "inventoryUnknownFiring": fixture.count(INVENTORY_ALERT, "firing"),
                 "inventoryUnknownResolved": fixture.count(INVENTORY_ALERT, "resolved"),
                 "spaceUnknownFiring": fixture.count(SPACE_UNKNOWN_ALERT, "firing"),

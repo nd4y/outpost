@@ -57,6 +57,85 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-42", "REQ-15"],
+    "internal/worker/telemetry_discovery_linux_test.go",
+    "TestWorkerTelemetryDiscoveryRequiresCompleteScope",
+  ],
+  [
+    ["REQ-42", "REQ-52"],
+    "internal/worker/telemetry_discovery_linux_test.go",
+    "TestWorkerTelemetryDiscoveryEmptyQueueRecoversWithoutRepoll",
+  ],
+  [
+    ["REQ-42", "REQ-50"],
+    "internal/worker/telemetry_discovery_linux_test.go",
+    "TestWorkerTelemetryDiscoveryProfilePreservesPendingFrame",
+  ],
+  [
+    ["REQ-42"],
+    "internal/worker/telemetry_discovery_linux_test.go",
+    "TestWorkerTelemetryDiscoveryFrameBounds",
+  ],
+  [["REQ-42"], "internal/telemetry/discovery_test.go", "TestPeerDiscoveryMetricValidation"],
+  [["REQ-50", "REQ-42"], "internal/telemetry/discovery_test.go", "TestPeerDiscoveryLegacyFrame"],
+  [["REQ-42"], "internal/telemetry/discovery_test.go", "TestPeerDiscoveryOTLPUnknownAndZero"],
+  [["REQ-42"], "internal/telemetry/discovery_test.go", "TestPeerDiscoveryOTLPFrameBounds"],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Local RPO unknown covers missing mixed and duplicate snapshot evidence",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Local RPO unknown requires an observed positive count from the same report",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Local RPO unknown requires fresh original telemetry and one positive RPO",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Peer discovery fails with an empty queue and recovers after a fresh scan",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Peer discovery unknown rejects missing stale and mixed observations",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Peer discovery rejects duplicate evidence mixed collectors and invalid counts",
+  ],
+  [
+    ["REQ-52"],
+    "packaging/monitoring/rules.test.yml",
+    "Peer discovery requires owner opt in and suppresses alerts during telemetry loss",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_local_rpo_unknown_and_discovery_delivery_samples",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_local_rpo_unknown_and_discovery_reject_invalid_delivery",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_local_rpo_unknown_and_discovery_require_evaluator_evidence",
+  ],
+  [
+    ["REQ-52"],
+    "scripts/test_monitoring_delivery.py",
+    "test_peer_discovery_failure_requires_pending_quiet_and_fresh_recovery",
+  ],
+  [
     ["REQ-36", "REQ-18", "REQ-43", "REQ-37"],
     "cmd/outpost/peer_recovery_console_linux_test.go",
     "TestCLIPeerRecoveryConsoleProcess",
