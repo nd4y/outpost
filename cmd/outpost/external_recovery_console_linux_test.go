@@ -29,7 +29,7 @@ func TestCLIExternalRecoveryConsoleRestoresBothGenerations(t *testing.T) {
 		t.Skip("set OUTPOST_EXTERNAL_RECOVERY_CLI and OUTPOST_EXTERNAL_CONSOLE_SCRIPTS for the private external console")
 	}
 	flow := filepath.Join(scripts, "external_recovery_flow.py")
-	for _, path := range []string{binary, scripts, flow} {
+	for _, path := range []string{binary, scripts, flow, filepath.Join(scripts, "recovery_child.py")} {
 		resolved, err := filepath.EvalSymlinks(path)
 		containerMust(t, err)
 		if !filepath.IsAbs(path) || path != resolved {
@@ -43,6 +43,7 @@ type externalConsoleFixture struct {
 	mu    sync.Mutex
 	gets  []string
 	cases []externalConsoleCase
+	pause *consoleReadPause
 }
 
 type externalConsoleCase struct {
@@ -51,6 +52,7 @@ type externalConsoleCase struct {
 	mtime   time.Time
 	list    map[string]int
 	restore map[string]int
+	stopKey string
 }
 
 type externalConsoleReader struct {
@@ -68,7 +70,7 @@ func (f *externalConsoleFixture) expect(t *testing.T, source *filekit.Store, ser
 		version: version, mtime: mtime,
 		list: map[string]int{"complete-" + id: 1}, restore: map[string]int{"complete-" + id: 1},
 	}
-	add := func(keys map[string]int, object string) {
+	add := func(keys map[string]int, object string) string {
 		t.Helper()
 		key := "blob-" + object
 		raw, err := os.ReadFile(server.Path(key))
@@ -82,6 +84,7 @@ func (f *externalConsoleFixture) expect(t *testing.T, source *filekit.Store, ser
 		for _, part := range blob.Parts {
 			keys["part-"+part.ID]++
 		}
+		return "part-" + blob.Parts[len(blob.Parts)-1].ID
 	}
 	add(c.list, id)
 	add(c.restore, id)
@@ -96,22 +99,34 @@ func (f *externalConsoleFixture) expect(t *testing.T, source *filekit.Store, ser
 			add(c.list, part.ID)
 		}
 		if kit.Version == version {
+			second := ""
+			if len(f.cases) == 1 {
+				second = consoleSecondObject(t, d)
+			}
 			add(c.restore, kit.Root.ID)
 			for _, object := range kit.Objects {
-				add(c.restore, object.ID)
+				last := add(c.restore, object.ID)
+				if object.ID == second {
+					c.stopKey = last
+				}
 			}
 		}
 	}
 	if len(c.listing.Entries) != 2 || len(c.restore) <= 3 {
 		t.Fatal("expected a selected version and an unrelated file")
 	}
+	if len(f.cases) == 1 && (c.stopKey == "" || c.restore[c.stopKey] != 1 || c.list[c.stopKey] != 0) {
+		t.Fatal("second block must have its own final GET")
+	}
 	f.cases = append(f.cases, c)
 }
 
-func (f *externalConsoleFixture) record(key string) {
+func (f *externalConsoleFixture) record(ctx context.Context, key string) bool {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.gets = append(f.gets, key)
+	pause := f.pause
+	f.mu.Unlock()
+	return pause.hold(ctx, key)
 }
 
 func (f *externalConsoleFixture) checkReads(t *testing.T, c externalConsoleCase, requests int) {
@@ -131,7 +146,17 @@ func (f *externalConsoleFixture) checkReads(t *testing.T, c externalConsoleCase,
 		}
 		return frequencies
 	}
-	if start == 0 || !maps.Equal(count(f.gets[:start]), c.list) || !maps.Equal(count(f.gets[start:]), c.restore) {
+	if start == 0 || !maps.Equal(count(f.gets[:start]), c.list) {
+		t.Fatal("external console did not restrict listing to metadata")
+	}
+	if c.stopKey != "" {
+		next := start + 1 + slices.Index(f.gets[start+1:], marker)
+		if next == start || f.gets[next-1] != c.stopKey || !maps.Equal(count(f.gets[start:next]), c.restore) {
+			t.Fatal("interrupted external read did not stop at the last part of the selected version")
+		}
+		start = next
+	}
+	if !maps.Equal(count(f.gets[start:]), c.restore) {
 		t.Fatal("external console did not restrict GETs to metadata then the exact selected version")
 	}
 	f.gets = nil
@@ -150,6 +175,16 @@ func (f *externalConsoleFixture) restore(t *testing.T, ctx context.Context, serv
 		"--bootstrap", reader.bootstrap, "--key", reader.key, "--trust", reader.trust,
 		"--output", output, "--directory", web, "--state", state,
 		"--generation", c.listing.Generation, "--version", c.version)
+	var pause *consoleReadPause
+	if c.stopKey != "" {
+		pause = newConsoleReadPause(t)
+		pause.target = c.stopKey
+		cmd.ExtraFiles = []*os.File{pause.reader}
+		cmd.Args = append(cmd.Args, "--interrupt")
+	}
+	f.mu.Lock()
+	f.pause = pause
+	f.mu.Unlock()
 	cmd.Dir = web
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir,
 		"PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1", "PYTHONUTF8=1"}
@@ -166,6 +201,9 @@ func (f *externalConsoleFixture) restore(t *testing.T, ctx context.Context, serv
 		}
 		t.Fatalf("private external console generation %d failed (%v, flow line %d, stdout %d bytes, stderr %d bytes)", index+1, err, line, len(out), stderr.Len())
 	}
+	if pause != nil {
+		pause.check(t)
+	}
 	after := server.Snapshot()
 	if !maps.Equal(before.Writes, after.Writes) {
 		t.Fatal("external console modified the store")
@@ -181,7 +219,7 @@ func (f *externalConsoleFixture) restore(t *testing.T, ctx context.Context, serv
 	if info.Mode() != 0600 || !reflect.DeepEqual(got, c.listing) {
 		t.Fatal("private external listing differs from the original generation")
 	}
-	checkExternalConsoleAudit(t, filepath.Join(state, "audit"), reader.key, server.Endpoint(), c.listing)
+	checkExternalConsoleAudit(t, filepath.Join(state, "audit"), reader.key, server.Endpoint(), c.listing, pause != nil)
 	top, err := os.ReadDir(output)
 	containerMust(t, err)
 	sub, err := os.ReadDir(filepath.Join(output, "private"))
@@ -198,11 +236,14 @@ func (f *externalConsoleFixture) restore(t *testing.T, ctx context.Context, serv
 	return output
 }
 
-func checkExternalConsoleAudit(t *testing.T, dir, key, endpoint string, listing generation.RecoveryList) {
+func checkExternalConsoleAudit(t *testing.T, dir, key, endpoint string, listing generation.RecoveryList, interrupted bool) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	containerMust(t, err)
-	expected := map[string]string{"list-external": "METADATA", "restore-external": "SELECTED"}
+	expected := map[string]string{"list-external/COMPLETE": "METADATA", "restore-external/COMPLETE": "SELECTED"}
+	if interrupted {
+		expected["restore-external/FAILED"] = "SELECTED"
+	}
 	for _, entry := range entries {
 		if entry.Name() == ".lock" {
 			continue
@@ -213,16 +254,16 @@ func checkExternalConsoleAudit(t *testing.T, dir, key, endpoint string, listing 
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		containerMust(t, err)
-		var record struct{ Command string }
-		containerMust(t, json.Unmarshal(raw, &record))
-		scope, ok := expected[record.Command]
+		command, result := consoleAuditStatus(t, raw)
+		label := command + "/" + result
+		scope, ok := expected[label]
 		if !ok {
 			t.Fatal("unexpected or repeated external recovery operation")
 		}
-		readRecoveryAuditEvent(t, dir, key, op, record.Command, listing.Generation, scope, "COMPLETE",
+		readRecoveryAuditEvent(t, dir, key, op, command, listing.Generation, scope, result,
 			listing.Entries[0].Version, listing.Entries[1].Version, "private/", "outside-alias", "other/file",
 			"fixture-reader", "synthetic-read-secret", endpoint)
-		delete(expected, record.Command)
+		delete(expected, label)
 	}
 	if len(expected) != 0 {
 		t.Fatal("missing external console list or restore audit")

@@ -88,7 +88,7 @@ class PeerRecoveryViewTests(unittest.TestCase):
             self.assertEqual(form["attrs"]["method"], "post")
             self.assertEqual(form["attrs"]["action"], "/setup?lang=" + lang)
             self.assertEqual(form["buttons"], [{"type": "submit"}])
-            expected = {"list": ["reason", "confirm"], "release": ["confirm"], "page": ["page"],
+            expected = {"list": ["reason", "confirm"], "release": ["confirm"], "stop": ["confirm"], "page": ["page"],
                         "choose": ["version"], "restore": ["version", "reason", "confirm"]}[action]
             self.assertEqual([x["name"] for x in form["fields"]], ["token", "action", *expected])
             fields = {x["name"]: x for x in form["fields"]}
@@ -156,6 +156,70 @@ class PeerRecoveryViewTests(unittest.TestCase):
                     self.assertIn("Не повторяйте" if lang == "ru" else "Do not repeat", doc.html)
                 else:
                     self.assertIn("пока неизвестен" if lang == "ru" else "still unknown", doc.html)
+
+    def test_stop_requires_confirmation_and_late_stop_waits_for_reconciliation(self):
+        for lang in ("ru", "en"):
+            for phase in ("LISTING", "RESTORING"):
+                doc = self.render(lang, phase, ["stop"], progress=dict(stopping=False))
+                self.assertEqual(doc.forms[0]["attrs"]["id"], "stop-read")
+                self.assertIn("Остановить чтение" if lang == "ru" else "Stop reading", doc.html)
+                self.assertNotIn("<progress", doc.html)
+                waiting = self.render(lang, phase, [], progress=dict(stopping=True, checked=1, total=2))
+                self.assertIn('id="read-stopping" role="status"', waiting.html)
+                self.assertIn("Чтение могло завершиться" if lang == "ru" else "may have finished first", waiting.html)
+                for marker in ("<progress", "read-stopped", "stop-read", TOKEN):
+                    self.assertNotIn(marker, waiting.html)
+            listing = self.render(lang, "LISTING", ["stop"], progress=dict(stopping=False, checked=1, total=2))
+            self.assertNotIn("<progress", listing.html)
+            self.render(lang, "RELEASING", [], cleanupPending=True, progress=dict(stopping=False))
+
+    def test_restore_progress_counts_only_checked_blocks_even_at_the_limit(self):
+        for lang in ("ru", "en"):
+            for count, total in ((0, 2), (1, 2), (524288, 524288)):
+                info = dict(stopping=False, checked=count, total=total)
+                doc = self.render(lang, "RESTORING", ["stop"], progress=info, entry=entry(), operation=AUDIT)
+                bar, = [attrs for tag, attrs in doc.tags if tag == "progress"]
+                self.assertEqual((bar["id"], bar["value"], bar["max"]), ("restore-progress", str(count), str(total)))
+                label = (f"Проверено блоков {count} из {total}" if lang == "ru"
+                         else f"Blocks verified {count} of {total}")
+                self.assertIn(f'<label for="restore-progress">{label}</label>', doc.html)
+                self.assertIn(f'id="{bar["aria-describedby"]}"', doc.html)
+                self.assertIn("временный каталог" if lang == "ru" else "temporary directory", doc.html)
+                for text in ("Восстановлено байтов", "Bytes restored", "Restore verified", "Восстановление проверено",
+                             "folder/", AUDIT, "read-stopped"):
+                    self.assertNotIn(text, doc.html)
+
+    def test_invalid_progress_never_supplies_a_measurement_or_an_implicit_stop(self):
+        for fields in (dict(checked=1), dict(total=2), dict(checked=1, total=0), dict(checked=-1, total=2),
+                       dict(checked=3, total=2), dict(checked=0, total=524289), dict(checked=True, total=1),
+                       dict(checked=0, total=True), dict(checked=0.0, total=2), dict(checked=PRIVATE, total=3)):
+            info = dict(stopping=False, **fields)
+            self.assertNotIn("<progress", self.render("en", "RESTORING", ["stop"], progress=info).html)
+        for changes in (dict(progress={}), dict(progress=dict(stopping=0)), dict(progress=PRIVATE),
+                        dict(cleanupPending=True, progress=dict(stopping=False))):
+            with self.assertRaises(ValueError):
+                page("en", snapshot("RESTORING", **changes), TOKEN)
+        with self.assertRaises(ValueError):
+            page("ru", snapshot("LISTING", progress=dict(stopping=False)), "")
+
+    def test_confirmed_stop_requires_a_new_list_or_version_review(self):
+        for lang in ("ru", "en"):
+            initial = self.render(lang, "STOPPED", ["list"])
+            self.assertEqual(initial.forms, self.render(lang, "READY", ["list"]).forms)
+            listed = self.render(lang, "STOPPED", ["page", "choose"], entries=[entry(21)], page=1, pages=2, listed=21)
+            self.assertEqual(listed.forms, self.render(lang, "LISTED", ["page", "choose"]).forms)
+            for doc in (initial, listed):
+                self.assertIn('id="read-stopped" role="status"', doc.html)
+                self.assertIn("с начала" if lang == "ru" else "from the beginning", doc.html)
+                self.assertIn("не удаляет исходную копию" if lang == "ru" else
+                              "does not delete the original backup", doc.html)
+                self.assertNotIn("<progress", doc.html)
+                self.assertNotIn("stop-read", doc.html)
+            self.assertIn("Выберите версию" if lang == "ru" else "Choose a version", listed.html)
+        for changes in (dict(cleanupPending=True), dict(entries=[]), dict(listed=1, page=0, pages=1),
+                        dict(entries=[entry()], page=0, pages=1, listed=2)):
+            with self.assertRaises(ValueError):
+                page("ru", snapshot("STOPPED", **changes), TOKEN)
 
     def test_verified_shows_original_audit_time_and_zero_bytes(self):
         for lang in ("ru", "en"):

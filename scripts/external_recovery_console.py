@@ -5,7 +5,6 @@ import argparse
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -15,7 +14,7 @@ from peer_recovery_state import audit, decode, digest, encode, read_list, restor
 from peer_recovery_view import number, require
 
 
-def launch(args, profile, action, intent, guard):
+def launch(args, profile, action, intent, guard, child):
     require(action in ("list", "restore") and intent["action"] == action)
     target = args.output if action == "restore" else args.state / "versions.json"
     argv = [str(args.outpost), action + "-external", "--bootstrap", str(args.bootstrap),
@@ -24,11 +23,7 @@ def launch(args, profile, action, intent, guard):
             "--operation", intent["operation"], "--reason", intent["reason"]]
     if action == "restore":
         argv.extend(["--version", intent["version"]])
-    # Keep the session lock until the last reader exits, including after a
-    # console crash. No credentials in arguments or inherited environment.
-    return subprocess.run(argv, env={"PATH": "/usr/bin:/bin", "HOME": str(args.state), "TMPDIR": str(args.state)},
-                          pass_fds=(guard,), stdin=subprocess.DEVNULL, capture_output=True,
-                          timeout=profile.timeout, check=False)
+    return child.run(argv, args.state, guard, profile.timeout, progress=action == "restore")
 
 
 class Session(peer.Session):
@@ -42,7 +37,7 @@ class Session(peer.Session):
         return (self.args.directory, self.args.state, self.args.output), self.profile.inputs
 
     def run_child(self, action, intent):
-        return launch(self.args, self.profile, action, intent, self.guard)
+        return launch(self.args, self.profile, action, intent, self.guard, self.child)
 
     def event(self, intent):
         record = audit(self.args.state, self.profile, intent, external=True)

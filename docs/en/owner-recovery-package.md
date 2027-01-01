@@ -140,6 +140,17 @@ The listener is `/owner/web/management.sock`. The port sets the expected browser
 2. Select one version and check every name, including any hard links. Confirm the destination and reason again. Only the dependencies of that selection are fetched for restore. A separate local audit entry covers each operation. The restore entry identifies the generation. The private session binds the selected version to that operation.
 3. Refresh after an interrupted response. Restart with the same arguments and unchanged inputs to inspect a completed session. An interrupted or inconsistent result stays unconfirmed. Keep the session, audit records and any output, then inspect the destination independently. There is no automatic retry, overwrite or release step. For another attempt use new empty session directories and a new destination. A verified result records the original restore. It does not recheck later changes inside the output tree.
 
+### Watch or stop a private recovery read
+
+Use matching versions of the CLI and the private scripts, including `recovery_child.py`. Both the holder and external-storage panels support the same procedure.
+
+1. Choose **Refresh status** to check the current read. While restoring a selected version, the panel shows checked blocks and the block count when measurements arrive. Metadata, directory work, aliases and the final rename do not add blocks. A full bar alone cannot prove publication. An empty file may have no block samples.
+2. To interrupt a list or restore, confirm **Stop** in the busy panel. The request names only the current read. Wait for the child process to exit and refresh. A second stop or an old form cannot start, stop or repeat a later operation. Releasing a holder reservation has its own confirmation.
+3. On `STOPPED` the read either never started or the command returned `CANCELED` (130) and the matching audit record confirmed cancellation. The destination must be absent. Review the list again or confirm a fresh metadata request. A new restore requires a new selection and confirmation, with a different operation ID. It starts at the beginning. External reads can incur charges again.
+4. A late stop cannot undo publication. Trust only a verified receipt and the checked destination. For `UNCONFIRMED`, preserve the session and audit directory and inspect the destination before any new attempt. If the holder reports a pending release, use the separate release procedure. Closing a browser tab does not cancel the reader.
+
+For integrations, `restore-peer` and `restore-external` with `--version` accept `--restore-progress-fd FD` on an inherited connected unnamed Unix datagram socket. Check `restoreProgress` in `outpost help` first. Each `outpost-restore-progress-1` datagram contains only `format`, `checked` and `total`. Samples are optional, cannot grant consent and carry no file names. The reader can drop them under backpressure. The command result, audit and receipt remain authoritative.
+
 ### Save one version for offline recovery
 
 Both `verify-kit` and `restore-kit` require one `--version` with the exact 64-character lowercase hex version ID. Supply absolute paths to `--key` and `--store`. Only `restore-kit` takes a new absolute `--output` path. The optional `--require-isolation` flag is available on both. Repeated, empty or unrelated options stop the command with `INVALID_ARGUMENT` (exit 2) before opening the kit.

@@ -147,6 +147,111 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-36", "REQ-37", "REQ-49", "REQ-45"],
+    "cmd/outpost/restore_progress_linux_test.go",
+    "TestCLIRestoreProgressSocketScope",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49", "REQ-45"],
+    "cmd/outpost/restore_progress_linux_test.go",
+    "TestCLIRestoreProgressDoesNotBlockOrFailRecovery",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49", "REQ-45"],
+    "cmd/outpost/restore_progress_linux_test.go",
+    "TestCLIRestoreProgressSelectedTransfers",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49", "REQ-45"],
+    "cmd/outpost/restore_progress_linux_test.go",
+    "TestCLIRestoreProgressInterruptAuditPrecedence",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_exact_environment_guard_and_bounded_result_without_progress",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_progress_ignores_invalid_regressing_and_oversized_datagrams",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_stop_before_run_is_distinct_and_never_launches",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_stop_once_with_progress_preserves_actual_result_and_ignores_late_samples",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_stop_during_spawn_targets_only_owned_child_without_progress",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_stop_racing_with_exit_never_signals_a_reaped_child",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_recovery_child.py",
+    "test_timeout_and_excess_output_reap_and_close_owned_descriptors",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_peer_recovery_view.py",
+    "test_stop_requires_confirmation_and_late_stop_waits_for_reconciliation",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_peer_recovery_view.py",
+    "test_restore_progress_counts_only_checked_blocks_even_at_the_limit",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_peer_recovery_view.py",
+    "test_invalid_progress_never_supplies_a_measurement_or_an_implicit_stop",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_peer_recovery_view.py",
+    "test_confirmed_stop_requires_a_new_list_or_version_review",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_external_recovery_view.py",
+    "test_external_read_progress_stop_and_wait_are_local_only",
+  ],
+  [
+    ["REQ-49"],
+    "scripts/test_external_recovery_view.py",
+    "test_external_stopped_list_warns_of_cost_and_stopped_restore_requires_choice",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_peer_recovery_console.py",
+    "test_confirmed_stop_reopens_without_starting_or_reusing_the_intent",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_peer_recovery_console.py",
+    "test_stop_cannot_override_success_or_release_pending",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_peer_recovery_console.py",
+    "test_stop_requires_exact_receipt_and_absent_publication",
+  ],
+  [
+    ["REQ-36", "REQ-37", "REQ-49"],
+    "scripts/test_external_recovery_console.py",
+    "test_stop_requires_cancel_evidence_before_a_new_cloud_request",
+  ],
+  [
     ["REQ-17", "REQ-45"],
     "cmd/outpost/manual_renewal_linux_test.go",
     "TestCLISourceScheduleRenewalRequiresExactAgreement",
@@ -4716,6 +4821,7 @@ for (const item of product.requirements) {
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",
         "scripts/test_external_recovery_view.py",
+        "scripts/test_recovery_child.py",
         "scripts/test_report_setup.py",
         "scripts/test_management_socket.py",
         "scripts/test_peer_recovery_console.py",
@@ -4723,6 +4829,7 @@ for (const item of product.requirements) {
       ].includes(check.path)
     ) {
       const suite = {
+        "scripts/test_recovery_child.py": /^class RecoveryChildTests\(unittest\.TestCase\):/u,
         "scripts/test_source_enrollment_limits.py":
           /^class SourceEnrollmentLimitTests\(unittest\.TestCase\):/u,
         "scripts/test_external_recovery_state.py":
@@ -4786,6 +4893,7 @@ for (const item of product.requirements) {
         .split(/\r?\n/)
         .map((s) => s.trim());
       const requiredFlags = [
+        "scripts/test_recovery_child.py",
         "scripts/test_source_enrollment_limits.py",
         "scripts/test_external_recovery_state.py",
         "scripts/test_external_recovery_console.py",

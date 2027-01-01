@@ -8063,7 +8063,9 @@
         "scripts/peer_recovery_state.py",
         "scripts/external_recovery_console.py",
         "scripts/external_recovery_state.py",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "cmd/outpost/restore_progress_linux.go",
+        "scripts/recovery_child.py"
       ],
       "checks": [
         {
@@ -8525,6 +8527,66 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSocketScope"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressDoesNotBlockOrFailRecovery"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSelectedTransfers"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressInterruptAuditPrecedence"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_exact_environment_guard_and_bounded_result_without_progress"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_progress_ignores_invalid_regressing_and_oversized_datagrams"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_before_run_is_distinct_and_never_launches"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_once_with_progress_preserves_actual_result_and_ignores_late_samples"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_during_spawn_targets_only_owned_child_without_progress"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_racing_with_exit_never_signals_a_reaped_child"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_timeout_and_excess_output_reap_and_close_owned_descriptors"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_confirmed_stop_reopens_without_starting_or_reusing_the_intent"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_stop_cannot_override_success_or_release_pending"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_stop_requires_exact_receipt_and_absent_publication"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_stop_requires_cancel_evidence_before_a_new_cloud_request"
         }
       ],
       "acceptance": ["AT-24"],
@@ -8590,7 +8652,9 @@
         "scripts/external_recovery_state.py",
         "internal/management/enrollment_review_linux.go",
         "internal/management/ui/locales.js",
-        "internal/management/ui/index.html"
+        "internal/management/ui/index.html",
+        "cmd/outpost/restore_progress_linux.go",
+        "scripts/recovery_child.py"
       ],
       "checks": [
         {
@@ -9736,6 +9800,66 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner checks the first scheduled start against exclusive authorization expiry"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSocketScope"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressDoesNotBlockOrFailRecovery"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSelectedTransfers"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressInterruptAuditPrecedence"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_exact_environment_guard_and_bounded_result_without_progress"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_progress_ignores_invalid_regressing_and_oversized_datagrams"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_before_run_is_distinct_and_never_launches"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_once_with_progress_preserves_actual_result_and_ignores_late_samples"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_during_spawn_targets_only_owned_child_without_progress"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_racing_with_exit_never_signals_a_reaped_child"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_timeout_and_excess_output_reap_and_close_owned_descriptors"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_confirmed_stop_reopens_without_starting_or_reusing_the_intent"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_stop_cannot_override_success_or_release_pending"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_stop_requires_exact_receipt_and_absent_publication"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_stop_requires_cancel_evidence_before_a_new_cloud_request"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -14081,6 +14205,22 @@
         {
           "path": "cmd/outpost/manual_renewal_linux_test.go",
           "name": "TestCLISourceScheduleRenewalRequiresExactAgreement"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSocketScope"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressDoesNotBlockOrFailRecovery"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSelectedTransfers"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressInterruptAuditPrecedence"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
@@ -15657,7 +15797,11 @@
         "internal/management/enrollment_review_linux.go",
         "internal/management/ui/locales.js",
         "scripts/management_socket.py",
-        "internal/management/ui/index.html"
+        "internal/management/ui/index.html",
+        "cmd/outpost/restore_progress_linux.go",
+        "scripts/recovery_child.py",
+        "scripts/peer_recovery_console.py",
+        "scripts/external_recovery_console.py"
       ],
       "checks": [
         {
@@ -16643,10 +16787,94 @@
         {
           "path": "internal/sourceagent/schedule_outage_process_linux_test.go",
           "name": "TestSourceConsoleExpiredProposalAfterOutage"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSocketScope"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressDoesNotBlockOrFailRecovery"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressSelectedTransfers"
+        },
+        {
+          "path": "cmd/outpost/restore_progress_linux_test.go",
+          "name": "TestCLIRestoreProgressInterruptAuditPrecedence"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_exact_environment_guard_and_bounded_result_without_progress"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_progress_ignores_invalid_regressing_and_oversized_datagrams"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_before_run_is_distinct_and_never_launches"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_once_with_progress_preserves_actual_result_and_ignores_late_samples"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_during_spawn_targets_only_owned_child_without_progress"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_stop_racing_with_exit_never_signals_a_reaped_child"
+        },
+        {
+          "path": "scripts/test_recovery_child.py",
+          "name": "test_timeout_and_excess_output_reap_and_close_owned_descriptors"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_stop_requires_confirmation_and_late_stop_waits_for_reconciliation"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_restore_progress_counts_only_checked_blocks_even_at_the_limit"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_invalid_progress_never_supplies_a_measurement_or_an_implicit_stop"
+        },
+        {
+          "path": "scripts/test_peer_recovery_view.py",
+          "name": "test_confirmed_stop_requires_a_new_list_or_version_review"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_external_read_progress_stop_and_wait_are_local_only"
+        },
+        {
+          "path": "scripts/test_external_recovery_view.py",
+          "name": "test_external_stopped_list_warns_of_cost_and_stopped_restore_requires_choice"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_confirmed_stop_reopens_without_starting_or_reusing_the_intent"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_stop_cannot_override_success_or_release_pending"
+        },
+        {
+          "path": "scripts/test_peer_recovery_console.py",
+          "name": "test_stop_requires_exact_receipt_and_absent_publication"
+        },
+        {
+          "path": "scripts/test_external_recovery_console.py",
+          "name": "test_stop_requires_cancel_evidence_before_a_new_cloud_request"
         }
       ],
       "acceptance": ["AT-31"],
-      "remaining": "Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
+      "remaining": "Private recovery panels can request a stop and show confirmed blocks in the selected version. After an audited cancellation the next confirmed read restarts at the beginning. Partial-output continuation and full manual accessibility acceptance are separate. Transfer guidance retains the reported code and distinguishes automatic retry, a previous attempt, a blocked job and an outdated view. The operator can identify an exact reported restore and its pause boundary in either language. Manual review with assistive technology remains open. A direct manual source backup reports committed entries and optional current read progress. Pausing, rechecking and explicit resumption stay local to the same operation. Restore progress counts verified data block writes in the active attempt. Receipts and retry boundaries remain separate. Bilingual assignment controls separate desired and installed revisions, local consent, emergency hold and offline delivery. The source console creates a paused schedule. On separate confirmation, a new capture normally waits one interval. The owner can explicitly check startNow=yes to request an immediate first capture. A pending operation resumes separately. The bilingual forms show retry times, policy blocks and pause progress. The automatic checks cover keyboard access to clipped rows and retain incomplete axe counts by language. The earlier interactive evidence in docs/manual-keyboard-evidence.json is for a different version. The current build still needs a hands-on keyboard and screen reader review in both languages, contrast checks for clipped cells and wider device coverage. Command uncertainty, journal lifecycle, installed resource accounting and operational drills require separate evidence."
     },
     {
       "id": "REQ-50",

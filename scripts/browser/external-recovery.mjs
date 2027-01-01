@@ -13,7 +13,7 @@ async function journey(browser, lang, kind) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "op-ext-"));
   const socketPath = path.join(root, "web", "management.sock");
   // Forward the original browser headers to the private Unix handler. Idle
-  // preconnections must not consume any of the seven expected navigations.
+  // preconnections must not consume any of the expected navigations.
   const sockets = new Set();
   const server = net.createServer((client) => {
     sockets.add(client);
@@ -54,7 +54,7 @@ async function journey(browser, lang, kind) {
     const version = (4096 + 2).toString(16).padStart(64, "0");
     const name = "<test>&-" + "д".repeat(100) + ".txt";
     const source = page.locator("#external-source");
-    const actions = ["list", "choose", "restore"];
+    const actions = ["list", "choose", "restore", "stop", "choose", "restore"];
     let failures = 0;
     let posts = 0;
     await context.route("**/*", (route) => {
@@ -70,8 +70,9 @@ async function journey(browser, lang, kind) {
           const fields = new URLSearchParams(request.postData());
           const expected = { action, token: fields.get("token") };
           assert.match(expected.token, /^[a-f0-9]{64}$/);
-          if (action !== "list") expected.version = version;
-          if (action !== "choose")
+          if (action === "choose" || action === "restore") expected.version = version;
+          if (action === "stop") expected.confirm = "yes";
+          if (action === "list" || action === "restore")
             Object.assign(expected, { confirm: "yes", reason: "RECOVERY_DRILL" });
           assert.equal([...fields].length, Object.keys(expected).length);
           assert.deepEqual(Object.fromEntries(fields), expected);
@@ -140,15 +141,17 @@ async function journey(browser, lang, kind) {
     }
     async function consent(action, transient, terminal) {
       const panel = page.locator("form");
-      const charge = lang === "ru" ? "плату за запросы" : "charge for requests";
-      assert((await page.locator("#external-cost").innerText()).includes(charge));
-      const reason = panel.locator("select");
+      if (action !== "stop") {
+        const charge = lang === "ru" ? "плату за запросы" : "charge for requests";
+        assert((await page.locator("#external-cost").innerText()).includes(charge));
+        const reason = panel.locator("select");
+        assert.equal(await reason.inputValue(), "");
+        await reason.selectOption("RECOVERY_DRILL");
+      }
       const check = panel.locator('[name="confirm"]');
       const button = panel.locator("button");
-      assert.equal(await reason.inputValue(), "");
       assert.equal(await check.isChecked(), false);
       assert(await panel.evaluate((form) => !form.checkValidity()));
-      await reason.selectOption("RECOVERY_DRILL");
       const before = posts;
       await button.press("Enter");
       assert.equal(posts, before);
@@ -162,10 +165,18 @@ async function journey(browser, lang, kind) {
         ),
       );
       await enter(button);
-      await state(transient);
+      await state(transient, action === "stop" ? [] : ["stop"]);
+      if (action === "restore" && terminal === "VERIFIED")
+        assert.equal(await page.locator("#restore-progress").count(), 0);
+      if (action === "stop") {
+        assert(await page.locator("#read-stopping[role=status]").isVisible());
+        assert.equal(await page.locator("#restore-progress,#read-stopped").count(), 0);
+      }
       assert.equal(requests.at(-1), action);
       await enter(page.locator("main .bar a"));
-      await state(terminal, action === "list" ? ["choose", "choose"] : []);
+      if (terminal === "RESTORING") await state(terminal, ["stop"]);
+      else if (terminal === "VERIFIED") await state(terminal);
+      else await state(terminal, ["choose", "choose"]);
     }
     async function accessibility() {
       const result = await new AxeBuilder({ page })
@@ -184,14 +195,41 @@ async function journey(browser, lang, kind) {
     assert((await page.locator("form").innerText()).includes(consentText));
     await accessibility();
     await consent("list", "LISTING", "LISTED");
-    const selected = page.locator("article").nth(1);
-    assert((await selected.innerText()).includes(name));
-    assert(!(await selected.innerText()).includes("alias.txt"));
-    await enter(selected.locator("button"));
-    await state("REVIEW", ["restore"]);
-    const review = await page.locator("main").innerText();
-    assert(review.includes(name) && review.includes("alias.txt") && !review.includes("other.txt"));
-    assert(review.includes(lang === "ru" ? "новый каталог" : "new directory"));
+    async function choose() {
+      const selected = page.locator("article").nth(1);
+      assert((await selected.innerText()).includes(name));
+      assert(!(await selected.innerText()).includes("alias.txt"));
+      await enter(selected.locator("button"));
+      await state("REVIEW", ["restore"]);
+      const review = await page.locator("main").innerText();
+      assert(
+        review.includes(name) && review.includes("alias.txt") && !review.includes("other.txt"),
+      );
+      assert(review.includes(lang === "ru" ? "новый каталог" : "new directory"));
+      return page.locator('form input[name="token"]').inputValue();
+    }
+    const token = await choose();
+    await accessibility();
+    await consent("restore", "RESTORING", "RESTORING");
+    assert.equal(page.viewportSize().width, 320);
+    const label = lang === "ru" ? "Проверено блоков 1 из 2" : "Blocks verified 1 of 2";
+    const progress = page.getByRole("progressbar");
+    assert(await progress.isVisible());
+    assert.deepEqual(await progress.evaluate((el) => [...el.labels].map((l) => l.innerText)), [
+      label,
+    ]);
+    assert.equal(await progress.getAttribute("id"), "restore-progress");
+    assert.equal(await progress.getAttribute("value"), "1");
+    assert.equal(await progress.getAttribute("max"), "2");
+    assert.equal(await progress.getAttribute("aria-describedby"), "restore-progress-note");
+    assert(await page.locator("#restore-progress-note").isVisible());
+    assert(await page.locator("form#stop-read").isVisible());
+    await accessibility();
+    await consent("stop", "RESTORING", "STOPPED");
+    const notice = await page.locator("#read-stopped[role=status]").innerText();
+    assert(notice.includes(lang === "ru" ? "с начала" : "from the beginning"));
+    assert.equal(await page.locator("#restore-progress,#stop-read,#read-stopping").count(), 0);
+    assert.notEqual(await choose(), token);
     await accessibility();
     await consent("restore", "RESTORING", "VERIFIED");
     const result = await page.locator("main").innerText();
@@ -202,10 +240,24 @@ async function journey(browser, lang, kind) {
     await page.goto(url);
     await state("VERIFIED");
     assert.equal(await page.locator("main").innerText(), result);
-    assert.deepEqual(requests, ["GET", "list", "GET", "choose", "restore", "GET", "GET"]);
-    assert.deepEqual(responses, [200, 202, 200, 200, 202, 200, 200]);
+    assert.deepEqual(requests, [
+      "GET",
+      "list",
+      "GET",
+      "choose",
+      "restore",
+      "GET",
+      "stop",
+      "GET",
+      "choose",
+      "restore",
+      "GET",
+      "GET",
+    ]);
+    assert.deepEqual(responses, [200, 202, 200, 200, 202, 200, 202, 200, 200, 202, 200, 200]);
     assert.equal(failures, 0);
     assert.equal((await exited)[0], 0);
+    console.log("RESTORE_STOP_PASS", lang, kind);
     console.log("EXTERNAL_CONSOLE_PASS", lang, kind, page.viewportSize().width, posts);
   } finally {
     await context?.close();

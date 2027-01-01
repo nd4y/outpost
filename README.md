@@ -52,6 +52,8 @@ For a new test domain, [create independent signing keys and the first receiver p
 
 A trusted owner can [select a version from online S3-compatible or WebDAV storage](docs/en/owner-recovery-package.md#choose-an-external-version-in-the-browser). Review all names and the destination before confirming the download. The keys and decrypted file list stay on the recovery workstation.
 
+In the private [recovery panels](docs/en/owner-recovery-package.md), refresh to see verified blocks for a selected version. You can ask the reader to stop, then review the outcome. A confirmed stop requires a new selection and starts the next read from the beginning.
+
 To recover one file without staging a full replica, [list versions and restore from one reachable holder](docs/en/owner-recovery-package.md#read-one-version-from-a-holder) on a dedicated trusted reader. Leave decryption keys off the backup agent and management server. The [private owner console](docs/en/owner-recovery-package.md#select-a-version-in-the-owner-browser) lets you review all names and confirm a single version. It shows verified bytes and any outstanding hold separately.
 
 [Management and source on one host](docs/en/worker-install.md#management-and-source-on-one-host) covers the separate registry, private browser gateway and backup agent.

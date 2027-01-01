@@ -85,8 +85,8 @@ func checkExternalRecoveryFixture(t *testing.T, consoleFlow string) {
 					w.WriteHeader(http.StatusForbidden)
 					return true
 				}
-				if consoleFlow != "" && actor == "fixture-reader" {
-					console.record(key)
+				if consoleFlow != "" && actor == "fixture-reader" && console.record(r.Context(), key) {
+					return true
 				}
 				if actor == "fixture-reader" && observeAdmission.CompareAndSwap(true, false) {
 					// Capture the file before returning any bytes. Check it on the test goroutine.
@@ -116,6 +116,11 @@ func checkExternalRecoveryFixture(t *testing.T, consoleFlow string) {
 				return false
 			}})
 			profile := storage.Profile{Kind: protocol, Endpoint: server.Endpoint(), Namespace: namespace, MaxObjectBytes: 64 << 10, Concurrency: 1, RequestsPerSecond: 1000, Attempts: 1, TimeoutMillis: 2000, CredentialScope: "namespace", NoDelete: true}
+			if consoleFlow != "" {
+				// Allow the form round trip while the final part is held. The
+				// 60-second end-to-end deadline remains the same.
+				profile.TimeoutMillis = 10000
+			}
 			if protocol == "s3" {
 				profile.Region = server.Options.Region
 			}
@@ -141,9 +146,14 @@ func checkExternalRecoveryFixture(t *testing.T, consoleFlow string) {
 			var payloads [][]byte
 			var selectedFile string
 			for seq := range 2 {
-				data := make([]byte, 104<<10)
-				_, err := rand.Read(data)
-				must(err)
+				var data []byte
+				if consoleFlow != "" && seq == 1 {
+					data = consoleTwoBlockPayload(payloads[0])
+				} else {
+					data = make([]byte, 104<<10)
+					_, err := rand.Read(data)
+					must(err)
+				}
 				must(os.WriteFile(primary, data, 0600))
 				// Establish the source metadata we verify on restore even when
 				// the calling process restricts new files with umask 0077.

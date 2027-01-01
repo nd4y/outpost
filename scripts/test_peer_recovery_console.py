@@ -82,7 +82,7 @@ class Fixture:
     def session(self):
         return console.Session(self.args, -1)
 
-    def launch(self, args, profile, action, intent, guard):
+    def launch(self, args, profile, action, intent, guard, child):
         self.calls.append(action)
         self.intents[action] = (args.state / "session.json").read_bytes()
         failure = self.failures.get(action)
@@ -96,7 +96,7 @@ class Fixture:
                 event["failureCode"] = failure
             create(args.state / "audit" / (op + ".json"), encode(event))
         if failure:
-            status = 3 if failure == "DENIED" else 7
+            status = {"DENIED": 3, "CANCELED": 130}.get(failure, 7)
             error = dict(format="outpost-cli-1", error=dict(code=failure, exitCode=status))
             return subprocess.CompletedProcess([], status, b"", encode(error) + b"\n")
 
@@ -136,7 +136,7 @@ def form(html, action, **changes):
     data = dict(token=token.decode(), action=action)
     if action in ("list", "restore"):
         data["reason"] = REASON
-    if action in ("list", "restore", "release"):
+    if action in ("list", "restore", "release", "stop"):
         data["confirm"] = "yes"
     data.update(changes)
     return urlencode(data).encode()
@@ -335,6 +335,106 @@ class PeerRecoveryConsoleTests(unittest.TestCase):
         self.assertIn(b"example-2.txt", self.get("VERIFIED"))
         self.assertEqual(self.f.calls, ["list", "restore"])
 
+    def stop_read(self, action, failure="CANCELED", *, mutate=None, no_start=False):
+        request = (form(self.get("READY"), "list") if action == "list"
+                   else form(self.review(self.listed()), "restore", version=self.version))
+        phase = "LISTING" if action == "list" else "RESTORING"
+        entered, finish = threading.Event(), threading.Event()
+
+        def held(*args):
+            entered.set()
+            if not finish.wait(10):
+                raise TimeoutError()
+            if no_start:
+                raise console.NotStarted()
+            result = self.f.launch(*args)
+            if mutate is not None:
+                mutate(result)
+            return result
+
+        self.f.failures[action] = failure
+        self.fake = held
+        try:
+            self.post(request, phase, 202)
+            self.assertTrue(entered.wait(5))
+            shown = self.get(phase)
+            stop = form(shown, "stop")
+            self.reject(form(shown, "stop", confirm="no"))
+            self.reject(form(shown, "stop", token="f"*64))
+            self.reject(form(shown, "stop", version=self.version))
+            waiting = self.post(stop, phase, 202)
+            self.assertIn(b'id="read-stopping"', waiting)
+            self.assertNotIn(b'id="stop-read"', waiting)
+            self.reject(stop)
+            self.reject(request)
+        finally:
+            finish.set()
+            self.wait()
+            self.fake = self.f.launch
+            self.f.failures.clear()
+        self.reject(stop)
+        self.reject(request)
+        return stop
+
+    def test_confirmed_stop_reopens_without_starting_or_reusing_the_intent(self):
+        for action in ("list", "restore"):
+            for no_start in (False, True):
+                with self.subTest(action=action, no_start=no_start):
+                    self.reset()
+                    stop = self.stop_read(action, no_start=no_start)
+                    self.assertFalse(self.args.output.exists())
+                    prior = self.session.current[action]["operation"]
+                    calls = self.f.calls.copy()
+                    self.session = self.f.session()
+                    stopped = self.get("STOPPED")
+                    self.assertIn(b'id="read-stopped"', stopped)
+                    self.assertEqual(self.f.calls, calls)
+                    self.reject(stop)
+                    if action == "list":
+                        self.start(form(stopped, "list"), "LISTING")
+                        self.get("LISTED")
+                    else:
+                        self.reject(form(stopped, "restore", version=self.version))
+                        self.start(form(self.review(stopped), "restore", version=self.version), "RESTORING")
+                        self.get("VERIFIED")
+                    self.assertNotEqual(prior, self.session.current[action]["operation"])
+
+    def test_stop_cannot_override_success_or_release_pending(self):
+        self.stop_read("restore", None)
+        self.get("VERIFIED")
+        self.assertTrue(self.args.output.exists())
+        self.reset()
+        self.stop_read("restore", "PEER_RELEASE_PENDING")
+        failed = self.get("FAILED")
+        self.assertIn(b'value="release"', failed)
+        self.assertNotIn(b'value="choose"', failed)
+
+    def test_stop_requires_exact_receipt_and_absent_publication(self):
+        for bad in ("extra", "returncode", "output", "result", "late"):
+            with self.subTest(bad=bad):
+                self.reset()
+
+                def change(proc):
+                    if bad == "extra":
+                        proc.stdout = b"{}"
+                    elif bad == "returncode":
+                        proc.returncode = 7
+                    elif bad == "output":
+                        self.args.output.mkdir()
+                    elif bad == "result":
+                        proc.stderr = encode(dict(format="outpost-cli-1", error=dict(exitCode=130, code="DENIED")))
+
+                self.stop_read("restore", mutate=change)
+                if bad == "late":
+                    self.get("STOPPED")
+                    op = self.session.current["restore"]["operation"]
+                    event = self.args.state / "audit" / (op + ".json")
+                    saved = json.loads(event.read_bytes())
+                    saved["completedUnix"] += 1
+                    event.write_bytes(encode(saved))
+                    self.session = self.f.session()
+                self.get("UNCONFIRMED")
+
     def test_duplicate_post_while_in_progress_and_after_lost_http_response(self):
         entered, finish = threading.Event(), threading.Event()
 
@@ -349,7 +449,9 @@ class PeerRecoveryConsoleTests(unittest.TestCase):
         try:
             self.post(request, "LISTING", 202)
             self.assertTrue(entered.wait(5))
-            self.assertNotIn(b"<form", self.get("LISTING"))
+            listing = self.get("LISTING")
+            self.assertEqual(listing.count(b"<form"), 1)
+            self.assertIn(b'id="stop-read"', listing)
             self.reject(request)
         finally:
             finish.set()
@@ -500,8 +602,8 @@ class PeerRecoveryConsoleTests(unittest.TestCase):
             with self.subTest(action=action, field=field):
                 self.reset()
 
-                def altered(args, profile, kind, intent, guard):
-                    proc = self.f.launch(args, profile, kind, intent, guard)
+                def altered(args, profile, kind, intent, guard, child):
+                    proc = self.f.launch(args, profile, kind, intent, guard, child)
                     if kind == action:
                         envelope = json.loads(proc.stdout)
                         target = envelope["result"]

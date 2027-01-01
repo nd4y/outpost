@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from peer_recovery_flow import HOST, check, request
+from peer_recovery_flow import HOST, check, check_retry, interrupt_restore, request
 
 
 @contextmanager
@@ -54,6 +54,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--generation", required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--interrupt", action="store_true")
     args = parser.parse_args()
     check(Path.cwd() == args.directory, "wrong socket directory")
     with console(args) as wait:
@@ -68,22 +69,30 @@ def main():
         request(fields, reject=True)
         check(not args.output.exists(), "listing created output")
     with console(args) as wait:
-        def review():
-            chosen = request(wait("LISTED").form("choose", args.version))
+        def review(phase="LISTED"):
+            chosen = request(wait(phase).form("choose", args.version))
             check(chosen.phase == "REVIEW" and args.generation in chosen.text, "missing review")
             return chosen.form("restore", args.version)
 
         request(dict(review(), version="0" * 64), reject=True)
         request({k: v for k, v in review().items() if k != "confirm"}, reject=True)
         fields = review()
+        if args.interrupt:
+            interrupted = interrupt_restore(fields, args.state, args.output)
+            fields = review("STOPPED")
         request(fields, lose_reply=True)
-        verified = wait("VERIFIED", "LISTED", "REVIEW", "RESTORING")
+        previous = "STOPPED" if args.interrupt else "LISTED"
+        verified = wait("VERIFIED", previous, "REVIEW", "RESTORING")
+        if args.interrupt:
+            check_retry(args.state, interrupted)
         request(fields, reject=True)
     with console(args) as wait:
         reopened = wait("VERIFIED")
         check(not reopened.forms and args.generation in reopened.text and args.version in reopened.text
               and reopened.body == verified.body, "unstable confirmed result")
         request(fields, reject=True)
+        if args.interrupt:
+            check_retry(args.state, interrupted)
     session = json.loads((args.state / "session.json").read_bytes())
     check(not session["cleanupPending"] and not (args.state / "request.json").exists()
           and session["restore"]["version"] == args.version and args.output.is_dir(),

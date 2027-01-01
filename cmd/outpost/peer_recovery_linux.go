@@ -66,7 +66,7 @@ func loadPeerRecovery(bootstrap, input, expected string) (worker.Bootstrap, work
 
 // The signed PULL and the private restore audit are different operations.
 // The latter is admitted once, before reading owner material or contacting the holder.
-func readPeerSelection(ctx context.Context, command string, b worker.Bootstrap, req worker.PeerRecoveryRequest, key, version, output string) (any, error) {
+func readPeerSelection(ctx context.Context, command string, b worker.Bootstrap, req worker.PeerRecoveryRequest, key, version, output string, progress func(int, int) error) (any, error) {
 	var result peerRestoreResult
 	listing := command == "list-peer" && version == ""
 	if !listing && (command != "restore-peer" || !storage.ID(version)) {
@@ -129,7 +129,7 @@ func readPeerSelection(ctx context.Context, command string, b worker.Bootstrap, 
 			return publishRecoveryList(live, parent, dir, name, list)
 		}
 		selection := generation.RecoverySelection{Versions: []string{version}}
-		receipt, err := generation.RecoverCatalogAt(live, req.Generation, raw, trust, owner, selection, fetch, parent, name)
+		receipt, err := generation.RecoverCatalogAtProgress(live, req.Generation, raw, trust, owner, selection, fetch, parent, name, progress)
 		if err != nil {
 			return err
 		}

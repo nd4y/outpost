@@ -73,7 +73,7 @@ type cliRecoveryTraffic struct {
 
 // Reuse the packaged reader certificate, file kit and trust. The fixture
 // keeps its owner signing key out of the reader bootstrap and the holder.
-func cliRecoveryHolder(t *testing.T, dir string, meta containerFixture, b *worker.Bootstrap, operation string) (string, string, string, *cliRecoveryTraffic) {
+func cliRecoveryHolder(t *testing.T, dir string, meta containerFixture, b *worker.Bootstrap, operation string, pause *consoleReadPause) (string, string, string, *cliRecoveryTraffic) {
 	t.Helper()
 	ctx := t.Context()
 	path := func(name string) string { return filepath.Join(dir, name) }
@@ -184,6 +184,8 @@ func cliRecoveryHolder(t *testing.T, dir string, meta containerFixture, b *worke
 				t.Error("restore attempted to read outside the selected kit")
 				w.WriteHeader(http.StatusForbidden)
 				return
+			} else if pause.hold(r.Context(), ref) {
+				return
 			}
 		}
 		server.Handler.ServeHTTP(w, r)
@@ -204,6 +206,11 @@ type cliRecoveryFixture struct {
 
 func newCLIRecoveryFixture(t *testing.T) cliRecoveryFixture {
 	t.Helper()
+	return cliRecoveryFixtureForConsole(t, nil)
+}
+
+func cliRecoveryFixtureForConsole(t *testing.T, pause *consoleReadPause) cliRecoveryFixture {
+	t.Helper()
 	ctx := t.Context()
 	dir := filepath.Join(teststore.Root(t), "peer-recovery")
 	writeContainerFixture(t, dir)
@@ -212,6 +219,9 @@ func newCLIRecoveryFixture(t *testing.T) cliRecoveryFixture {
 	raw, err := os.ReadFile(path("metadata.json"))
 	containerMust(t, err)
 	containerMust(t, json.Unmarshal(raw, &meta))
+	if pause != nil {
+		pause.preparePeer(t, dir, &meta)
+	}
 	trust := meta.Trust
 	owner, signing := containerKey(t)
 	probe, err := volume.Probe(ctx, path("data"))
@@ -222,7 +232,7 @@ func newCLIRecoveryFixture(t *testing.T) cliRecoveryFixture {
 		Node: meta.Node, Owner: owner, CertificateFile: path("private/node.crt"),
 		PrivateKeyFile: path("private/node.key"), CAFile: path("private/ca.crt"), Credentials: map[string]string{}}
 	pull := storage.Hash([]byte("signed recovery pull"))
-	holder, endpoint, id, traffic := cliRecoveryHolder(t, dir, meta, &b, pull)
+	holder, endpoint, id, traffic := cliRecoveryHolder(t, dir, meta, &b, pull, pause)
 	bootstrap := path("private/reader-bootstrap.json")
 	containerJSON(t, bootstrap, b)
 	_, err = run(ctx, []string{"worker-init", "--bootstrap", bootstrap})

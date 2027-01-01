@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -53,7 +53,7 @@ class ExternalRecoveryConsoleTests(unittest.TestCase):
     def audit_path(self, action):
         return self.args.state / "audit" / (self.operations[action] + ".json")
 
-    def fake_cli(self, args, profile, action, intent, guard):
+    def fake_cli(self, args, profile, action, intent, guard, child):
         # Persist only the artifacts the real CLI would publish. The session
         # must independently reconcile them with its already recorded intent.
         self.calls.append(action)
@@ -109,7 +109,10 @@ class ExternalRecoveryConsoleTests(unittest.TestCase):
         for value in (str(self.args.state.parent), "example.invalid", "opaque access data", "opaque owner data",
                       "private test roots", PRIVATE, 'value="release"', "RELEASING"):
             self.assertNotIn(value.encode(), html)
-        if phase in ("LISTING", "RESTORING", "UNCONFIRMED", "FAILED", "VERIFIED"):
+        if phase in ("LISTING", "RESTORING") and b'id="read-stopping"' not in html:
+            self.assertEqual(html.count(b"<form"), 1)
+            self.assertIn(b'id="stop-read"', html)
+        elif phase in ("LISTING", "RESTORING", "UNCONFIRMED", "FAILED", "VERIFIED"):
             self.assertNotIn(b"<form", html)
         if phase in ("UNCONFIRMED", "FAILED"):
             for value in (b"sample.txt", b"alias.txt", self.version.encode(), b"<time"):
@@ -239,6 +242,49 @@ class ExternalRecoveryConsoleTests(unittest.TestCase):
         self.reject(new_request)
         self.assertEqual(self.calls, ["list"])
         self.assertFalse(self.args.output.exists())
+
+    def test_stop_requires_cancel_evidence_before_a_new_cloud_request(self):
+        for kind in ("s3", "webdav"):
+            with self.subTest(kind=kind):
+                self.reset(kind)
+                request = self.request("restore")
+                self.denied = "restore"
+                entered, proceed = threading.Event(), threading.Event()
+
+                def held(*args):
+                    entered.set()
+                    if not proceed.wait(10):
+                        raise TimeoutError()
+                    proc = self.fake_cli(*args)
+                    event = json.loads(self.audit_path("restore").read_bytes())
+                    event["failureCode"] = "CANCELED"
+                    self.audit_path("restore").write_bytes(encode(event))
+                    proc.stderr = encode(dict(format="outpost-cli-1", error=dict(code="CANCELED", exitCode=130)))
+                    proc.returncode = 130
+                    return proc
+
+                with patch.object(console, "launch", held):
+                    try:
+                        self.post(request, "RESTORING", 202)
+                        self.assertTrue(entered.wait(5))
+                        stop = form(self.get("RESTORING"), "stop")
+                        self.post(stop, "RESTORING", 202)
+                        self.reject(stop)
+                    finally:
+                        proceed.set()
+                        self.wait()
+                self.assertFalse(self.args.output.exists())
+                self.reopen()
+                paused = self.get("STOPPED")
+                self.reject(request)
+                self.reject(stop)
+                self.assertEqual(self.calls, ["list", "restore"])
+                prior = self.operations["restore"]
+                self.denied = None
+                self.post(form(self.review(paused), "restore", version=self.version), "RESTORING", 202)
+                self.wait()
+                self.get("VERIFIED")
+                self.assertNotEqual(self.operations["restore"], prior)
 
     def test_busy_refresh_cannot_start_a_second_read(self):
         entered, resume = threading.Event(), threading.Event()
@@ -441,10 +487,10 @@ class ExternalRecoveryConsoleTests(unittest.TestCase):
 
     def test_external_cli_arguments_only_use_bound_inputs(self):
         args = self.args
-        with patch.object(subprocess, "run") as run:
-            with self.assertRaises(ValueError):
-                self.launch(args, self.session.profile, "release", dict(action="release"), 17)
-            run.assert_not_called()
+        child = Mock()
+        with self.assertRaises(ValueError):
+            self.launch(args, self.session.profile, "release", dict(action="release"), 17, child)
+        child.run.assert_not_called()
         for action in ("list", "restore"):
             with self.subTest(action=action):
                 intent = dict(action=action, operation="9" * 64, reason=REASON)
@@ -456,20 +502,16 @@ class ExternalRecoveryConsoleTests(unittest.TestCase):
                 if action == "restore":
                     intent["version"] = self.version
                     expected["--version"] = self.version
-                with patch.object(subprocess, "run") as run:
-                    self.assertIs(self.launch(args, self.session.profile, action, intent, 17), run.return_value)
-                run.assert_called_once()
-                argv, = run.call_args.args
+                child = Mock()
+                result = self.launch(args, self.session.profile, action, intent, 17, child)
+                self.assertIs(result, child.run.return_value)
+                child.run.assert_called_once()
+                argv, root, guard, timeout = child.run.call_args.args
                 self.assertEqual(argv[:2], [str(args.outpost), action + "-external"])
                 self.assertEqual(len(argv), 2 + 2 * len(expected))
                 self.assertEqual(dict(zip(argv[2::2], argv[3::2])), expected)
-                options = run.call_args.kwargs
-                self.assertEqual(options["pass_fds"], (17,))
-                self.assertEqual(options["timeout"], self.session.profile.timeout)
-                self.assertEqual(options["stdin"], subprocess.DEVNULL)
-                self.assertFalse(options.get("shell", False))
-                self.assertEqual(options["env"], {"PATH": "/usr/bin:/bin", "HOME": str(args.state),
-                                                  "TMPDIR": str(args.state)})
+                self.assertEqual((root, guard, timeout), (args.state, 17, self.session.profile.timeout))
+                self.assertEqual(child.run.call_args.kwargs, {"progress": action == "restore"})
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -19,6 +20,100 @@ import (
 	"github.com/nd4y/outpost/internal/storage"
 	"github.com/nd4y/outpost/internal/worker"
 )
+
+// A test-only pipe notifies the HTTP client (never the CLI or console) when
+// the second block's last GET is in flight. Release it only on disconnect.
+type consoleReadPause struct {
+	reader, writer *os.File
+	target         string
+	entered        atomic.Bool
+	disconnected   chan struct{}
+}
+
+func newConsoleReadPause(t *testing.T) *consoleReadPause {
+	t.Helper()
+	r, w, err := os.Pipe()
+	containerMust(t, err)
+	t.Cleanup(func() { r.Close(); w.Close() })
+	return &consoleReadPause{reader: r, writer: w, disconnected: make(chan struct{})}
+}
+
+func (p *consoleReadPause) hold(ctx context.Context, key string) bool {
+	if p == nil || key != p.target || !p.entered.CompareAndSwap(false, true) {
+		return false
+	}
+	if _, err := p.writer.Write([]byte{1}); err == nil {
+		select {
+		case <-ctx.Done():
+			close(p.disconnected)
+		case <-time.After(10 * time.Second):
+		}
+	}
+	return true
+}
+
+func (p *consoleReadPause) check(t *testing.T) {
+	t.Helper()
+	select {
+	case <-p.disconnected:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second block request was not canceled")
+	}
+}
+
+// The all-zero prefix cuts at the minimum chunk boundary. Reusing the
+// previous version puts the original short tail in a separate ciphertext
+// object, so the first verified block cannot satisfy both reads from cache.
+func consoleTwoBlockPayload(original []byte) []byte {
+	return append(make([]byte, 256<<10), original...)
+}
+
+func consoleSecondObject(t *testing.T, d filekit.Descriptor) string {
+	t.Helper()
+	if len(d.Blocks) != 2 || d.Blocks[0].Bytes != 256<<10 || d.Blocks[0].Object.ID == d.Blocks[1].Object.ID {
+		t.Fatal("expected two independently readable blocks")
+	}
+	return d.Blocks[1].Object.ID
+}
+
+func (p *consoleReadPause) preparePeer(t *testing.T, dir string, meta *containerFixture) {
+	t.Helper()
+	owner, err := filekit.ReadOwner(filepath.Join(dir, "recovery-private/owner.json"))
+	containerMust(t, err)
+	s, err := filekit.OpenStore(filepath.Join(dir, "source-store"), owner, false)
+	containerMust(t, err)
+	tree := filepath.Join(dir, "console-input")
+	d, err := s.RestoreVersion(t.Context(), meta.Version, tree)
+	containerMust(t, err)
+	path := filepath.Join(tree, "sample.txt")
+	original, err := os.ReadFile(path)
+	containerMust(t, err)
+	if storage.Hash(original) != meta.Digest || len(original) != meta.Bytes {
+		t.Fatal("unexpected original peer fixture")
+	}
+	data := consoleTwoBlockPayload(original)
+	containerMust(t, os.WriteFile(path, data, 0600))
+	next, err := s.Backup(t.Context(), path, filekit.BackupOptions{File: d.File, Previous: meta.Version, Names: d.Names})
+	containerMust(t, err)
+	containerMust(t, os.Remove(path))
+	containerMust(t, os.Remove(tree))
+	_, updated, err := s.LoadVersion(next.Version)
+	containerMust(t, err)
+	p.target = consoleSecondObject(t, updated)
+	containerMust(t, s.Close())
+	meta.Version, meta.Bytes, meta.Digest = next.Version, len(data), storage.Hash(data)
+}
+
+func consoleAuditStatus(t *testing.T, raw []byte) (command, result string) {
+	t.Helper()
+	var event struct{ Command, Result, FailureCode string }
+	containerMust(t, json.Unmarshal(raw, &event))
+	if !(event.Result == "COMPLETE" && event.FailureCode == "" ||
+		event.Result == "FAILED" && event.FailureCode == "CANCELED" && strings.HasPrefix(event.Command, "restore-")) {
+		t.Fatal("unexpected local recovery outcome")
+	}
+	return event.Command, event.Result
+}
 
 // Each pass needs a lease POST, one catalog GET and a lease DELETE.
 // Count the expected object GETs from this fixture's actual sealed envelopes.
@@ -67,17 +162,17 @@ func peerConsoleAudit(t *testing.T, f cliRecoveryFixture, dir string, count int)
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		containerMust(t, err)
-		var record struct{ Command string }
-		containerMust(t, json.Unmarshal(raw, &record))
-		scope := map[string]string{"list-peer": "METADATA", "restore-peer": "SELECTED"}[record.Command]
-		if scope == "" || events[record.Command] != "" {
+		command, result := consoleAuditStatus(t, raw)
+		scope := map[string]string{"list-peer": "METADATA", "restore-peer": "SELECTED"}[command]
+		label := command + "/" + result
+		if scope == "" || events[label] != "" {
 			t.Fatal("unexpected or repeated recovery operation")
 		}
-		event := readRecoveryAuditEvent(t, dir, f.key, op, record.Command, f.req.Generation, scope, "COMPLETE",
+		event := readRecoveryAuditEvent(t, dir, f.key, op, command, f.req.Generation, scope, result,
 			"sample.txt", "other.txt", f.meta.Version, f.traffic.otherVersion, f.req.Operation, f.dir)
-		events[record.Command] = storage.Hash(event)
+		events[label] = storage.Hash(event)
 	}
-	if len(events) != count || events["list-peer"] == "" {
+	if len(events) != count || events["list-peer/COMPLETE"] == "" {
 		t.Fatal("missing recovery audit")
 	}
 	return events
@@ -90,14 +185,15 @@ func TestCLIPeerRecoveryConsoleProcess(t *testing.T) {
 	}
 	console := filepath.Join(scripts, "peer_recovery_console.py")
 	flow := filepath.Join(scripts, "peer_recovery_flow.py")
-	for _, path := range []string{binary, scripts, console, flow} {
+	for _, path := range []string{binary, scripts, console, flow, filepath.Join(scripts, "recovery_child.py")} {
 		resolved, err := filepath.EvalSymlinks(path)
 		containerMust(t, err)
 		if !filepath.IsAbs(path) || path != resolved {
 			t.Fatal("expected absolute resolved fixture paths")
 		}
 	}
-	f := newCLIRecoveryFixture(t)
+	pause := newConsoleReadPause(t)
+	f := cliRecoveryFixtureForConsole(t, pause)
 	list, restore, metadata := peerConsoleTraffic(t, f)
 	socketDir := filepath.Join(f.dir, "socket")
 	state := filepath.Join(f.dir, "console-state")
@@ -114,6 +210,9 @@ func TestCLIPeerRecoveryConsoleProcess(t *testing.T) {
 		bounded, cancel := context.WithTimeout(ctx, 75*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(bounded, "python3", "-I", "-B", flow, step, f.meta.Version, f.traffic.otherVersion, f.req.Generation, strconv.Itoa(f.meta.Bytes))
+		if step == "restore" {
+			cmd.ExtraFiles = []*os.File{pause.reader}
+		}
 		// Keep the socket name short even on a deeply nested test volume.
 		cmd.Dir, cmd.Env = socketDir, env
 		out, err := cmd.Output()
@@ -197,17 +296,20 @@ func TestCLIPeerRecoveryConsoleProcess(t *testing.T) {
 		// the fixture serve payload, restricted to the selected kit.
 		f.traffic.listing.Store(false)
 		client(ctx, "restore")
-		checkTraffic(list+restore, 2)
+		pause.check(t)
+		// The interrupted read reached the last GET and released the lease.
+		// The explicit retry acquired and released an independent lease.
+		checkTraffic(list+2*restore, 3)
 		checkOutput()
-		completed = peerConsoleAudit(t, f, audit, 2)
-		if first["list-peer"] != completed["list-peer"] {
+		completed = peerConsoleAudit(t, f, audit, 3)
+		if first["list-peer/COMPLETE"] != completed["list-peer/COMPLETE"] {
 			t.Fatal("restore changed the metadata audit")
 		}
 	})
 	serve(func(ctx context.Context) { client(ctx, "restart") })
-	checkTraffic(list+restore, 2)
+	checkTraffic(list+2*restore, 3)
 	checkOutput()
-	if !maps.Equal(completed, peerConsoleAudit(t, f, audit, 2)) {
+	if !maps.Equal(completed, peerConsoleAudit(t, f, audit, 3)) {
 		t.Fatal("restart changed the audit")
 	}
 }

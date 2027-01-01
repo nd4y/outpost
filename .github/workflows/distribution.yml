@@ -84,6 +84,9 @@ jobs:
           python3 -B -O scripts/test_external_recovery_console.py
           python3 -B scripts/test_external_recovery_view.py
           python3 -B -O scripts/test_external_recovery_view.py
+          python3 -B scripts/test_recovery_child.py
+          python3 -B -O scripts/test_recovery_child.py
+
           python3 -B scripts/test_peer_recovery_console.py
           python3 -B -O scripts/test_peer_recovery_console.py
           python3 -B scripts/test_peer_recovery_view.py

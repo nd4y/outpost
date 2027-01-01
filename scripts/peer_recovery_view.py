@@ -15,6 +15,7 @@ TITLES = {
     "LISTED": ("Выберите одну версию", "Choose one version"),
     "REVIEW": ("Проверьте выбранную версию", "Review the selected version"),
     "RESTORING": ("Восстановление версии", "Restoring the version"),
+    "STOPPED": ("Чтение остановлено", "Read stopped"),
     "VERIFIED": ("Восстановление проверено", "Restore verified"),
     "RELEASING": ("Снятие удержания", "Releasing the hold"),
     "FAILED": ("Операция завершилась ошибкой", "Operation failed"),
@@ -47,6 +48,7 @@ button,select{max-width:100%;min-height:2.75rem;padding:.55rem .8rem;font:inheri
 select{display:block;width:100%;background:white;color:inherit}
 button{color:white;background:#075e56;font-weight:650;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
 button:hover{background:#06423e}
+progress{display:block;width:100%;max-width:100%;height:1.3rem;accent-color:#075e56}
 label{display:block;margin:.75rem 0;font-weight:550}
 input[type=checkbox]{width:1.4rem;height:1.4rem;vertical-align:middle;accent-color:#075e56}
 :focus-visible{outline:3px solid #b22f00;outline-offset:3px}
@@ -117,7 +119,8 @@ def page(lang, model, token):
             hidden += f'<input type="hidden" name="version" value="{identifier(version)}">'
         if consent:
             fields += f'<label><input type="checkbox" name="confirm" value="yes" required> {consent}</label>'
-        return (f'<form method="post" action="/setup?lang={lang}" autocomplete="off">'
+        marker = ' id="stop-read"' if action == "stop" else ""
+        return (f'<form{marker} method="post" action="/setup?lang={lang}" autocomplete="off">'
                 f'{hidden}{fields}<button type="submit">{label}</button></form>')
 
     def reason():
@@ -165,15 +168,57 @@ def page(lang, model, token):
         rows.insert(0, (tr("Внешнее хранилище", "External storage"), kind))
     rows.append((tr("Назначение", "Destination"), f"<bdi>{escape(destination)}</bdi>"))
     body = [f'{source}<h2>{tr("Источник и назначение", "Source and destination")}</h2>{details(rows)}</section>']
-    if external and phase in ("READY", "REVIEW"):
+    step = phase
+    if phase == "STOPPED":
+        listing = {"entries", "page", "pages", "listed"}
+        require(not pending and (listing.isdisjoint(model) or listing <= model.keys()))
+        if "entries" in model:
+            step = "LISTED"
+            retry = tr("Выберите версию и подтвердите восстановление заново.",
+                       "Choose a version and confirm the restore again.")
+        else:
+            step = "READY"
+            retry = tr("Чтобы получить список, подтвердите чтение метаданных заново.",
+                       "To get the list, confirm reading the metadata again.")
+        notice = tr("Остановка подтверждена. Остановка не удаляет исходную копию. "
+                    "Повторное чтение начнётся с начала.",
+                    "The stop is confirmed. Stopping does not delete the original backup. "
+                    "A new read will start from the beginning.")
+        body.append(f'<p id="read-stopped" role="status" class="notice">{notice} {retry}</p>')
+    if external and step in ("READY", "REVIEW"):
         cost = tr("Поставщик может взимать плату за запросы и передачу данных. Проверьте свой тариф.",
                   "Your provider may charge for requests and data transfer. Check your pricing plan.")
         body.append(f'<p class="notice" id="external-cost">{cost}</p>')
     busy = phase in ("LISTING", "RESTORING", "RELEASING")
-    if busy:
+    progress = model.get("progress") if phase in ("LISTING", "RESTORING") else None
+    if progress is not None:
+        require(type(progress) is dict and type(progress.get("stopping")) is bool and not pending)
+    if progress and progress["stopping"]:
+        message = tr("Запрос на остановку отправлен. Чтение могло завершиться раньше. "
+                     "Дождитесь сверки результата и обновите состояние.",
+                     "Stop requested. The read may have finished first. "
+                     "Wait for the result to be checked, then refresh the status.")
+        body.append(f'<p id="read-stopping" role="status">{message}</p>')
+    elif busy:
         body.append(tr("<p>Итог пока неизвестен. Обновите состояние, не отправляя форму повторно.</p>",
                        "<p>The outcome is still unknown. Refresh the status without resubmitting the form.</p>"))
-    elif phase == "READY" and external:
+        if progress:
+            checked, total = progress.get("checked"), progress.get("total")
+            if (phase == "RESTORING" and type(checked) is int and type(total) is int
+                    and 1 <= total <= 524288 and 0 <= checked <= total):
+                label = tr(f"Проверено блоков {checked} из {total}", f"Blocks verified {checked} of {total}")
+                note = tr("Блоки проверены и записаны во временный каталог. "
+                          "Даже при полном счётчике дождитесь подтверждения восстановления.",
+                          "These blocks were verified and written to a temporary directory. "
+                          "Even when all blocks are checked, wait for the restore to be confirmed.")
+                body.append(f'<label for="restore-progress">{label}</label>'
+                            f'<progress id="restore-progress" value="{checked}" max="{total}" '
+                            f'aria-describedby="restore-progress-note">{checked} / {total}</progress>'
+                            f'<p id="restore-progress-note">{note}</p>')
+            consent = tr("Подтверждаю остановку текущего чтения. Оно может завершиться до остановки.",
+                         "I confirm stopping this read. It may finish before the stop takes effect.")
+            body.append(form("stop", "", tr("Остановить чтение", "Stop reading"), consent=consent))
+    elif step == "READY" and external:
         body.append(tr("<p>Для выбора версии прочитайте метаданные одного поколения из внешнего хранилища. "
                        "Ключ и список имён остаются у владельца. Восстановление потребует отдельного подтверждения.</p>",
                        "<p>Read metadata for one generation from external storage to choose a version. "
@@ -181,7 +226,7 @@ def page(lang, model, token):
         body.append(form("list", reason(), tr("Получить список", "Get list"),
                          consent=tr("Разрешаю прочитать метаданные указанного поколения из этого хранилища.",
                                     "I authorize reading metadata for this generation from this storage.")))
-    elif phase == "READY":
+    elif step == "READY":
         body.append(tr("<p>Получите у держателя метаданные одного поколения. Ключ и список имён остаются у владельца. "
                        "Выбор версии будет доступен после получения списка.</p>",
                        "<p>Read metadata for one generation from the holder. The key and list of names stay with the owner. "
@@ -189,7 +234,7 @@ def page(lang, model, token):
         if not pending:
             body.append(form("list", reason(), tr("Получить список", "Get list"),
                              consent=tr("Подтверждаю держателя и поколение.", "I confirm the holder and generation.")))
-    elif phase == "LISTED":
+    elif step == "LISTED":
         total = number(model.get("listed"), 1, 4096)
         pages = (total + PAGE_SIZE - 1) // PAGE_SIZE
         number(model.get("pages"), pages, pages)

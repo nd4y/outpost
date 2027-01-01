@@ -43,15 +43,19 @@ class ExternalRecoveryViewTests(unittest.TestCase):
         self.assertEqual(doc.html.count(TOKEN), len(actions))
         self.assertEqual(len(doc.forms), len(actions))
         for form, action in zip(doc.forms, actions):
-            self.assertEqual(form["attrs"], dict(method="post", action=f"/setup?lang={lang}", autocomplete="off"))
+            expected = dict(method="post", action=f"/setup?lang={lang}", autocomplete="off")
+            if action == "stop":
+                expected["id"] = "stop-read"
+            self.assertEqual(form["attrs"], expected)
             fields = form["fields"]
-            names = {"list": ["reason", "confirm"], "page": ["page"], "choose": ["version"],
+            names = {"list": ["reason", "confirm"], "page": ["page"], "choose": ["version"], "stop": ["confirm"],
                      "restore": ["version", "reason", "confirm"]}[action]
             self.assertEqual([field["name"] for field in fields], ["token", "action", *names])
             self.assertEqual(fields[0], dict(type="hidden", name="token", value=TOKEN))
             self.assertEqual(fields[1], dict(type="hidden", name="action", value=action))
             if "confirm" in names:
                 self.assertEqual(fields[-1], dict(type="checkbox", name="confirm", value="yes", required=None))
+            if "reason" in names:
                 self.assertIn("required", fields[-2])
                 self.assertEqual(form["options"][0], dict(value="", disabled=None, selected=None))
                 self.assertEqual([o["value"] for o in form["options"][1:]], REASONS)
@@ -97,6 +101,40 @@ class ExternalRecoveryViewTests(unittest.TestCase):
             self.assertIn(AUDIT, verified.html)
             self.assertIn("2024-01-01 00:00:00 UTC", verified.html)
             self.assertIn("elsewhere/link.txt", verified.html)
+
+    def test_external_read_progress_stop_and_wait_are_local_only(self):
+        for lang in ("ru", "en"):
+            for kind in ("s3", "webdav"):
+                for phase in ("LISTING", "RESTORING"):
+                    info = dict(stopping=False, checked=1, total=2)
+                    doc = self.render(lang, phase, ["stop"], storageKind=kind, progress=info, operation=AUDIT)
+                    self.assertIn("Остановить чтение" if lang == "ru" else "Stop reading", doc.html)
+                    self.assertNotIn(AUDIT, doc.html)
+                    self.assertNotIn('id="external-cost"', doc.html)
+                    self.assertEqual('<progress id="restore-progress" value="1" max="2"' in doc.html,
+                                     phase == "RESTORING")
+                    waiting = self.render(lang, phase, [], storageKind=kind, progress=dict(info, stopping=True))
+                    self.assertIn('id="read-stopping"', waiting.html)
+                    for tag in ("<progress", "read-stopped", "stop-read"):
+                        self.assertNotIn(tag, waiting.html)
+
+    def test_external_stopped_list_warns_of_cost_and_stopped_restore_requires_choice(self):
+        for lang in ("ru", "en"):
+            for kind in ("s3", "webdav"):
+                listing = self.render(lang, "STOPPED", ["list"], storageKind=kind)
+                self.assertEqual(listing.forms, self.render(lang, "READY", ["list"], storageKind=kind).forms)
+                self.assertIn("метаданных заново" if lang == "ru" else "metadata again", listing.html)
+                restore = self.render(lang, "STOPPED", ["choose"], storageKind=kind, entries=[entry()],
+                                      page=0, pages=1, listed=1)
+                self.assertIn("подтвердите восстановление заново" if lang == "ru" else
+                              "confirm the restore again", restore.html)
+                self.assertEqual(restore.forms[0]["fields"][2]["value"], entry()["version"])
+                for doc in (listing, restore):
+                    self.assertIn('id="read-stopped"', doc.html)
+                    self.assertNotIn("stop-read", doc.html)
+                    self.assertNotIn("<progress", doc.html)
+                with self.assertRaises(ValueError):
+                    page(lang, external("STOPPED", storageKind=kind, cleanupPending=True), TOKEN)
 
     def test_reject_invalid_or_mixed_sources(self):
         for lang in ("ru", "en"):

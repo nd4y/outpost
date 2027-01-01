@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"os"
 
 	"github.com/nd4y/outpost/internal/recoveryaudit"
 )
@@ -11,6 +13,7 @@ var errAuditUnconfirmed = recoveryaudit.ErrUnconfirmed
 type recoveryAudit struct {
 	dir, reason string
 	journal     recoveryaudit.Journal
+	remoteRead  bool
 }
 
 func directRestore(name string) bool {
@@ -18,6 +21,7 @@ func directRestore(name string) bool {
 }
 
 func (a *recoveryAudit) configure(name, operation, generation, version, input string) error {
+	a.remoteRead = name == "restore-peer" || name == "list-peer" || name == "restore-external" || name == "list-external"
 	if !directRestore(name) || a.dir == "" && a.reason == "" && operation == "" {
 		return nil
 	}
@@ -45,5 +49,16 @@ func (a recoveryAudit) run(ctx context.Context, store, output string, restore fu
 	return a.journal.Run(ctx, store, output, func(err error) string {
 		code, _ := failure(err)
 		return code
-	}, restore)
+	}, func() (any, error) {
+		value, err := restore()
+		// An interrupted transport can return an availability error instead
+		// of the caller's cancellation. Classify it before writing the audit.
+		// Preserve success, filesystem errors (including the final sync), and
+		// the higher-priority pending-release error in failure.
+		var pathErr *os.PathError
+		if a.remoteRead && err != nil && ctx.Err() == context.Canceled && !errors.As(err, &pathErr) {
+			err = errors.Join(context.Canceled, err)
+		}
+		return value, err
+	})
 }
