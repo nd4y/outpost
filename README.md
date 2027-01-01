@@ -290,6 +290,8 @@ An optional [write-ahead source journal copy](docs/en/source-journal-copy.md) re
 
 On Btrfs, workers use [available bytes](docs/en/runtime-volume.md) when the filesystem reports no fixed inode pool. For [trusted recovery](docs/en/trusted-recovery.md), select `btrfs-dynamic` explicitly on such an output volume. Existing profiles keep their numeric inode reserve.
 
+Use the full producer profile for the Btrfs capacity check. The request needs the enrolled public key even though the check never reads the signing key.
+
 The [native Btrfs producer](docs/en/prepared-exports.md#native-btrfs-producer) creates one read-only snapshot for a durable signed operation. A separate producer action consumes the source's signed release ticket and removes the exact subvolume. Before the next operation, use `source-native-btrfs-capacity` to check retained snapshots and free space. An optional byte budget requires a hard source limit and stable Btrfs quota accounting.
 
 The `source-status` command reports the expiry of pending work and indicates whether the operator can resume it or needs owner action or receiver reconciliation. An expired operation prepared locally can be retired with owner approval until execution reaches the receiver fence.

@@ -110,6 +110,8 @@ This profile snapshots one subvolume. Btrfs snapshot boundaries and the prepared
 
 #### Check capacity for one more snapshot
 
+Use the same `profile.trust.producer` public key for capacity and export. A null value makes the request invalid (`INVALID_ARGUMENT`) before any quota lookup. A decoded request can still fail the profile check, for example when the profile format is unsupported. In that case check the profile before interpreting the error as damage to a backup.
+
 Set optional byte limits `minFreeBytes` and `maxSnapshotReferencedBytes` in the private profile before its first export. Changing a limit changes the journal binding. Keep the exact profile with its journal. The first export requires zero retained snapshots. A missing or zero `maxSnapshotReferencedBytes` preserves the count and free-space checks. In that mode `budgetMeasured` is false and zero quota fields mean usage was not measured.
 
 On the authorized producer, use the same private request file as for export. Supply an absolute path, an `operationId` of 64 lowercase hexadecimal characters and a positive `sequence`.

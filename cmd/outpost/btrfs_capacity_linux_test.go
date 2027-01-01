@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -57,6 +59,7 @@ func TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests(t *testing.T) 
 		Operation: op, Sequence: 1,
 		Profile: capture.BtrfsProducerProfile{
 			Format: "unsupported", MaxRetained: 1, MaxSnapshotReferencedBytes: 1 << 20,
+			Trust:          testBtrfsDiagnosticTrust(t),
 			Source:         capture.TreeBinding{Path: filepath.Join(base, "source")},
 			Staging:        capture.TreeBinding{Path: filepath.Join(base, "staging")},
 			StateDirectory: filepath.Join(base, "state"),
@@ -91,5 +94,75 @@ func TestCLINativeBtrfsCapacityRejectsAmbiguousAndInvalidRequests(t *testing.T) 
 	containerMust(t, err)
 	if !bytes.Equal(got, raw) || len(entries) != 1 || entries[0].Name() != filepath.Base(input) {
 		t.Fatal("capacity refusal changed the request or created output, staging or state")
+	}
+}
+
+func testBtrfsDiagnosticTrust(t *testing.T) capture.PreparedTrust {
+	t.Helper()
+	producer, _, err := ed25519.GenerateKey(rand.Reader)
+	containerMust(t, err)
+	trust := capture.PreparedTrust{
+		Profile:  storage.Hash([]byte("capacity profile")),
+		Origin:   storage.Hash([]byte("capacity origin")),
+		Method:   capture.BtrfsSnapshotMethod,
+		Producer: producer, MaxBytes: 1 << 20, MaxFiles: 10,
+		SnapshotOrigin: "11111111111111111111111111111111",
+	}
+	containerMust(t, trust.Validate())
+	return trust
+}
+
+func TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport(t *testing.T) {
+	ctx, dir := t.Context(), teststore.Root(t)
+	input := filepath.Join(dir, "request.json")
+	req := capture.BtrfsProducerRequest{
+		Operation: storage.Hash([]byte(t.Name())), Sequence: 1,
+		Profile: capture.BtrfsProducerProfile{Format: "unsupported", Trust: testBtrfsDiagnosticTrust(t)},
+	}
+	write := func(request capture.BtrfsProducerRequest) []byte {
+		t.Helper()
+		raw, err := json.Marshal(request)
+		containerMust(t, err)
+		containerMust(t, os.WriteFile(input, raw, 0600))
+		return raw
+	}
+	for _, attrs := range [][]string{nil, {"user.outpost-required"}} {
+		req.Profile.Trust.RequiredFileXattrs = attrs
+		raw := write(req)
+		parsed, err := readNativeBtrfsRequest(input)
+		containerMust(t, err)
+		containerMust(t, parsed.Profile.Trust.Validate())
+		again, err := json.Marshal(parsed)
+		containerMust(t, err)
+		if !bytes.Equal(again, raw) || parsed.Profile.Trust.ExportFormat() != req.Profile.Trust.ExportFormat() {
+			t.Fatal("the native request changed during decoding")
+		}
+		if _, err = run(ctx, []string{"source-native-btrfs-capacity", "--input", input}); !errors.Is(err, capture.ErrInvalid) {
+			t.Fatal("valid trust did not reach profile validation", err)
+		}
+		invalid := req
+		invalid.Profile.Trust.Producer = nil
+		before := write(invalid)
+		if !bytes.Contains(before, []byte(`"producer":null`)) {
+			t.Fatal("missing null fixture")
+		}
+		if _, err = readNativeBtrfsRequest(input); !errors.Is(err, errUsage) {
+			t.Fatal("accepted null producer", err)
+		}
+		for _, args := range [][]string{
+			{"source-native-btrfs-capacity", "--input", input},
+			{"source-native-btrfs-export", "--input", input, "--key", filepath.Join(dir, "absent-key"), "--output", filepath.Join(dir, "new-export")},
+		} {
+			if _, err = run(ctx, args); !errors.Is(err, errUsage) {
+				t.Fatal("invalid trust reached the filesystem or key reader", err)
+			}
+		}
+		after, err := os.ReadFile(input)
+		containerMust(t, err)
+		entries, err := os.ReadDir(dir)
+		containerMust(t, err)
+		if !bytes.Equal(before, after) || len(entries) != 1 {
+			t.Fatal("invalid request changed the input or produced files")
+		}
 	}
 }

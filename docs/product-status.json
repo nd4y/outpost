@@ -13398,7 +13398,8 @@
         "internal/management/verified_restores_linux.go",
         "internal/generation/publication_audit_linux.go",
         "internal/peer/publication_capacity_linux.go",
-        "internal/generation/publication_reserve_linux.go"
+        "internal/generation/publication_reserve_linux.go",
+        "cmd/outpost/btrfs_producer_linux.go"
       ],
       "checks": [
         {
@@ -14252,6 +14253,10 @@
         {
           "path": "scripts/test_source_prepared_ui.py",
           "name": "test_metadata_retry_identifies_incomplete_backup_and_retains_previous_export"
+        },
+        {
+          "path": "cmd/outpost/btrfs_capacity_linux_test.go",
+          "name": "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -15500,7 +15505,8 @@
         "scripts/check-downloaded-install.py",
         "scripts/source_console.py",
         "scripts/source_console_schedule.py",
-        "scripts/source_console_ui.py"
+        "scripts/source_console_ui.py",
+        "cmd/outpost/btrfs_producer_linux.go"
       ],
       "checks": [
         {
@@ -16938,6 +16944,10 @@
         {
           "path": "scripts/test_source_schedule_adoption_ui.py",
           "name": "test_adoption_requires_an_explicit_offer_and_an_eligible_local_schedule"
+        },
+        {
+          "path": "cmd/outpost/btrfs_capacity_linux_test.go",
+          "name": "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -18271,6 +18281,10 @@
         {
           "path": "cmd/outpost/help_linux_test.go",
           "name": "TestHelpIncludesReadableLocalizedInstructions"
+        },
+        {
+          "path": "cmd/outpost/btrfs_capacity_linux_test.go",
+          "name": "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport"
         }
       ],
       "acceptance": ["AT-31"],

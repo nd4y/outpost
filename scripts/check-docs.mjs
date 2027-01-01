@@ -191,6 +191,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("send_refusal = app.cont
 assert(read("scripts/source_dispatch_flow.py").includes("console.application(opts)"));
 
 const requiredFlows = [
+  [
+    ["REQ-44", "REQ-48", "REQ-49"],
+    "cmd/outpost/btrfs_capacity_linux_test.go",
+    "TestCLINativeBtrfsTrustValidationPrecedesCapacityAndExport",
+  ],
   [["REQ-49"], "cmd/outpost/help_linux_test.go", "TestHelpIncludesReadableLocalizedInstructions"],
   [
     ["REQ-05"],
