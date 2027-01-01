@@ -286,6 +286,9 @@ function showError(e) {
     STORAGE_AFTER: "storageAfterReply",
     LIMIT: "recordLimit",
     OFFLINE: "offline",
+    RETAINED_FILES: "retainedFiles",
+    RETAINED_UNAVAILABLE: "retainedUnavailable",
+    RETAINED_REPLAY: "retainedReplay",
     FILE: "pendingConfig",
   };
   notice(keys[e.message] || "invalid", "error");
@@ -488,6 +491,7 @@ function button(key, action) {
 }
 function resetView() {
   clearEnrollment();
+  clearRetainedRoutes();
   clearRecoveryList();
   state.loading = false;
   clearCoverage();
@@ -4270,15 +4274,142 @@ function configurationChange(c, node) {
     () => replicationSummary(after),
   ];
 }
+// The file is local input until the service verifies the entire signed policy.
+// Do not place a catalog, file name or route preview in the operation journal.
+function retainedRule(value, node) {
+  if (
+    !value ||
+    ![value.domain, value.from, value.to].every((v) => typeof v === "string" && ID.test(v)) ||
+    !["push", "pull"].includes(value.mode) ||
+    value.from === value.to ||
+    ![value.from, value.to].includes(node) ||
+    ![value.epoch, value.peerRevision].every(positiveInteger) ||
+    (value.repair !== undefined && value.repair !== true) ||
+    !Object.keys(value).every((k) =>
+      ["domain", "from", "to", "mode", "epoch", "peerRevision", "repair"].includes(k),
+    )
+  )
+    throw new Error("INVALID");
+  const { domain, from, to, mode, epoch, peerRevision, repair } = value;
+  return { domain, from, to, mode, epoch, peerRevision, ...(repair ? { repair } : {}) };
+}
+function retainedRules(bytes, node) {
+  const rules = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)).replication;
+  if (!Array.isArray(rules) || rules.length > 128) return [];
+  return rules.map((rule) => {
+    try {
+      return retainedRule(rule, node);
+    } catch {
+      return null;
+    }
+  });
+}
+function clearRetainedRoutes() {
+  const option = localized("option", "singlePreview");
+  option.value = "";
+  $("retained-route").replaceChildren(option);
+  $("peer-operation").disabled = false;
+}
+async function offerRetainedRoutes() {
+  clearRetainedRoutes();
+  const file = $("config-file").files[0];
+  const node = scope().node;
+  if (!file || file.size === 0 || file.size > 32 << 20 || !ID.test(node)) return;
+  let rules;
+  try {
+    rules = retainedRules(await file.arrayBuffer(), node);
+  } catch {
+    return;
+  }
+  if (file !== $("config-file").files[0] || node !== scope().node) return;
+  for (const [i, route] of rules.entries()) {
+    if (!route) continue;
+    const label = [route.mode.toUpperCase(), route.from, "→", route.to, "·", route.domain].join(
+      " ",
+    );
+    $("retained-route").append(new Option(label, String(i)));
+  }
+}
+async function retainedInputs(bytes, selected, node, current) {
+  const route = retainedRules(bytes, node)[Number(selected)];
+  const files = Array.from($("peer-catalog").files);
+  const size = files.reduce((sum, file) => sum + file.size, 0);
+  if (!route || !files.length || files.length > 256 || files.some((f) => !f.size) || size > 8 << 20)
+    throw new Error("RETAINED_FILES");
+  const catalogs = [],
+    generations = new Set();
+  for (const file of files) {
+    const raw = new Uint8Array(await file.arrayBuffer());
+    if (!current()) return;
+    if (raw.length !== file.size) throw new Error("RETAINED_FILES");
+    const id = await hash(raw);
+    if (!current()) return;
+    if (generations.has(id)) throw new Error("RETAINED_FILES");
+    generations.add(id);
+    catalogs.push(base64(raw));
+  }
+  return { route, catalogs, size, ids: [...generations].sort() };
+}
+function verifyRetainedVolume(row, request, node) {
+  if (
+    !row ||
+    JSON.stringify(retainedRule(row.route, node)) !== JSON.stringify(request.route) ||
+    !Array.isArray(row.generations) ||
+    row.generations.length !== request.ids.length ||
+    !row.generations.every((id, i) => id === request.ids[i]) ||
+    row.catalogBytes !== request.size ||
+    ![row.uniqueObjects, row.uniqueObjectBytes, row.reportSequence].every(positiveInteger) ||
+    row.uniqueObjects > 32768 * request.ids.length ||
+    row.uniqueObjectBytes < row.uniqueObjects ||
+    row.uniqueObjectBytes > row.uniqueObjects * (8 << 20) ||
+    !coverageTime(row.observedUnix)
+  )
+    throw new Error("INVALID");
+  return row;
+}
+function renderRetainedVolume(box, row) {
+  const volumes = el("div");
+  volumes.id = "retained-volume";
+  pairs(volumes, [
+    ["domain", row.route.domain],
+    ["peerFrom", row.route.from],
+    ["peerTo", row.route.to],
+    ["peerMode", row.route.mode],
+    ["replicationEpoch", row.route.epoch],
+    ["peerRevision", row.route.peerRevision],
+    ["generations", row.generations.length],
+    ["uniqueObjects", row.uniqueObjects],
+    ["uniqueObjectBytes", row.uniqueObjectBytes],
+    ["retainedCatalogBytes", row.catalogBytes],
+    ["reportSequence", row.reportSequence],
+    ["reportTime", date(row.observedUnix)],
+  ]);
+  const details = el("details");
+  details.append(localized("summary", "generations"));
+  const ids = el("ul");
+  for (const id of row.generations) ids.append(el("li", id));
+  details.append(ids);
+  volumes.append(details);
+  box.append(localized("h3", "retainedTitle"), localized("p", "retainedHelp"), volumes);
+}
 async function prepareConfigPreview(s, signal, current) {
   if (!state.session?.roles.includes("owner")) throw new Error("DENIED");
   const peerOperation = $("peer-operation").value.trim();
   const hasCatalog = $("peer-catalog").files.length > 0;
-  if (hasCatalog !== Boolean(peerOperation) || (hasCatalog && !ID.test(peerOperation)))
+  const selected = $("retained-route").value;
+  if (selected !== "" && (!hasCatalog || peerOperation)) throw new Error("RETAINED_FILES");
+  if (
+    selected === "" &&
+    ($("peer-catalog").files.length > 1 ||
+      hasCatalog !== Boolean(peerOperation) ||
+      (hasCatalog && !ID.test(peerOperation)))
+  )
     throw new Error("INVALID");
   const file = await fileBytes("config-file", 32 << 20);
   if (!current()) return;
-  const catalog = hasCatalog ? await fileBytes("peer-catalog", 8 << 20) : null;
+  const retained = selected !== "" ? await retainedInputs(file, selected, s.node, current) : null;
+  if (!current()) return;
+  const catalog = !retained && hasCatalog ? await fileBytes("peer-catalog", 8 << 20) : null;
   if (!current()) return;
   const digest = await hash(file);
   if (!current()) return;
@@ -4329,19 +4460,35 @@ async function prepareConfigPreview(s, signal, current) {
   }
   if (!current()) return;
   const replay = Boolean(preview);
+  if (replay && retained) throw new Error("RETAINED_REPLAY");
   let uploadVolumes = [],
+    retainedVolume,
     peerVolume;
   if (!preview) {
-    const query = catalog ? "declared-peer-volume" : "declared-upload-volume";
+    const query = retained
+      ? "retained-peer-volume"
+      : catalog
+        ? "declared-peer-volume"
+        : "declared-upload-volume";
     const result = await api(`${nodePath(s)}/configuration/preview?include=${query}`, {
       signal,
       method: "POST",
-      body: catalog ? { mutation: body, peerOperation, catalog: base64(catalog) } : body,
+      body: retained
+        ? { mutation: body, route: retained.route, catalogs: retained.catalogs }
+        : catalog
+          ? { mutation: body, peerOperation, catalog: base64(catalog) }
+          : body,
+    }).catch((error) => {
+      if (retained && ["UNAVAILABLE", "INVALID"].includes(error.message))
+        throw new Error("RETAINED_UNAVAILABLE");
+      throw error;
     });
     if (!current()) return;
-    const format = catalog
-      ? "outpost-management-preview-with-peer-volume-1"
-      : "outpost-management-preview-with-upload-volume-1";
+    const format = retained
+      ? "outpost-management-preview-with-retained-peer-volume-1"
+      : catalog
+        ? "outpost-management-preview-with-peer-volume-1"
+        : "outpost-management-preview-with-upload-volume-1";
     if (
       result.format !== format ||
       result.preview?.format !== "outpost-management-preview-1" ||
@@ -4361,6 +4508,7 @@ async function prepareConfigPreview(s, signal, current) {
       throw new Error("INVALID");
     preview = result.preview;
     uploadVolumes = result.uploadVolumes;
+    if (retained) retainedVolume = verifyRetainedVolume(result.retainedVolume, retained, s.node);
     if (catalog) {
       const catalogDigest = await hash(catalog);
       if (!current()) return;
@@ -4443,6 +4591,7 @@ async function prepareConfigPreview(s, signal, current) {
       volumes,
     );
   }
+  if (retainedVolume) renderRetainedVolume(box, retainedVolume);
   if (peerVolume) {
     const volumes = el("div");
     pairs(volumes, [
@@ -5397,6 +5546,12 @@ on("new-command", "click", () => {
   commandFields();
   notice("newReady");
 });
+on("retained-route", "change", () => {
+  invalidateConfigPreview();
+  const active = $("retained-route").value !== "";
+  $("peer-operation").disabled = active;
+  if (active) $("peer-operation").value = "";
+});
 for (const id of ["config-file", "peer-catalog", "peer-operation"]) {
   on(id, id === "peer-operation" ? "input" : "change", () => {
     invalidateConfigPreview();
@@ -5404,6 +5559,7 @@ for (const id of ["config-file", "peer-catalog", "peer-operation"]) {
       state.resolution = null;
       $("resolution-review").hidden = true;
     }
+    if (id === "config-file") return offerRetainedRoutes();
   });
 }
 on("config-form", "submit", previewConfig);

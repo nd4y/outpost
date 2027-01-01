@@ -195,6 +195,9 @@ func decodeHTTP(raw []byte, out any, max int) error {
 	if d.Decode(out) != nil || d.Decode(new(any)) != io.EOF {
 		return ErrInvalid
 	}
+	if input, ok := out.(*RetainedVolumeRequest); ok {
+		return checkRetainedVolumeFields(raw, *input)
+	}
 	if input, ok := out.(*command.Request); ok {
 		return checkCommandSelectors(raw, *input)
 	}
@@ -460,9 +463,10 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		parts[4] == "nodes" && storage.ID(parts[5]) && parts[6] == "configuration" && parts[7] == "preview"
 	includeUploadVolume := configPreview && r.URL.RawQuery == "include=declared-upload-volume"
 	includePeerVolume := configPreview && r.URL.RawQuery == "include=declared-peer-volume"
+	includeRetainedVolume := configPreview && r.URL.RawQuery == "include=retained-peer-volume"
 	routeDomain, hasRouteDomain := strings.CutPrefix(r.URL.RawQuery, "routeDomain=")
 	includeRoutes := configPreview && hasRouteDomain && len(routeDomain) == 64 && storage.ID(routeDomain)
-	if r.URL.RawQuery != "" && !includeEarliestWholeRestore && !includeUploadVolume && !includePeerVolume && !includeRoutes {
+	if r.URL.RawQuery != "" && !includeEarliestWholeRestore && !includeUploadVolume && !includePeerVolume && !includeRetainedVolume && !includeRoutes {
 		paged := r.Method == http.MethodGet && (len(parts) == 5 && (parts[4] == "nodes" || parts[4] == "audit") || len(parts) == 9 && (parts[8] == "generations" || parts[8] == "jobs" || parts[8] == "command-status") || len(parts) == 7 && parts[6] == "commands")
 		if !paged {
 			failHTTP(w, ErrInvalid)
@@ -753,7 +757,7 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTP(w, 200, out)
 		return
 	}
-	if action == "configuration" && (r.URL.RawQuery == "" || includeUploadVolume || includePeerVolume || includeRoutes) {
+	if action == "configuration" && (r.URL.RawQuery == "" || includeUploadVolume || includePeerVolume || includeRetainedVolume || includeRoutes) {
 		if len(parts) == 7 && r.Method == http.MethodGet {
 			out, e := h.registry.Configuration(ctx, p, tenant, node)
 			if e != nil {
@@ -770,7 +774,15 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			var input SignedMutation
 			var details *configPreviewDetails
-			if includePeerVolume {
+			if includeRetainedVolume {
+				var request RetainedVolumeRequest
+				if e := readHTTP(w, r, &request, (control.MaxConfig+generation.MaxCatalog)*4/3+4096); e != nil {
+					failHTTP(w, e)
+					return
+				}
+				input = request.Mutation
+				details = &configPreviewDetails{retained: &request}
+			} else if includePeerVolume {
 				var request PeerVolumeRequest
 				if e := readHTTP(w, r, &request, (control.MaxConfig+generation.MaxCatalog)*4/3+4096); e != nil {
 					failHTTP(w, e)
@@ -799,6 +811,10 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						CurrentRevision: out.CurrentRevision, CandidateRevision: out.CandidateRevision,
 						CandidateDigest: out.CandidateDigest, Domain: routeDomain, Changes: details.routePermissions,
 					})
+					return
+				}
+				if includeRetainedVolume {
+					writeHTTP(w, 200, RetainedVolumePreview{Format: RetainedVolumePreviewFormat, Preview: out, UploadVolumes: details.uploadVolumes, RetainedVolume: details.retainedVolume})
 					return
 				}
 				if includePeerVolume {

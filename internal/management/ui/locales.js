@@ -286,7 +286,21 @@ export const words = {
     uniquePartBytes: "Unique part bytes",
     uniqueParts: "Unique parts",
     catalogBytes: "Catalog bytes",
-    peerCatalog: "Signed peer catalog (optional, up to 8 MiB)",
+    peerCatalog: "Signed catalogs (optional, 8 MiB in total)",
+    retainedRoute: "Estimate retained history on a replication route",
+    singlePreview: "No history estimate",
+    retainedHint:
+      "Choose a route from the signed configuration and attach all its catalogs. For one operation only, leave the route blank and enter an operation ID with one catalog.",
+    retainedTitle: "Retained history on this route",
+    retainedCatalogBytes: "Catalog bytes in total",
+    retainedHelp:
+      "The sending node reported these generations. Shared encrypted objects count once. This estimate excludes later changes, retries, recipient reuse and free space.",
+    retainedUnavailable:
+      "History estimate unavailable. Check the route, the latest sender report and the complete set of signed catalogs. The policy has not been applied.",
+    retainedFiles:
+      "Select 1 to 256 distinct signed catalogs, up to 8 MiB in total. Leave the operation ID blank for a history estimate.",
+    retainedReplay:
+      "This operation already has a saved preview. Clear the route selection to review the original request.",
     peerOperation: "Operation ID from the signed job or route audit",
     declaredPeerVolume: "Peer transfer catalog volume",
     declaredPeerHelp:
@@ -853,7 +867,21 @@ export const words = {
     uniquePartBytes: "Байты уникальных частей",
     uniqueParts: "Уникальные части",
     catalogBytes: "Байты каталога",
-    peerCatalog: "Подписанный каталог для репликации (необязательно, до 8 МиБ)",
+    peerCatalog: "Подписанные каталоги (необязательно, суммарно до 8 МиБ)",
+    retainedRoute: "Оценить объём истории для маршрута репликации",
+    singlePreview: "Без оценки истории",
+    retainedHint:
+      "Выберите маршрут из подписанной конфигурации и приложите все его каталоги. Для одной операции оставьте маршрут пустым, укажите ID операции и приложите один каталог.",
+    retainedTitle: "Объём истории на выбранном маршруте",
+    retainedCatalogBytes: "Общий размер каталогов в байтах",
+    retainedHelp:
+      "Список поколений взят из отчёта отправителя. Общие зашифрованные объекты учтены один раз. Оценка не учитывает последующие изменения, повторы, данные на приёмнике и свободное место.",
+    retainedUnavailable:
+      "Объём истории неизвестен. Проверьте маршрут, свежесть отчёта отправителя и полноту набора подписанных каталогов. Политика не применена.",
+    retainedFiles:
+      "Выберите от 1 до 256 разных подписанных каталогов суммарно до 8 МиБ. Для оценки истории оставьте ID операции пустым.",
+    retainedReplay:
+      "У операции уже есть сохранённый предпросмотр. Снимите выбор маршрута, чтобы проверить исходный запрос.",
     peerOperation: "ID операции из подписанного задания или проверки маршрута",
     declaredPeerVolume: "Объём репликации по каталогу",
     declaredPeerHelp:

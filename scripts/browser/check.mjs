@@ -84,9 +84,10 @@ async function checkConfigAccess(view, disabled) {
   // disabled attribute of their own. Check both levels in the live DOM.
   const fields = view.locator("#config-fields");
   assert.equal(await fields.evaluate((group) => group.disabled), disabled);
-  const items = fields.locator("input, button");
-  assert.equal(await items.count(), 4);
+  const items = fields.locator("input, select, button");
+  assert.equal(await items.count(), 5);
   for (const selector of [
+    "#retained-route",
     "#config-file",
     "#peer-catalog",
     "#peer-operation",
@@ -3873,6 +3874,117 @@ try {
       assert.equal(previews, 4);
     } finally {
       await owner.close();
+    }
+  });
+  await test("owner verifies one retained route against a signed inventory before changing policy", async () => {
+    const m = meta.retainedVolume;
+    const isolated = await context("owner", {
+      clientCertificates: [{ origin: m.url, ...m.owner }],
+    });
+    try {
+      const view = await isolated.newPage();
+      const requestURL =
+        m.url +
+        "/api/v1/tenants/" +
+        m.tenant +
+        "/nodes/" +
+        m.node +
+        "/configuration/preview?include=retained-peer-volume";
+      const field = (id) => view.locator("#" + id);
+      const submit = view.locator("#config-form button[type=submit]");
+      let previews = 0,
+        unexpected = 0;
+      const packed = await Promise.all(
+        m.catalogs.map(async (path) => (await fs.readFile(path)).toString("base64")),
+      );
+      view.on("pageerror", () => pageErrors++);
+      view.on("request", (req) => {
+        if (!req.url().startsWith(m.url + "/")) remote++;
+        if (req.method() === "POST" && req.url() === requestURL) previews++;
+        else if (req.method() !== "GET") unexpected++;
+      });
+      await view.goto(m.url);
+      await field("node").selectOption(m.node);
+      await field("domain").selectOption(m.domain);
+      await contains(view, "#policy-state", "ACTIVE");
+      await view.waitForSelector("#config-fields:not(:disabled)");
+      await field("config-file").setInputFiles(m.config);
+      await field("retained-route").selectOption("0");
+      assert(await field("peer-operation").isDisabled());
+      // The service itself must reject a subset of the live inventory.
+      await field("peer-catalog").setInputFiles(m.catalogs[0]);
+      const refused = view.waitForResponse((r) => r.url() === requestURL);
+      await submit.click();
+      assert(!(await refused).ok());
+      await contains(view, '#notice[data-level="error"]', "History estimate unavailable");
+      assert(await field("config-preview").isHidden());
+      assert(await field("apply-config").isDisabled());
+      await field("peer-catalog").setInputFiles([...m.catalogs].reverse());
+      const accepted = view.waitForResponse((r) => r.url() === requestURL);
+      await submit.press("Enter");
+      const reply = await accepted;
+      assert(reply.ok());
+      const sent = reply.request().postDataJSON();
+      assert.deepEqual(sent.route, m.route);
+      assert.deepEqual(sent.catalogs, [...packed].reverse());
+      assert(!("catalogs" in sent.mutation));
+      assert.equal((await reply.json()).preview.candidateDigest, m.candidateDigest);
+      const row = field("retained-volume");
+      await contains(view, "#config-changes", "Retained history on this route");
+      const values = await row.locator("dd").allTextContents();
+      assert.deepEqual(values.slice(0, -1), [
+        m.domain,
+        m.node,
+        m.route.to,
+        "push",
+        String(m.route.epoch),
+        String(m.route.peerRevision),
+        "2",
+        String(m.uniqueObjects),
+        String(m.uniqueObjectBytes),
+        String(m.catalogBytes),
+        String(m.reportSequence),
+      ]);
+      assert.deepEqual(await row.locator("li").allTextContents(), m.generations);
+      assert(await field("apply-config").isEnabled());
+      await field("language").selectOption("ru");
+      await contains(view, "#config-changes", "Объём истории на выбранном маршруте");
+      assert.equal(previews, 2);
+      assert(
+        !(await view.evaluate(
+          (inputs) =>
+            inputs.some((raw) => JSON.stringify([localStorage, sessionStorage]).includes(raw)),
+          packed,
+        )),
+      );
+      await field("peer-catalog").setInputFiles([m.catalogs[0], m.catalogs[0]]);
+      assert(await field("config-preview").isHidden());
+      await submit.click();
+      await contains(view, "#notice", "разных подписанных каталогов");
+      assert.equal(previews, 2);
+      // A valid request with a mismatched reply must not expose Apply.
+      await field("peer-catalog").setInputFiles(m.catalogs);
+      await view.route(requestURL, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.retainedVolume.generations.reverse();
+        await route.fulfill({ response, json });
+      });
+      await submit.click();
+      await contains(view, "#notice", "Некорректный ввод или ответ");
+      assert(await field("config-preview").isHidden());
+      assert(await field("apply-config").isDisabled());
+      await view.unroute(requestURL);
+      await submit.click();
+      await field("config-preview").waitFor();
+      await field("retained-route").selectOption("");
+      assert(await field("config-preview").isHidden());
+      assert(await field("apply-config").isDisabled());
+      assert(await field("peer-operation").isEnabled());
+      assert.equal(unexpected, 0);
+      assert.equal(previews, 4);
+    } finally {
+      await isolated.close();
     }
   });
   await test("owner exports a Go selection and reconciles a real signed hold after response loss", async () => {

@@ -21,6 +21,12 @@ import (
 // the replication rule and the recipient's configuration are still proposals.
 func retainedPeerCandidate(t *testing.T, f *fixture, mode string, sourceUntil int64) (control.Config, Enrollment, []byte, Report) {
 	t.Helper()
+	cfg, peer, signed, report, _ := retainedPeerCandidateWithWriter(t, f, mode, sourceUntil, time.Minute)
+	return cfg, peer, signed, report
+}
+
+func retainedPeerCandidateWithWriter(t *testing.T, f *fixture, mode string, sourceUntil int64, sourceAge time.Duration) (control.Config, Enrollment, []byte, Report, ed25519.PrivateKey) {
+	t.Helper()
 	ctx := t.Context()
 	f.enroll(t)
 	peer := f.e
@@ -40,7 +46,7 @@ func retainedPeerCandidate(t *testing.T, f *fixture, mode string, sourceUntil in
 	must(t, err)
 	d.Trust.Writer = writer
 	d.OfflineUntilUnix = sourceUntil
-	d.PeerReadbackMaxAgeSeconds = 60
+	d.PeerReadbackMaxAgeSeconds = int64(sourceAge / time.Second)
 	d.Placement.Holders = append(d.Placement.Holders, peer.Node)
 	d.Placement.Edges = []policy.Edge{{From: cfg.Node, To: peer.Node, Mode: mode}}
 	initial := configurationMutation(t, f, cfg, "permitted-edge", 0)
@@ -68,7 +74,7 @@ func retainedPeerCandidate(t *testing.T, f *fixture, mode string, sourceUntil in
 	d.OfflineUntilUnix = 0
 	d.PeerReadbackMaxAgeSeconds = 0
 	cfg.Replication = []control.Replication{{Domain: d.Trust.Domain, From: cfg.Node, To: peer.Node, Mode: mode, Epoch: 5, PeerRevision: 1}}
-	return cfg, peer, signed, report
+	return cfg, peer, signed, report, key
 }
 
 func TestManagementConfigurationPreviewUsesRetainedReplicationCatalog(t *testing.T) {

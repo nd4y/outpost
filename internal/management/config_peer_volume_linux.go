@@ -42,6 +42,8 @@ type configPreviewDetails struct {
 	uploadVolumes    []DeclaredUploadVolume
 	peer             *PeerVolumeRequest
 	peerVolume       DeclaredPeerVolume
+	retained         *RetainedVolumeRequest
+	retainedVolume   DeclaredRetainedVolume
 	routeDomain      string
 	routePermissions []Change
 }
@@ -52,6 +54,7 @@ type peerVolumeAdmission struct {
 	revision    uint64
 	expiresUnix int64
 	retained    *Generation
+	inventory   *Report
 }
 
 // A caller may name either a signed job or the exact job the worker would
@@ -173,6 +176,7 @@ func (r *Registry) bindRetainedPeerVolume(ctx context.Context, state registrySta
 			// exclusive bound checked again after catalog verification.
 			out.expiresUnix = min(out.expiresUnix, source.DomainDeadlineUnix(v.Domain), report.ObservedUnix+int64(maxAge/time.Second)+1)
 			out.retained = &item
+			out.inventory = &report
 			return nil
 		}
 	}

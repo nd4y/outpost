@@ -1681,7 +1681,8 @@
         "internal/peer",
         "internal/observation",
         "cmd/outpost",
-        "internal/management"
+        "internal/management",
+        "internal/management/config_retained_volume_linux.go"
       ],
       "checks": [
         {
@@ -1911,10 +1912,42 @@
         {
           "path": "internal/management/config_routes_linux_test.go",
           "name": "TestManagementPreviewRoutePermissions"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewCountsSharedObjectsOnce"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRequiresExactInventory"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRejectsConflictingSignedEvidence"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRequiresExactSignedRoute"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewCatalogBoundaries"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRejectsAmbiguousInputs"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRejectsWrongParentAcrossGap"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner verifies one retained route against a signed inventory before changing policy"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
-      "remaining": "Verify the selected operational policy and recipient changes on the admitted topology. The signed route preview identifies changed permissions. Transfer volume for all retained generations remains unknown without the full inventory."
+      "remaining": "Verify the selected operational policy and recipient changes on the admitted topology. The signed route preview identifies changed permissions. A trusted sender report and all matching catalogs can establish retained encrypted volume on one authorized peer route. Larger and incomplete inventories, other routes, future generations and actual transfer bytes require separate evidence."
     },
     {
       "id": "REQ-17",
@@ -12456,7 +12489,8 @@
         "scripts/source_console_agent.py",
         "internal/sourceagent/assignment_linux.go",
         "scripts/source_console_ui.py",
-        "internal/worker/discovery_linux.go"
+        "internal/worker/discovery_linux.go",
+        "internal/management/config_retained_volume_linux.go"
       ],
       "checks": [
         {
@@ -13230,10 +13264,42 @@
         {
           "path": "scripts/test_source_enrollment_limits.py",
           "name": "test_scan_description_tracks_enrollment_limits_in_both_languages"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewCountsSharedObjectsOnce"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRequiresExactInventory"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRejectsConflictingSignedEvidence"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRequiresExactSignedRoute"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewCatalogBoundaries"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRejectsAmbiguousInputs"
+        },
+        {
+          "path": "internal/management/config_retained_volume_linux_test.go",
+          "name": "TestManagementRetainedVolumePreviewRejectsWrongParentAcrossGap"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner verifies one retained route against a signed inventory before changing policy"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
-      "remaining": "A larger private web enrollment is bounded by the local installation and ingress grant. It cannot certify free space or reserve the destination. A prepared source over 64 MiB can use a longer locally confirmed attempt under existing authority deadlines. The small restart fixture with a 100 GiB profile does not certify large-volume throughput or free capacity. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
+      "remaining": "A complete, bounded sender report can establish the distinct encrypted object bytes and catalog sizes at observation time. Recipient reuse, growth and free space still need separate checks. A larger private web enrollment is bounded by the local installation and ingress grant. It cannot certify free space or reserve the destination. A prepared source over 64 MiB can use a longer locally confirmed attempt under existing authority deadlines. The small restart fixture with a 100 GiB profile does not certify large-volume throughput or free capacity. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open."
     },
     {
       "id": "REQ-45",
@@ -14231,6 +14297,10 @@
         {
           "path": "cmd/outpost/restore_progress_linux_test.go",
           "name": "TestCLIRestoreProgressInterruptAuditPrecedence"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner verifies one retained route against a signed inventory before changing policy"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],

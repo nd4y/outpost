@@ -291,7 +291,7 @@ func (r *Registry) previewConfiguration(ctx context.Context, p Principal, tenant
 	routes := details != nil && details.routeDomain != ""
 	if routes {
 		details.routePermissions = nil
-		if details.peer != nil || !storage.ID(details.routeDomain) || !p.Allows(tenant, details.routeDomain) {
+		if details.peer != nil || details.retained != nil || !storage.ID(details.routeDomain) || !p.Allows(tenant, details.routeDomain) {
 			return out, ErrDenied
 		}
 	}
@@ -328,8 +328,15 @@ func (r *Registry) previewConfiguration(ctx context.Context, p Principal, tenant
 				return ErrDenied
 			}
 		}
-		if details != nil && details.peer != nil {
-			admitted, e = r.admitPeerVolume(ctx, s, tenant, next, details.peer, time.Now(), reportMaxAge)
+		if details != nil {
+			switch {
+			case details.peer != nil && details.retained != nil:
+				return ErrInvalid
+			case details.retained != nil:
+				admitted, e = r.admitRetainedVolume(ctx, s, tenant, next, details.retained, time.Now(), reportMaxAge)
+			case details.peer != nil:
+				admitted, e = r.admitPeerVolume(ctx, s, tenant, next, details.peer, time.Now(), reportMaxAge)
+			}
 			if e != nil {
 				return e
 			}
@@ -349,6 +356,9 @@ func (r *Registry) previewConfiguration(ctx context.Context, p Principal, tenant
 	})
 	if e == nil && details != nil && !routes {
 		details.uploadVolumes, e = declaredUploadVolumes(ctx, next)
+		if e == nil && details.retained != nil {
+			details.retainedVolume, e = r.retainedVolume(ctx, next, admitted, details.retained)
+		}
 		if e == nil && details.peer != nil {
 			details.peerVolume, e = r.peerVolume(ctx, admitted, details.peer.Catalog)
 		}

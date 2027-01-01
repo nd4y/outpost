@@ -981,9 +981,9 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": ["declared-upload-volume", "declared-peer-volume"]
+              "enum": ["declared-upload-volume", "declared-peer-volume", "retained-peer-volume"]
             },
-            "description": "Use without routeDomain. The legacy request may include declared upload volumes. The peer option requires PeerVolumeRequest and returns the same upload volumes plus the exact catalog volume of one explicit peer job or a single retained generation selected by a signed replication rule. This does not size other generations or account for reuse."
+            "description": "Supply once without routeDomain. The declared-upload-volume option adds declared upload volumes. The declared-peer-volume option adds the same upload volumes and sizes one explicit peer job or one retained generation selected by a signed replication rule. The retained-peer-volume option adds the upload volumes and sizes the full retained history for one signed replication rule, counting shared objects once."
           },
           {
             "name": "routeDomain",
@@ -1019,6 +1019,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PeerVolumePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RetainedVolumePreview"
                     },
                     {
                       "$ref": "#/components/schemas/RoutePermissions"
@@ -1101,7 +1104,7 @@
         },
         "requestBody": {
           "required": true,
-          "description": "Use SignedMutation for the ordinary preview, routeDomain and declared-upload-volume. Use PeerVolumeRequest only with declared-peer-volume. The encoded JSON is limited to 44743338 bytes for SignedMutation and 55928149 bytes for a peer preview.",
+          "description": "Use SignedMutation for the ordinary preview, routeDomain and declared-upload-volume. Use PeerVolumeRequest only with declared-peer-volume and RetainedVolumeRequest only with retained-peer-volume. The encoded JSON is limited to 44743338 bytes for SignedMutation and 55928149 bytes for either peer preview.",
           "content": {
             "application/json": {
               "schema": {
@@ -1111,6 +1114,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/PeerVolumeRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RetainedVolumeRequest"
                   }
                 ]
               }
@@ -6276,6 +6282,138 @@
           }
         },
         "required": ["format", "preview", "uploadVolumes", "peerVolume"]
+      },
+      "RetainedVolumeRoute": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The exact replication rule in the proposed signed configuration. The source (from) and destination (to) must differ. Omitted repair means false. This preview accepts only positive epoch and peerRevision values that JavaScript can represent exactly as safe integers.",
+        "properties": {
+          "domain": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "from": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "to": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "mode": {
+            "enum": ["push", "pull"]
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "peerRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "repair": {
+            "type": "boolean"
+          }
+        },
+        "required": ["domain", "from", "to", "mode", "epoch", "peerRevision"]
+      },
+      "RetainedVolumeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mutation": {
+            "$ref": "#/components/schemas/SignedMutation"
+          },
+          "route": {
+            "$ref": "#/components/schemas/RetainedVolumeRoute"
+          },
+          "catalogs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "uniqueItems": true,
+            "description": "Provide the complete set of distinct writer-signed catalogs from a fresh OBSERVED report of the trusted source for this domain. Each local generation must have target equal to route.from, status COMPLETE and no metadataState. Catalog SHA-256 identifiers must match the reported set exactly. Catalog sequences must be distinct. The combined decoded size is limited to 8388608 bytes.",
+            "items": {
+              "type": "string",
+              "contentEncoding": "base64",
+              "minLength": 4,
+              "maxLength": 11184812,
+              "description": "Exact signed catalog bytes encoded as base64."
+            }
+          }
+        },
+        "required": ["mutation", "route", "catalogs"]
+      },
+      "DeclaredRetainedVolume": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The object counts and bytes cover the union of catalog dependencies before any reuse at the destination. Each object ID counts once across the full history. These values do not measure free space or predict network traffic.",
+        "properties": {
+          "route": {
+            "$ref": "#/components/schemas/RetainedVolumeRoute"
+          },
+          "generations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "uniqueItems": true,
+            "description": "Lowercase generation IDs in strictly increasing lexicographic order.",
+            "items": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          "uniqueObjectBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 70368744177664
+          },
+          "uniqueObjects": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8388608
+          },
+          "catalogBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8388608,
+            "description": "Sum of the lengths of the decoded signed catalogs, separate from object bytes."
+          },
+          "reportSequence": {
+            "$ref": "#/components/schemas/Report/properties/sequence"
+          },
+          "observedUnix": {
+            "$ref": "#/components/schemas/Report/properties/observedUnix",
+            "description": "Original observation time of the source report in Unix seconds."
+          }
+        },
+        "required": [
+          "route",
+          "generations",
+          "uniqueObjectBytes",
+          "uniqueObjects",
+          "catalogBytes",
+          "reportSequence",
+          "observedUnix"
+        ]
+      },
+      "RetainedVolumePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Read-only preview for retained-peer-volume. This calculation neither authorizes nor applies a policy change.",
+        "properties": {
+          "format": {
+            "const": "outpost-management-preview-with-retained-peer-volume-1"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/Preview"
+          },
+          "uploadVolumes": {
+            "$ref": "#/components/schemas/UploadVolumePreview/properties/uploadVolumes"
+          },
+          "retainedVolume": {
+            "$ref": "#/components/schemas/DeclaredRetainedVolume"
+          }
+        },
+        "required": ["format", "preview", "uploadVolumes", "retainedVolume"]
       },
       "UploadVolumePreview": {
         "type": "object",

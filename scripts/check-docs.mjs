@@ -147,6 +147,46 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-16", "REQ-44"],
+    "internal/management/config_retained_volume_linux_test.go",
+    "TestManagementRetainedVolumePreviewCountsSharedObjectsOnce",
+  ],
+  [
+    ["REQ-16", "REQ-44"],
+    "internal/management/config_retained_volume_linux_test.go",
+    "TestManagementRetainedVolumePreviewRequiresExactInventory",
+  ],
+  [
+    ["REQ-16", "REQ-44"],
+    "internal/management/config_retained_volume_linux_test.go",
+    "TestManagementRetainedVolumePreviewRejectsConflictingSignedEvidence",
+  ],
+  [
+    ["REQ-16", "REQ-44"],
+    "internal/management/config_retained_volume_linux_test.go",
+    "TestManagementRetainedVolumePreviewRequiresExactSignedRoute",
+  ],
+  [
+    ["REQ-16", "REQ-44"],
+    "internal/management/config_retained_volume_linux_test.go",
+    "TestManagementRetainedVolumePreviewCatalogBoundaries",
+  ],
+  [
+    ["REQ-16", "REQ-44"],
+    "internal/management/config_retained_volume_linux_test.go",
+    "TestManagementRetainedVolumePreviewRejectsAmbiguousInputs",
+  ],
+  [
+    ["REQ-16", "REQ-44"],
+    "internal/management/config_retained_volume_linux_test.go",
+    "TestManagementRetainedVolumePreviewRejectsWrongParentAcrossGap",
+  ],
+  [
+    ["REQ-16", "REQ-44", "REQ-45"],
+    "scripts/browser/check.mjs",
+    "owner verifies one retained route against a signed inventory before changing policy",
+  ],
+  [
     ["REQ-48", "REQ-49"],
     "cmd/outpost/restore_control_linux_test.go",
     "TestCLIRestoreControlSocketScope",
