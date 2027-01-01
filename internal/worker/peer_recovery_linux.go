@@ -173,7 +173,10 @@ func (w *Worker) withRecoveryRoute(ctx context.Context, req PeerRecoveryRequest,
 		if err = w.budget.Reconcile(session, budget); err != nil {
 			return err
 		}
-		journal.Admit = w.admission(filepath.ToSlash(rel))
+		prefix := filepath.ToSlash(rel)
+		journal.Admit = w.admission(prefix)
+		journal.AdmitBatch = w.journalAdmission(prefix)
+		journal.CheckWrite = w.check
 		policy := peerPolicy(r.cfg, r.domain, w.node, false, r.job)
 		grant := policy.Peers[req.Peer]
 		grant.ExpiresUnix = until

@@ -33,7 +33,7 @@ Run `outpost`, `outpost help` or `outpost --help` for the same JSON response. `r
 
 ## Formats this candidate can read
 
-Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 22 fields with the identical JSON in both editions of these notes.
+Run `outpost version` from the verified installation. Check `revision` separately against the commit selected for the candidate and recorded in its manifest. Compare the remaining 23 fields with the identical JSON in both editions of these notes.
 
 Each `Read` array lists formats the corresponding reader accepts subject to its normal validation. A single identifier names a base format or profile. For example, `worker` identifies version 2 while `workerRead` includes versions 1 through 4. An older reader may reject data written by this candidate.
 
@@ -42,6 +42,8 @@ Each `Read` array lists formats the corresponding reader accepts subject to its 
 Before rollback, check that the earlier readers support the reports in worker queues, the management registry and retained snapshots. Acknowledging a pending report can leave a copy in the registry. If compatibility is unknown or a newer format is present that the earlier build cannot read, keep a compatible reader. Preserve the queue, sequence and original signed bytes for retry.
 
 `replicaStateRead` covers index versions 2 through 6. A legacy `state.json` with embedded catalogs and format `outpost-generation-1` requires explicit migration before opening the replica. The same identifier remains valid for a standalone catalog. No support periods or retirement dates have been set for older formats.
+
+Before switching binaries, run `outpost version` on the candidate and check both entries in `peerJournalRead`. Preserve the entire `peer` directory in a consistent snapshot. Existing journals remain readable. The first successful write that takes the journal above 1024 entries turns `jobs.json` into an index of pages. To roll back after that point, keep a compatible reader or restore a consistent pre-upgrade snapshot. Never combine `jobs.json` with pages from another snapshot.
 
 Run the download and installation verifier with Python assertions enabled. Both verification and installation refuse optimized Python before creating a work directory or unpacking the archive.
 
@@ -74,6 +76,7 @@ For paired checks on Linux, set `OUTPOST_PREVIOUS_CLI`, `OUTPOST_PREVIOUS_V7_CLI
   "managementService": "outpost-management-service-1",
   "managementSnapshot": "outpost-management-snapshot-1",
   "ownerRecoveryPackage": "outpost-owner-recovery-1",
+  "peerJournalRead": ["outpost-peer-1", "outpost-peer-journal-2"],
   "preparedExport": "outpost-prepared-export-1",
   "processIsolation": "outpost-process-isolation-1",
   "recovery": "outpost-trusted-recovery-1",

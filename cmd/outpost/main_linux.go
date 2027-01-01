@@ -31,6 +31,7 @@ import (
 	"github.com/nd4y/outpost/internal/management"
 	"github.com/nd4y/outpost/internal/managementservice"
 	"github.com/nd4y/outpost/internal/observation"
+	"github.com/nd4y/outpost/internal/peer"
 	"github.com/nd4y/outpost/internal/recovery"
 	"github.com/nd4y/outpost/internal/recoverybundle"
 	"github.com/nd4y/outpost/internal/sourceagent"
@@ -290,6 +291,7 @@ func run(ctx context.Context, args []string) (any, error) {
 				generation.StateFormat, generation.MaintenanceStateFormat, generation.IntegrityStateFormat,
 				generation.CatalogStateFormat, generation.BranchStateFormat,
 			},
+			"peerJournalRead": []string{peer.Format, peer.JournalIndexFormat},
 		}, nil
 	}
 	if args[0] == "signing-keygen" {

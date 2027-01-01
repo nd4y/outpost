@@ -173,10 +173,22 @@ If the receiver's signed retirement ledger definitively refuses an approved hist
 
 - Concurrency: 1-4 object requests; attempts: 1-3 per request; timeout: positive and at most 5 minutes, further bounded by context and grant/certificate expiry.
 - Receiver rejects excess concurrent requests with 429. Bodies, headers and response reads are bounded. TLS, cancellation and retry paths never downgrade to plaintext.
-- Objects/catalogs inherit G2's 8 MiB bounds; a journal holds at most 1024 jobs and 4 MiB. Capacity exhaustion rejects new work. There is no claim of months of continuous scheduling within this fixed journal.
+- Objects and catalogs retain the G2 limit of 8 MiB. Each local transfer journal permits up to 1024 unfinished operations. The initial file and each history page are limited to 4 MiB.
 - `objectBytesSubmitted` sums full object request bodies per attempt, not actual socket bytes. `objectBytesReceived` counts verified payloads fetched by pull. `readbackBytes` counts successful catalog/object audit reads in the last attempt. These omit failed partial responses, protocol overhead and metadata requests.
 
 By default, push independently rereads the full generation in reverse. An explicit owner [readback-reuse policy](readback-reuse.md) permits previous immutable-object evidence for the exact reader, endpoint, target and trust scope. The new `client-cached-readback` receipt retains the oldest supporting read time; it is distinct from a fresh full read and from the target's claim. An unchanged retry then reads only the catalog, while a changed generation reads new objects. Short 16 MiB checks measure endpoint response payloads and recover both versions independently. Full wire cost, local scans, scheduled fresh verification and the 100 GiB target remain unaccepted.
+
+### Transfer journal across upgrades
+
+Before an upgrade, stop writes and retain a consistent private snapshot of the worker volume, including the quota ledger, replicas, pins and journal. Check that the release advertises both `outpost-peer-1` and `outpost-peer-journal-2` in `peerJournalRead`. This changes local storage only. Offline peers retain their existing wire protocol and generation readers.
+
+Small journals keep their original format. Admission of the 1025th distinct operation splits the map into two pages. Only `COMPLETE` and `RELEASED` free an active slot. Every binding, last receipt, attempt count and transfer counter survives the split. A repeated lease or catalog admission has to acquire a slot before touching the replica. Releasing a lease does not remove its binding.
+
+The worker reserves the peak for all replacement files together, including room to retry after an interruption leaves one or both new pages on disk. A successful commit releases unused headroom. It writes and syncs up to two pages in unused slots, then replaces `jobs.json`. A restart reads the committed index and verifies every referenced page against its digest, bounds and operation counts. Unreferenced slots left by interruption remain charged and may be reused. Keep both slots when copying a stopped volume. Never edit the index or remove individual pages to regain space.
+
+A journal can allocate at most 64 pages of up to 1024 records each. Each page uses at most two slots. Splits depend on the distribution of operation IDs. A full range can reach the allocation limit before all other ranges are full. A temporary active-slot refusal returns HTTP 503. A required split beyond the page limit or a quota refusal returns HTTP 507. Existing jobs can still be read. Writes always require available working space. The worker queue and replica history have independent limits.
+
+After migration an older binary cannot read the index. Use a reader supporting both formats or restore the complete verified snapshot offline after accounting for later accepted work. Never start a second writer on the old snapshot. No end of support for the original journal has been scheduled.
 
 ## Bounded verification and remaining acceptance
 

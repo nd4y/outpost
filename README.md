@@ -95,7 +95,7 @@ These commands validate documentation and the standard toolkit. They do not star
 - [G1 requirements linked to executable checks](docs/g1-trace.json)
 - [G2 generation and replica contracts](docs/en/generation-replicas.md)
 - [G2 scoped requirement-to-check trace](docs/g2-trace.json)
-- [G3 peer protocol, evidence and limits](docs/en/peer-transfer.md)
+- [G3 peer protocol, evidence and limits](docs/en/peer-transfer.md) - check `peerJournalRead` before upgrading a node that keeps a long transfer history.
 - [Distributed external upload, recovery and limits](docs/en/external-upload.md) - S3-compatible and WebDAV targets with bounded repeated capability checks.
 - [Delayed archive recovery](docs/en/archive-recovery.md) - selected S3 retrieval with signed part maps, bounded cost and a temporary availability window.
 - [Autonomous external planning](docs/en/delegated-upload.md)

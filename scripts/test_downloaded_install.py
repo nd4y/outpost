@@ -20,6 +20,7 @@ spec.loader.exec_module(checks)
 
 COMMIT = "a" * 40
 ARCHIVE = b"synthetic archive bytes\x00\xff"
+PEER_JOURNAL_READERS = ["outpost-peer-1", "outpost-peer-journal-2"]
 MEMBER = "outpost-candidate-amd64.tar.gz"
 REPORT_READERS = [f"outpost-management-report-{i}" for i in range(1, 11)]
 
@@ -36,6 +37,17 @@ def incompatible_report_contracts(formats):
         REPORT_READERS[-1], None,
     ):
         yield dict(formats, managementReportRead=readers)
+
+
+def incompatible_peer_journal_contracts(formats):
+    yield {key: value for key, value in formats.items() if key != "peerJournalRead"}
+    legacy, paged = PEER_JOURNAL_READERS
+    for readers in (
+        [legacy], [paged], [paged, legacy], [legacy, legacy],
+        ["outpost-peer-journal-1", paged], [legacy, "outpost-peer-2"],
+        [legacy, paged, "outpost-peer-journal-3"], paged, None,
+    ):
+        yield dict(formats, peerJournalRead=readers)
 
 
 class DownloadedInstallTests(unittest.TestCase):
@@ -230,7 +242,8 @@ class DownloadedInstallTests(unittest.TestCase):
         selection, _ = self.package()
         root, entries, select = self.selected_notes(selection)
         formats, digests = select()
-        self.assertEqual(len(formats), 22)
+        self.assertEqual(len(formats), 23)
+        self.assertEqual(formats["peerJournalRead"], PEER_JOURNAL_READERS)
         self.assertEqual(set(digests), checks.candidate.NOTES)
         self.assertEqual(formats["workerRead"], [f"outpost-worker-{i}" for i in range(1, 5)])
         self.assertEqual(formats["managementReportRead"], REPORT_READERS)
@@ -281,6 +294,18 @@ class DownloadedInstallTests(unittest.TestCase):
                 (root / name).write_bytes(block)
                 entries[name] = dict(sha256=sha256(block), bytes=len(block))
             with self.subTest(readers=bad.get("managementReportRead")), self.assertRaises(ValueError):
+                select()
+
+    def test_rejects_incompatible_peer_journal_readers_even_when_both_notes_agree(self):
+        selection, _ = self.package()
+        root, entries, select = self.selected_notes(selection)
+        formats, _ = select()
+        for bad in incompatible_peer_journal_contracts(formats):
+            block = (checks.BEGIN + "\n```json\n" + json.dumps(bad) + "\n```\n" + checks.END).encode()
+            for name in checks.candidate.NOTES:
+                (root / name).write_bytes(block)
+                entries[name] = dict(sha256=sha256(block), bytes=len(block))
+            with self.subTest(contract=bad.get("peerJournalRead")), self.assertRaises(ValueError):
                 select()
 
     def test_receipt_requires_both_selected_images_and_the_full_native_sequence(self):
@@ -337,6 +362,7 @@ class DownloadedInstallTests(unittest.TestCase):
         for bad in (None, {}, formats, dict(supported, revision="b" * 40), dict(supported, extra="unknown"),
                     dict(supported, cli="outpost-cli-2"), dict(supported, workerRead=["outpost-worker-1"]),
                     dict(supported, configRead=formats["configRead"][::-1]),
+                    *incompatible_peer_journal_contracts(supported),
                     *incompatible_report_contracts(supported)):
             with self.subTest(supported=bad), self.assertRaises(ValueError):
                 verify(dict(receipt, checks=rows[:-2] + [dict(rows[-2], readerContract=bad), rows[-1]]))

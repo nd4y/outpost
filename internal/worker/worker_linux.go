@@ -508,7 +508,10 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 			return fail(e)
 		}
 		local.replica.Admit = w.admission(filepath.ToSlash(filepath.Join(relative, "replica")))
-		local.journal.Admit = w.admission(filepath.ToSlash(filepath.Join(relative, "peer")))
+		prefix := filepath.ToSlash(filepath.Join(relative, "peer"))
+		local.journal.Admit = w.admission(prefix)
+		local.journal.AdmitBatch = w.journalAdmission(prefix)
+		local.journal.CheckWrite = w.check
 	}
 	for _, raw := range c.Ingress {
 		a, e := ingress.VerifyAuthority(raw, w.owner, time.Now())

@@ -57,6 +57,112 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-25", "REQ-26", "REQ-44"],
+    "internal/peer/journal_history_linux_test.go",
+    "TestPeerJournalServeHistoryAcrossSixPeers",
+  ],
+  [
+    ["REQ-26", "REQ-44"],
+    "internal/peer/journal_history_linux_test.go",
+    "TestPeerJournalActiveCapacityResumesAfterRelease",
+  ],
+  [
+    ["REQ-25", "REQ-26", "REQ-33", "REQ-34"],
+    "internal/peer/journal_history_linux_test.go",
+    "TestPeerJournalPagedPullRetainsReceiptAndReleasesPin",
+  ],
+  [
+    ["REQ-25", "REQ-26", "REQ-40", "REQ-44"],
+    "internal/peer/journal_history_linux_test.go",
+    "TestPeerJournalFullHTTPReplayPreservesReleasedLeaseAndReceipt",
+  ],
+  [
+    ["REQ-26", "REQ-41", "REQ-50"],
+    "internal/peer/journal_pages_linux_test.go",
+    "TestPeerJournalSplitCommitKeepsLegacyOnInterruption",
+  ],
+  [
+    ["REQ-26", "REQ-44"],
+    "internal/peer/journal_pages_linux_test.go",
+    "TestPeerJournalAtomicSpoolAndFenceAtSplit",
+  ],
+  [
+    ["REQ-41", "REQ-48", "REQ-50"],
+    "internal/peer/journal_pages_linux_test.go",
+    "TestPeerJournalIndexAndPageIntegrity",
+  ],
+  [
+    ["REQ-39", "REQ-48"],
+    "internal/peer/journal_pages_linux_test.go",
+    "TestPeerJournalRefusesForeignStagingFiles",
+  ],
+  [
+    ["REQ-26", "REQ-44"],
+    "internal/peer/journal_pages_linux_test.go",
+    "TestPeerJournalSecondSplitAndPermanentCapacity",
+  ],
+  [
+    ["REQ-44", "REQ-50"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveJournalRequiresRepeatHeadroom",
+  ],
+  [
+    ["REQ-44"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveJournalExistingPageGrowthAndUncertainWrite",
+  ],
+  [["REQ-44", "REQ-48"], "internal/diskbudget/batch_linux_test.go", "TestReserveJournalBounds"],
+  [
+    ["REQ-44"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveBatchRejectsIndexShortfallAtomically",
+  ],
+  [
+    ["REQ-44", "REQ-48"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveBatchValidationAndBusyPath",
+  ],
+  [
+    ["REQ-44"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveBatchSingleWriterSettlesOnce",
+  ],
+  [
+    ["REQ-44"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveBatchSharedLeaseAndMeasuredReplacements",
+  ],
+  [
+    ["REQ-44", "REQ-50"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveBatchInterruptedPrefix",
+  ],
+  [
+    ["REQ-44", "REQ-48"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveBatchInvalidCompletionConservativelyCharged",
+  ],
+  [
+    ["REQ-44", "REQ-50"],
+    "internal/diskbudget/batch_linux_test.go",
+    "TestReserveBatchRestartReconcilesPartialPublication",
+  ],
+  [
+    ["REQ-39", "REQ-44"],
+    "internal/worker/peer_journal_budget_linux_test.go",
+    "TestWorkerPeerJournalBatchBindsPrefixAndSettlesFailedWrite",
+  ],
+  [
+    ["REQ-39", "REQ-44"],
+    "internal/worker/peer_journal_budget_linux_test.go",
+    "TestWorkerPeerJournalBatchRefusalsAndCancellation",
+  ],
+  [
+    ["REQ-41", "REQ-50", "REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_rejects_incompatible_peer_journal_readers_even_when_both_notes_agree",
+  ],
+  [
     ["REQ-23", "REQ-37", "REQ-45"],
     "internal/management/external_history_linux_test.go",
     "TestExternalHistoryReportExactSignedBounds",

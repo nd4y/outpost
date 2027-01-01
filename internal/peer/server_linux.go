@@ -73,7 +73,7 @@ func (h *handler) serveLease(ctx context.Context, w http.ResponseWriter, r *http
 	defer unlock()
 	id := binding.Generation
 	if r.Method == http.MethodPost {
-		if _, err = h.journal.Begin(ctx, binding); err != nil {
+		if _, err = h.journal.begin(ctx, binding, true); err != nil {
 			fail(w, err)
 			return
 		}
@@ -97,8 +97,8 @@ func (h *handler) serveLease(ctx context.Context, w http.ResponseWriter, r *http
 		fail(w, ErrDenied)
 		return
 	}
-	// A first POST can leave PENDING, and a repeated POST can leave RELEASED,
-	// with a durable pin if the TRANSFERRING write failed or was interrupted.
+	// An interrupted POST can leave a durable pin in PENDING, or in
+	// RELEASED when resuming an incomplete request from a legacy server.
 	if err = h.replica.ReleaseGenerationPin(ctx, id, leasePin(binding)); err != nil {
 		fail(w, err)
 		return
@@ -275,7 +275,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, e)
 			return
 		}
-		if _, e = h.journal.Begin(ctx, binding); e != nil {
+		if _, e = h.journal.begin(ctx, binding, true); e != nil {
 			// A refused operation must not admit a generation or replace the
 			// journal binding. An authenticated fork still fences the replica.
 			if observed := h.replica.ObserveCatalog(ctx, raw); observed != nil {

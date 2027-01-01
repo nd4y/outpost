@@ -12,7 +12,7 @@ import (
 )
 
 func TestPeerRecoveryLeaseInterruptedPostReleasesExactPin(t *testing.T) {
-	for _, phase := range []string{"PENDING", "RELEASED"} {
+	for _, phase := range []string{"PENDING", "RELEASED", "LEGACY_RELEASED"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx := t.Context()
 			f := newFixture(t)
@@ -33,18 +33,29 @@ func TestPeerRecoveryLeaseInterruptedPostReleasesExactPin(t *testing.T) {
 			foreign := f.client(t, f.c, f.b, server.URL, recoveryTestPolicy(f, f.c, f.b))
 			client.limits.Attempts, foreign.limits.Attempts = 1, 1
 			local, remote := recoveryTestBindings(client, op, id)
-			if phase == "RELEASED" {
+			if phase != "PENDING" {
 				must(t, client.recoveryLease(ctx, local, http.MethodPost, "PINNED"))
 				must(t, client.recoveryLease(ctx, local, http.MethodDelete, "RELEASED"))
 			}
-			// Admit Begin and the real replica pin, then refuse TRANSFERRING.
-			refuse.Store(writes.Load() + 2)
-			if err := client.recoveryLease(ctx, local, http.MethodPost, "PINNED"); !errors.Is(err, ErrCapacity) {
-				t.Fatal("POST did not encounter the injected journal failure", err)
+			wantPhase := "PENDING"
+			if phase == "LEGACY_RELEASED" {
+				// Old readers preserved RELEASED on a repeated Begin. Simulate
+				// the interruption after Pin and before recording TRANSFERRING.
+				_, err := f.b.journal.Begin(ctx, remote)
+				must(t, err)
+				must(t, f.b.replica.Pin(ctx, leasePin(remote), id, "generation"))
+				wantPhase = "RELEASED"
+			} else {
+				// Admit the slot and the real replica pin, then refuse TRANSFERRING.
+				refuse.Store(writes.Load() + 2)
+				if err := client.recoveryLease(ctx, local, http.MethodPost, "PINNED"); !errors.Is(err, ErrCapacity) {
+					t.Fatal("POST did not encounter the injected journal failure", err)
+				}
 			}
+			wantWrites := writes.Load()
 			before, err := f.b.journal.Read(ctx, remote)
 			must(t, err)
-			if before.Phase != phase {
+			if before.Phase != wantPhase || (phase == "PENDING" && before.Attempt != 1) || (phase != "PENDING" && before.Attempt != 2) {
 				t.Fatal("unexpected durable phase", before.Phase)
 			}
 			checkRecoveryTestPins(t, f, remote, other, true)
@@ -79,8 +90,7 @@ func TestPeerRecoveryLeaseInterruptedPostReleasesExactPin(t *testing.T) {
 			must(t, client.recoveryLease(ctx, local, http.MethodDelete, "RELEASED"))
 			after, err := f.b.replica.Status(ctx)
 			must(t, err)
-			wantWrites := refuse.Load()
-			if phase == "PENDING" {
+			if wantPhase == "PENDING" {
 				wantWrites++
 			}
 			if after.Revision != state.Revision || writes.Load() != wantWrites {

@@ -5115,7 +5115,8 @@
         "internal/ingress",
         "internal/sourceagent",
         "internal/generation",
-        "internal/worker/report_discovery_linux.go"
+        "internal/worker/report_discovery_linux.go",
+        "internal/peer/journal_pages_linux.go"
       ],
       "checks": [
         {
@@ -5253,6 +5254,18 @@
         {
           "path": "internal/worker/report_discovery_linux_test.go",
           "name": "TestWorkerPeerDiscoveryRecoversWithEmptyQueue"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalServeHistoryAcrossSixPeers"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalPagedPullRetainsReceiptAndReleasesPin"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalFullHTTPReplayPreservesReleasedLeaseAndReceipt"
         }
       ],
       "acceptance": ["AT-01", "AT-07", "AT-08", "AT-10"],
@@ -5272,7 +5285,9 @@
         "cmd/outpost",
         "internal/management",
         "internal/worker/report_discovery_linux.go",
-        "internal/worker/discovery_linux.go"
+        "internal/worker/discovery_linux.go",
+        "internal/peer/journal_pages_linux.go",
+        "internal/peer/server_linux.go"
       ],
       "checks": [
         {
@@ -5326,10 +5341,38 @@
         {
           "path": "internal/worker/queue_reporting_linux_test.go",
           "name": "TestWorkerDiscoveryDatesQueuedJobsAndReinstatement"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalServeHistoryAcrossSixPeers"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalActiveCapacityResumesAfterRelease"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalPagedPullRetainsReceiptAndReleasesPin"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalFullHTTPReplayPreservesReleasedLeaseAndReceipt"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalSplitCommitKeepsLegacyOnInterruption"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalAtomicSpoolAndFenceAtSplit"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalSecondSplitAndPermanentCapacity"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
-      "remaining": "Installation, long-outage and complete process-level acceptance. The existing offline-history test is directly linked. Its ordinary default is three updates; the explicit admitted-HDD OUTPOST_OFFLINE_180 profile selects180. The recorded180-update receipt is not180wallclockdays or100GiB per generation."
+      "remaining": "A peer journal can retain more than 1024 operations across multiple receivers. The independent limits of 1024 unfinished operations, 64 pages per journal, the worker queue and the available spool still apply. The six-receiver journal check models distinct leases and does not establish a six-node throughput result. Installation, long-outage and complete process-level acceptance. The existing offline-history test is directly linked. Its ordinary default is three updates; the explicit admitted-HDD OUTPOST_OFFLINE_180 profile selects180. The recorded180-update receipt is not180wallclockdays or100GiB per generation."
     },
     {
       "id": "REQ-27",
@@ -6483,6 +6526,10 @@
         {
           "path": "internal/management/retention_admission_linux_test.go",
           "name": "TestManagementRetentionStepAdmissionRejectsKnownConflicts"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalPagedPullRetainsReceiptAndReleasesPin"
         }
       ],
       "acceptance": ["AT-09", "AT-10", "AT-11", "AT-12", "AT-20", "AT-21"],
@@ -6678,6 +6725,10 @@
         {
           "path": "internal/worker/observation_window_linux_test.go",
           "name": "TestObservationPollingCreditsOnlyLocalProgressPerGrant"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalPagedPullRetainsReceiptAndReleasesPin"
         }
       ],
       "acceptance": ["AT-13"],
@@ -8680,7 +8731,8 @@
         "packaging",
         "scripts/build-release.py",
         "scripts/verify-release.py",
-        "scripts/bootstrap-worker.py"
+        "scripts/bootstrap-worker.py",
+        "internal/worker/peer_journal_budget_linux.go"
       ],
       "checks": [
         {
@@ -9054,6 +9106,18 @@
         {
           "path": "scripts/test_guest_storage.py",
           "name": "test_btrfs_pressure_isolated_profile_and_numeric_transcript"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalRefusesForeignStagingFiles"
+        },
+        {
+          "path": "internal/worker/peer_journal_budget_linux_test.go",
+          "name": "TestWorkerPeerJournalBatchBindsPrefixAndSettlesFailedWrite"
+        },
+        {
+          "path": "internal/worker/peer_journal_budget_linux_test.go",
+          "name": "TestWorkerPeerJournalBatchRefusalsAndCancellation"
         }
       ],
       "acceptance": ["AT-22", "AT-25", "AT-26", "AT-30"],
@@ -9387,6 +9451,10 @@
         {
           "path": "internal/peer/recovery_lease_linux_test.go",
           "name": "TestPeerRecoveryLeaseInterruptedPostReleasesExactPin"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalFullHTTPReplayPreservesReleasedLeaseAndReceipt"
         }
       ],
       "acceptance": ["AT-07", "AT-08", "AT-16", "AT-22", "AT-25", "AT-26", "AT-30"],
@@ -9412,7 +9480,8 @@
         "internal/ingress",
         "internal/capture",
         "cmd/outpost/main_linux.go",
-        "scripts/check-downloaded-install.py"
+        "scripts/check-downloaded-install.py",
+        "internal/peer/journal_pages_linux.go"
       ],
       "checks": [
         {
@@ -9742,6 +9811,18 @@
         {
           "path": "internal/worker/report_upgrade_linux_test.go",
           "name": "TestWorkerRestoreReportUpgradeActualCLI"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalSplitCommitKeepsLegacyOnInterruption"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalIndexAndPageIntegrity"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_rejects_incompatible_peer_journal_readers_even_when_both_notes_agree"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
@@ -10669,7 +10750,11 @@
         "internal/recovery",
         "internal/management/peer_capacity.go",
         "internal/worker/peer_capacity_linux.go",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "internal/peer/journal_pages_linux.go",
+        "internal/peer/server_linux.go",
+        "internal/diskbudget/batch_linux.go",
+        "internal/worker/peer_journal_budget_linux.go"
       ],
       "checks": [
         {
@@ -11251,6 +11336,74 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "external audit history separates missing and verified generations per target"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalServeHistoryAcrossSixPeers"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalActiveCapacityResumesAfterRelease"
+        },
+        {
+          "path": "internal/peer/journal_history_linux_test.go",
+          "name": "TestPeerJournalFullHTTPReplayPreservesReleasedLeaseAndReceipt"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalAtomicSpoolAndFenceAtSplit"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalSecondSplitAndPermanentCapacity"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveJournalRequiresRepeatHeadroom"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveJournalExistingPageGrowthAndUncertainWrite"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveJournalBounds"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchRejectsIndexShortfallAtomically"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchValidationAndBusyPath"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchSingleWriterSettlesOnce"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchSharedLeaseAndMeasuredReplacements"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchInterruptedPrefix"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchInvalidCompletionConservativelyCharged"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchRestartReconcilesPartialPublication"
+        },
+        {
+          "path": "internal/worker/peer_journal_budget_linux_test.go",
+          "name": "TestWorkerPeerJournalBatchBindsPrefixAndSettlesFailedWrite"
+        },
+        {
+          "path": "internal/worker/peer_journal_budget_linux_test.go",
+          "name": "TestWorkerPeerJournalBatchRefusalsAndCancellation"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],
@@ -12124,7 +12277,8 @@
         "internal/peer/recovery_read_linux.go",
         "cmd/outpost/peer_recovery_linux.go",
         "scripts/peer_recovery_view.py",
-        "scripts/peer_recovery_state.py"
+        "scripts/peer_recovery_state.py",
+        "internal/peer/journal_pages_linux.go"
       ],
       "checks": [
         {
@@ -13406,6 +13560,26 @@
         {
           "path": "cmd/outpost/assignment_linux_test.go",
           "name": "TestCLISourceObservationRequiresPrivateInputsOnly"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalIndexAndPageIntegrity"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalRefusesForeignStagingFiles"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveJournalBounds"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchValidationAndBusyPath"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchInvalidCompletionConservativelyCharged"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -14200,7 +14374,9 @@
         "scripts/check-downloaded-install.py",
         "scripts/test_downloaded_install.py",
         "cmd/outpost/main_linux.go",
-        "internal/management/command_observation.go"
+        "internal/management/command_observation.go",
+        "internal/peer/journal_pages_linux.go",
+        "internal/diskbudget/batch_linux.go"
       ],
       "checks": [
         {
@@ -14402,6 +14578,30 @@
         {
           "path": "internal/worker/report_upgrade_linux_test.go",
           "name": "TestWorkerRestoreReportUpgradeActualCLI"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalSplitCommitKeepsLegacyOnInterruption"
+        },
+        {
+          "path": "internal/peer/journal_pages_linux_test.go",
+          "name": "TestPeerJournalIndexAndPageIntegrity"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveJournalRequiresRepeatHeadroom"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchInterruptedPrefix"
+        },
+        {
+          "path": "internal/diskbudget/batch_linux_test.go",
+          "name": "TestReserveBatchRestartReconcilesPartialPublication"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_rejects_incompatible_peer_journal_readers_even_when_both_notes_agree"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -14606,6 +14806,10 @@
         {
           "path": "internal/worker/external_history_upgrade_linux_test.go",
           "name": "TestWorkerExternalHistoryReportUpgradeActualCLI"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_rejects_incompatible_peer_journal_readers_even_when_both_notes_agree"
         }
       ],
       "acceptance": ["AT-34"],

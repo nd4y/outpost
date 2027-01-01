@@ -6,13 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/nd4y/outpost/internal/localfs"
 	"io"
 	"os"
 	"syscall"
 	"time"
 
+	"github.com/nd4y/outpost/internal/diskbudget"
 	"github.com/nd4y/outpost/internal/generation"
+	"github.com/nd4y/outpost/internal/localfs"
 	"github.com/nd4y/outpost/internal/statefile"
 )
 
@@ -55,17 +56,24 @@ type Job struct {
 	Counters    Counters `json:"lastAttemptCounters"`
 }
 type journalState struct {
-	Format     string         `json:"format"`
-	Self       string         `json:"self"`
-	Domain     string         `json:"domain"`
-	Repository string         `json:"repository"`
-	Epoch      uint64         `json:"epoch"`
-	Jobs       map[string]Job `json:"jobs"`
+	Format      string           `json:"format"`
+	Self        string           `json:"self"`
+	Domain      string           `json:"domain"`
+	Repository  string           `json:"repository"`
+	Epoch       uint64           `json:"epoch"`
+	Jobs        map[string]Job   `json:"jobs"`
+	Pages       []journalPageRef `json:"pages,omitempty"`
+	IndexDigest string           `json:"indexDigest,omitempty"`
+	selected    int
 }
 type Journal struct {
 	root     *os.Root
 	identity journalState
 	Admit    statefile.Admission
+	// A batch reserves the two possible pages and the index as a unit.
+	// CheckWrite rechecks the worker fence before each file replacement.
+	AdmitBatch func(context.Context, []diskbudget.Write) (func(int, bool) error, error)
+	CheckWrite func(context.Context) error
 }
 
 func decode(raw []byte, v any, limit int) error {
@@ -113,16 +121,33 @@ func syncRoot(root *os.Root) error {
 	return f.Sync()
 }
 func (j *Journal) save(s journalState) error {
+	return j.commit(context.Background(), s)
+}
+func (j *Journal) commit(ctx context.Context, s journalState) error {
+	if len(s.Pages) > 0 || len(s.Jobs) > maxJobs {
+		return j.savePaged(ctx, s)
+	}
 	b, e := json.Marshal(s)
 	if e != nil {
 		return e
 	}
-	if len(b) > maxJournal {
+	return j.writeRecord(ctx, "jobs.json", b)
+}
+func (j *Journal) writeRecord(ctx context.Context, name string, b []byte) error {
+	if len(b) == 0 || len(b) > maxJournal {
 		return ErrProtocol
 	}
-	return statefile.Guard(j.Admit, "jobs.json", len(b), func() error { return j.writeState(b) })
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return statefile.Guard(j.Admit, name, len(b), func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return j.writeState(ctx, name, b)
+	})
 }
-func (j *Journal) writeState(b []byte) error {
+func (j *Journal) writeState(ctx context.Context, name string, b []byte) error {
 	var nonce [16]byte
 	if _, e := rand.Read(nonce[:]); e != nil {
 		return e
@@ -144,7 +169,10 @@ func (j *Journal) writeState(b []byte) error {
 	if e != nil {
 		return e
 	}
-	if e = j.root.Rename(temp, "jobs.json"); e != nil {
+	if e = ctx.Err(); e != nil {
+		return e
+	}
+	if e = j.root.Rename(temp, name); e != nil {
 		return e
 	}
 	return syncRoot(j.root)
@@ -172,24 +200,36 @@ func (j *Journal) load() (journalState, error) {
 		return s, e
 	}
 	canonical, e := json.Marshal(s)
-	if e != nil || !bytes.Equal(canonical, b) || s.Format != Format || s.Self != j.identity.Self || s.Domain != j.identity.Domain || s.Repository != j.identity.Repository || s.Epoch != j.identity.Epoch || s.Jobs == nil || len(s.Jobs) > maxJobs {
+	if e != nil || !bytes.Equal(canonical, b) || s.Self != j.identity.Self || s.Domain != j.identity.Domain || s.Repository != j.identity.Repository || s.Epoch != j.identity.Epoch {
 		return s, ErrProtocol
 	}
-	for id, job := range s.Jobs {
-		if !j.binding(job.Binding) || id != jobKey(job.Binding) || job.Attempt == 0 || !phase(job.Phase) || job.UpdatedUnix < 1 || job.Counters.ObjectBytesSubmitted < 0 || job.Counters.ObjectBytesReceived < 0 || job.Counters.ReadbackBytes < 0 {
+	if s.Format == JournalIndexFormat {
+		if s.Jobs != nil || !validJournalIndex(s.Pages) || !validID(s.IndexDigest) || s.IndexDigest != s.indexDigest() {
 			return s, ErrProtocol
+		}
+		return s, nil
+	}
+	if s.Format != Format || s.Jobs == nil || s.Pages != nil || s.IndexDigest != "" || len(s.Jobs) > maxJobs {
+		return s, ErrProtocol
+	}
+	return s, j.validateJobs(s.Jobs)
+}
+func (j *Journal) validateJobs(jobs map[string]Job) error {
+	for id, job := range jobs {
+		if !j.binding(job.Binding) || id != jobKey(job.Binding) || job.Attempt == 0 || !phase(job.Phase) || job.UpdatedUnix < 1 || job.Counters.ObjectBytesSubmitted < 0 || job.Counters.ObjectBytesReceived < 0 || job.Counters.ReadbackBytes < 0 {
+			return ErrProtocol
 		}
 		if job.Binding.Kind == "recover" && job.Phase != "PENDING" && job.Phase != "TRANSFERRING" && job.Phase != "RELEASED" {
-			return s, ErrProtocol
+			return ErrProtocol
 		}
 		if job.LastReceipt != nil && !validReceipt(*job.LastReceipt, job.Binding) {
-			return s, ErrProtocol
+			return ErrProtocol
 		}
 		if job.Phase == "COMPLETE" && job.LastReceipt == nil {
-			return s, ErrProtocol
+			return ErrProtocol
 		}
 	}
-	return s, nil
+	return nil
 }
 func OpenJournal(dir, self string, trust generation.Trust, initialize bool) (*Journal, error) {
 	return OpenJournalAt(nil, dir, self, trust, initialize)
@@ -222,7 +262,7 @@ func OpenJournalAt(parent *os.Root, dir, self string, trust generation.Trust, in
 			return nil, e
 		}
 	}
-	if _, e = j.load(); e != nil {
+	if e = j.verifyJournal(); e != nil {
 		r.Close()
 		return nil, e
 	}
@@ -260,7 +300,7 @@ func lockFile(ctx context.Context, root *os.Root, name string) (func(), error) {
 		}
 	}
 }
-func (j *Journal) with(ctx context.Context, fn func(*journalState) error) error {
+func (j *Journal) with(ctx context.Context, key string, fn func(*journalState) error) error {
 	unlock, e := lockFile(ctx, j.root, ".lock")
 	if e != nil {
 		return e
@@ -270,14 +310,27 @@ func (j *Journal) with(ctx context.Context, fn func(*journalState) error) error 
 	if e != nil {
 		return e
 	}
+	if e := j.selectJournalPage(&s, key); e != nil {
+		return e
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	return fn(&s)
 }
 func (j *Journal) Begin(ctx context.Context, b Binding) (Job, error) {
+	return j.begin(ctx, b, false)
+}
+
+// A server must readmit a terminal operation under the same journal lock
+// before it creates a pin or changes the replica. Client cleanup, by contrast,
+// needs to see the last phase even when retrying an earlier operation.
+func (j *Journal) begin(ctx context.Context, b Binding, readmit bool) (Job, error) {
 	var result Job
 	if !j.binding(b) {
 		return result, ErrDenied
 	}
-	e := j.with(ctx, func(s *journalState) error {
+	e := j.with(ctx, jobKey(b), func(s *journalState) error {
 		k := jobKey(b)
 		job, exists := s.Jobs[k]
 		if exists && job.Binding != b {
@@ -294,10 +347,10 @@ func (j *Journal) Begin(ctx context.Context, b Binding) (Job, error) {
 			}
 			job.Phase, job.Counters = "PENDING", Counters{}
 		}
+		if exists && readmit && (b.Kind == "serve" && job.Phase == "RELEASED" || b.Kind == "receive" && job.Phase == "COMPLETE") {
+			job.Phase = "PENDING"
+		}
 		if !exists {
-			if len(s.Jobs) >= maxJobs {
-				return ErrUnavailable
-			}
 			job = Job{Binding: b, Phase: "PENDING"}
 		}
 		if job.Attempt == ^uint64(0) {
@@ -306,7 +359,7 @@ func (j *Journal) Begin(ctx context.Context, b Binding) (Job, error) {
 		job.Attempt++
 		job.UpdatedUnix = time.Now().Unix()
 		s.Jobs[k] = job
-		err := j.save(*s)
+		err := j.commit(ctx, *s)
 		if err == nil || b.Kind != "recover" {
 			result = job
 		}
@@ -319,7 +372,7 @@ func (j *Journal) Read(ctx context.Context, b Binding) (Job, error) {
 	if !j.binding(b) {
 		return result, ErrDenied
 	}
-	e := j.with(ctx, func(s *journalState) error {
+	e := j.with(ctx, jobKey(b), func(s *journalState) error {
 		job, ok := s.Jobs[jobKey(b)]
 		if !ok {
 			return ErrUnavailable
@@ -336,7 +389,7 @@ func (j *Journal) Update(ctx context.Context, b Binding, state string, receipt *
 	if !j.binding(b) || !phase(state) || (receipt != nil && !validReceipt(*receipt, b)) || (state == "COMPLETE" && receipt == nil) || c.ObjectBytesSubmitted < 0 || c.ObjectBytesReceived < 0 || c.ReadbackBytes < 0 {
 		return ErrProtocol
 	}
-	return j.with(ctx, func(s *journalState) error {
+	return j.with(ctx, jobKey(b), func(s *journalState) error {
 		k := jobKey(b)
 		job, ok := s.Jobs[k]
 		if !ok || job.Binding != b {
@@ -353,7 +406,7 @@ func (j *Journal) Update(ctx context.Context, b Binding, state string, receipt *
 			job.LastReceipt = &copy
 		}
 		s.Jobs[k] = job
-		return j.save(*s)
+		return j.commit(ctx, *s)
 	})
 }
 func validReceipt(r Receipt, b Binding) bool {

@@ -95,10 +95,16 @@ READ_RANGES = {
     "managementReportRead": ("management-report", 1, 10),
     "replicaStateRead": ("replica-state", 2, 6),
 }
+READER_LISTS = {
+    key: [f"outpost-{family}-{n}" for n in range(first, last + 1)]
+    for key, (family, first, last) in READ_RANGES.items()
+}
+# The first journal shares the peer protocol identifier. Only the index has its own family.
+READER_LISTS["peerJournalRead"] = ["outpost-peer-1", "outpost-peer-journal-2"]
 FORMAT_KEYS = {
     "cli", "worker", "managementService", "managementSnapshot", "ownerRecoveryPackage",
     "processIsolation", "recovery", "bootstrap", "config", "sourceSettlement", "sourceReceiptRecovery",
-    "sourcePrepared", "preparedExport", "generation", "fileKit", "replicaState", *READ_RANGES,
+    "sourcePrepared", "preparedExport", "generation", "fileKit", "replicaState", *READER_LISTS,
 }
 BEGIN = "<!-- outpost-reader-contract-1 -->"
 END = "<!-- /outpost-reader-contract-1 -->"
@@ -117,11 +123,11 @@ def note_formats(raw):
     formats = json.loads("\n".join(lines[1:-1]), object_pairs_hook=candidate.distribution.unique)
     if not isinstance(formats, dict) or set(formats) != FORMAT_KEYS:
         raise ValueError("unexpected reader contract fields")
-    for key in FORMAT_KEYS - READ_RANGES.keys():
+    for key in FORMAT_KEYS - READER_LISTS.keys():
         if not isinstance(formats[key], str) or not re.fullmatch(r"outpost-[a-z]+(?:-[a-z]+)*-[1-9][0-9]*", formats[key]):
             raise ValueError("invalid format identifier")
-    for key, (family, first, last) in READ_RANGES.items():
-        if formats[key] != [f"outpost-{family}-{n}" for n in range(first, last + 1)]:
+    for key, readers in READER_LISTS.items():
+        if formats[key] != readers:
             raise ValueError("unexpected reader compatibility list")
     return formats
 
