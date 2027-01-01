@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Check the local-to-service schedule transfer using synthetic snapshots."""
+from pathlib import Path
 import re
 import sys
 import unittest
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_source_schedule_ui import Forms, SERVICE, TOKEN, delegation, page
 
 
