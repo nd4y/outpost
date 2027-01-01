@@ -314,6 +314,8 @@ The [emergency pause reserve](docs/en/management-api.md#emergency-pause-at-the-h
 
 Before saving a new retention plan, Outpost checks whether enough other trusted holders and distinct hold commands are available under the signed policy. Offline holders remain eligible. Deletion still requires signed evidence from the holders.
 
+An owner can [review a node renewal or revocation](docs/en/management-ui.md#review-a-node-registration) with a separately signed file. The panel checks the exact request, reads the receipt after a lost reply and refreshes the registration. A disconnected node may keep working until its existing authority expires.
+
 Owners can [inspect retention plans](docs/en/management-ui.md#review-a-retention-plan-and-its-signed-steps), review an externally signed step and check its original receipt after losing a response. The interface keeps signing keys off the page. [Prepare a step offline](docs/en/management-ui.md#prepare-a-retention-step-offline) with a downloaded selection and previously signed documents.
 
 [Opening the console in several tabs](docs/en/management-ui.md#loading-the-console-in-several-tabs) shares the existing request limit while allowing a short wait for scripts to load. The browser check verifies the complete node list separately in each tab.

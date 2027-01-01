@@ -24,6 +24,14 @@ Enrollment binds the tenant, node identity and trust class to approved domain/re
 
 Every request and response is bounded. Lists use a revision-bound cursor and bounded page size. Unknown query parameters, encoded path aliases, duplicate critical fields and unsupported formats are rejected. Error bodies use stable codes and opaque operation IDs, without filesystem paths or provider responses. Requests for another tenant/domain are indistinguishable from unavailable objects. Browsers use the same authenticated origin; mutations require an exact Origin match and a non-simple request header. No wildcard CORS, ambient cookie credential or third-party script is used.
 
+## Review an existing registration
+
+Use `POST /api/v1/tenants/{tenant}/nodes/{node}/enrollment/preview` with an `EnrollmentReviewRequest`. Include a fresh `operationId`, positive `expectedRevision`, `reason` (`POLICY_CHANGE` or `REVOKE`) and the canonical owner-signed registration encoded as base64 in `document`. Both routes require an owner authorized for every old and proposed domain. The service verifies the current fences and unrevoked registration under the registry lock. It allows only a higher signed revision with the same class, identity and domain, repository and epoch bindings. An expired registration can be extended with a currently active interval ending later. The response compares revisions and validity, identifies every affected domain and includes SHA-256 digests of the request and document. Preview reserves nothing.
+
+After review, use `PUT /api/v1/tenants/{tenant}/nodes/{node}/enrollment/reviewed` with the same fields and `previewDigest` equal to `requestDigest`. This value binds the actor, operation, reason, exact bytes and expected revision. It cannot prove a person viewed the preview. The server independently rechecks the narrow change before writing. The general enrollment and revocation routes retain their original scope. Older servers without these two paths cannot perform this workflow.
+
+Read `GET /api/v1/tenants/{tenant}/operations/{operationId}` on uncertainty. Match the request digest and check that a `COMPLETE` receipt carries the document digest as `resultDigest`. An exact completed retry returns the prior receipt, even after revocation. Independently refresh current node state and check any assignments bound to the old revision. Revocation controls central authorization and leaves existing copies intact. Offline authority can outlive that decision.
+
 ## Enroll the first node
 
 After [starting the management service](management-service.md#first-service-profile), use the owner's mTLS client. Set `ORIGIN` to the approved HTTPS origin without a trailing slash and `TENANT_ID` and `WORKER_ID` to the intended IDs. Use private files (0600) under a private parent (0700). The paths below are local to each role.

@@ -326,6 +326,43 @@ const words = {
     estimatedTransferSize: "Estimated transfer size",
     uniqueObjects: "Unique ciphertext objects",
     uniqueObjectBytes: "Unique ciphertext object bytes",
+    registration: "Node registration",
+    registrationHelp:
+      "Choose a node. Use only a registration signed offline by the owner. Its class, domains, repositories and writer epochs must stay the same. Never select a private key.",
+    enrollmentAction: "Change to review",
+    enrollmentRenew: "Extend registration",
+    enrollmentRevoke: "Revoke registration",
+    enrollmentFile: "Signed registration (up to 64 KiB)",
+    enrollmentReview: "Review registration",
+    enrollmentOld: "Current revision",
+    enrollmentNew: "Signed revision",
+    enrollmentFrom: "Start of the new term",
+    enrollmentPrevious: "Previous term",
+    enrollmentDocument: "Signed file SHA-256",
+    enrollmentRequest: "Request SHA-256",
+    enrollmentEffect:
+      "This changes registration in the control plane. It does not extend source grants, renew transport certificates or start a backup.",
+    enrollmentWarning:
+      "The control plane will revoke the registration. A disconnected node may continue working until its authority expires. Existing copies will remain in place.",
+    enrollmentConfirm: "I checked this node, action and all affected domains.",
+    enrollmentCancel: "Cancel review",
+    enrollmentApply: "Confirm change",
+    enrollmentReceipt: "Registration receipt",
+    enrollmentWaiting:
+      "The outcome is unconfirmed. Read the receipt. To retry, select the same action and signed file and review the original request again.",
+    enrollmentRetry:
+      "This is the original request. A retry uses the same operation identifier. Check the receipt first.",
+    enrollmentDone:
+      "The control plane confirmed the operation. Its receipt records the signed revision. Check the node list for the current registration.",
+    enrollmentRecheck: "Read registration receipt",
+    enrollmentDiscard:
+      "The current registration has a newer revision. Keep the original operation identifier for the audit.",
+    enrollmentSubmitting: "Sending the reviewed registration. Keep the operation identifier.",
+    enrollmentRefresh: "Reload node registrations",
+    enrollmentAbandoned:
+      "The owner abandoned the unpublished change. The original operation is closed.",
+    enrollmentSuperseded:
+      "No receipt was found and a newer registration prevents this request from taking effect. Keep its identifier for the audit.",
     apply: "Apply this preview",
     receiptHelp:
       "Keep the operation identifier. A lost reply does not mean failure. Read the receipt or retry the same request; do not create a replacement operation.",
@@ -852,6 +889,42 @@ const words = {
     estimatedTransferSize: "Ожидаемый объём передачи",
     uniqueObjects: "Уникальные объекты шифротекста",
     uniqueObjectBytes: "Байты уникальных объектов шифротекста",
+    registration: "Регистрация ноды",
+    registrationHelp:
+      "Выберите ноду. Нужен файл регистрации, заранее подписанный владельцем. Класс ноды, домены, репозитории и эпохи записи должны остаться прежними. Никогда не выбирайте закрытый ключ.",
+    enrollmentAction: "Действие для проверки",
+    enrollmentRenew: "Продлить регистрацию",
+    enrollmentRevoke: "Отозвать регистрацию",
+    enrollmentFile: "Подписанная регистрация (до 64 КиБ)",
+    enrollmentReview: "Сверить регистрацию",
+    enrollmentOld: "Текущая ревизия",
+    enrollmentNew: "Подписанная ревизия",
+    enrollmentFrom: "Начало нового срока",
+    enrollmentPrevious: "Прежний срок действия",
+    enrollmentDocument: "SHA-256 подписанного файла",
+    enrollmentRequest: "SHA-256 запроса",
+    enrollmentEffect:
+      "Изменится регистрация в центре управления. Допуски источника и транспортные сертификаты сохранят прежние сроки. Резервное копирование не запустится.",
+    enrollmentWarning:
+      "Центр управления отзовёт регистрацию. Автономная нода может продолжать работу до истечения полномочий. Копии останутся на месте.",
+    enrollmentConfirm: "Я проверил ноду, действие и все затронутые домены.",
+    enrollmentCancel: "Отменить проверку",
+    enrollmentApply: "Подтвердить изменение",
+    enrollmentReceipt: "Квитанция о регистрации",
+    enrollmentWaiting:
+      "Результат не подтверждён. Прочитайте квитанцию. Для повтора выберите прежнее действие и тот же подписанный файл, затем сверьте исходный запрос.",
+    enrollmentRetry:
+      "Это исходный запрос. При повторе сохранится прежний идентификатор операции. Сначала проверьте квитанцию.",
+    enrollmentDone:
+      "Центр управления подтвердил операцию. Квитанция относится к подписанной ревизии. Актуальную регистрацию проверьте в списке нод.",
+    enrollmentRecheck: "Прочитать квитанцию о регистрации",
+    enrollmentDiscard:
+      "У регистрации уже более новая ревизия. Сохраните исходный идентификатор операции для сверки с журналом.",
+    enrollmentSubmitting: "Отправляем проверенную регистрацию. Сохраните идентификатор операции.",
+    enrollmentRefresh: "Обновить регистрации нод",
+    enrollmentAbandoned: "Владелец отменил неопубликованное изменение. Исходная операция закрыта.",
+    enrollmentSuperseded:
+      "Квитанция не найдена. Более новая ревизия уже не позволит применить этот запрос. Сохраните его идентификатор для проверки.",
     apply: "Применить этот вариант",
     receiptHelp:
       "Сохраните идентификатор операции. Потеря ответа не означает отказ. Прочитайте квитанцию или повторите тот же запрос; не создавайте замену с новым идентификатором.",
@@ -1325,9 +1398,14 @@ async function currentAuthority(record, signal) {
   renderOperations();
   if (!recordAllowed(record)) throw new Error("DENIED");
   if (
-    ["config", "report-pull", "source-schedule", "retention-step", "restore-holder"].includes(
-      record.type,
-    ) &&
+    [
+      "config",
+      "report-pull",
+      "source-schedule",
+      "retention-step",
+      "restore-holder",
+      "enrollment",
+    ].includes(record.type) &&
     !session.roles.includes("owner")
   )
     throw new Error("DENIED");
@@ -1598,6 +1676,7 @@ function button(key, action) {
   return b;
 }
 function resetView() {
+  clearEnrollment();
   clearRecoveryList();
   state.loading = false;
   clearCoverage();
@@ -1677,7 +1756,7 @@ function renderNodePagination() {
     (node.disabled ? $("refresh") : node).focus();
   }
 }
-async function loadNodes(more = false, oldNode = $("node").value) {
+async function loadNodes(more = false, oldNode = $("node").value, findSelected = false) {
   const tenant = $("tenant").value;
   if (!more || !ID.test(tenant)) {
     state.nodes = [];
@@ -1731,8 +1810,12 @@ async function loadNodes(more = false, oldNode = $("node").value) {
       oldNode || (state.nodes.length === 1 ? state.nodes[0].node : ""),
     );
     renderNodePagination();
+    if (findSelected && ID.test(oldNode) && nextCursor && !nodes.some((n) => n.node === oldNode)) {
+      if (!page.items.length) throw new Error("INVALID");
+      return loadNodes(true, oldNode, true);
+    }
     if (!state.nodes.length) notice("noNodes");
-    else if (!more) await selectNode();
+    else if (!more || findSelected) await selectNode();
     else notice("loaded");
   } catch (e) {
     if (!current()) return;
@@ -2623,6 +2706,7 @@ async function loadDomain(pull = null, prepared = null) {
   const s = scope(),
     key = scopeKey();
   const draft = scheduleDraft(s);
+  clearEnrollment();
   const epoch = ++state.epoch;
   invalidateCommand();
   invalidateConfigPreview();
@@ -2646,6 +2730,7 @@ async function loadDomain(pull = null, prepared = null) {
   $("command-fields").disabled = true;
   renderQueueJobs();
   $("config-fields").disabled = true;
+  renderEnrollment();
   renderOperations();
   notice("loading");
   let error = null;
@@ -2731,6 +2816,7 @@ function checkDomainDeadline() {
 }
 document.addEventListener("visibilitychange", checkDomainDeadline);
 function renderPolicy() {
+  renderEnrollment();
   retentionPanel.sync();
   clearTimeout(domainTimer);
   renderSchedule();
@@ -5833,6 +5919,482 @@ function renderAudit() {
   );
   if (moveFocus) (region || $("audit-refresh")).focus();
 }
+// A registration is signed offline. Only the identity of an unresolved
+// request survives a reload. Resubmission always needs the same file.
+let enrollmentDraft = null,
+  enrollmentEdit = 0,
+  enrollmentWorking = false,
+  enrollmentResult = null;
+const enrollmentID = (value) => typeof value === "string" && ID.test(value);
+const enrollmentNode = () =>
+  state.nodes.find((n) => n.tenant === $("tenant").value && n.node === $("node").value);
+const enrollmentKey = (actor, tenant, node) =>
+  ["outpost-enrollment-1", actor, tenant, node].join(":");
+const enrollmentScope = (n) => ({
+  type: "enrollment",
+  tenant: n.tenant,
+  node: n.node,
+  actor: state.session.actor,
+  accessDomains: n.domains,
+});
+function canReviewEnrollment(n) {
+  return (
+    n &&
+    state.session?.roles.includes("owner") &&
+    positiveInteger(n.enrollmentRevision) &&
+    enrollmentID(n.node) &&
+    enrollmentID(n.tenant) &&
+    Array.isArray(n.domains) &&
+    n.domains.length > 0 &&
+    n.domains.length <= 128 &&
+    n.domains.every(enrollmentID) &&
+    new Set(n.domains).size === n.domains.length &&
+    recordAllowed(enrollmentScope(n))
+  );
+}
+function enrollmentPointer(n) {
+  const key = enrollmentKey(state.session.actor, n.tenant, n.node);
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return null;
+    if (raw.length > 16384) throw new Error();
+    const p = JSON.parse(raw);
+    if (
+      p.type !== "enrollment" ||
+      p.actor !== state.session.actor ||
+      p.tenant !== n.tenant ||
+      p.node !== n.node ||
+      ![p.operationId, p.requestDigest, p.documentDigest].every(enrollmentID) ||
+      !["REVOKE", "POLICY_CHANGE"].includes(p.reason) ||
+      !positiveInteger(p.expectedRevision) ||
+      !positiveInteger(p.revision) ||
+      p.revision <= p.expectedRevision ||
+      !Array.isArray(p.accessDomains) ||
+      p.accessDomains.length === 0 ||
+      p.accessDomains.length > 128 ||
+      !p.accessDomains.every(enrollmentID) ||
+      new Set(p.accessDomains).size !== p.accessDomains.length
+    )
+      throw new Error();
+    if (!recordAllowed(p)) throw new Error("DENIED");
+    return p;
+  } catch (e) {
+    throw new Error(e.message === "DENIED" ? "DENIED" : "STORAGE");
+  }
+}
+function saveEnrollmentPointer(n, p, remove = false) {
+  const key = enrollmentKey(p.actor, p.tenant, p.node);
+  const old = enrollmentPointer(n);
+  if (old && (p.operationId !== old.operationId || old.requestDigest !== p.requestDigest))
+    throw new Error("CONFLICT");
+  try {
+    if (remove) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(p));
+    if (localStorage.getItem(key) !== (remove ? null : JSON.stringify(p))) throw new Error();
+  } catch {
+    throw new Error("STORAGE");
+  }
+}
+function clearEnrollment(resetFile = true) {
+  enrollmentEdit++;
+  enrollmentDraft = null;
+  $("enrollment-preview").hidden = true;
+  $("enrollment-comparison").replaceChildren();
+  $("enrollment-confirm").checked = false;
+  $("enrollment-apply").disabled = true;
+  if (resetFile) $("enrollment-form").reset();
+}
+function renderEnrollment() {
+  const n = enrollmentNode(),
+    box = $("enrollment-result"),
+    check = $("enrollment-recheck");
+  const owner = state.session?.roles.includes("owner");
+  $("enrollment").hidden = !owner;
+  box.replaceChildren();
+  check.hidden = true;
+  $("enrollment-fields").disabled = true;
+  $("enrollment-refresh").disabled = state.loading || enrollmentWorking;
+  if (!canReviewEnrollment(n)) return;
+  let p;
+  try {
+    p = enrollmentPointer(n);
+  } catch (e) {
+    box.textContent = tr(e.message === "DENIED" ? "denied" : "storageError");
+    return;
+  }
+  const done = enrollmentResult;
+  const receipt =
+    p ||
+    (done &&
+    done.node === n.node &&
+    done.tenant === n.tenant &&
+    done.actor === state.session.actor &&
+    recordAllowed(done)
+      ? done
+      : null);
+  $("enrollment-fields").disabled = Boolean(
+    state.loading ||
+    enrollmentWorking ||
+    n.revoked ||
+    !n.domains.includes($("domain").value) ||
+    (p && p.expectedRevision !== n.enrollmentRevision),
+  );
+  if (receipt) {
+    const stale = p && n.enrollmentRevision > p.expectedRevision;
+    const message = p
+      ? enrollmentWorking
+        ? "enrollmentSubmitting"
+        : stale
+          ? "enrollmentDiscard"
+          : "enrollmentWaiting"
+      : receipt.state === "ABANDONED"
+        ? "enrollmentAbandoned"
+        : receipt.state === "SUPERSEDED"
+          ? "enrollmentSuperseded"
+          : "enrollmentDone";
+    box.append(
+      localized("p", message),
+      el(
+        "p",
+        [
+          tr("enrollmentReceipt"),
+          receipt.operationId,
+          tr("revision"),
+          receipt.revision,
+          p ? "" : receipt.state,
+        ].join(" "),
+      ),
+    );
+    check.hidden = !p;
+    check.disabled = enrollmentWorking || state.loading;
+  }
+  if (enrollmentDraft) drawEnrollmentReview(enrollmentDraft);
+}
+function drawEnrollmentReview(draft) {
+  const { review: x, retry } = draft;
+  $("enrollment-heading").textContent = tr(x.revoked ? "enrollmentRevoke" : "enrollmentRenew");
+  const details = $("enrollment-comparison");
+  const dl = el("dl");
+  const field = (title, value, id) => {
+    const dd = el("dd", value);
+    if (id) dd.id = id;
+    dl.append(localized("dt", title), dd);
+  };
+  field("tenant", x.tenant);
+  field("node", x.node);
+  field("class", label(x.class));
+  field("enrollmentOld", x.expectedRevision, "enrollment-before");
+  field("enrollmentNew", x.revision, "enrollment-after");
+  if (!retry)
+    field("enrollmentPrevious", date(x.previousNotBefore) + " - " + date(x.previousExpiresUnix));
+  if (!x.revoked) {
+    field("enrollmentFrom", date(x.notBefore));
+    field("expires", date(x.expiresUnix));
+  }
+  field("enrollmentDocument", x.documentDigest);
+  field("operationId", x.operationId);
+  field("enrollmentRequest", x.requestDigest);
+  for (const a of x.domains) {
+    field("domain", a.domain);
+    field("repository", a.repository);
+    field("epoch", a.epoch);
+  }
+  details.replaceChildren(localized("p", x.revoked ? "enrollmentWarning" : "enrollmentEffect"), dl);
+  if (retry) details.prepend(localized("p", "enrollmentRetry"));
+  $("enrollment-preview").hidden = false;
+  $("enrollment-apply").disabled =
+    enrollmentWorking || !$("enrollment-confirm").checked || $("enrollment-fields").disabled;
+  $("enrollment-apply").textContent = tr(x.revoked ? "enrollmentRevoke" : "enrollmentRenew");
+}
+
+function enrollmentDocument(bytes, n, reason) {
+  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const x = JSON.parse(decoded);
+  const exact = (value, keys) => Object.keys(value).join(",") === keys;
+  if (
+    !x ||
+    !exact(
+      x,
+      "format,tenant,node,publicKey,class,revision,notBefore,expiresUnix,domains,revoked,signature",
+    ) ||
+    // Refuse to upload an unrelated file, including JSON with extra private fields.
+    JSON.stringify(x) !== decoded ||
+    x.format !== "outpost-management-enrollment-1" ||
+    x.node !== n.node ||
+    x.tenant !== n.tenant ||
+    x.class !== n.class ||
+    n.revoked ||
+    !["trusted", "untrusted"].includes(x.class) ||
+    !["REVOKE", "POLICY_CHANGE"].includes(reason) ||
+    x.revoked !== (reason === "REVOKE") ||
+    !positiveInteger(x.revision) ||
+    x.revision <= n.enrollmentRevision ||
+    !coverageTime(x.notBefore) ||
+    !coverageTime(x.expiresUnix) ||
+    x.expiresUnix <= x.notBefore ||
+    typeof x.publicKey !== "string" ||
+    !/^[A-Za-z0-9+/]{43}=$/.test(x.publicKey) ||
+    typeof x.signature !== "string" ||
+    !/^[A-Za-z0-9+/]{86}==$/.test(x.signature) ||
+    !Array.isArray(x.domains) ||
+    x.domains.length !== n.domains.length ||
+    x.domains.some(
+      (d) =>
+        !d ||
+        !exact(d, "domain,repository,epoch") ||
+        !n.domains.includes(d.domain) ||
+        !enrollmentID(d.repository) ||
+        !positiveInteger(d.epoch),
+    ) ||
+    new Set(x.domains.map((d) => d.domain)).size !== x.domains.length
+  )
+    throw new Error("INVALID");
+  return x;
+}
+function sameEnrollmentReview(x, p, document) {
+  return (
+    x?.format === "outpost-enrollment-review-1" &&
+    [
+      "tenant",
+      "node",
+      "reason",
+      "operationId",
+      "requestDigest",
+      "documentDigest",
+      "revision",
+      "expectedRevision",
+    ].every((k) => x[k] === p[k]) &&
+    ["class", "revoked", "notBefore", "expiresUnix"].every((k) => x[k] === document[k]) &&
+    coverageTime(x.previousNotBefore) &&
+    coverageTime(x.previousExpiresUnix) &&
+    x.previousNotBefore < x.previousExpiresUnix &&
+    (x.revoked || x.expiresUnix > x.previousExpiresUnix) &&
+    JSON.stringify(x.domains) === JSON.stringify(document.domains)
+  );
+}
+async function previewEnrollment() {
+  if (enrollmentWorking || $("enrollment-fields").disabled) return;
+  clearEnrollment(false);
+  const n = enrollmentNode(),
+    key = scopeKey(),
+    edit = enrollmentEdit,
+    epoch = state.epoch;
+  if (!canReviewEnrollment(n)) throw new Error("DENIED");
+  const current = () => enrollmentEdit === edit && epoch === state.epoch && key === scopeKey();
+  const reason = $("enrollment-action").value;
+  const file = $("enrollment-file").files[0];
+  const record = enrollmentScope(n);
+  try {
+    const bytes = await fileBytes("enrollment-file", 65536);
+    const signed = enrollmentDocument(bytes, n, reason);
+    if (!current()) return;
+    await currentAuthority(record);
+    if (!current()) return;
+    const pending = enrollmentPointer(n);
+    const operationId = pending?.operationId ?? newID();
+    const expectedRevision = n.enrollmentRevision;
+    const body = { operationId, reason, document: base64(bytes), expectedRevision };
+    // Match the request digest in Registry.enrollmentRequest byte for byte.
+    const requestDigest = await hash(
+      JSON.stringify({
+        Actor: record.actor,
+        Operation: operationId,
+        Reason: reason,
+        Document: body.document,
+        Expected: expectedRevision,
+      }),
+    );
+    const documentDigest = await hash(bytes);
+    if (!current()) return;
+    const pointer = {
+      ...record,
+      operationId,
+      reason,
+      expectedRevision,
+      revision: signed.revision,
+      requestDigest,
+      documentDigest,
+    };
+    let review;
+    if (pending) {
+      // An admitted request cannot obtain a second preview. Never invent
+      // another operation ID or trust saved labels in place of the file.
+      if (
+        pending.requestDigest !== requestDigest ||
+        pending.documentDigest !== documentDigest ||
+        pending.expectedRevision !== expectedRevision ||
+        pending.reason !== reason ||
+        pending.revision !== signed.revision
+      )
+        throw new Error("CONFLICT");
+      review = {
+        ...pointer,
+        domains: signed.domains,
+        class: signed.class,
+        notBefore: signed.notBefore,
+        expiresUnix: signed.expiresUnix,
+        revoked: signed.revoked,
+      };
+    } else {
+      review = await api(nodePath(n) + "/enrollment/preview", {
+        method: "POST",
+        body,
+        signal: state.abort?.signal,
+      });
+      if (!sameEnrollmentReview(review, pointer, signed)) throw new Error("INVALID");
+    }
+    if (!current() || $("enrollment-file").files[0] !== file) return;
+    enrollmentDraft = {
+      review,
+      retry: Boolean(pending),
+      pointer,
+      body: { ...body, previewDigest: requestDigest },
+      edit,
+      key,
+      epoch,
+      file,
+    };
+    renderEnrollment();
+    $("enrollment-heading").focus();
+    notice("reviewed");
+  } catch (e) {
+    if (current()) throw e;
+  }
+}
+
+function enrollmentReceipt(p, reply) {
+  if (
+    reply.format !== "outpost-management-receipt-1" ||
+    reply.operationId !== p.operationId ||
+    reply.requestDigest !== p.requestDigest ||
+    !coverageTime(reply.observedUnix)
+  )
+    throw new Error("INVALID");
+  if (reply.state === "COMPLETE" && !reply.errorCode && reply.resultDigest === p.documentDigest)
+    return "COMPLETE";
+  if (reply.state === "ADMITTED" && !reply.errorCode && reply.resultDigest === undefined)
+    return "ADMITTED";
+  if (
+    reply.state === "ABANDONED" &&
+    reply.errorCode === "OWNER_ABANDONED" &&
+    enrollmentID(reply.resultDigest)
+  )
+    return "ABANDONED";
+  throw new Error("INVALID");
+}
+async function submitEnrollment(send) {
+  if (enrollmentWorking) return;
+  const n = enrollmentNode();
+  if (!canReviewEnrollment(n)) throw new Error("DENIED");
+  const source = journal,
+    epoch = state.epoch,
+    key = scopeKey();
+  const draft = send ? enrollmentDraft : null;
+  if (
+    send &&
+    (!draft ||
+      !$("enrollment-confirm").checked ||
+      $("enrollment-apply").disabled ||
+      draft.key !== key ||
+      draft.edit !== enrollmentEdit ||
+      draft.epoch !== epoch ||
+      draft.file !== $("enrollment-file").files[0] ||
+      draft.body.reason !== $("enrollment-action").value)
+  )
+    throw new Error("INVALID");
+  const p = send ? draft.pointer : enrollmentPointer(n);
+  if (!p) throw new Error("INVALID");
+  const current = () => currentJournal(source, epoch) && key === scopeKey();
+  journalSnapshot();
+  enrollmentWorking = true;
+  renderEnrollment();
+  let confirmed = false;
+  try {
+    await source.dispatch(async () => {
+      if (!current()) return;
+      await currentAuthority(p);
+      if (!current()) return;
+      const previous = enrollmentPointer(n);
+      const read = async () => {
+        try {
+          return enrollmentReceipt(
+            p,
+            await api("/api/v1/tenants/" + n.tenant + "/operations/" + p.operationId),
+          );
+        } catch (e) {
+          // A scoped 404 alone proves nothing. A newer registration read
+          // from this service also fences the old expected revision.
+          if (e.absent && n.enrollmentRevision > p.expectedRevision) return "SUPERSEDED";
+          throw e;
+        }
+      };
+      let outcome;
+      if (send) {
+        if (
+          draft !== enrollmentDraft ||
+          !$("enrollment-confirm").checked ||
+          draft.file !== $("enrollment-file").files[0] ||
+          draft.retry !== Boolean(previous)
+        )
+          throw new Error("CONFLICT");
+        saveEnrollmentPointer(n, p);
+        clearEnrollment();
+        renderEnrollment();
+        try {
+          outcome = enrollmentReceipt(
+            p,
+            await api(nodePath(n) + "/enrollment/reviewed", { method: "PUT", body: draft.body }),
+          );
+        } catch (e) {
+          if (!current()) return;
+          // No second write on transport loss. Only a scoped receipt can
+          // resolve an uncertain reply, including after a page reload.
+          outcome = await read();
+        }
+      } else {
+        if (previous?.requestDigest !== p.requestDigest) throw new Error("CONFLICT");
+        clearEnrollment();
+        outcome = await read();
+      }
+      if (!current()) return;
+      confirmed = outcome !== "ADMITTED";
+      if (confirmed) {
+        saveEnrollmentPointer(n, p, true);
+        enrollmentResult = { ...p, state: outcome };
+      }
+    });
+  } catch (e) {
+    if (current()) throw e;
+  } finally {
+    enrollmentWorking = false;
+    renderEnrollment();
+  }
+  if (!current()) return;
+  if (confirmed) await loadNodes(false, n.node, true);
+  if (enrollmentNode()?.node === n.node && !$("enrollment").hidden) $("enrollment-result").focus();
+}
+on("enrollment-form", "submit", previewEnrollment);
+on("enrollment-apply", "click", () => submitEnrollment(true));
+on("enrollment-recheck", "click", () => submitEnrollment(false));
+on("enrollment-cancel", "click", () => {
+  clearEnrollment();
+  $("enrollment-action").focus();
+});
+on("enrollment-refresh", "click", () => loadNodes(false, $("node").value, true));
+$("enrollment-confirm").addEventListener("change", renderEnrollment);
+for (const id of ["enrollment-file", "enrollment-action"])
+  $(id).addEventListener("change", () => clearEnrollment(false));
+window.addEventListener("storage", (e) => {
+  const n = enrollmentNode();
+  if (
+    !canReviewEnrollment(n) ||
+    (e.key !== null && e.key !== enrollmentKey(state.session.actor, n.tenant, n.node))
+  )
+    return;
+  clearEnrollment();
+  renderEnrollment();
+});
+
 function on(id, event, action) {
   $(id).addEventListener(event, (e) => {
     e.preventDefault();

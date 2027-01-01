@@ -8251,7 +8251,8 @@
         "internal/management/external_history_linux.go",
         "internal/management/generation_external_coverage_linux.go",
         "scripts/external_recovery_console.py",
-        "scripts/external_recovery_state.py"
+        "scripts/external_recovery_state.py",
+        "internal/management/enrollment_review_linux.go"
       ],
       "checks": [
         {
@@ -9385,6 +9386,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner rechecks abandoned and superseded enrollment requests without resubmitting"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews signed enrollment renewal and revocation without repeating a lost reply"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
@@ -9410,7 +9419,9 @@
         "internal/worker/peer_recovery_linux.go",
         "scripts/external_recovery_console.py",
         "internal/recoveryaudit/journal_linux.go",
-        "internal/management/ui/app.js"
+        "internal/management/ui/app.js",
+        "internal/management/enrollment_review_linux.go",
+        "internal/management/registry_linux.go"
       ],
       "checks": [
         {
@@ -9848,6 +9859,22 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewHTTPSRenewAndRevoke"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewScopeSignatureAndFence"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewDoesNotCompleteLegacyScopeChange"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews signed enrollment renewal and revocation without repeating a lost reply"
         }
       ],
       "acceptance": ["AT-27"],
@@ -11458,7 +11485,10 @@
         "cmd/outpost/peer_recovery_linux.go",
         "internal/recoveryaudit/journal_linux.go",
         "scripts/peer_recovery_state.py",
-        "scripts/external_recovery_console.py"
+        "scripts/external_recovery_console.py",
+        "internal/management/enrollment_review_linux.go",
+        "internal/management/registry_linux.go",
+        "internal/management/ui/app.js"
       ],
       "checks": [
         {
@@ -11892,6 +11922,22 @@
         {
           "path": "scripts/test_external_recovery_console.py",
           "name": "test_timeout_after_publication_never_repeats_a_read"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewHTTPSRenewAndRevoke"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewCompetingRevisions"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewDurableReplay"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner rechecks abandoned and superseded enrollment requests without resubmitting"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -12692,7 +12738,9 @@
         "internal/management/ui/app.js",
         "internal/sourceagent/assignment_linux.go",
         "scripts/source_dispatch.py",
-        "scripts/source_control.py"
+        "scripts/source_control.py",
+        "internal/management/enrollment_review_linux.go",
+        "internal/management/registry_linux.go"
       ],
       "checks": [
         {
@@ -13590,10 +13638,42 @@
         {
           "path": "internal/sourceagent/assigned_offline_process_linux_test.go",
           "name": "TestSourceAssignedOfflineConsoleProcessRestoresBothGenerations"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewHTTPSRenewAndRevoke"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewHTTPSRejectsAmbiguousInput"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewScopeSignatureAndFence"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewExpiredRegistration"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewCompetingRevisions"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewDoesNotCompleteLegacyScopeChange"
+        },
+        {
+          "path": "internal/management/enrollment_review_linux_test.go",
+          "name": "TestManagementEnrollmentReviewDurableReplay"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews signed enrollment renewal and revocation without repeating a lost reply"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-24", "AT-25", "AT-30"],
-      "remaining": "The source can report a signed refusal for an interval below its local minimum. A blocked source keeps a verified order fence across restart. Other communication failures and policy disagreements can still leave the owner waiting for a receipt. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
+      "remaining": "The management panel can review and apply a signed renewal or revocation for an existing registration with unchanged placement. Changes of class, memberships and writer epochs remain outside this narrow panel. The source can report a signed refusal for an interval below its local minimum. A blocked source keeps a verified order fence across restart. Other communication failures and policy disagreements can still leave the owner waiting for a receipt. Never-admitted request refusal has a bounded candidate; manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
     },
     {
       "id": "REQ-46",
@@ -15134,7 +15214,8 @@
         "internal/worker/reporting_linux.go",
         "internal/worker/peer_capacity_linux.go",
         "internal/management/reports_linux.go",
-        "scripts/peer_recovery_view.py"
+        "scripts/peer_recovery_view.py",
+        "internal/management/enrollment_review_linux.go"
       ],
       "checks": [
         {
@@ -16040,6 +16121,14 @@
         {
           "path": "scripts/test_source_enrollment_limits.py",
           "name": "test_legacy_setup_keeps_original_limits"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner rechecks abandoned and superseded enrollment requests without resubmitting"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner reviews signed enrollment renewal and revocation without repeating a lost reply"
         }
       ],
       "acceptance": ["AT-31"],

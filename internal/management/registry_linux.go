@@ -375,61 +375,115 @@ func scopeEnrollment(p Principal, e Enrollment) bool {
 	}
 	return true
 }
-func (r *Registry) validateEnrollment(s registryState, p Principal, next Enrollment, expected uint64) error {
+func (r *Registry) validateEnrollment(s registryState, p Principal, next Enrollment, expected uint64) (Enrollment, error) {
+	var old Enrollment
 	if !scopeEnrollment(p, next) {
-		return ErrDenied
+		return Enrollment{}, ErrDenied
 	}
 	oldRaw, exists := s.Enrollments[next.Node]
 	if exists {
-		old, e := VerifyEnrollment(oldRaw, r.owner)
+		var e error
+		old, e = VerifyEnrollment(oldRaw, r.owner)
 		if e != nil {
-			return e
+			return Enrollment{}, e
 		}
 		if !scopeEnrollment(p, old) || old.Tenant != next.Tenant {
-			return ErrDenied
+			return Enrollment{}, ErrDenied
 		}
 		if old.Revision != expected || next.Revision <= old.Revision {
-			return ErrConflict
+			return Enrollment{}, ErrConflict
 		}
 	} else if expected != 0 {
-		return ErrConflict
+		return Enrollment{}, ErrConflict
 	} else if len(s.Enrollments) >= 128 {
-		return ErrCapacity
+		return Enrollment{}, ErrCapacity
 	}
 	count := len(s.Domains)
 	for _, d := range next.Domains {
 		if f, ok := s.Domains[d.Domain]; ok {
 			if f.Tenant != next.Tenant || f.Repository != d.Repository || d.Epoch < f.Epoch {
-				return ErrConflict
+				return Enrollment{}, ErrConflict
 			}
 		} else {
 			count++
 		}
 	}
 	if count > 128 {
-		return ErrCapacity
+		return Enrollment{}, ErrCapacity
 	}
-	return nil
+	return old, nil
 }
-func (r *Registry) ApplyEnrollment(ctx context.Context, p Principal, operation, reason string, raw []byte, expected uint64) (Receipt, error) {
-	var out Receipt
-	if p.Validate() != nil || !storage.ID(operation) || !oneOf(reason, "INITIAL_ENROLLMENT", "POLICY_CHANGE", "REVOKE") || !safe(expected) {
-		return out, ErrInvalid
+
+// Keep the request digest identical across the original and reviewed routes.
+// The confirmation carries this digest and is not part of its preimage.
+type enrollmentRequest struct {
+	SignedMutation
+	next     Enrollment
+	digest   string
+	reviewed bool
+}
+
+func (r *Registry) enrollmentRequest(p Principal, input SignedMutation) (enrollmentRequest, error) {
+	if p.Validate() != nil || !storage.ID(input.Operation) || !oneOf(input.Reason, "INITIAL_ENROLLMENT", "POLICY_CHANGE", "REVOKE") || !safe(input.Expected) {
+		return enrollmentRequest{}, ErrInvalid
 	}
-	next, e := VerifyEnrollment(raw, r.owner)
+	next, e := VerifyEnrollment(input.Document, r.owner)
 	if e != nil {
-		return out, e
+		return enrollmentRequest{}, e
 	}
-	if next.Revoked != (reason == "REVOKE") {
-		return out, ErrInvalid
+	if next.Revoked != (input.Reason == "REVOKE") {
+		return enrollmentRequest{}, ErrInvalid
 	}
 	request, _ := json.Marshal(struct {
 		Actor, Operation, Reason string
 		Document                 []byte
 		Expected                 uint64
-	}{p.Actor, operation, reason, raw, expected})
-	digest := storage.Hash(request)
-	e = r.store.WithLock(ctx, func() error {
+	}{p.Actor, input.Operation, input.Reason, input.Document, input.Expected})
+	return enrollmentRequest{SignedMutation: input, next: next, digest: storage.Hash(request)}, nil
+}
+
+// Called only for a new operation, under the same lock as its durable intent.
+// A preview makes the same checks but neither saves nor reserves anything.
+func (r *Registry) checkNewEnrollment(s registryState, p Principal, req enrollmentRequest) (Enrollment, error) {
+	if registryIntentCount(s) >= maxOperations {
+		return Enrollment{}, ErrCapacity
+	}
+	// Do not let a later enrollment overtake an uncertain earlier effect.
+	for _, pending := range s.Operations {
+		if pending.Receipt.State == "ADMITTED" && !resolved(s, pending.Receipt.Operation) {
+			return Enrollment{}, ErrConflict
+		}
+	}
+	return r.checkEnrollmentChange(s, p, req)
+}
+
+func (r *Registry) checkEnrollmentChange(s registryState, p Principal, req enrollmentRequest) (Enrollment, error) {
+	if !req.next.Revoked && !req.next.Active(time.Now()) {
+		return Enrollment{}, ErrDenied
+	}
+	old, err := r.validateEnrollment(s, p, req.next, req.Expected)
+	if err != nil {
+		return Enrollment{}, err
+	}
+	if req.reviewed && !sameEnrollmentScope(s, old, req.next) {
+		return Enrollment{}, ErrConflict
+	}
+	return old, nil
+}
+
+func (r *Registry) ApplyEnrollment(ctx context.Context, p Principal, operation, reason string, raw []byte, expected uint64) (Receipt, error) {
+	req, err := r.enrollmentRequest(p, SignedMutation{Operation: operation, Reason: reason, Document: raw, Expected: expected})
+	if err != nil {
+		return Receipt{}, err
+	}
+	return r.commitEnrollment(ctx, p, req)
+}
+
+func (r *Registry) commitEnrollment(ctx context.Context, p Principal, req enrollmentRequest) (Receipt, error) {
+	var out Receipt
+	operation, reason, raw, expected := req.Operation, req.Reason, req.Document, req.Expected
+	next, digest := req.next, req.digest
+	e := r.store.WithLock(ctx, func() error {
 		if e := r.check(ctx); e != nil {
 			return e
 		}
@@ -472,19 +526,7 @@ func (r *Registry) ApplyEnrollment(ctx context.Context, p Principal, operation, 
 				return nil
 			}
 		} else {
-			if registryIntentCount(s) >= maxOperations {
-				return ErrCapacity
-			}
-			// Do not let a later enrollment overtake an uncertain earlier effect.
-			for _, pending := range s.Operations {
-				if pending.Receipt.State == "ADMITTED" && !resolved(s, pending.Receipt.Operation) {
-					return ErrConflict
-				}
-			}
-			if !next.Revoked && !next.Active(time.Now()) {
-				return ErrDenied
-			}
-			if e := r.validateEnrollment(s, p, next, expected); e != nil {
+			if _, e := r.checkNewEnrollment(s, p, req); e != nil {
 				return e
 			}
 			action := "ENROLL"
@@ -505,7 +547,15 @@ func (r *Registry) ApplyEnrollment(ctx context.Context, p Principal, operation, 
 				return e
 			}
 		}
-		if e := r.validateEnrollment(s, p, next, expected); e != nil {
+		// The same intent can originate on the general enrollment route.
+		// Recheck the reviewed restrictions before any effect, including
+		// recovery of an ADMITTED operation. Completed retries returned above.
+		if req.reviewed {
+			_, e = r.checkEnrollmentChange(s, p, req)
+		} else {
+			_, e = r.validateEnrollment(s, p, next, expected)
+		}
+		if e != nil {
 			return e
 		}
 		s.Enrollments[next.Node] = append([]byte(nil), raw...)

@@ -135,6 +135,51 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-38", "REQ-43", "REQ-45"],
+    "internal/management/enrollment_review_linux_test.go",
+    "TestManagementEnrollmentReviewHTTPSRenewAndRevoke",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/enrollment_review_linux_test.go",
+    "TestManagementEnrollmentReviewHTTPSRejectsAmbiguousInput",
+  ],
+  [
+    ["REQ-38", "REQ-45"],
+    "internal/management/enrollment_review_linux_test.go",
+    "TestManagementEnrollmentReviewScopeSignatureAndFence",
+  ],
+  [
+    ["REQ-45"],
+    "internal/management/enrollment_review_linux_test.go",
+    "TestManagementEnrollmentReviewExpiredRegistration",
+  ],
+  [
+    ["REQ-43", "REQ-45"],
+    "internal/management/enrollment_review_linux_test.go",
+    "TestManagementEnrollmentReviewCompetingRevisions",
+  ],
+  [
+    ["REQ-38", "REQ-45"],
+    "internal/management/enrollment_review_linux_test.go",
+    "TestManagementEnrollmentReviewDoesNotCompleteLegacyScopeChange",
+  ],
+  [
+    ["REQ-43", "REQ-45"],
+    "internal/management/enrollment_review_linux_test.go",
+    "TestManagementEnrollmentReviewDurableReplay",
+  ],
+  [
+    ["REQ-37", "REQ-43", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner rechecks abandoned and superseded enrollment requests without resubmitting",
+  ],
+  [
+    ["REQ-37", "REQ-38", "REQ-45", "REQ-49"],
+    "scripts/browser/check.mjs",
+    "owner reviews signed enrollment renewal and revocation without repeating a lost reply",
+  ],
+  [
     ["REQ-26"],
     "internal/worker/current_order_linux_test.go",
     "TestCurrentFirstPeerScopeAndHistoryTurn",

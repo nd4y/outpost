@@ -102,6 +102,15 @@ Read **Latest known complete version** for the selected trusted node. The panel 
 
 During a connection failure, use these values only as the last observation on that node. Another node may have a newer copy. If the inventory is absent or ambiguous, the panel shows **Unknown**. Check the generation ID across the assigned holders before choosing a restore source.
 
+## Review a node registration
+
+1. As an owner with access to every domain of the node, select its tenant, node and a domain. Use **Reload node registrations** to read the current revision. The action affects the entire node, including the other domains listed in the review.
+2. Follow the [signing procedure](management-api.md#enroll-the-first-node) offline. Keep the node key, class, domain set, repositories and writer epochs. Increase the registration revision. For extension, sign an active interval with a later end date. For revocation, sign `revoked=true`. Choose **Extend registration** or **Revoke registration**, select the signed JSON file of up to 64 KiB, then select **Review registration**. Keep the signing key offline.
+3. Compare the node, action, revisions, lifetime, every domain and file SHA-256. Save the operation identifier. Check the acknowledgement and select the action button. Cancel or change the selection to discard the review without sending a change.
+4. If the reply is lost, the panel reads the receipt once. Use **Read registration receipt** if it is still unknown. The browser keeps the operation identifiers, scope, revision and digests for a pending request. It keeps no signed file. Reattach the exact same file and action to explicitly retry the original request. A missing receipt alone cannot establish failure. `SUPERSEDED` means a newer registration fences the missing request. `ABANDONED` means the owner stopped an unpublished operation. Neither is confirmation of the proposed change.
+
+`COMPLETE` confirms the recorded revision. Check the refreshed list for current registration. A new revision can invalidate assignments tied to the previous registration. Review their status before resuming automation. A registration does not renew a source grant or a transport certificate. Central revocation does not erase backups or guarantee immediate shutdown of a disconnected node.
+
 ## Which destinations have this generation?
 
 For a complete copy reported by its own trusted holder, choose **Prepare restore from this node**. The console rechecks owner access, the holder's restore grant, its report and the original coverage. If a node has not loaded yet, load more nodes, check copies and choose again. A changed or expired report requires a fresh check. External storage and untrusted copies have no direct restore action here.

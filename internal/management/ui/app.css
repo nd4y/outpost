@@ -383,6 +383,7 @@ dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
+#enrollment-result,
 #peer-capacity {
   overflow-wrap: anywhere;
 }

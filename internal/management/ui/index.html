@@ -464,6 +464,55 @@
           <button id="apply-config" type="button" data-i18n="apply">Apply this preview</button>
         </div>
       </section>
+      <section id="enrollment" aria-labelledby="enrollment-title" hidden>
+        <h2 tabindex="-1" id="enrollment-title" data-i18n="registration">Node registration</h2>
+        <p data-i18n="registrationHelp">Use only a registration signed offline by the owner.</p>
+        <button id="enrollment-refresh" type="button" data-i18n="enrollmentRefresh">
+          Reload node registrations
+        </button>
+        <form id="enrollment-form">
+          <fieldset id="enrollment-fields" disabled>
+            <legend data-i18n="enrollmentReview">Review registration</legend>
+            <label for="enrollment-action"
+              ><span data-i18n="enrollmentAction">Change to review</span>
+              <select id="enrollment-action" required>
+                <option value="" data-i18n="choose">Choose…</option>
+                <option value="POLICY_CHANGE" data-i18n="enrollmentRenew">
+                  Extend registration
+                </option>
+                <option value="REVOKE" data-i18n="enrollmentRevoke">Revoke registration</option>
+              </select>
+            </label>
+            <label for="enrollment-file"
+              ><span data-i18n="enrollmentFile">Signed registration (up to 64 KiB)</span>
+              <input id="enrollment-file" type="file" accept="application/json,.json" required />
+            </label>
+            <button type="submit" id="enrollment-review" data-i18n="enrollmentReview">
+              Review registration
+            </button>
+          </fieldset>
+        </form>
+        <div id="enrollment-preview" hidden>
+          <h3 id="enrollment-heading" tabindex="-1"></h3>
+          <div id="enrollment-comparison"></div>
+          <label class="restore-option" for="enrollment-confirm">
+            <input id="enrollment-confirm" type="checkbox" />
+            <span data-i18n="enrollmentConfirm"
+              >I checked this node, action and all affected domains.</span
+            >
+          </label>
+          <button type="button" id="enrollment-apply" disabled data-i18n="enrollmentApply">
+            Confirm change
+          </button>
+          <button type="button" id="enrollment-cancel" data-i18n="enrollmentCancel">
+            Cancel review
+          </button>
+        </div>
+        <div id="enrollment-result" role="status" aria-live="polite" tabindex="-1"></div>
+        <button type="button" id="enrollment-recheck" data-i18n="enrollmentRecheck" hidden>
+          Read registration receipt
+        </button>
+      </section>
       <section id="activity" aria-labelledby="activity-title">
         <h2 id="activity-title" data-i18n="activity" tabindex="-1">Activity</h2>
         <p data-i18n="receiptHelp">

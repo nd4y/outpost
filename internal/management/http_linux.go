@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -254,6 +255,31 @@ func readHTTP(w http.ResponseWriter, r *http.Request, out any, max int) error {
 	}
 	return nil
 }
+
+// Require the exact key set, including absence of previewDigest on preview.
+// Decode the document as a string first: []byte also accepts JSON arrays.
+func readEnrollmentReview(w http.ResponseWriter, r *http.Request, confirm bool) (SignedMutation, error) {
+	var wire struct {
+		Operation     string `json:"operationId"`
+		Reason        string `json:"reason"`
+		Document      string `json:"document"`
+		Expected      uint64 `json:"expectedRevision"`
+		PreviewDigest string `json:"previewDigest"`
+	}
+	keys := []string{"operationId", "reason", "document", "expectedRevision"}
+	if confirm {
+		keys = append(keys, "previewDigest")
+	}
+	if err := readSourceInput(w, r, &wire, 2*MaxEnrollment, keys...); err != nil {
+		return SignedMutation{}, err
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(wire.Document)
+	if err != nil || len(raw) == 0 || len(raw) > MaxEnrollment || base64.StdEncoding.EncodeToString(raw) != wire.Document {
+		return SignedMutation{}, ErrInvalid
+	}
+	return SignedMutation{Operation: wire.Operation, Reason: wire.Reason, Document: raw, Expected: wire.Expected, PreviewDigest: wire.PreviewDigest}, nil
+}
+
 func verifiedHTTPActor(r *http.Request) string {
 	if r.TLS == nil || r.TLS.Version < tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
 		return ""
@@ -657,6 +683,35 @@ func (h *httpService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 9 && action == "domains" && parts[8] == "report-pull" {
 		h.serveReportPull(w, r, p, tenant, node, parts[7])
+		return
+	}
+	if len(parts) == 8 && action == "enrollment" && r.URL.RawQuery == "" &&
+		(parts[7] == "preview" && r.Method == http.MethodPost || parts[7] == "reviewed" && r.Method == http.MethodPut) {
+		if !p.Role("owner") {
+			failHTTP(w, ErrDenied)
+			return
+		}
+		confirm := parts[7] == "reviewed"
+		input, err := readEnrollmentReview(w, r, confirm)
+		if err != nil {
+			failHTTP(w, err)
+			return
+		}
+		if confirm {
+			out, err := h.registry.ApplyReviewedEnrollment(ctx, p, tenant, node, input)
+			if err != nil {
+				failHTTP(w, err)
+				return
+			}
+			writeHTTP(w, http.StatusOK, out)
+			return
+		}
+		out, err := h.registry.PreviewEnrollment(ctx, p, tenant, node, input)
+		if err != nil {
+			failHTTP(w, err)
+			return
+		}
+		writeHTTP(w, http.StatusOK, out)
 		return
 	}
 	if len(parts) == 7 && (action == "enrollment" || action == "revocation") && r.Method == http.MethodPut && r.URL.RawQuery == "" {

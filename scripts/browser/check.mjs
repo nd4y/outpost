@@ -3349,6 +3349,359 @@ try {
       }
     }
   });
+  await test("owner rechecks abandoned and superseded enrollment requests without resubmitting", async () => {
+    const m = meta.enrollment;
+    const tenant = m.url + "/api/v1/tenants/" + m.tenant;
+    const nodes = tenant + "/nodes?limit=32";
+    const base = tenant + "/nodes/" + m.node + "/enrollment";
+    const owner = await context("owner", {
+      viewport: { width: 320, height: 800 },
+      clientCertificates: [{ origin: m.url, ...m.owner }],
+    });
+    try {
+      const view = await owner.newPage();
+      const field = (name) => view.locator("#enrollment-" + name);
+      const lookups = [];
+      let expected,
+        lookup,
+        response,
+        previousPage,
+        replacement,
+        puts = 0,
+        unexpected = 0;
+      view.on("pageerror", () => pageErrors++);
+      view.on("request", (req) => {
+        if (!req.url().startsWith(m.url + "/")) remote++;
+      });
+      // Real previews and no writes. The registry must still be at the
+      // initial revision when the separate commit exercise starts.
+      await view.route("**/*", (route) => {
+        const req = route.request();
+        if (req.method() === "GET") {
+          if (req.url() === nodes && replacement) return route.fulfill({ json: replacement });
+          if (!req.url().startsWith(tenant + "/operations/")) return route.continue();
+          lookups.push(req.url());
+          if (req.url() === lookup && response) return route.fulfill(response);
+        }
+        if (req.method() === "POST" && req.url() === base + "/preview") return route.continue();
+        if (req.method() === "PUT" && req.url() === base + "/reviewed" && expected) {
+          const body = req.postDataJSON();
+          if (
+            Object.keys(body).length === Object.keys(expected).length &&
+            Object.entries(expected).every(([key, value]) => body[key] === value)
+          ) {
+            puts++;
+            expected = undefined;
+            return route.abort("failed");
+          }
+        }
+        unexpected++;
+        return route.abort("blockedbyclient");
+      });
+      const chooseDomain = async () => {
+        await view.locator("#domain").selectOption(m.domain);
+        assert.equal(await view.locator("#node").inputValue(), m.node);
+      };
+      const registration = (page) => {
+        const node = page.items.find((row) => row.node === m.node);
+        assert.equal(node.revoked, false);
+        return node.enrollmentRevision;
+      };
+      await view.goto(m.url);
+      await selectScope(view, m);
+      for (const superseded of [false, true]) {
+        const previous = lookup;
+        await field("fields:enabled").waitFor();
+        await field("action").selectOption("POLICY_CHANGE");
+        await field("file").setInputFiles(m.renew.file);
+        await field("review:enabled").waitFor();
+        let body;
+        const review = await readReply(
+          view,
+          base + "/preview",
+          "POST",
+          200,
+          () => field("review").press("Enter"),
+          (req) => (body = req.postDataJSON()),
+        );
+        assert.equal(review.documentDigest, m.renew.digest);
+        assert.equal(review.expectedRevision, m.revision);
+        assert.equal(review.operationId, body.operationId);
+        assert.match(review.requestDigest, /^[0-9a-f]{64}$/);
+        lookup = tenant + "/operations/" + review.operationId;
+        assert.notEqual(lookup, previous);
+        const admitted = {
+          format: "outpost-management-receipt-1",
+          operationId: review.operationId,
+          requestDigest: review.requestDigest,
+          observedUnix: Math.floor(Date.now() / 1000),
+          state: "ADMITTED",
+        };
+        response = superseded
+          ? { status: 404, json: unavailableError }
+          : { status: 200, json: admitted };
+        expected = { ...body, previewDigest: review.requestDigest };
+        await field("preview").waitFor();
+        await field("confirm").press("Space");
+        const initial = await readReply(view, lookup, "GET", response.status, () =>
+          field("apply").press("Enter"),
+        );
+        assert.deepEqual(initial, response.json);
+        await field("recheck:enabled").waitFor();
+        await contains(view, "#enrollment-result", review.operationId);
+        assert.doesNotMatch(await field("result").innerText(), /COMPLETE|SUPERSEDED|ABANDONED/);
+        if (superseded) {
+          // A different actor installed a higher revision. Refreshing alone
+          // cannot settle the missing receipt for the original operation.
+          replacement = {
+            ...previousPage,
+            revision: previousPage.revision + 1,
+            items: previousPage.items.map((row) =>
+              row.node === m.node ? { ...row, enrollmentRevision: m.revision + 2 } : row,
+            ),
+          };
+          const changed = await readReply(view, nodes, "GET", 200, () =>
+            field("refresh").press("Enter"),
+          );
+          assert.equal(registration(changed), m.revision + 2);
+          await chooseDomain();
+          await field("recheck:enabled").waitFor();
+          assert(await field("fields").isDisabled());
+          assert.doesNotMatch(await field("result").innerText(), /SUPERSEDED|COMPLETE/);
+        } else {
+          response = {
+            status: 200,
+            json: {
+              ...admitted,
+              state: "ABANDONED",
+              errorCode: "OWNER_ABANDONED",
+              resultDigest: createHash("sha256").update("abandoned registration").digest("hex"),
+            },
+          };
+        }
+        assert.equal(lookups.filter((url) => url === lookup).length, 1);
+        await field("recheck:enabled").waitFor();
+        const refreshed = await readReply(view, nodes, "GET", 200, async () => {
+          const checked = await readReply(view, lookup, "GET", response.status, () =>
+            field("recheck").press("Enter"),
+          );
+          assert.deepEqual(checked, response.json);
+        });
+        assert.equal(registration(refreshed), superseded ? m.revision + 2 : m.revision);
+        previousPage = refreshed;
+        await contains(view, "#enrollment-result", superseded ? "SUPERSEDED" : "ABANDONED");
+        const text = await field("result").innerText();
+        assert(text.includes(review.operationId));
+        assert.doesNotMatch(text, /COMPLETE/);
+        assert(await field("recheck").isHidden());
+        await chooseDomain();
+        await field("fields:enabled").waitFor();
+        assert.equal(lookups.filter((url) => url === lookup).length, 2);
+        assert.equal(puts, superseded ? 2 : 1);
+        assert.equal(unexpected, 0);
+      }
+      assert.equal(lookups.length, 4);
+    } finally {
+      await owner.close();
+    }
+  });
+  await test("owner reviews signed enrollment renewal and revocation without repeating a lost reply", async () => {
+    const m = meta.enrollment;
+    const tenant = m.url + "/api/v1/tenants/" + m.tenant;
+    const nodes = tenant + "/nodes?limit=32";
+    const base = tenant + "/nodes/" + m.node + "/enrollment";
+    const isolated = (role) =>
+      context(role, {
+        viewport: { width: 320, height: 800 },
+        clientCertificates: [{ origin: m.url, ...m[role] }],
+      });
+    const observe = (view) => {
+      view.on("pageerror", () => pageErrors++);
+      view.on("request", (req) => {
+        if (!req.url().startsWith(m.url + "/")) remote++;
+      });
+    };
+    const viewer = await isolated("viewer");
+    try {
+      const view = await viewer.newPage();
+      observe(view);
+      await view.goto(m.url);
+      await selectScope(view, m);
+      assert(await view.locator("#enrollment-fields").isDisabled());
+      assert(await view.locator("#enrollment-file").isDisabled());
+    } finally {
+      await viewer.close();
+    }
+
+    const owner = await isolated("owner");
+    try {
+      const view = await owner.newPage();
+      observe(view);
+      const field = (name) => view.locator("#enrollment-" + name);
+      const lookups = [];
+      const putResponses = [];
+      view.on("response", (reply) => {
+        if (reply.url() === base + "/reviewed" && reply.request().method() === "PUT")
+          putResponses.push(reply.status());
+      });
+      let expected,
+        committed,
+        puts = 0,
+        previews = 0,
+        unexpected = 0;
+      // Commit the exact reviewed request before truncating a successful
+      // renewal reply or dropping the revocation reply and its first GET.
+      await view.route("**/*", async (route) => {
+        const req = route.request();
+        if (req.method() === "GET") {
+          if (req.url().startsWith(tenant + "/operations/")) {
+            lookups.push(req.url());
+            if (expected?.reason === "REVOKE" && lookups.length === 2) return route.abort("failed");
+          }
+          return route.continue();
+        }
+        if (req.method() === "POST" && req.url() === base + "/preview") {
+          previews++;
+          return route.continue();
+        }
+        if (req.method() !== "PUT" || req.url() !== base + "/reviewed" || !expected || committed) {
+          unexpected++;
+          return route.abort("blockedbyclient");
+        }
+        puts++;
+        const body = req.postDataJSON();
+        if (
+          Object.keys(body).length !== Object.keys(expected).length ||
+          !Object.entries(expected).every(([key, value]) => body[key] === value)
+        ) {
+          unexpected++;
+          return route.abort("blockedbyclient");
+        }
+        try {
+          const reply = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+          if (reply.status() === 200) committed = await reply.json();
+          else unexpected++;
+        } catch {
+          unexpected++;
+        }
+        if (committed && expected.reason === "POLICY_CHANGE")
+          return route.fulfill({ status: 200, contentType: "application/json", body: "{" });
+        return route.abort("failed");
+      });
+      const preview = async (revoke = false) => {
+        const reason = revoke ? "REVOKE" : "POLICY_CHANGE";
+        const doc = revoke ? m.revoke : m.renew;
+        const before = m.revision + Number(revoke);
+        await field("action").selectOption(reason);
+        await field("file").setInputFiles(doc.file);
+        await field("review:enabled").waitFor();
+        let sent;
+        const result = await readReply(
+          view,
+          base + "/preview",
+          "POST",
+          200,
+          () => field("review").press("Enter"),
+          (req) => (sent = req.postDataJSON()),
+        );
+        assert.equal(sent.reason, reason);
+        assert.equal(sent.expectedRevision, before);
+        assert.equal(
+          createHash("sha256").update(sent.document, "base64").digest("hex"),
+          doc.digest,
+        );
+        assert.match(sent.operationId, /^[0-9a-f]{64}$/);
+        assert.equal(result.operationId, sent.operationId);
+        assert.equal(result.tenant, m.tenant);
+        assert.equal(result.node, m.node);
+        assert.equal(result.reason, reason);
+        assert.equal(result.expectedRevision, before);
+        assert.equal(result.revision, before + 1);
+        assert.match(result.requestDigest, /^[0-9a-f]{64}$/);
+        assert.equal(result.documentDigest, doc.digest);
+        assert.equal(result.revoked, revoke);
+        assert.deepEqual(result.domains, m.domains);
+        await field("preview").waitFor();
+        const text = await field("preview").innerText();
+        for (const id of [m.tenant, m.node, m.domain, m.otherDomain, sent.operationId, doc.digest])
+          assert(text.includes(id));
+        if (revoke)
+          assert(
+            text.includes(
+              "Автономная нода может продолжать работу до истечения полномочий. Копии останутся на месте.",
+            ),
+          );
+        assert.equal(await field("before").innerText(), String(before));
+        assert.equal(await field("after").innerText(), String(before + 1));
+        assert(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert(!(await field("confirm").isChecked()));
+        assert(await field("apply").isDisabled());
+        return { ...sent, previewDigest: result.requestDigest };
+      };
+      await view.goto(m.url);
+      await selectScope(view, m);
+      await preview();
+      await field("cancel").press("Enter");
+      await field("preview").waitFor({ state: "hidden" });
+      await preview();
+      await field("confirm").press("Space");
+      assert(await field("apply").isEnabled());
+      await view.locator("#domain").selectOption("");
+      assert(await field("fields").isDisabled());
+      assert(await field("preview").isHidden());
+      assert.equal(puts + unexpected + lookups.length, 0);
+      for (const revoke of [false, true]) {
+        if (revoke) {
+          await view.locator("#language").selectOption("ru");
+          await view.locator("#node").selectOption(m.node);
+        }
+        await view.locator("#domain").selectOption(m.domain);
+        await field("fields:enabled").waitFor();
+        const change = await preview(revoke);
+        const lookup = tenant + "/operations/" + change.operationId;
+        await field("confirm").press("Space");
+        assert(await field("apply").isEnabled());
+        expected = change;
+        committed = undefined;
+        let receipt;
+        const page = await readReply(view, nodes, "GET", 200, async () => {
+          if (revoke) {
+            await field("apply").press("Enter");
+            await field("recheck:enabled").waitFor();
+            assert.equal(lookups.filter((url) => url === lookup).length, 1);
+            assert((await field("apply").isHidden()) || (await field("apply").isDisabled()));
+            if (await field("result").isVisible()) {
+              const pending = await field("result").innerText();
+              assert(!pending.includes(change.operationId) || !pending.includes("COMPLETE"));
+            }
+          }
+          receipt = await readReply(view, lookup, "GET", 200, () =>
+            field(revoke ? "recheck" : "apply").press("Enter"),
+          );
+        });
+        assert.deepEqual(receipt, committed);
+        assert.equal(receipt.operationId, change.operationId);
+        assert.equal(receipt.requestDigest, change.previewDigest);
+        assert.equal(receipt.resultDigest, revoke ? m.revoke.digest : m.renew.digest);
+        assert.equal(receipt.state, "COMPLETE");
+        await contains(view, "#enrollment-result", change.operationId);
+        await contains(view, "#enrollment-result", "COMPLETE");
+        assert(await field("result").isVisible());
+        const node = page.items.find((item) => item.node === m.node);
+        assert.equal(node.enrollmentRevision, change.expectedRevision + 1);
+        assert.equal(node.revoked, revoke);
+        assert.deepEqual(putResponses, [200]);
+        assert.equal(puts, revoke ? 2 : 1);
+        assert.equal(lookups.length, revoke ? 3 : 1);
+        assert.equal(lookups.filter((url) => url === lookup).length, revoke ? 2 : 1);
+        assert.equal(unexpected, 0);
+        expected = undefined;
+      }
+      assert.equal(previews, 4);
+    } finally {
+      await owner.close();
+    }
+  });
   await test("owner exports a Go selection and reconciles a real signed hold after response loss", async () => {
     const m = meta.retention;
     const isolated = await context("owner", {

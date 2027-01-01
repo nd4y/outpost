@@ -343,6 +343,260 @@
         }
       }
     },
+    "/api/v1/tenants/{tenant}/nodes/{node}/enrollment/preview": {
+      "post": {
+        "operationId": "reviewEnrollment",
+        "summary": "Check an existing registration renewal or revocation without changing state",
+        "x-required-roles": ["owner"],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "X-Outpost-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Required non-simple browser request header; browser Origin must match the configured public origin."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read-only signed enrollment comparison",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable or outside scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision, replay or operation conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollmentReviewRequest"
+              }
+            }
+          }
+        },
+        "description": "Owner of all original and submitted domains. Verify the signed replacement against an unrevoked existing node at expectedRevision. The class, identity, repository and domain epochs must stay the same. A renewal must be active and extend expiry. Revocation is a central registry change only. Returns no signing key or document. requestDigest binds actor, operation, reason, exact bytes and expected revision. This read-only check neither reserves a slot nor promises admission."
+      }
+    },
+    "/api/v1/tenants/{tenant}/nodes/{node}/enrollment/reviewed": {
+      "put": {
+        "operationId": "confirmEnrollmentReview",
+        "summary": "Apply the reviewed renewal or revocation with the same signed input",
+        "x-required-roles": ["owner"],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ID"
+            }
+          },
+          {
+            "name": "X-Outpost-Request",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "1"
+            },
+            "description": "Required non-simple browser request header; browser Origin must match the configured public origin."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recorded enrollment operation receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable or outside scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision, replay or operation conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Bounded concurrency exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "State, quota or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollmentReviewConfirmation"
+              }
+            }
+          }
+        },
+        "description": "Send the same input with previewDigest equal to the returned requestDigest. Recheck the narrow scope and current authorization before first admission. An exact completed retry returns the prior receipt. Compare requestDigest and resultDigest, then refresh the current registration. A revocation does not erase any copy or immediately stop disconnected clients."
+      }
+    },
     "/api/v1/tenants/{tenant}/nodes/{node}/revocation": {
       "put": {
         "operationId": "revoke",
@@ -5633,6 +5887,167 @@
           }
         },
         "required": ["operationId", "reason", "document", "expectedRevision"]
+      },
+      "EnrollmentReviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["POLICY_CHANGE", "REVOKE"]
+          },
+          "document": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 4,
+            "maxLength": 87384,
+            "description": "Exact canonical bytes of the offline owner-signed enrollment, at most 65536 decoded bytes. No private material."
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["operationId", "reason", "document", "expectedRevision"]
+      },
+      "EnrollmentReviewConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["POLICY_CHANGE", "REVOKE"]
+          },
+          "document": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "minLength": 4,
+            "maxLength": 87384,
+            "description": "Exact canonical bytes of the offline owner-signed enrollment, at most 65536 decoded bytes. No private material."
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "previewDigest": {
+            "$ref": "#/components/schemas/ID"
+          }
+        },
+        "required": ["operationId", "reason", "document", "expectedRevision", "previewDigest"]
+      },
+      "EnrollmentReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "const": "outpost-enrollment-review-1"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["POLICY_CHANGE", "REVOKE"]
+          },
+          "requestDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "documentDigest": {
+            "$ref": "#/components/schemas/ID"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "previousNotBefore": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "previousExpiresUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "notBefore": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "expiresUnix": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1099511627776
+          },
+          "class": {
+            "type": "string",
+            "enum": ["trusted", "untrusted"]
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "domains": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "domain": {
+                  "$ref": "#/components/schemas/ID"
+                },
+                "repository": {
+                  "$ref": "#/components/schemas/ID"
+                },
+                "epoch": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["domain", "repository", "epoch"]
+            }
+          }
+        },
+        "required": [
+          "format",
+          "tenant",
+          "node",
+          "operationId",
+          "reason",
+          "requestDigest",
+          "documentDigest",
+          "expectedRevision",
+          "revision",
+          "previousNotBefore",
+          "previousExpiresUnix",
+          "notBefore",
+          "expiresUnix",
+          "class",
+          "revoked",
+          "domains"
+        ]
       },
       "Receipt": {
         "type": "object",
