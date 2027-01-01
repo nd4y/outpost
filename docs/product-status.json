@@ -18267,6 +18267,10 @@
         {
           "path": "scripts/test_source_prepared_ui.py",
           "name": "test_metadata_retry_identifies_incomplete_backup_and_retains_previous_export"
+        },
+        {
+          "path": "cmd/outpost/help_linux_test.go",
+          "name": "TestHelpIncludesReadableLocalizedInstructions"
         }
       ],
       "acceptance": ["AT-31"],

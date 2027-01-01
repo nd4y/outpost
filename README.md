@@ -2,6 +2,8 @@
 
 [Русский](README.ru.md) | [Candidate release notes](docs/en/release-notes.md)
 
+Run `outpost --help` for the first step in English and Russian. Compare `outpost version` with the verified candidate manifest before starting a worker.
+
 [Stage the private consoles](docs/en/worker-install.md#private-role-files) from the same verified candidate as the source CLI. Keep the web bridge, management process and source in separate roles. To check native startup after download, run `--probe-roles` separately in isolation.
 
 Outpost encrypts files at the source so you can restore an earlier version from an exported kit even when the original storage and other nodes are offline.

@@ -408,7 +408,7 @@ func startExternalHistory(t *testing.T, f *fixture, interval int64) externalHist
 	defer store.Close()
 	path := filepath.Join(f.base, "changed-input")
 	must(t, os.WriteFile(path, bytes.Repeat([]byte("next retained generation"), 4096), 0600))
-	version, err := store.Backup(ctx, path, filekit.BackupOptions{Names: []string{"dataset/РґР°РЅРЅС‹Рµ.bin"}})
+	version, err := store.Backup(ctx, path, filekit.BackupOptions{Names: []string{"dataset/данные.bin"}})
 	must(t, err)
 	trust := f.domain.Trust
 	next, err := generation.Seal(ctx, store, []string{version.Version}, replica, generation.Catalog{

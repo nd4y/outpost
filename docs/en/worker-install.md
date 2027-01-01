@@ -6,6 +6,8 @@ Start with a local file or install a worker on a clean, isolated test host. Use 
 
 ## Verify the candidate
 
+After verifying the package, run `outpost --help`. It prints a JSON introduction in English and Russian. If the text is garbled, read the output as UTF-8. Run `outpost version` and compare `result.revision` with the commit recorded in the verified manifest before you start the worker.
+
 Use Linux amd64 or arm64, Python 3.11+ and GNU `sha256sum`. Use the same nonzero UID and GID throughout.
 
 Start in the root of a **verified extraction**. Match the repository, run ID and attempt in `candidate.json` against your independent selection. Set `CANDIDATE_SHA256` to the independently retained SHA-256 of that file, `REVISION` to the selected full commit and `ARCH` to the native `amd64` or `arm64`. Stop on any mismatch.

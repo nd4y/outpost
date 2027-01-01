@@ -54,3 +54,28 @@ func TestHelpExplainsFirstStep(t *testing.T) {
 		t.Fatal("the suggested command did not report this build's revision")
 	}
 }
+
+func TestHelpIncludesReadableLocalizedInstructions(t *testing.T) {
+	value, err := run(t.Context(), []string{"--help"})
+	containerMust(t, err)
+	raw, err := json.Marshal(value)
+	containerMust(t, err)
+	var result struct {
+		About map[string]struct {
+			Purpose  string `json:"purpose"`
+			NextStep string `json:"nextStep"`
+		} `json:"about"`
+	}
+	containerMust(t, json.Unmarshal(raw, &result))
+	// Keep the probes in ASCII so a source-wide encoding mistake cannot
+	// change the expected text and the application in the same way.
+	for language, phrases := range map[string][2]string{
+		"en": {"encrypted backups", "Run outpost version"},
+		"ru": {"\u0440\u0435\u0437\u0435\u0440\u0432\u043d\u044b\u0435 \u043a\u043e\u043f\u0438\u0438", "\u0412\u044b\u043f\u043e\u043b\u043d\u0438\u0442\u0435 outpost version"},
+	} {
+		intro := result.About[language]
+		if !strings.Contains(intro.Purpose, phrases[0]) || !strings.HasPrefix(intro.NextStep, phrases[1]) {
+			t.Fatalf("unreadable introduction or first command in %s", language)
+		}
+	}
+}
