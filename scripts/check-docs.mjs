@@ -124,6 +124,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-23", "REQ-36", "REQ-37", "REQ-38"],
+    "scripts/browser/check.mjs",
+    "owner prepares restore from a rechecked trusted generation holder without sending commands",
+  ],
+  [
     ["REQ-36", "REQ-38", "REQ-43"],
     "cmd/outpost/recovery_audit_linux_test.go",
     "TestExternalMetadataAuditBindsOperationBeforeListing",

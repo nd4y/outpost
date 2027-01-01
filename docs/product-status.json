@@ -5599,6 +5599,10 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "external audit history separates missing and verified generations per target"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
         }
       ],
       "acceptance": ["AT-01", "AT-24"],
@@ -7585,7 +7589,8 @@
         "scripts/peer_recovery_view.py",
         "scripts/peer_recovery_state.py",
         "scripts/external_recovery_console.py",
-        "scripts/external_recovery_state.py"
+        "scripts/external_recovery_state.py",
+        "internal/management/ui/app.js"
       ],
       "checks": [
         {
@@ -8043,6 +8048,10 @@
         {
           "path": "scripts/test_external_recovery_state.py",
           "name": "test_webdav_move_profile_with_system_roots_and_account_scope"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
         }
       ],
       "acceptance": ["AT-24"],
@@ -9235,10 +9244,14 @@
         {
           "path": "scripts/test_external_recovery_view.py",
           "name": "test_reject_invalid_or_mixed_sources"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
         }
       ],
       "acceptance": ["AT-17", "AT-19", "AT-30"],
-      "remaining": "The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
+      "remaining": "An owner can prepare a local restore on a current trusted holder from a generation coverage result. The operator must select the destination preset and scope on that node and confirm separately. The private console can show current scheduled attempt counters. These samples stay local and do not establish receiver durability or management coverage. An individually selected restore can pause and resume with the matching fresh observation, without pausing its domain. Publication prevents further control. Local peer recovery runs on the trusted owner machine and keeps private names outside management. With --schedule-console, the running source console schedules one owner-confirmed direct profile locally. It refreshes the pinned receiver policy before enabling the schedule and before each pass. During an outage, a valid local policy can still apply, but an earlier mismatch remains blocking. The owner can assign one opted-in direct profile with --schedule-authority. Installation confirmation is separate from coverage and does not report a later local hold. Fleet-wide scheduling remains open. Never-admitted request refusal has a bounded candidate. Remaining work includes manual accessibility, published-command uncertainty and journal lifecycle, installation/distribution, complete telemetry instrumentation and audit lifecycle, full resource accounting, migration/rollback and operational drills."
     },
     {
       "id": "REQ-38",
@@ -9259,7 +9272,8 @@
         "scripts/management_socket.py",
         "internal/worker/peer_recovery_linux.go",
         "scripts/external_recovery_console.py",
-        "internal/recoveryaudit/journal_linux.go"
+        "internal/recoveryaudit/journal_linux.go",
+        "internal/management/ui/app.js"
       ],
       "checks": [
         {
@@ -9693,6 +9707,10 @@
         {
           "path": "scripts/test_external_recovery_console.py",
           "name": "test_timeout_after_publication_never_repeats_a_read"
+        },
+        {
+          "path": "scripts/browser/check.mjs",
+          "name": "owner prepares restore from a rechecked trusted generation holder without sending commands"
         }
       ],
       "acceptance": ["AT-27"],

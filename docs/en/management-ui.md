@@ -102,6 +102,10 @@ During a connection failure, use these values only as the last observation on th
 
 ## Which destinations have this generation?
 
+For a complete copy reported by its own trusted holder, choose **Prepare restore from this node**. The console rechecks owner access, the holder's restore grant, its report and the original coverage. If a node has not loaded yet, load more nodes, check copies and choose again. A changed or expired report requires a fresh check. External storage and untrusted copies have no direct restore action here.
+
+When the checks pass the form selects the holder and generation. It clears the previous preset, version selection and confirmation. Choose an output preset on that holder, review the restore scope and confirm separately. Choosing the source sends no restore command. A complete copy alone does not establish a successful restore.
+
 As the owner, select a node and domain. Under **Copies of one generation**, enter the generation ID or use the action in its table row. Choose **Check copies**. The result uses the selected node's policy at the displayed evaluation time. Changing the ID or refreshing clears the result.
 
 For two assigned holders, **Confirmed copies 1/2** means one confirmation is missing. **Older copy** identifies a holder that has an earlier complete generation. **Unknown** can mean that the report expired. Check its time and refresh before deciding to transfer data. A claim from an untrusted holder or an old external receipt cannot increase the count. The [coverage response](management-api.md#check-the-assignments-of-one-generation) distinguishes stored data from additional verification.

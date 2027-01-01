@@ -509,6 +509,311 @@ async function selectScope(page, meta) {
   await contains(page, "#policy-state", "ACTIVE");
   await contains(page, "#report-state", "STALE");
 }
+async function checkRestoreHolder(view, meta) {
+  // Use the fixture's real owner session. The isolated API projections model
+  // two holders with different policies. No worker or destination is invoked.
+  const { tenant, domain, generation } = meta;
+  const issued = Math.floor(Date.now() / 1000);
+  const expiresUnix = issued + 600;
+  const sessionURL = meta.url + "/api/v1/session";
+  const nodes = meta.url + "/api/v1/tenants/" + tenant + "/nodes";
+  const other = "a".repeat(64),
+    untrusted = "b".repeat(64);
+  const offered = [meta.node, other];
+  const holders = [...offered, untrusted];
+  const cloud = meta.cloudTarget;
+  const entries = holders.map((id, i) => ({ id, class: i < 2 ? "trusted" : "untrusted" }));
+  const items = entries.map(({ id, class: kind }, i) => ({
+    class: kind,
+    target: id,
+    observer: id,
+    observedUnix: issued - i,
+    reportDigest: String(i + 1).repeat(64),
+    state: kind === "trusted" ? "COMPLETE" : "REPORTED_COMPLETE",
+    ...(i === 1
+      ? { verification: "DECRYPTED", verifiedUnix: issued - 3 }
+      : { verification: "NONE" }),
+  }));
+  items.push({
+    ...items[0],
+    class: "external",
+    target: cloud,
+    verification: "CIPHERTEXT",
+    verifiedUnix: issued - 5,
+    expiresUnix,
+  });
+  const data = offered.map((node, i) => {
+    const binding = {
+      tenant,
+      node,
+      domain,
+      repository: "f".repeat(64),
+      writerEpoch: 2,
+      configurationRevision: 7 + i,
+      configurationDigest: (i ? "d" : "c").repeat(64),
+    };
+    const url = nodes + "/" + node + "/domains/" + domain;
+    return {
+      url,
+      coverageURL: url + "/generations/" + generation + "/coverage",
+      policy: {
+        ...binding,
+        format: "outpost-management-domain-policy-1",
+        configurationState: "ACTIVE",
+        transferState: "ACTIVE",
+        expiresUnix,
+        offlineUntilUnix: expiresUnix,
+        capabilities: [
+          { kinds: ["restore"], expiresUnix, authority: Buffer.from(node).toString("base64") },
+        ],
+        nodes: entries,
+        sources: [],
+        targets: [{ id: cloud, kind: "s3", maxObjectBytes: 4194304 }],
+        placement: {
+          domain,
+          holders,
+          transit: [],
+          targets: [cloud],
+          allowedClasses: ["trusted", "untrusted"],
+          edges: [],
+          cloudEdges: [{ node: meta.node, target: cloud }],
+        },
+      },
+      report: {
+        format: "outpost-management-report-view-5",
+        tenant,
+        node,
+        domain,
+        sequence: 17,
+        configurationRevision: binding.configurationRevision,
+        state: "CURRENT",
+        documentDigest: items[i].reportDigest,
+        observedUnix: items[i].observedUnix,
+        inventoryState: "OBSERVED",
+        externalState: "OBSERVED",
+        jobs: [],
+        generations: [
+          {
+            target: node,
+            generation,
+            sequence: 4,
+            status: "COMPLETE",
+            verification: items[i].verification,
+            verifiedUnix: items[i].verifiedUnix ?? 0,
+            restoreVerifiedUnix: 0,
+            createdUnix: issued - 30,
+            objects: 9,
+            pinned: false,
+          },
+        ],
+      },
+      coverage: {
+        ...binding,
+        format: "outpost-management-generation-coverage-1",
+        generation,
+        confirmed: 3,
+        assigned: 4,
+        registryRevision: 20,
+        evaluatedUnix: issued,
+        items,
+      },
+    };
+  });
+  const writes = [],
+    reads = [];
+  view.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(request.method());
+  });
+  await view.route("**/api/v1/**", (route) => {
+    const request = route.request(),
+      url = request.url();
+    if (request.method() !== "GET") return route.abort("blockedbyclient");
+    if (url.endsWith("/report-pull")) return route.fulfill({ status: 404, json: unavailableError });
+    reads.push(url);
+    if (url === sessionURL) return route.continue();
+    if (url === nodes + "?limit=32")
+      return route.fulfill({
+        json: {
+          format: "outpost-management-nodes-1",
+          revision: 20,
+          items: offered.map((node) => ({
+            node,
+            tenant,
+            domains: [meta.otherDomain, domain],
+            class: "trusted",
+            revoked: false,
+          })),
+        },
+      });
+    for (const entry of data) {
+      if (url === entry.coverageURL) return route.fulfill({ json: entry.coverage });
+      if (url === entry.url + "/report") return route.fulfill({ json: entry.report });
+      if (url === entry.url + "/policy") return route.fulfill({ json: entry.policy });
+    }
+    return route.abort("blockedbyclient");
+  });
+  const principal = await readStartupSession(view, meta.url);
+  assert.deepEqual(principal.roles, ["owner"]);
+  const field = (id) => view.locator("#" + id);
+  await field("node").selectOption(meta.node);
+  await field("domain").selectOption(domain);
+  await field("generation-coverage").waitFor();
+  const choices = view.locator("#coverage-results tbody button");
+  const list = async () => {
+    await field("coverage-generation").clear();
+    await field("coverage-generation").fill(generation);
+    await field("coverage-check").press("Enter");
+    await choices.first().waitFor();
+    assert.equal(await choices.count(), 2);
+  };
+  const preview = async (index, whole, selected = generation) => {
+    await field("preset").fill(meta.preset);
+    if (whole) await field("restore-whole").check();
+    else await field("versions").fill("5".repeat(64));
+    await view.locator("#command-form button[type=submit]").press("Enter");
+    await field("command-review").waitFor();
+    const draft = JSON.parse(await field("command-summary").textContent());
+    assert.equal(draft.node, offered[index]);
+    assert.equal(draft.expectedConfigurationRevision, data[index].policy.configurationRevision);
+    assert.equal(draft.tenant, tenant);
+    assert.equal(draft.domain, domain);
+    assert.equal(draft.kind, "restore");
+    assert.equal(draft.generation, selected);
+    assert.equal(draft.preset, meta.preset);
+    assert.deepEqual(draft.versions, whole ? undefined : ["5".repeat(64)]);
+  };
+  const cleared = async () => {
+    assert(await field("command-review").isHidden());
+    assert.equal(await field("command-summary").textContent(), "");
+    for (const id of ["preset", "versions"]) assert.equal(await field(id).inputValue(), "");
+    assert(!(await field("restore-whole").isChecked()));
+    assert.deepEqual(writes, []);
+  };
+  await field("kind").selectOption("restore");
+  const previous = "6".repeat(64);
+  await field("generation").fill(previous);
+  await preview(0, false, previous);
+  let anchor = 0;
+  for (const locale of ["en", "ru"]) {
+    const ru = locale === "ru";
+    await field("language").selectOption(locale);
+    for (const index of [anchor, 1 - anchor]) {
+      await list();
+      const label = ru
+        ? "Подготовить восстановление с этой ноды, строка "
+        : "Prepare restore from this node, row ";
+      const use = view.getByRole("button", { name: label + (index + 1), exact: true });
+      await view.locator("#coverage-results .table-wrap").focus();
+      for (let i = 0; i <= index; i++) await view.keyboard.press("Tab");
+      assert(await use.evaluate((button) => button === document.activeElement));
+      const before = reads.length;
+      await view.keyboard.press("Enter");
+      await view.locator("#preset:focus").waitFor();
+      assert.deepEqual(reads.slice(before), [
+        sessionURL,
+        data[index].url + "/policy",
+        data[index].url + "/report",
+        data[anchor].coverageURL,
+      ]);
+      assert.equal(await field("node").inputValue(), offered[index]);
+      assert.equal(await field("scope-node").inputValue(), offered[index]);
+      assert.equal(await field("domain").inputValue(), domain);
+      assert.equal(await field("kind").inputValue(), "restore");
+      assert.equal(await field("generation").inputValue(), generation);
+      await cleared();
+      await preview(index, anchor === index);
+      anchor = index;
+    }
+  }
+  await field("language").selectOption("en");
+  const target = data[1];
+  const expired = { ...target.policy.capabilities[0], expiresUnix: issued - 1 };
+  const changed = "The copy or its report changed";
+  const withdrawn = structuredClone(data[0].coverage);
+  withdrawn.confirmed--;
+  withdrawn.items[1].state = "CORRUPT";
+  withdrawn.items[1].verification = "NONE";
+  delete withdrawn.items[1].verifiedUnix;
+  for (const [url, reply, message] of [
+    [target.url + "/policy", { json: { ...target.policy, capabilities: [] } }, "Access denied"],
+    [
+      target.url + "/policy",
+      { json: { ...target.policy, capabilities: [expired] } },
+      "Access denied",
+    ],
+    [
+      target.url + "/report",
+      { status: 503, json: unavailableError },
+      "Requested data is unavailable",
+    ],
+    [
+      target.url + "/report",
+      { json: { ...target.report, documentDigest: "9".repeat(64) } },
+      changed,
+    ],
+    [target.url + "/report", { json: { ...target.report, state: "STALE" } }, changed],
+    [target.url + "/policy", { json: { ...target.policy, writerEpoch: 3 } }, changed],
+    [data[0].coverageURL, { json: withdrawn }, changed],
+  ]) {
+    await list();
+    await view.route(url, (route) => route.fulfill(reply), { times: 1 });
+    await choices.nth(1).press("Enter");
+    await view.locator("#coverage-check:focus").waitFor();
+    await contains(view, '#notice[data-level="error"]', message);
+    await contains(view, "#coverage-summary", message);
+    assert.equal(await choices.count(), 0);
+    assert.equal(await field("node").inputValue(), meta.node);
+    assert.equal(await field("generation").inputValue(), "");
+    await cleared();
+  }
+  // A late reply cannot select the original domain after the user cleared it.
+  await list();
+  const gate = Promise.withResolvers();
+  const reportURL = target.url + "/report";
+  await view.route(
+    reportURL,
+    async (route) => {
+      await gate.promise;
+      try {
+        await route.fulfill({ json: target.report });
+      } catch {
+        // The scope change can abort this request before the route is released.
+      }
+    },
+    { times: 1 },
+  );
+  try {
+    const requested = view.waitForRequest(reportURL);
+    await choices.nth(1).press("Enter");
+    const pending = await requested;
+    const canceled = view.waitForEvent("requestfailed", {
+      predicate: (request) => request === pending,
+      timeout: 5000,
+    });
+    await field("domain").selectOption("");
+    gate.resolve();
+    await canceled;
+  } finally {
+    gate.resolve();
+  }
+  assert.equal(await field("domain").inputValue(), "");
+  assert.equal(await field("node").inputValue(), meta.node);
+  await cleared();
+  await field("domain").selectOption(domain);
+  await field("generation-coverage").waitFor();
+  await list();
+  await view.route(
+    sessionURL,
+    (route) => route.fulfill({ json: { ...principal, roles: ["recovery"] } }),
+    { times: 1 },
+  );
+  await choices.nth(1).press("Enter");
+  await contains(view, '#notice[data-level="error"]', "Access denied");
+  assert(await field("generation-coverage").isHidden());
+  assert.equal(await field("node").inputValue(), meta.node);
+  await cleared();
+}
+
 async function checkExternalHistory(view, meta, domainURL) {
   await view.goto(meta.url);
   const url = domainURL + "/report";
@@ -3647,6 +3952,16 @@ try {
     } finally {
       page.off("request", count);
       await page.locator("#language").selectOption("en");
+    }
+  });
+  await test("owner prepares restore from a rechecked trusted generation holder without sending commands", async () => {
+    const isolated = await context("owner", { viewport: { width: 375, height: 800 } });
+    try {
+      const view = await isolated.newPage();
+      observePage(view);
+      await checkRestoreHolder(view, meta);
+    } finally {
+      await isolated.close();
     }
   });
   await test("320px reflow and 200 percent text size retain operable controls", async () => {

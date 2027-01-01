@@ -150,6 +150,11 @@ const words = {
     coverageAge: "Age at evaluation (s)",
     reportDigest: "Report digest",
     coverageInvalid: "Could not match this result to the generation and policy. Refresh and retry.",
+    prepareHolder: "Prepare restore from this node",
+    holderMissing: "Load more nodes or reload the page before choosing this copy.",
+    holderChanged: "The copy or its report changed. Check copies again before choosing a source.",
+    holderReady:
+      "Check the node and generation, then choose a local preset and restore scope. No command was sent.",
     copyConfirmed: "Confirmed",
     copyIncomplete: "Incomplete",
     copyCorrupt: "Corrupt",
@@ -669,6 +674,11 @@ const words = {
     reportDigest: "Хеш отчёта",
     coverageInvalid:
       "Ответ не соответствует поколению или политике. Обновите данные и повторите проверку.",
+    prepareHolder: "Подготовить восстановление с этой ноды",
+    holderMissing: "Загрузите ещё ноды или обновите страницу перед выбором этой копии.",
+    holderChanged: "Копия или отчёт изменились. Проверьте копии заново перед выбором источника.",
+    holderReady:
+      "Проверьте ноду и поколение, затем укажите локальный профиль и состав восстановления. Команда не отправлена.",
     copyConfirmed: "Подтверждена",
     copyIncomplete: "Неполная",
     copyCorrupt: "Повреждена",
@@ -1309,7 +1319,9 @@ async function currentAuthority(record, signal) {
   renderOperations();
   if (!recordAllowed(record)) throw new Error("DENIED");
   if (
-    ["config", "report-pull", "source-schedule", "retention-step"].includes(record.type) &&
+    ["config", "report-pull", "source-schedule", "retention-step", "restore-holder"].includes(
+      record.type,
+    ) &&
     !session.roles.includes("owner")
   )
     throw new Error("DENIED");
@@ -1725,16 +1737,16 @@ async function loadNodes(more = false, oldNode = $("node").value) {
     showError(e);
   }
 }
-async function selectNode() {
+async function selectNode(domain = "", prepared = null) {
   resetView();
   const n = state.nodes.find((v) => v.node === $("node").value);
   const domains = n?.domains.filter((v) => ID.test(v)) || [];
   options(
     "domain",
     domains.map((v) => [v, v]),
-    domains.length === 1 ? domains[0] : "",
+    domain || (domains.length === 1 ? domains[0] : ""),
   );
-  if ($("domain").value) await loadDomain();
+  if ($("domain").value) await loadDomain(null, prepared);
   else notice("selectScope");
 }
 const pullPhases = {
@@ -2533,7 +2545,7 @@ function renderPeerCapacity(container, grid, start) {
   container.append(panel);
 }
 
-function checkReport(r, s) {
+function checkReport(r, s, policy = state.policy) {
   if (
     r.node !== s.node ||
     r.domain !== s.domain ||
@@ -2553,10 +2565,25 @@ function checkReport(r, s) {
     throw new Error("INVALID");
   // The policy and report are separate reads. A policy change between them
   // can only downgrade a view, never turn historical evidence into current.
-  if (r.format === historyView && r.state === "CURRENT" && !historyMatchesPolicy(r, state.policy))
+  if (r.format === historyView && r.state === "CURRENT" && !historyMatchesPolicy(r, policy))
     r.state = "STALE";
 }
-async function loadDomain(pull = null) {
+async function readDomainPolicy(s, signal) {
+  const p = await api(`${domainPath(s)}/policy`, { signal });
+  if (
+    p.format !== "outpost-management-domain-policy-1" ||
+    p.node !== s.node ||
+    p.domain !== s.domain ||
+    p.tenant !== s.tenant ||
+    !Array.isArray(p.capabilities) ||
+    !Array.isArray(p.nodes) ||
+    !Array.isArray(p.sources) ||
+    !Array.isArray(p.targets)
+  )
+    throw new Error("INVALID");
+  return p;
+}
+async function loadDomain(pull = null, prepared = null) {
   if (!ID.test($("node").value) || !ID.test($("domain").value)) {
     notice("selectScope");
     return;
@@ -2591,19 +2618,8 @@ async function loadDomain(pull = null) {
   notice("loading");
   let error = null;
   try {
-    const p = await api(`${domainPath(s)}/policy`, { signal });
+    const p = prepared?.policy ?? (await readDomainPolicy(s, signal));
     if (epoch !== state.epoch || key !== scopeKey()) return;
-    if (
-      p.format !== "outpost-management-domain-policy-1" ||
-      p.node !== s.node ||
-      p.domain !== s.domain ||
-      p.tenant !== s.tenant ||
-      !Array.isArray(p.capabilities) ||
-      !Array.isArray(p.nodes) ||
-      !Array.isArray(p.sources) ||
-      !Array.isArray(p.targets)
-    )
-      throw new Error("INVALID");
     if (
       state.policy?.configurationRevision !== p.configurationRevision ||
       state.policy?.configurationDigest !== p.configurationDigest
@@ -2619,7 +2635,7 @@ async function loadDomain(pull = null) {
     error = e;
   }
   try {
-    const r = await api(`${domainPath(s)}/report`, { signal });
+    const r = prepared?.report ?? (await api(`${domainPath(s)}/report`, { signal }));
     if (epoch !== state.epoch || key !== scopeKey()) return;
     checkReport(r, s);
     rememberControlReport(r);
@@ -2911,6 +2927,161 @@ function clearCoverage() {
   $("coverage-check").removeAttribute("aria-disabled");
 }
 
+function restoreHolder(item) {
+  return item.class === "trusted" && item.state === "COMPLETE" && item.observer === item.target;
+}
+
+function holderGrant(policy) {
+  const grant = commandCapability(policy, "restore");
+  return (
+    policy.transferState === "ACTIVE" &&
+    domainDeadline(policy) > Math.floor(Date.now() / 1000) + 5 &&
+    Array.isArray(grant?.kinds) &&
+    typeof grant.authority === "string" &&
+    grant.authority.trim().length > 0 &&
+    coverageTime(grant.expiresUnix) &&
+    grant.expiresUnix <= domainDeadline(policy)
+  );
+}
+
+// Coverage describes copies, not command authority. Read the selected node's
+// own policy and report before changing scope. Only the generation travels.
+async function prepareHolder(current, item) {
+  const { data, controller } = current;
+  const { generation, tenant, domain } = data;
+  const anchor = state.policy;
+  const actor = state.session?.actor;
+  const live = () =>
+    state.coverage === current &&
+    state.policy === anchor &&
+    state.session?.actor === actor &&
+    ownsReports(data) &&
+    samePullScope(data, scope()) &&
+    $("coverage-generation").value === generation;
+  if (!live() || current.selecting || state.busy || !restoreHolder(item)) return;
+  invalidateCommand();
+  state.newAfter = null;
+  $("command-summary").textContent = "";
+  clearRecoveryList();
+  for (const id of ["kind", "generation", "preset", "versions"]) $(id).value = "";
+  commandFields();
+  const target = { tenant, node: item.target, domain };
+  const node = state.nodes.find((n) => n.node === target.node);
+  if (!node) {
+    notice("holderMissing", "error");
+    if (!$("nodes-more").hidden) $("nodes-more").focus();
+    return;
+  }
+  if (
+    node.tenant !== tenant ||
+    node.class !== "trusted" ||
+    node.revoked !== false ||
+    !node.domains.includes(domain)
+  ) {
+    notice("denied", "error");
+    return;
+  }
+  const edit = state.edit;
+  const ready = () => live() && edit === state.edit && !state.command && !state.busy;
+  const { signal } = controller;
+  current.selecting = true;
+  $("coverage-summary").textContent = tr("loading");
+  for (const action of $("coverage-results").querySelectorAll('button[data-i18n="prepareHolder"]'))
+    action.setAttribute("aria-disabled", "true");
+  try {
+    await currentAuthority({ ...target, type: "restore-holder", accessDomains: [domain] }, signal);
+    if (!ready()) return;
+    const policy = await readDomainPolicy(target, signal);
+    if (!ready()) return;
+    if (!holderGrant(policy)) throw new Error("DENIED");
+    const report = await api(`${domainPath(target)}/report`, { signal });
+    if (!ready()) return;
+    checkReport(report, target, policy);
+    const fresh = await api(`${domainPath(data)}/generations/${generation}/coverage`, { signal });
+    if (!ready()) return;
+    const copies = report.generations.filter(
+      (g) => g.target === target.node && g.generation === generation,
+    );
+    if (
+      !validCoverage(fresh, anchor, generation) ||
+      fresh.registryRevision < data.registryRevision ||
+      fresh.evaluatedUnix < data.evaluatedUnix ||
+      !fresh.items.some(
+        (row) =>
+          restoreHolder(row) &&
+          row.target === target.node &&
+          row.reportDigest === item.reportDigest &&
+          row.observedUnix === item.observedUnix &&
+          row.verification === item.verification &&
+          row.verifiedUnix === item.verifiedUnix,
+      ) ||
+      policy.repository !== data.repository ||
+      policy.writerEpoch !== data.writerEpoch ||
+      policy.placement?.domain !== domain ||
+      !Array.isArray(policy.placement.allowedClasses) ||
+      !coverageID(policy.configurationDigest) ||
+      (target.node === data.node &&
+        (policy.configurationDigest !== data.configurationDigest ||
+          policy.configurationRevision !== data.configurationRevision)) ||
+      !assignedCopyObservation(report, policy, null) ||
+      !positiveInteger(report.sequence) ||
+      report.documentDigest !== item.reportDigest ||
+      report.observedUnix !== item.observedUnix ||
+      copies.length !== 1 ||
+      !positiveInteger(copies[0].sequence) ||
+      copies[0].status !== "COMPLETE" ||
+      copies[0].metadataState ||
+      copies[0].verification !== item.verification ||
+      copies[0].verifiedUnix !== (item.verifiedUnix ?? 0)
+    )
+      throw new Error("HOLDER_CHANGED");
+    if (!holderGrant(policy)) throw new Error("DENIED");
+    const prepared = { policy, report };
+    $("node").value = target.node;
+    syncScopeID("node");
+    const loading =
+      target.node === data.node ? loadDomain(null, prepared) : selectNode(domain, prepared);
+    const epoch = state.epoch;
+    await loading;
+    if (
+      state.epoch !== epoch ||
+      state.session?.actor !== actor ||
+      !ownsReports(target) ||
+      !samePullScope(target, scope()) ||
+      state.policy !== policy ||
+      state.report !== report ||
+      state.reportIssue ||
+      commandsBlocked() ||
+      !holderGrant(policy)
+    )
+      return;
+    $("kind").value = "restore";
+    $("generation").value = generation;
+    commandFields();
+    notice("holderReady");
+    $("preset").focus();
+  } catch (e) {
+    if (!ready()) {
+      if (e.message === "DENIED" && samePullScope(data, scope()) && !ownsReports(data)) {
+        notice("denied", "error");
+        $("refresh").focus();
+      }
+      return;
+    }
+    if (e.message === "HOLDER_CHANGED") notice("holderChanged", "error");
+    else showError(e);
+    current.error = state.noticeKey;
+    current.data = null;
+    $("coverage-results").replaceChildren();
+    $("coverage-check").focus();
+  } finally {
+    if (live()) {
+      current.selecting = false;
+      renderCoverage();
+    }
+  }
+}
+
 function renderCoverage() {
   const form = $("generation-coverage");
   // The standalone review page has no registry and must never offer a live lookup.
@@ -2928,7 +3099,9 @@ function renderCoverage() {
     return;
   }
   const count = `${tr("confirmedCopies")} ${data.confirmed}/${data.assigned}`;
-  summary.textContent = `${count} · ${tr("evaluated")} ${date(data.evaluatedUnix)}`;
+  summary.textContent = current.selecting
+    ? tr("loading")
+    : `${count} · ${tr("evaluated")} ${date(data.evaluatedUnix)}`;
   const results = $("coverage-results");
   const page = parseInt(results.querySelector(".table-wrap")?.dataset.page, 10) || 1;
   results.replaceChildren();
@@ -2952,8 +3125,9 @@ function renderCoverage() {
       "expires",
       "coverageAge",
       "reportDigest",
+      "source",
     ],
-    data.items.map((item) => {
+    data.items.map((item, index) => {
       const time = item.verifiedUnix ?? item.observedUnix;
       return [
         item.target,
@@ -2966,6 +3140,13 @@ function renderCoverage() {
         date(item.expiresUnix),
         time ? data.evaluatedUnix - time : null,
         item.reportDigest,
+        () => {
+          if (!restoreHolder(item)) return el("span", "-");
+          const action = button("prepareHolder", () => prepareHolder(current, item));
+          action.setAttribute("aria-label", rowLabel("prepareHolder", index));
+          action.disabled = !!current.selecting;
+          return action;
+        },
       ];
     }),
     (page - 1) * 50,
@@ -3500,10 +3681,9 @@ function verifiedRestoreProjection(report, proof) {
   }
   return results;
 }
-function assignedCopyObservation(report) {
-  const p = state.policy;
+function assignedCopyObservation(report, p = state.policy, issue = state.reportIssue) {
   if (
-    state.reportIssue ||
+    issue ||
     report.state !== "CURRENT" ||
     report.inventoryState !== "OBSERVED" ||
     !p ||
@@ -5734,6 +5914,7 @@ $("restore-picker").addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("pagehide", () => {
+  clearCoverage();
   clearRestoreControl();
   clearRecoveryList();
   invalidateCommand();
