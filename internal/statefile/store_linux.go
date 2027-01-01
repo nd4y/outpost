@@ -67,6 +67,22 @@ func (s *Store) Close() error { return s.root.Close() }
 func nameOK(name string) bool {
 	return len(name) > 0 && len(name) <= 128 && !strings.ContainsAny(name, "/\\\x00") && name != "." && name != ".." && !strings.HasPrefix(name, ".tmp-") && name != ".lock"
 }
+
+// IsWriteTemporary recognizes the private staging files that an interrupted
+// Write can leave before rename. They remain part of disk usage, never state.
+func (s *Store) IsWriteTemporary(name string) bool {
+	suffix, ok := strings.CutPrefix(name, ".tmp-")
+	if !ok || len(suffix) != 32 || strings.Trim(suffix, "0123456789abcdef") != "" {
+		return false
+	}
+	i, err := s.root.Lstat(name)
+	if err != nil || !i.Mode().IsRegular() || i.Mode()&^os.FileMode(0600) != 0 || i.Size() > int64(s.limit) {
+		return false
+	}
+	stat, ok := i.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink == 1 && int(stat.Uid) == os.Geteuid()
+}
+
 func (s *Store) Read(name string) ([]byte, error) {
 	if !nameOK(name) {
 		return nil, ErrInvalid

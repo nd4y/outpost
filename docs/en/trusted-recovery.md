@@ -29,6 +29,23 @@ Short isolated checks cover actual restored bytes after source/cache loss, keyle
 
 The [owner recovery package](owner-recovery-package.md) keeps read-only decryption material, original checkpoint age and selected offline tools in private owner storage. Export, digest-anchored inspection and atomic extraction leave signing authority out of the package. Selected-file and complete-replica recovery have separate small process checks; key lifecycle and full-scale acceptance remain open.
 
+## Add recovery presets
+
+When a new domain or key epoch needs a restore destination, the trusted operator can extend the existing profile. Finish or stop outstanding restores, settle reservations and stop every executor using this output first. Keep a consistent private backup of the current profile, journal and output. A reader from before this feature cannot follow the updated journal.
+
+Copy the current private profile. Append one or more entries to `presets`, up to 64 total. Keep all earlier entries in order, including their IDs and owner file paths. Use a fresh ID and a new combination of domain, repository and epoch. Do not share an owner file across domains. The node, output directory, volume identity and resource limits must stay the same. Supply both profiles as private regular files at clean absolute paths.
+
+```sh
+outpost recovery-append-presets --input /private/current.json --next /private/expanded.json
+outpost trusted-worker-run --bootstrap /private/worker.json --input /private/expanded.json
+```
+
+The first command validates local bindings, free space and the terminal operation history under the output admission lock. A pending reservation, an unfinished restore, a changed volume or a damaged record blocks the transition. A single atomic replacement of `.operations/profile.json` commits `outpost-recovery-profile-history-1`. The private document stays in `outpost-trusted-recovery-1` format. An existing journal stays readable without rewriting until an explicit append.
+
+Save the `outpost-recovery-preset-append-1` receipt. It identifies the node, both profile digests, operation, commit time and counts, without owner paths or keys. After a lost reply repeat the same pair of profiles. If this is the latest transition, it returns the same receipt. Overlapping requests for that same change also return the original receipt. A competing successor is refused. A private regular file left in the reserved write namespace by a crash before rename still counts against local limits and cannot become an operation. Unrecognized entries block the transition. Point the stopped service at the expanded profile before starting it again. The old profile no longer admits work. Earlier complete or stopped operations remain bound to their original request, profile and record digests. A duplicate operation cannot select a new key. This action neither issues restore authority nor reads, copies or retires a key. Verify each new key and its data through a separate restore.
+
+To roll back, stop the executor and recover the consistent pre-change set only after accounting for later results. Replacing just the profile file or reinitializing the directory can strand the history.
+
 ## Pause one restore
 
 Upgrade every management reader, command poller and executor that shares the worker directory before enabling this feature. [Check the version lists](release-notes.md) and retain a consistent rollback snapshot of the registry and worker state first. Set `"enableRestoreControl": true` in the shared private worker bootstrap. It defaults to off. This setting affects newly admitted restores only. Leaving it out later does not remove a pending hold or make the queue readable by an earlier release.

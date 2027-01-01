@@ -8556,7 +8556,10 @@
         "internal/worker",
         "internal/storage",
         "cmd/outpost",
-        "scripts/external_recovery_console.py"
+        "scripts/external_recovery_console.py",
+        "internal/recovery/preset_append_linux.go",
+        "cmd/outpost/recovery_append_linux.go",
+        "internal/statefile/store_linux.go"
       ],
       "checks": [
         {
@@ -8742,6 +8745,46 @@
         {
           "path": "cmd/outpost/external_recovery_console_linux_test.go",
           "name": "TestCLIExternalRecoveryConsoleRestoresBothGenerations"
+        },
+        {
+          "path": "internal/recovery/preset_append_restore_linux_test.go",
+          "name": "TestAppendPresetsRestoresNewDomainAndRetainsHistoricalReceipt"
+        },
+        {
+          "path": "internal/recovery/preset_append_crash_linux_test.go",
+          "name": "TestPresetAppendCrashRecovery"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRefusesPendingAndUnfinishedRestore"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRejectsChangedRootsLimitsAndMappings"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRejectsCorruptHistoryAndCancellation"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRetainsExactOperationDigests"
+        },
+        {
+          "path": "cmd/outpost/recovery_append_linux_test.go",
+          "name": "TestCLIRecoveryAppendPresetsAndReplay"
+        },
+        {
+          "path": "cmd/outpost/recovery_append_linux_test.go",
+          "name": "TestCLIRecoveryAppendPresetsRejectsAmbiguousInput"
+        },
+        {
+          "path": "internal/recovery/preset_append_overlap_linux_test.go",
+          "name": "TestPresetAppendOverlapReturnsOriginalReceiptAndRejectsRival"
+        },
+        {
+          "path": "internal/recovery/preset_append_overlap_linux_test.go",
+          "name": "TestPresetAppendDistinguishesStatefileTemporaryFromUnknownEntries"
         }
       ],
       "acceptance": ["AT-13"],
@@ -9019,7 +9062,9 @@
         "scripts/external_recovery_state.py",
         "internal/management/ui/app.js",
         "cmd/outpost/restore_progress_linux.go",
-        "scripts/recovery_child.py"
+        "scripts/recovery_child.py",
+        "internal/recovery/preset_append_linux.go",
+        "cmd/outpost/recovery_append_linux.go"
       ],
       "checks": [
         {
@@ -9541,6 +9586,18 @@
         {
           "path": "scripts/test_external_recovery_console.py",
           "name": "test_stop_requires_cancel_evidence_before_a_new_cloud_request"
+        },
+        {
+          "path": "internal/recovery/preset_append_restore_linux_test.go",
+          "name": "TestAppendPresetsRestoresNewDomainAndRetainsHistoricalReceipt"
+        },
+        {
+          "path": "cmd/outpost/recovery_append_linux_test.go",
+          "name": "TestCLIRecoveryAppendPresetsAndReplay"
+        },
+        {
+          "path": "cmd/outpost/recovery_append_linux_test.go",
+          "name": "TestCLIRecoveryAppendPresetsRejectsAmbiguousInput"
         }
       ],
       "acceptance": ["AT-24"],
@@ -15646,7 +15703,9 @@
         "internal/recoverybundle",
         "internal/worker",
         "internal/storage",
-        "cmd/outpost"
+        "cmd/outpost",
+        "internal/recovery/preset_append_linux.go",
+        "internal/statefile/store_linux.go"
       ],
       "checks": [
         {
@@ -15748,10 +15807,42 @@
         {
           "path": "internal/upload/scale_linux_test.go",
           "name": "TestFullGenerationExternalScale"
+        },
+        {
+          "path": "internal/recovery/preset_append_restore_linux_test.go",
+          "name": "TestAppendPresetsRestoresNewDomainAndRetainsHistoricalReceipt"
+        },
+        {
+          "path": "internal/recovery/preset_append_crash_linux_test.go",
+          "name": "TestPresetAppendCrashRecovery"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRefusesPendingAndUnfinishedRestore"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRejectsChangedRootsLimitsAndMappings"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRejectsCorruptHistoryAndCancellation"
+        },
+        {
+          "path": "internal/recovery/preset_append_linux_test.go",
+          "name": "TestAppendPresetsRetainsExactOperationDigests"
+        },
+        {
+          "path": "internal/recovery/preset_append_overlap_linux_test.go",
+          "name": "TestPresetAppendOverlapReturnsOriginalReceiptAndRejectsRival"
+        },
+        {
+          "path": "internal/recovery/preset_append_overlap_linux_test.go",
+          "name": "TestPresetAppendDistinguishesStatefileTemporaryFromUnknownEntries"
         }
       ],
       "acceptance": ["AT-04", "AT-05", "AT-12", "AT-24", "AT-25"],
-      "remaining": "Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open. Focused current-source multipart-last-part, equal-size part reorder, descriptor trailing-data and no-output refusals plus both exported-kit marker scans have a separate bounded receipt in docs/filekit-negative-evidence.json. This does not promote the full acceptance scenario or physical placement/full100GiB admission. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
+      "remaining": "A local append preserves the original binding of terminal restore operations. Proving key availability, rotation, key retirement and independent recovery remains separate. Recovery-key lifecycle, output profile migration/retention, unavailable-domain cleanup, cloud/media repair and admitted-scale restore acceptance. The original physical100GiB catalog timeout is retained in docs/catalog-publication-evidence.json: its exact35-object/263980668-byte first batch was durable without a verification checkpoint. The default batch is now8MiB with unchanged30s source RPC/closure/authority checks. Ordinary48-test regressions, a deterministic cancellation-bound race control and184.99s physical128MiB old/new recovery pass, including fresh immutable-only independently selected CLI consumers. Full corrected100GiB acceptance remains open. Focused current-source multipart-last-part, equal-size part reorder, descriptor trailing-data and no-output refusals plus both exported-kit marker scans have a separate bounded receipt in docs/filekit-negative-evidence.json. This does not promote the full acceptance scenario or physical placement/full100GiB admission. The existing source-renewal current/previous CLI case now has a fresh bounded HDD receipt in docs/source-renewal-cli-evidence.json after later renewal changes. Native CI explicitly supplies both executables on each architecture; its execution/publication remains separately attested. This does not close full100GiB, installation or oldest-supported-release admission."
     },
     {
       "id": "REQ-47",

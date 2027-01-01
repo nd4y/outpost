@@ -75,13 +75,15 @@ type operation struct {
 	Digest         string   `json:"digest"`
 }
 type Executor struct {
-	profile   Profile
-	scope     string
-	root      *os.Root
-	admission *Admission
-	journal   *statefile.Store
-	presets   map[string]Preset
-	Fault     func(string) error
+	profile       Profile
+	profileDigest string
+	history       map[string]priorOperation
+	scope         string
+	root          *os.Root
+	admission     *Admission
+	journal       *statefile.Store
+	presets       map[string]Preset
+	Fault         func(string) error
 }
 
 var ErrStopped = errors.New("recovery operation stopped")
@@ -111,18 +113,10 @@ func (r Receipt) Validate() error {
 func digest(v any) string { b, _ := json.Marshal(v); return storage.Hash(b) }
 
 func OpenExecutor(ctx context.Context, p Profile, initialize bool) (*Executor, error) {
-	if p.Format != ProfileFormat || !storage.ID(p.Node) || p.Volume.Scope != p.Node || !p.Limits.valid() || !filepath.IsAbs(p.Directory) || filepath.Clean(p.Directory) != p.Directory || len(p.Presets) == 0 || len(p.Presets) > 64 {
-		return nil, ErrInvalid
-	}
-	presets := map[string]Preset{}
-	for _, preset := range p.Presets {
-		if !storage.ID(preset.ID) || !storage.ID(preset.Domain) || !storage.ID(preset.Repository) || preset.Epoch == 0 || !filepath.IsAbs(preset.OwnerFile) || filepath.Clean(preset.OwnerFile) != preset.OwnerFile {
-			return nil, ErrInvalid
-		}
-		if _, ok := presets[preset.ID]; ok {
-			return nil, ErrInvalid
-		}
-		presets[preset.ID] = preset
+	p.Presets = append([]Preset(nil), p.Presets...)
+	presets, e := presetIndex(p)
+	if e != nil {
+		return nil, e
 	}
 	r, e := p.Volume.Open(ctx, p.Directory, initialize)
 	if e != nil {
@@ -135,7 +129,7 @@ func OpenExecutor(ctx context.Context, p Profile, initialize bool) (*Executor, e
 			x.Close()
 		}
 	}()
-	x.admission, e = OpenAdmission(ctx, r, p.Limits, initialize, x.guard)
+	x.admission, e = OpenAdmission(ctx, r, p.Limits, initialize, x.guardProfile)
 	if e != nil {
 		return nil, e
 	}
@@ -157,17 +151,12 @@ func OpenExecutor(ctx context.Context, p Profile, initialize bool) (*Executor, e
 			if e := x.journal.Write("profile.json", b); e != nil {
 				return e
 			}
-			return syncRoot(r)
+			if e := syncRoot(r); e != nil {
+				return e
+			}
 		}
-		b, e := x.journal.Read("profile.json")
-		if e != nil {
-			return e
-		}
-		var saved struct{ Format, Scope string }
-		if storage.Decode(b, &saved, 4096) != nil || saved.Format != ProfileFormat || saved.Scope != x.scope {
-			return ErrConflict
-		}
-		return nil
+		_, e := x.readLedger()
+		return e
 	})
 	if e != nil {
 		return nil, e
@@ -214,17 +203,35 @@ func (x *Executor) validate(r Request) (Preset, error) {
 func (x *Executor) load(r Request) (operation, error) {
 	var op operation
 	b, e := x.journal.Read("operation-" + r.Operation + ".json")
+	if errors.Is(e, os.ErrNotExist) {
+		if _, retained := x.history[r.Operation]; retained {
+			return op, ErrConflict
+		}
+	}
 	if e != nil {
 		return op, e
 	}
+	op, e = x.decodeOperation(b)
+	if e == nil && digest(op.Request) != digest(r) {
+		return op, ErrConflict
+	}
+	return op, e
+}
+
+func (x *Executor) decodeOperation(b []byte) (operation, error) {
+	var op operation
 	if storage.Decode(b, &op, 1<<20) != nil {
 		return op, ErrInvalid
+	}
+	r := op.Request
+	if _, e := x.validate(r); e != nil {
+		return op, e
 	}
 	hash := op.Digest
 	op.Digest = ""
 	actual := digest(op)
 	op.Digest = hash
-	if !storage.ID(hash) || hash != actual || op.Format != ProfileFormat || op.Scope != x.scope || digest(op.Request) != digest(r) || op.Attempts < 1 || op.Attempts > maxAttempts || !storage.ID(op.Stage) {
+	if !storage.ID(hash) || hash != actual || op.Format != ProfileFormat || !x.boundOperation(op) || op.Attempts < 1 || op.Attempts > maxAttempts || !storage.ID(op.Stage) {
 		return op, ErrConflict
 	}
 	if op.Phase != "WRITING" && op.Phase != "PREPARED" && op.Phase != "COMPLETE" && op.Phase != "STOPPED" {
@@ -305,7 +312,7 @@ func (x *Executor) outcome(ctx context.Context, r Request, starting bool) (*Rece
 	}
 	var out *Receipt
 	e := x.admission.state.WithLock(ctx, func() error {
-		if e := x.guard(ctx); e != nil {
+		if e := x.guardProfile(ctx); e != nil {
 			return e
 		}
 		op, e := x.load(r)

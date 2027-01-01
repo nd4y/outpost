@@ -34,7 +34,7 @@ func (x *Executor) StopWithLockDeadline(ctx context.Context, r Request, source *
 		defer cancel()
 	}
 	e = x.admission.state.WithLock(acquire, func() error {
-		if e := x.guard(ctx); e != nil {
+		if e := x.guardProfile(ctx); e != nil {
 			return e
 		}
 		op, e := x.load(r)

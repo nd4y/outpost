@@ -414,6 +414,8 @@ Require `result.configurationAccepted=true`, then repeat the status check for th
 
 After PUSH, PULL or source ingress, check the [local publication journal](peer-transfer.md#local-publication-journal) by index revision. Keep both the pending slot and historical receipts with the replica. Let this worker reconcile any interrupted publication before a downgrade.
 
+Before [adding a recovery preset](trusted-recovery.md#add-recovery-presets), settle active work and stop the trusted executor. Keep both versions of the profile and the transition receipt.
+
 ### Stop this worker
 
 Stop immediately after the authorized checks, including any receipt check below. Use the printed container ID only. The exit trap is a fallback for normal shell exit.

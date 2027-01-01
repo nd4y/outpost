@@ -198,6 +198,56 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-34", "REQ-36", "REQ-46"],
+    "internal/recovery/preset_append_restore_linux_test.go",
+    "TestAppendPresetsRestoresNewDomainAndRetainsHistoricalReceipt",
+  ],
+  [
+    ["REQ-34", "REQ-46"],
+    "internal/recovery/preset_append_crash_linux_test.go",
+    "TestPresetAppendCrashRecovery",
+  ],
+  [
+    ["REQ-34", "REQ-46"],
+    "internal/recovery/preset_append_linux_test.go",
+    "TestAppendPresetsRefusesPendingAndUnfinishedRestore",
+  ],
+  [
+    ["REQ-34", "REQ-46"],
+    "internal/recovery/preset_append_linux_test.go",
+    "TestAppendPresetsRejectsChangedRootsLimitsAndMappings",
+  ],
+  [
+    ["REQ-34", "REQ-46"],
+    "internal/recovery/preset_append_linux_test.go",
+    "TestAppendPresetsRejectsCorruptHistoryAndCancellation",
+  ],
+  [
+    ["REQ-34", "REQ-46"],
+    "internal/recovery/preset_append_linux_test.go",
+    "TestAppendPresetsRetainsExactOperationDigests",
+  ],
+  [
+    ["REQ-34", "REQ-36"],
+    "cmd/outpost/recovery_append_linux_test.go",
+    "TestCLIRecoveryAppendPresetsAndReplay",
+  ],
+  [
+    ["REQ-34", "REQ-36"],
+    "cmd/outpost/recovery_append_linux_test.go",
+    "TestCLIRecoveryAppendPresetsRejectsAmbiguousInput",
+  ],
+  [
+    ["REQ-34", "REQ-46"],
+    "internal/recovery/preset_append_overlap_linux_test.go",
+    "TestPresetAppendOverlapReturnsOriginalReceiptAndRejectsRival",
+  ],
+  [
+    ["REQ-34", "REQ-46"],
+    "internal/recovery/preset_append_overlap_linux_test.go",
+    "TestPresetAppendDistinguishesStatefileTemporaryFromUnknownEntries",
+  ],
+  [
     ["REQ-37", "REQ-43"],
     "internal/management/command_delivery_linux_test.go",
     "TestManagementCommandStageHTTPSUsesDurableReceiptAndScope",
