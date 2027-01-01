@@ -90,6 +90,8 @@ A source can pause locally while its installation receipt is still on the way to
 
 If the [browser's operation journal](docs/en/management-ui.md#pause-while-reports-are-slow) has 16 unresolved entries, it has room for one more pause. Keep the original request when retrying after a lost reply.
 
+For a PUSH repair scan, the worker checks the signed policy on disk before asking the recipient for its repair list. An old view cannot start another scan after the owner withdraws the route.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

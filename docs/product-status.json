@@ -7288,6 +7288,10 @@
         {
           "path": "internal/worker/repair_linux_test.go",
           "name": "TestAutonomousRepairBusyDiskProfile"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueProbeRejectsSupersededSignedView"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -9187,6 +9191,10 @@
         {
           "path": "internal/worker/repair_linux_test.go",
           "name": "TestAutonomousRepairBusyDiskProfile"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueProbeRejectsSupersededSignedView"
         }
       ],
       "acceptance": ["AT-13"],
@@ -14811,6 +14819,10 @@
         {
           "path": "internal/worker/registry_readiness_linux_test.go",
           "name": "TestReceiverReadinessUsesRegistryStateReservation"
+        },
+        {
+          "path": "internal/worker/repair_queue_linux_test.go",
+          "name": "TestRepairQueueProbeRejectsSupersededSignedView"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

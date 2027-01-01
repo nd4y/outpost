@@ -233,6 +233,14 @@ A journal can allocate at most 64 pages of up to 1024 records each. Each page us
 
 After migration an older binary cannot read the index. Use a reader supporting both formats or restore the complete verified snapshot offline after accounting for later accepted work. Never start a second writer on the old snapshot. No end of support for the original journal has been scheduled.
 
+PUSH repair discovery uses the same durable policy check as inventory.
+`TestRepairQueueProbeRejectsSupersededSignedView` first retrieves a repair
+list over mTLS. The owner then withdraws the route. The previous view stays
+alive, but the next probe stops before it reaches the recipient. Queue
+capacity and timeout tests start with a verified signed view and count the
+requests at the recipient. A timeout still leaves part of the attempt for
+ordinary jobs. A full queue keeps earlier receipts and paused jobs.
+
 ## Bounded verification and remaining acceptance
 
 Run `go test -count=1 ./...` and `go vet ./...` in the admitted Linux test environment. Set `TMPDIR` and `OUTPOST_TEST_ROOT` to its data volume; keep executable Go scratch separate if that volume is non-executable. Tests use temporary CA/leaf keys and real loopback TLS sockets, without real endpoints or secrets.

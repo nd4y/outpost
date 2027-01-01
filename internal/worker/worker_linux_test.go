@@ -105,7 +105,11 @@ func newFixture(t *testing.T) *fixture {
 		t.Cleanup(func() {
 			if t.Failed() {
 				s, e := w.Status(context.Background())
-				t.Logf("worker %s status %+v error %v", name, s, e)
+				phases := map[string]int{}
+				for _, job := range s.Jobs {
+					phases[job.Phase]++
+				}
+				t.Logf("worker %s revision %d jobs %d phases %v controls %d statusError=%t", name, s.Revision, len(s.Jobs), phases, s.Controls.Revision, e != nil)
 			}
 			w.Close()
 		})

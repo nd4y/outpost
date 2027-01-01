@@ -395,6 +395,19 @@ func (w *Worker) transferLimits(limits control.Limits) peer.Limits {
 	return peer.Limits{Concurrency: limits.Parallel, Timeout: time.Duration(limits.AttemptMillis) * time.Millisecond, Attempts: 2, Bodies: w.peerBodies, CheckPublication: w.checkPublication}
 }
 
+func (w *Worker) bindRequestPolicy(v *view) {
+	c := v.cfg
+	// A second process can accept a new policy while this view is still
+	// serving. A digest hit saves decoding the same signed cache for each
+	// request. The guard reads and checks durable state even on a hit.
+	v.policyAdmissions = make(map[string]func(context.Context, func(context.Context) error) error, len(c.Domains))
+	for _, domain := range c.Domains {
+		v.policyAdmissions[domain.Trust.Domain] = w.cache.DomainAdmission(domain.Trust.Domain, func(current control.Config) bool {
+			return current.Revision == c.Revision && bytes.Equal(current.Signature, c.Signature)
+		})
+	}
+}
+
 func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 	status, e := w.Status(ctx)
 	if e != nil {
@@ -421,15 +434,7 @@ func (w *Worker) start(ctx context.Context, c control.Config) (*view, error) {
 	if compileError != nil {
 		return nil, compileError
 	}
-	// A second process can accept a new policy while this view is still
-	// serving. A digest hit saves decoding the same signed cache for each
-	// request. The guard reads and checks durable state even on a hit.
-	v.policyAdmissions = make(map[string]func(context.Context, func(context.Context) error) error, len(c.Domains))
-	for _, domain := range c.Domains {
-		v.policyAdmissions[domain.Trust.Domain] = w.cache.DomainAdmission(domain.Trust.Domain, func(current control.Config) bool {
-			return current.Revision == c.Revision && bytes.Equal(current.Signature, c.Signature)
-		})
-	}
+	w.bindRequestPolicy(v)
 	v.requestGates = make(map[string]*storage.RequestGate, len(c.Targets))
 	for _, target := range c.Targets {
 		gate := w.requestGates[target.ID]

@@ -21,14 +21,16 @@ import (
 
 // Exercise the signed PUSH route and the real mTLS discovery client. Only the
 // remote repair inventory is supplied by the test.
-func repairQueueView(t *testing.T, f *fixture, rule control.Replication, needs []generation.RepairNeed, stall *atomic.Bool) *view {
+func repairQueueView(t *testing.T, f *fixture, rule control.Replication, needs []generation.RepairNeed, stall *atomic.Bool) (*view, *atomic.Int32) {
 	t.Helper()
 	trust := f.domain.Trust
 	id := rule.ID(trust)
 	raw, err := json.Marshal(repairNeedsReply{Format: repairNeedsFormat, Domain: rule.Domain, Repository: trust.Repository, Epoch: trust.Epoch, Rule: id, Needs: needs})
 	must(t, err)
+	var calls atomic.Int32
 	f.endpoint(t, func(_ http.Handler) http.Handler {
 		return http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
 			if r.Method != http.MethodGet || r.URL.Path != "/v1/"+rule.Domain+"/repair-needs" || r.Header.Get("Outpost-Replication") != id || r.Header.Get("Outpost-Required-Revision") != "1" {
 				out.WriteHeader(http.StatusForbidden)
 				return
@@ -42,12 +44,49 @@ func repairQueueView(t *testing.T, f *fixture, rule control.Replication, needs [
 		})
 	})
 	w := f.nodes[0]
-	v := domainJobView(t, w, f.replicationConfig(t, 0, 1, rule))
+	f.replicationConfig(t, 0, 1, rule)
+	// The caller's config has no signature. Bind the same verified cache
+	// entry and per-domain admission used by Worker.start before any HTTP.
+	signed, err := w.cache.CurrentNow(t.Context())
+	must(t, err)
+	v := domainJobView(t, w, signed)
+	w.bindRequestPolicy(v)
 	replica, err := generation.Open(filepath.Join(DomainDirectory(w.dir, trust), "replica"), trust, false)
 	must(t, err)
 	t.Cleanup(func() { replica.Close() })
 	v.domains = map[string]*domainState{rule.Domain: {replica: replica}}
-	return v
+	return v, &calls
+}
+
+func TestRepairQueueProbeRejectsSupersededSignedView(t *testing.T) {
+	f := newFixture(t)
+	w, ctx := f.nodes[0], t.Context()
+	rule, _ := f.rules()
+	rule.Repair = true
+	needs := []generation.RepairNeed{{Generation: f.generation, Sequence: 1, Token: storage.Hash([]byte("repair"))}}
+	v, calls := repairQueueView(t, f, rule, needs, nil)
+	probe := func(want int32, allowed bool) {
+		t.Helper()
+		got, err := w.repairNeeds(ctx, v, rule)
+		if allowed {
+			if err != nil || !reflect.DeepEqual(got, needs) {
+				t.Fatalf("current repair probe: %v", err)
+			}
+		} else if !errors.Is(err, control.ErrInactive) || len(got) != 0 {
+			t.Fatalf("retired repair probe: %v", err)
+		}
+		if calls.Load() != want {
+			t.Fatalf("repair probe reached the peer %d times, want %d", calls.Load(), want)
+		}
+	}
+	probe(1, true)
+	// The worker has not refreshed its in-memory view yet. A durable
+	// withdrawal alone must already prevent sending the next probe.
+	f.replicationConfig(t, 0, 2)
+	probe(1, false)
+	if v.ctx.Err() != nil {
+		t.Fatal("the test must exercise a live old view")
+	}
 }
 
 func TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart(t *testing.T) {
@@ -67,7 +106,7 @@ func TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart(t *testing
 		needs = append(needs, generation.RepairNeed{Generation: entry.Generation, Sequence: entry.Sequence, Token: token})
 		repairs = append(repairs, rule.RepairJob(trust, entry.Generation, token))
 	}
-	v := repairQueueView(t, f, rule, needs, nil)
+	v, calls := repairQueueView(t, f, rule, needs, nil)
 	original := rule.Job(trust, f.generation)
 	stamp := time.Now().Add(-time.Minute).Unix()
 	receipt, err := json.Marshal(peer.Receipt{Format: peer.Format, Target: rule.To, Generation: f.generation, CatalogDigest: f.generation, Operation: original.Operation, Verification: "target-full-read", ObservedUnix: stamp})
@@ -91,6 +130,9 @@ func TestRepairQueueLastSlotPreservesReceiptAndPausedJobAcrossRestart(t *testing
 	v.controls = before.Controls
 	if err := w.admitDiscovered(ctx, v, rule, entries); !errors.Is(err, ErrCapacity) {
 		t.Fatalf("overflow hidden during partial repair admission: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatal("the capacity result must follow one authorized repair probe")
 	}
 	again, err := Open(Options{Directory: w.dir, Node: w.node, Owner: w.owner, Certificate: w.cert, Roots: w.roots})
 	must(t, err)
@@ -129,7 +171,7 @@ func TestRepairQueueStalledProbeAdmitsOrdinaryThenResumes(t *testing.T) {
 	stall.Store(true)
 	token := storage.Hash([]byte("damage"))
 	needs := []generation.RepairNeed{{Generation: f.generation, Sequence: 1, Token: token}, {Generation: storage.Hash([]byte("unavailable")), Sequence: 2, Token: token}}
-	v := repairQueueView(t, f, rule, needs, &stall)
+	v, calls := repairQueueView(t, f, rule, needs, &stall)
 	entries, err := w.inventory(ctx, v, rule)
 	must(t, err)
 	attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -155,6 +197,9 @@ func TestRepairQueueStalledProbeAdmitsOrdinaryThenResumes(t *testing.T) {
 	after, err := w.Status(ctx)
 	must(t, err)
 	repair := rule.RepairJob(f.domain.Trust, f.generation, token)
+	if calls.Load() != 2 {
+		t.Fatal("the stalled probe and retry must both reach the peer")
+	}
 	if len(after.Jobs) != 2 || after.Jobs[repair.Operation].Phase != "QUEUED" || !reflect.DeepEqual(after.Jobs[original.Operation], before.Jobs[original.Operation]) {
 		t.Fatal("repair rediscovery changed ordinary work or admitted an unavailable generation")
 	}
