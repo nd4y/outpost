@@ -129,7 +129,15 @@ func TestCLIExternalRestoreReadsOnlySelectedCloudDependencies(t *testing.T) {
 				data := make([]byte, 104<<10)
 				_, err := rand.Read(data)
 				must(err)
-				must(os.WriteFile(primary, data, 0640))
+				must(os.WriteFile(primary, data, 0600))
+				// Establish the source metadata we verify on restore even when
+				// the calling process restricts new files with umask 0077.
+				must(os.Chmod(primary, 0640))
+				info, err := os.Stat(primary)
+				must(err)
+				if info.Mode().Perm() != 0640 {
+					t.Fatal("cannot prepare source permission fixture")
+				}
 				version, err := source.Backup(ctx, primary, filekit.BackupOptions{Names: []string{"private/данные", "outside-alias"}})
 				must(err)
 				checkpoint, err := generation.Seal(ctx, source, []string{version.Version, unrelated.Version}, replica, generation.Catalog{Format: generation.Format, Domain: trust.Domain, Repository: trust.Repository, Epoch: 1, Sequence: uint64(seq + 1), Parent: previous, SnapshotUnix: int64(seq + 1), Policy: 1}, signing)
