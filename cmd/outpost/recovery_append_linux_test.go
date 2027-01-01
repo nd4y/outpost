@@ -52,7 +52,9 @@ func TestCLIRecoveryAppendPresetsAndReplay(t *testing.T) {
 	result, err := run(ctx, args)
 	containerMust(t, err)
 	receipt, ok := result.(recovery.PresetAppendReceipt)
-	if !ok || receipt.Format == "" || receipt.Node != node || receipt.Added != 1 || receipt.Preserved != 1 ||
+	// Only the profile was initialized. There are no terminal recovery
+	// operations yet, even though we are keeping one existing preset.
+	if !ok || receipt.Format != recovery.PresetAppendFormat || receipt.Node != node || receipt.Added != 1 || receipt.Preserved != 0 ||
 		!storage.ID(receipt.Operation) || !storage.ID(receipt.PreviousScope) || !storage.ID(receipt.Scope) ||
 		receipt.PreviousScope == receipt.Scope || receipt.AppliedUnix <= 0 {
 		t.Fatal("invalid preset append receipt")
