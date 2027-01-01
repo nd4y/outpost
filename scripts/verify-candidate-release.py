@@ -16,7 +16,13 @@ spec = importlib.util.spec_from_file_location("outpost_distribution_verifier", P
 distribution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(distribution)
 LEGACY_FORMAT = "outpost-ci-candidate-1"
-FORMAT = "outpost-ci-candidate-2"
+WORKER_FORMAT = "outpost-ci-candidate-2"
+FORMAT = "outpost-ci-candidate-3"
+WORKER_FORMATS = (WORKER_FORMAT, FORMAT)
+SOURCE = distribution.builder.SOURCE_CONSOLE
+WEB = distribution.builder.WEB_CONSOLE
+SETUP = distribution.builder.REPORT_SETUP
+ROLES = {"roles/" + name for name in SOURCE | SETUP}
 MAX_FILES = 64
 MAX_TOTAL = 512 << 20
 MAX_DOCUMENT = 2 << 20
@@ -54,7 +60,7 @@ def candidate_document(raw, expected, selected):
         raise ValueError("wrong independently selected candidate manifest")
     d = json.loads(raw, object_pairs_hook=distribution.unique)
     if (not isinstance(d, dict) or set(d) != {"format", "state", *selected, "distributionManifestSHA256", "sbomManifestSHA256", "files"}
-            or d["format"] not in (FORMAT, LEGACY_FORMAT) or d["state"] != "DEVELOPMENT_CANDIDATE"
+            or d["format"] not in (*WORKER_FORMATS, LEGACY_FORMAT) or d["state"] != "DEVELOPMENT_CANDIDATE"
             or any(type(d[k]) is not type(v) or d[k] != v for k, v in selected.items())):
         raise ValueError("candidate provenance does not match the independent selection")
     if any(not isinstance(d[k], str) or not re.fullmatch(r"[0-9a-f]{64}", d[k]) for k in ("distributionManifestSHA256", "sbomManifestSHA256")):
@@ -63,6 +69,8 @@ def candidate_document(raw, expected, selected):
     if not isinstance(files, dict) or not 1 <= len(files) <= MAX_FILES:
         raise ValueError("invalid candidate inventory")
     materials = NOTES if d["format"] == LEGACY_FORMAT else NOTES | GUIDES | {BOOTSTRAP}
+    if d["format"] == FORMAT:
+        materials = materials | ROLES
     total = 0
     for name, item in files.items():
         if (not safe_name(name) or not (name.startswith("distribution/") or name.startswith("sbom/") or name in materials)
@@ -176,6 +184,13 @@ def verify_sbom(root, selected, manifest, expected):
     return observed
 
 
+def check_role_sources(records, manifest):
+    for name in ROLES | {BOOTSTRAP}:
+        script = "scripts/" + name.split("/")[1]
+        if records[name]["sha256"] != manifest["source"].get(script):
+            raise ValueError("role script differs from the selected build inputs")
+
+
 def verify(root, expected, selected):
     if not root.is_absolute() or root.resolve(strict=True) != root:
         raise ValueError("real absolute candidate root required")
@@ -210,8 +225,11 @@ def verify(root, expected, selected):
     allowed = {"distribution/" + x for x in manifest["files"]} | {"distribution/manifest.json", "distribution/SHA256SUMS"}
     notes = NOTES if d["format"] == LEGACY_FORMAT else NOTES | GUIDES
     allowed |= {"sbom/" + x for x in sbom_names} | notes
-    if d["format"] == FORMAT:
+    if d["format"] in WORKER_FORMATS:
         allowed.add(BOOTSTRAP)
+    if d["format"] == FORMAT:
+        allowed.update(ROLES)
+        check_role_sources(d["files"], manifest)
     if set(d["files"]) != allowed:
         raise ValueError("candidate contains files outside the publication allowlist")
     for name in notes:
@@ -223,6 +241,8 @@ def verify(root, expected, selected):
               "distributionManifestSHA256": d["distributionManifestSHA256"],
               "state": "VERIFIED_CANDIDATE_BYTES", "runtimeAcceptance": False}
     if d["format"] == FORMAT:
+        result["roleScriptSHA256"] = {name: d["files"][name]["sha256"] for name in sorted(ROLES)}
+    if d["format"] in WORKER_FORMATS:
         result["bootstrapScriptSHA256"] = d["files"][BOOTSTRAP]["sha256"]
         result["workerGuideSHA256"] = {name: d["files"][name]["sha256"] for name in sorted(GUIDES)}
     return result

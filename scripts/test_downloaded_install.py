@@ -22,6 +22,12 @@ COMMIT = "a" * 40
 ARCHIVE = b"synthetic archive bytes\x00\xff"
 PEER_JOURNAL_READERS = ["outpost-peer-1", "outpost-peer-journal-2"]
 MEMBER = "outpost-candidate-amd64.tar.gz"
+WORKER = "outpost-ci-candidate-2"
+ROLES = "outpost-ci-candidate-3"
+ROLE_FILES = {f"roles/{name}.py" for name in (
+    "source_console", "source_console_agent", "source_console_ui", "source_console_schedule",
+    "source_control", "source_dispatch", "management_socket", "management_setup", "report_setup",
+)}
 REPORT_READERS = [f"outpost-management-report-{i}" for i in range(1, 11)]
 
 
@@ -58,7 +64,7 @@ class DownloadedInstallTests(unittest.TestCase):
         self.artifact = root / "download.zip"
         self.output = root / MEMBER
 
-    def package(self, arch="amd64", members=None):
+    def package(self, arch="amd64", members=None, *, kind=WORKER):
         if members is None:
             members = [(f"outpost-candidate-{arch}.tar.gz", ARCHIVE)]
         with zipfile.ZipFile(self.artifact, "w") as archive, warnings.catch_warnings():
@@ -71,7 +77,7 @@ class DownloadedInstallTests(unittest.TestCase):
         self.artifact.chmod(0o600)
         raw = self.artifact.read_bytes()
         selection = {
-            "format": "outpost-ci-artifact-selection-1", "kind": "outpost-ci-candidate-2",
+            "format": "outpost-ci-artifact-selection-1", "kind": kind,
             "repository": "sample/outpost", "commit": COMMIT, "runId": 127, "runAttempt": 2,
             "nativeArchitecture": arch, "artifactId": 918, "artifactSHA256": sha256(raw),
             "manifestSHA256": sha256(b"manifest"), "archiveSHA256": sha256(ARCHIVE),
@@ -96,6 +102,20 @@ class DownloadedInstallTests(unittest.TestCase):
                 output = self.output.with_name(f"outpost-candidate-{arch}.tar.gz")
                 checks.unpack_download(selection, metadata, self.artifact, output)
                 self.assertEqual(output.read_bytes(), ARCHIVE)
+
+    def test_role_candidate_zip_accepts_only_the_selected_archive(self):
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                selection, metadata = self.package(arch, kind=ROLES)
+                output = self.output.with_name(f"selected-{arch}.tar.gz")
+                checks.unpack_download(selection, metadata, self.artifact, output)
+                self.assertEqual(output.read_bytes(), ARCHIVE)
+        # Roles belong inside the verified tar, never alongside it in the ZIP.
+        self.reject(*self.package(members=[(MEMBER, ARCHIVE), ("roles/source_console.py", b"extra")], kind=ROLES))
+        self.reject(*self.package(members=[(MEMBER, b"wrong bytes")], kind=ROLES))
+        for kind in ("outpost-ci-candidate-1", "outpost-ci-candidate-4"):
+            with self.subTest(kind=kind):
+                self.reject(*self.package(kind=kind))
 
     def test_rejects_mismatched_selection(self):
         selection, metadata = self.package()
@@ -139,6 +159,59 @@ class DownloadedInstallTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.reject(*self.package(members=entries))
 
+    def materials(self, selection, kind):
+        result = dict(format=kind, manifestSHA256=selection["manifestSHA256"],
+                      bootstrapScriptSHA256=sha256(b"selected script"),
+                      workerGuideSHA256={name: sha256(name.encode()) for name in checks.candidate.GUIDES})
+        if kind == ROLES:
+            result["roleScriptSHA256"] = {name: sha256(name.encode()) for name in ROLE_FILES}
+        return result
+
+    def test_worker_materials_require_matching_candidate_formats(self):
+        self.assertEqual(checks.candidate.WORKER_FORMAT, WORKER)
+        self.assertEqual(checks.candidate.FORMAT, ROLES)
+        self.assertEqual(checks.candidate.ROLES, ROLE_FILES)
+        selection, _ = self.package()
+        for kind, other in ((WORKER, ROLES), (ROLES, WORKER)):
+            selected = dict(selection, kind=kind)
+            checked = self.materials(selected, kind)
+            with self.subTest(kind=kind):
+                checks.worker_materials(selected, checked)
+                with self.assertRaises(ValueError):
+                    checks.worker_materials(selected, self.materials(selected, other))
+                for wrong in (dict(manifestSHA256=sha256(b"other manifest")),
+                              dict(bootstrapScriptSHA256=None), dict(workerGuideSHA256={})):
+                    with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                        checks.worker_materials(selected, dict(checked, **wrong))
+
+    def test_worker_materials_require_exact_role_digests(self):
+        selection, _ = self.package()
+        legacy = self.materials(selection, WORKER)
+        selected = dict(selection, kind=ROLES)
+        checked = self.materials(selected, ROLES)
+        roles = checked.pop("roleScriptSHA256")
+        for value in (None, {}, roles):
+            with self.subTest(legacy=value), self.assertRaises(ValueError):
+                checks.worker_materials(selection, dict(legacy, roleScriptSHA256=value))
+        with self.assertRaises(ValueError):
+            checks.worker_materials(selected, checked)
+
+        def reject(value):
+            with self.assertRaises(ValueError):
+                checks.worker_materials(selected, dict(checked, roleScriptSHA256=value))
+
+        for value in (None, {}, sorted(roles), {**roles, "roles/extra.py": sha256(b"extra")}):
+            with self.subTest(roles=value):
+                reject(value)
+        for name in sorted(roles):
+            remaining = {key: value for key, value in roles.items() if key != name}
+            with self.subTest(missing=name):
+                reject(remaining)
+                reject({**remaining, "roles/extra.py": roles[name]})
+            for bad in (None, True, "", "0" * 64, "a" * 63, "a" * 65, "A" * 64, "z" * 64):
+                with self.subTest(name=name, digest=bad):
+                    reject({**roles, name: bad})
+
     def selected_notes(self, selection):
         # Use the actual pair as the independent declaration. Bind the bytes to
         # a synthetic candidate inventory just as the real archive does.
@@ -151,7 +224,10 @@ class DownloadedInstallTests(unittest.TestCase):
             data = (Path(__file__).resolve().parents[1] / "docs" / name.removeprefix("notes/")).read_bytes()
             path.write_bytes(data)
             entries[name] = dict(sha256=sha256(data), bytes=len(data))
-        for name in checks.candidate.GUIDES | {checks.candidate.BOOTSTRAP}:
+        materials = checks.candidate.GUIDES | {checks.candidate.BOOTSTRAP}
+        if selection["kind"] == ROLES:
+            materials |= ROLE_FILES
+        for name in materials:
             entries[name] = dict(sha256=sha256(name.encode()), bytes=len(name))
         manifest = dict(**checks.selection_fields(selection), format=selection["kind"], state="DEVELOPMENT_CANDIDATE",
                         distributionManifestSHA256="c" * 64, sbomManifestSHA256="d" * 64, files=entries)
@@ -177,7 +253,13 @@ class DownloadedInstallTests(unittest.TestCase):
         return output.getvalue()
 
     def test_verify_only_checks_selected_download_without_native_execution(self):
-        selection, metadata = self.package("arm64")
+        self.check_verify_only(WORKER)
+
+    def test_verify_only_reports_role_digests_without_native_execution(self):
+        self.check_verify_only(ROLES)
+
+    def check_verify_only(self, kind):
+        selection, metadata = self.package("arm64", kind=kind)
         if not __debug__:
             # Optimized Python strips assertions used in distribution checks.
             # Both entry points must refuse before unpacking or execution.
@@ -199,10 +281,13 @@ class DownloadedInstallTests(unittest.TestCase):
             self.assertEqual(expected, selection["manifestSHA256"])
             self.assertEqual(selected, checks.selection_fields(selection))
             root.rename(output)
-            return dict(selected, format=selection["kind"], state="VERIFIED_CANDIDATE_BYTES",
-                        runtimeAcceptance=False, manifestSHA256=expected, distributionManifestSHA256="c" * 64,
-                        bootstrapScriptSHA256=entries[checks.candidate.BOOTSTRAP]["sha256"],
-                        workerGuideSHA256={k: entries[k]["sha256"] for k in checks.candidate.GUIDES})
+            checked = dict(selected, format=selection["kind"], state="VERIFIED_CANDIDATE_BYTES",
+                           runtimeAcceptance=False, manifestSHA256=expected, distributionManifestSHA256="c" * 64,
+                           bootstrapScriptSHA256=entries[checks.candidate.BOOTSTRAP]["sha256"],
+                           workerGuideSHA256={k: entries[k]["sha256"] for k in checks.candidate.GUIDES})
+            if kind == ROLES:
+                checked["roleScriptSHA256"] = {k: entries[k]["sha256"] for k in ROLE_FILES}
+            return checked
 
         with (mock.patch.object(checks.platform, "machine", return_value="x86_64"),
               mock.patch.object(checks.candidate, "extract", side_effect=extract)):
@@ -213,6 +298,11 @@ class DownloadedInstallTests(unittest.TestCase):
         self.assertEqual(proof["state"], "VERIFIED_CANDIDATE_BYTES")
         self.assertIs(proof["runtimeAcceptance"], False)
         self.assertEqual(proof["notesSHA256"], notes)
+        self.assertEqual(proof["format"], kind)
+        if kind == ROLES:
+            self.assertEqual(proof["roleScriptSHA256"], {k: sha256(k.encode()) for k in ROLE_FILES})
+        else:
+            self.assertNotIn("roleScriptSHA256", proof)
         for key in ("commit", "nativeArchitecture", "artifactId", "artifactSHA256", "archiveSHA256", "manifestSHA256"):
             self.assertEqual(proof[key], selection[key])
         selected = Path(proof["selectedRoot"])

@@ -2,6 +2,8 @@
 
 [Русский](README.ru.md) | [Candidate release notes](docs/en/release-notes.md)
 
+[Stage the private consoles](docs/en/worker-install.md#private-role-files) from the same verified candidate as the source CLI. Keep the web bridge, management process and source in separate roles.
+
 Outpost encrypts files at the source so you can restore an earlier version from an exported kit even when the original storage and other nodes are offline.
 
 ![Outpost encrypts data before sending copies to permitted nodes and external storage](docs/assets/architecture.svg)

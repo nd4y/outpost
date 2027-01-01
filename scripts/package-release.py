@@ -52,17 +52,20 @@ def package(root, manifest_hash, sbom, output, archive, selected):
     for name in verifier.NOTES | verifier.GUIDES:
         inputs[name] = ROOT / "docs" / name.removeprefix("notes/")
     inputs[verifier.BOOTSTRAP] = ROOT / "scripts" / "bootstrap-worker.py"
+    for name in verifier.ROLES:
+        inputs[name] = ROOT / "scripts" / name.removeprefix("roles/")
     output.mkdir(mode=0o700)
     records = {}
     for name, source in sorted(inputs.items()):
         target = output / name
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        maximum = (verifier.MAX_MATERIAL if name in verifier.NOTES | verifier.GUIDES | {verifier.BOOTSTRAP}
+        maximum = (verifier.MAX_MATERIAL if name in verifier.NOTES | verifier.GUIDES | verifier.ROLES | {verifier.BOOTSTRAP}
                    else verifier.distribution.MAX_FILE)
         with verifier.distribution.regular(source, maximum) as original, target.open("xb") as destination:
             shutil.copyfileobj(original, destination, 1 << 20)
         target.chmod(0o755 if source.name in ("outpost", "outpost-kit") else 0o644)
         records[name] = verifier.distribution.measure(target)
+    verifier.check_role_sources(records, manifest)
     candidate = {"format": verifier.FORMAT, "state": "DEVELOPMENT_CANDIDATE", **selected,
                  "distributionManifestSHA256": manifest_hash, "sbomManifestSHA256": sbom_hash, "files": records}
     raw = (json.dumps(candidate, indent=2, sort_keys=True) + "\n").encode()

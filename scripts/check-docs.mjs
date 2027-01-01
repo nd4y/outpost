@@ -147,6 +147,36 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-48", "REQ-50", "REQ-51"],
+    "scripts/check-candidate-release.py",
+    "test_role_inventory_is_strict_and_bound_to_the_candidate",
+  ],
+  [
+    ["REQ-41", "REQ-48", "REQ-51"],
+    "scripts/check-candidate-release.py",
+    "test_role_preparation_preserves_inputs_and_rejects_reuse",
+  ],
+  [
+    ["REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_role_candidate_zip_accepts_only_the_selected_archive",
+  ],
+  [
+    ["REQ-41", "REQ-50"],
+    "scripts/test_downloaded_install.py",
+    "test_worker_materials_require_matching_candidate_formats",
+  ],
+  [
+    ["REQ-48", "REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_worker_materials_require_exact_role_digests",
+  ],
+  [
+    ["REQ-51"],
+    "scripts/test_downloaded_install.py",
+    "test_verify_only_reports_role_digests_without_native_execution",
+  ],
+  [
     ["REQ-36", "REQ-37", "REQ-49", "REQ-45"],
     "cmd/outpost/restore_progress_linux_test.go",
     "TestCLIRestoreProgressSocketScope",

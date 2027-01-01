@@ -90,9 +90,33 @@ For independent recovery, retain the selected kit, the trusted version ID, a ver
 
 Pass one `--version` to `outpost-kit restore` with the ID from the trusted receipt. An empty value or a second version flag stops the command before it opens the key or store. The command creates no restore directory. To recover two versions, use separate commands and separate destinations.
 
+## Private role files
+
+A trusted Linux host can run the management service, web bridge and source separately. Keep the management credentials, web client identity and source grant in separate mounts. Use the existing verified worker image with `management-run` for management. The UI assets are embedded in that binary. The web bridge uses its own client certificate and a local socket. Only the source needs the selected data tree. Keep signing keys outside all three roles.
+
+First run [download verification](distribution.md) with `--verify-only`. Use the trusted checkout matching the selected commit. It provides the preparation tool and its three dependencies, `verify-candidate-release.py`, `verify-release.py` and `build-release.py`, under `scripts/`. Keep these trusted tools separate from the archive. Candidate v3 includes role scripts. For an earlier candidate, keep its existing installation or choose a reviewed v3 build. Never add loose scripts to an older extraction.
+
+The following check executes the selected code. Use an isolated native Linux environment with a pinned Python 3.11+ runtime, TLS, the standard library including `ssl` and `ctypes` and libc with `renameat2`. Deny network access and provide no credentials or backup mounts. Use a new directory under your private `work` directory. Read `CANDIDATE_SHA256` from `manifestSHA256` in the independent selection. Take `REPOSITORY`, `REVISION`, `RUN_ID`, `ATTEMPT` and `ARCH` from its `repository`, `commit`, `runId`, `runAttempt` and `nativeArchitecture` fields.
+
+```sh
+python3 -I -B scripts/prepare-candidate-roles.py \
+  --root "$work/selected" --output "$work/roles" \
+  --sha256 "$CANDIDATE_SHA256" --repository "$REPOSITORY" --commit "$REVISION" \
+  --run-id "$RUN_ID" --run-attempt "$ATTEMPT" --native-architecture "$ARCH" \
+  --probe
+```
+
+Require `roles.json`, `probePassed=true` and `started=false`. Verify its SHA-256 against `receiptSHA256` in the output. Omitting `--probe` only stages bytes. The probe checks three entry points, lazy imports, schedule validation, CLI commands, revision, both report collection flags and the web bridge's list of UI assets. Upgrade the embedded UI and the web bridge together. It never enrolls a node or tests live connectivity.
+
+- `source` contains the CLI and six source modules. Run `source_console.py` with `--op` pointing to this `outpost`. For an enrolled source, preserve the absolute `--op` path inside the container across upgrades, even when replacing the host directory.
+- `web` contains `management_socket.py` and its setup helper. Omit the inbox after initial setup.
+- `report-setup` is for a separate, temporary owner session. Keep it outside the running services.
+
+Mount just the appropriate directory read-only for each role under the preparing user. Keep state outside this tree. Use a fresh path after interruption. Never start from a partial tree. For upgrades, retain the previous verified files, configuration and a recoverable copy of state. Check reader compatibility and the enrolled source revision before switching. Reopen the prior version only with compatible state.
+
 ## Prepare the worker image and directories
 
-Skip the rest of this guide for a local file backup. For a worker, use the root of the verified `outpost-ci-candidate-2` extraction and a local Docker Engine on a Unix socket. The runtime must enforce private cgroups, one CPU, 768 MiB of memory with no swap, 128 processes, a read-only root and a 64 MiB temporary filesystem.
+Skip the rest of this guide for a local file backup. For a worker, use the root of the verified `outpost-ci-candidate-3` or `outpost-ci-candidate-2` extraction and a local Docker Engine on a Unix socket. The runtime must enforce private cgroups, one CPU, 768 MiB of memory with no swap, 128 processes, a read-only root and a 64 MiB temporary filesystem.
 
 ### Identify the data disk
 

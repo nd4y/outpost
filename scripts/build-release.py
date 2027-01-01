@@ -30,6 +30,14 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+# A historical build may lack newer companion files. Only the v3 package
+# requires the complete set and binds each byte to this source inventory.
+SOURCE_CONSOLE = {"source_console.py", "source_console_agent.py", "source_console_ui.py",
+                  "source_console_schedule.py", "source_control.py", "source_dispatch.py"}
+WEB_CONSOLE = {"management_socket.py", "management_setup.py"}
+REPORT_SETUP = WEB_CONSOLE | {"report_setup.py"}
+
+
 def source_manifest():
     names = {"go.mod", "go.sum", "LICENSE", "THIRD_PARTY_NOTICES.md"}
     for base in ("cmd", "internal"):
@@ -37,6 +45,10 @@ def source_manifest():
     for base in ("internal/management/ui", "packaging"):
         names.update(p.relative_to(ROOT).as_posix() for p in (ROOT / base).rglob("*") if p.is_file())
     names.update(p.relative_to(ROOT).as_posix() for p in (ROOT / "scripts").glob("*-release.py"))
+    for name in SOURCE_CONSOLE | REPORT_SETUP | {"bootstrap-worker.py", "prepare-candidate-roles.py"}:
+        path = ROOT / "scripts" / name
+        if path.exists() or path.is_symlink():
+            names.add("scripts/" + name)
     result = {}
     for name in sorted(names):
         p = ROOT / name

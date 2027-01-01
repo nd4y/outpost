@@ -159,7 +159,8 @@ class Suite:
             if len(raw) > 2 << 20 or hashlib.sha256(raw).hexdigest() != args.candidate_manifest_sha256:
                 raise ValueError("candidate manifest changed")
             selected = json.loads(raw, object_pairs_hook=verifier.unique)
-            if (selected["format"] != "outpost-ci-candidate-2" or selected["distributionManifestSHA256"] != args.manifest_sha256
+            if (selected["format"] not in ("outpost-ci-candidate-2", "outpost-ci-candidate-3")
+                    or selected["distributionManifestSHA256"] != args.manifest_sha256
                     or selected["files"]["install/bootstrap-worker.py"] != {"sha256": args.candidate_bootstrap_sha256, "bytes": len(self.bootstrap)}):
                 raise ValueError("candidate distribution or bootstrap differs from selection")
         self.previous = verifier.verify(args.previous_root, args.previous_manifest_sha256)

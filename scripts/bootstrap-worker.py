@@ -101,7 +101,8 @@ def build_context(args, arch):
     root = Path.cwd()
     raw = read_material(root / "candidate.json", 2 << 20, args.prepare_candidate)
     candidate = json.loads(raw, object_pairs_hook=unique)
-    require(candidate["format"] == "outpost-ci-candidate-2" and candidate["state"] == "DEVELOPMENT_CANDIDATE"
+    require(candidate["format"] in ("outpost-ci-candidate-2", "outpost-ci-candidate-3")
+            and candidate["state"] == "DEVELOPMENT_CANDIDATE"
             and candidate["commit"] == args.revision and candidate["nativeArchitecture"] == arch)
 
     def material(name, limit):

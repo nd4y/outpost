@@ -2,6 +2,8 @@
 
 [Русский](../ru/release-notes.md)
 
+- Candidate v3 binds nine private console modules and the native CLI to one manifest. Verify the archive before staging. The existing worker image and backup formats are unchanged.
+
 - Save an exact file version with `export-replica-kit` or `export-external-kit`. The owner can verify and restore the encrypted kit offline with the recovery key.
 - Look up a version by its original name with `list-replica` or `list-external`. Keep the plaintext list on the owner machine. A restore is still necessary to confirm the data.
 - For a new worker, use `--prepare-candidate` and the saved data filesystem ID. Review the preparation and enrollment plans separately. The installer leaves existing directories untouched during preparation.

@@ -213,6 +213,19 @@ def test_bootstrap_and_both_guides_belong_to_the_selected_candidate(root, digest
         assert rebind(target, manifest) == digest
     # Keep verification of historical downloads, without granting them an
     # installation result or falling back to an adjacent checkout.
+    manifest["format"] = verifier.WORKER_FORMAT
+    reject(lambda: verifier.verify(target, rebind(target, manifest), selected))
+    for name in verifier.ROLES:
+        del manifest["files"][name]
+        (target / name).unlink()
+    (target / "roles").rmdir()
+    earlier = rebind(target, manifest)
+    previous = verifier.verify(target, earlier, selected)
+    assert previous["format"] == verifier.WORKER_FORMAT and "roleScriptSHA256" not in previous
+    assert previous["bootstrapScriptSHA256"] == checked["bootstrapScriptSHA256"]
+    assert previous["workerGuideSHA256"] == checked["workerGuideSHA256"]
+    manifest["format"] = verifier.FORMAT
+    reject(lambda: verifier.verify(target, rebind(target, manifest), selected))
     for name in verifier.GUIDES | {verifier.BOOTSTRAP}:
         del manifest["files"][name]
         (target / name).unlink()
@@ -222,6 +235,101 @@ def test_bootstrap_and_both_guides_belong_to_the_selected_candidate(root, digest
     assert legacy["format"] == verifier.LEGACY_FORMAT and legacy["runtimeAcceptance"] is False
     assert "bootstrapScriptSHA256" not in legacy and "workerGuideSHA256" not in legacy
     reject(read)
+
+
+def test_role_inventory_is_strict_and_bound_to_the_candidate(root, digest, work):
+    selected = select(root)
+    target = clone(root, work)
+    _, manifest = verifier.document(target / "candidate.json")
+    result = verifier.verify(target, digest, selected)
+    assert result["format"] == verifier.FORMAT
+    assert set(result["roleScriptSHA256"]) == verifier.ROLES
+    for name in sorted(verifier.ROLES):
+        original = packager.ROOT / "scripts" / name.removeprefix("roles/")
+        assert (target / name).read_bytes() == original.read_bytes()
+        assert result["roleScriptSHA256"][name] == hashlib.sha256(original.read_bytes()).hexdigest()
+        entry = manifest["files"].pop(name)
+        missing = rebind(target, manifest)
+        reject(lambda: verifier.candidate_document((target / "candidate.json").read_bytes(), missing, selected))
+        manifest["files"][name] = entry
+    forbidden = "roles/source_console_local.py"
+    manifest["files"][forbidden] = manifest["files"]["roles/source_console.py"]
+    unlisted = rebind(target, manifest)
+    reject(lambda: verifier.candidate_document((target / "candidate.json").read_bytes(), unlisted, selected))
+    del manifest["files"][forbidden]
+    assert rebind(target, manifest) == digest
+    name = "roles/source_dispatch.py"
+    path = target / name
+    replace(path, path.read_bytes() + b"\n")
+    reject(lambda: verifier.verify(target, digest, selected))
+    # Even a newly selected outer digest and consistent checksums cannot
+    # bind a companion script from a different checkout to this binary.
+    original = manifest["files"][name]
+    manifest["files"][name] = verifier.distribution.measure(path)
+    mixed = rebind(target, manifest)
+    reject(lambda: verifier.verify(target, mixed, selected))
+    manifest["files"][name] = original
+    assert rebind(target, manifest) == digest
+    path.unlink()
+    path.symlink_to(root / "roles/source_dispatch.py")
+    reject(lambda: verifier.verify(target, digest, selected))
+
+
+def test_role_preparation_preserves_inputs_and_rejects_reuse(root, digest, work):
+    selected = select(root)
+    spec = importlib.util.spec_from_file_location("role_prep", Path(__file__).with_name("prepare-candidate-roles.py"))
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)
+    directory = work / "private roles"
+    _, manifest = verifier.document(root / "candidate.json")
+    commands = ["source-schedule-pass", "source-run", "source-next", "source-status",
+                "source-checkpoint", "worker-report-init", "management-run [--report-pull INPUT]",
+                "worker-run [--report-pull PROFILE]"]
+    help_data = dict(sourceProgress="outpost-source-progress-1", scheduleProgress="outpost-source-progress-1",
+                     commands=commands)
+    stage.check_commands(help_data)
+    reject(lambda: stage.check_commands(dict(help_data, sourceProgress="unavailable")))
+    for name in ("worker-run", "management-run"):
+        incompatible = [entry.replace("--report-pull", "--report-pull-unknown")
+                        if entry.startswith(name + " ") else entry for entry in commands]
+        reject(lambda: stage.check_commands(dict(help_data, commands=incompatible)))
+    reject(lambda: stage.prepare(root, digest, dict(selected, runId=selected["runId"] + 1), directory))
+    reject(lambda: stage.prepare(root, digest, selected, root / "inside"))
+    link = work / "alias"
+    real = work / "owner"
+    real.mkdir(mode=0o700)
+    link.symlink_to(real, target_is_directory=True)
+    reject(lambda: stage.prepare(root, digest, selected, link / directory.name))
+    assert not directory.exists() and not (real / directory.name).exists()
+    result = stage.prepare(root, digest, selected, directory)
+    assert result["probePassed"] is result["started"] is result["runtimeAcceptance"] is False
+    assert result["manifestSHA256"] == digest and result["commit"] == selected["commit"]
+    receipt = (directory / "roles.json").read_bytes()
+    assert result.pop("receiptSHA256") == hashlib.sha256(receipt).hexdigest() and result == json.loads(receipt)
+    for role, files in (("web", verifier.WEB), ("source", verifier.SOURCE | {"outpost"}),
+                        ("report-setup", verifier.SETUP)):
+        path = directory / role
+        assert path.stat().st_mode & 0o777 == 0o500
+        assert {p.name for p in path.iterdir()} == files
+        for name in files:
+            origin = ("distribution/linux_" + selected["nativeArchitecture"] + "/outpost"
+                      if name == "outpost" else "roles/" + name)
+            record = manifest["files"][origin]
+            assert result["files"][role + "/" + name] == record == verifier.distribution.measure(path / name)
+            assert (path / name).stat().st_mode & 0o777 == (0o500 if name == "outpost" else 0o400)
+    reject(lambda: stage.prepare(root, digest, selected, directory))
+    assert (directory / "roles.json").read_bytes() == receipt
+    # Substitute a script between verification and staging. No partial tree
+    # or receipt may be produced from this inconsistent selection.
+    target = clone(root, work)
+    verify = stage.verifier.verify
+    def changed(*args):
+        checked = verify(*args)
+        replace(target / "roles/management_socket.py", b"modified")
+        return checked
+    stage.verifier.verify = changed
+    reject(lambda: stage.prepare(target, digest, selected, work / "changed"))
+    assert not (work / "changed").exists()
 
 
 def test_duplicate_json_and_invalid_inventory_are_rejected(root, digest, work):
@@ -603,6 +711,7 @@ def test_browser_publication_refuses_failed_stale_and_linked_inputs(root, digest
 TESTS = [test_selected_candidate_and_archive_roundtrip, test_independent_commit_run_architecture_and_digest_selection,
          test_changed_unlisted_and_symlinked_candidate_files, test_sbom_and_binary_binding_cannot_be_relabelled,
          test_bootstrap_and_both_guides_belong_to_the_selected_candidate,
+         test_role_inventory_is_strict_and_bound_to_the_candidate, test_role_preparation_preserves_inputs_and_rejects_reuse,
          test_duplicate_json_and_invalid_inventory_are_rejected, test_tar_paths_links_and_duplicate_members_are_rejected,
          test_special_tar_headers_are_refused_before_reading_bodies, test_tar_member_count_and_aggregate_size_are_bounded,
          test_actual_verifier_cli_uses_independent_selection,

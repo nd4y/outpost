@@ -23,7 +23,7 @@ def main():
     args = parser.parse_args()
     _, receipt = verifier.document(args.input)
     selected = verifier.selection(receipt["repository"], receipt["commit"], receipt["runId"], receipt["runAttempt"], receipt["nativeArchitecture"])
-    if (receipt["format"] not in (verifier.FORMAT, "outpost-browser-visual-evidence-1")
+    if (receipt["format"] not in (*verifier.WORKER_FORMATS, "outpost-browser-visual-evidence-1")
             or not 1 <= args.artifact_id < 1 << 64
             or any(not re.fullmatch(r"[0-9a-f]{64}", item) for item in (args.artifact_sha256, receipt["manifestSHA256"], receipt["archiveSHA256"]))):
         raise ValueError("invalid independent artifact selection receipt")

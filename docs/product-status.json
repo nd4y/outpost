@@ -11116,7 +11116,9 @@
         "internal/capture",
         "cmd/outpost/main_linux.go",
         "scripts/check-downloaded-install.py",
-        "internal/peer/journal_pages_linux.go"
+        "internal/peer/journal_pages_linux.go",
+        "scripts/prepare-candidate-roles.py",
+        "scripts/verify-candidate-release.py"
       ],
       "checks": [
         {
@@ -11462,6 +11464,14 @@
         {
           "path": "internal/sourceagent/schedule_outage_process_linux_test.go",
           "name": "TestSourceConsoleExpiredProposalAfterOutage"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_role_preparation_preserves_inputs_and_rejects_reuse"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_worker_materials_require_matching_candidate_formats"
         }
       ],
       "acceptance": ["AT-22", "AT-24", "AT-25", "AT-26"],
@@ -14403,7 +14413,8 @@
         "cmd/outpost/peer_recovery_linux.go",
         "scripts/peer_recovery_view.py",
         "scripts/peer_recovery_state.py",
-        "internal/peer/journal_pages_linux.go"
+        "internal/peer/journal_pages_linux.go",
+        "scripts/prepare-candidate-roles.py"
       ],
       "checks": [
         {
@@ -15741,6 +15752,18 @@
         {
           "path": "scripts/test_source_control.py",
           "name": "test_renewal_failed_interlock_does_not_replace_pin"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_role_inventory_is_strict_and_bound_to_the_candidate"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_role_preparation_preserves_inputs_and_rejects_reuse"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_worker_materials_require_exact_role_digests"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],
@@ -16898,7 +16921,9 @@
         "cmd/outpost/main_linux.go",
         "internal/management/command_observation.go",
         "internal/peer/journal_pages_linux.go",
-        "internal/diskbudget/batch_linux.go"
+        "internal/diskbudget/batch_linux.go",
+        "scripts/prepare-candidate-roles.py",
+        "scripts/verify-candidate-release.py"
       ],
       "checks": [
         {
@@ -17124,6 +17149,14 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_rejects_incompatible_peer_journal_readers_even_when_both_notes_agree"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_role_inventory_is_strict_and_bound_to_the_candidate"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_worker_materials_require_matching_candidate_formats"
         }
       ],
       "acceptance": ["AT-24", "AT-25", "AT-33"],
@@ -17154,7 +17187,8 @@
         "scripts/test_downloaded_install.py",
         ".github/workflows/distribution.yml",
         "scripts/bootstrap-worker.py",
-        "cmd/outpost/main_linux.go"
+        "cmd/outpost/main_linux.go",
+        "scripts/prepare-candidate-roles.py"
       ],
       "checks": [
         {
@@ -17332,10 +17366,30 @@
         {
           "path": "scripts/test_downloaded_install.py",
           "name": "test_rejects_incompatible_peer_journal_readers_even_when_both_notes_agree"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_role_inventory_is_strict_and_bound_to_the_candidate"
+        },
+        {
+          "path": "scripts/check-candidate-release.py",
+          "name": "test_role_preparation_preserves_inputs_and_rejects_reuse"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_role_candidate_zip_accepts_only_the_selected_archive"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_worker_materials_require_exact_role_digests"
+        },
+        {
+          "path": "scripts/test_downloaded_install.py",
+          "name": "test_verify_only_reports_role_digests_without_native_execution"
         }
       ],
       "acceptance": ["AT-34"],
-      "remaining": "Actual CI candidate downloads and seven amd64 installation/upgrade/rollback/source-absent recovery checks are verified on executable0ad4d17 with previousf2f3321, alongside six exact-head CI checks and both native architectures. The19KiB installation fixture, independent128MiB downloaded-reader recovery and full100GiB acceptance are separate. Official release, admitted host cold boot, manual accessibility and whole-product acceptance remain open; see docs/downloaded-install-evidence.json. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
+      "remaining": "Candidate v3 includes the selected source and web consoles and separate report setup. Native staging and entry-point checks do not certify the operators’ runtime images or service rollout. Actual CI candidate downloads and seven amd64 installation/upgrade/rollback/source-absent recovery checks are verified on executable0ad4d17 with previousf2f3321, alongside six exact-head CI checks and both native architectures. The19KiB installation fixture, independent128MiB downloaded-reader recovery and full100GiB acceptance are separate. Official release, admitted host cold boot, manual accessibility and whole-product acceptance remain open; see docs/downloaded-install-evidence.json. A bounded guest-kernel fixture passed four power-cut/recovery boundaries and five cold volume-ordering boots with actual selected CLIs (14 phases total); see docs/vm-powerloss-evidence.json. Physical host/controller power loss, real unlock ordering, complete topology and full-scale acceptance remain separate."
     },
     {
       "id": "REQ-52",

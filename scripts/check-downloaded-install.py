@@ -44,7 +44,7 @@ def unpack_download(selection, metadata, artifact, output):
     name = "outpost-candidate-{commit}-{nativeArchitecture}-{runId}-{runAttempt}".format(**selected)
     url = "https://github.com/{repository}/actions/runs/{runId}/artifacts/".format(**selected) + str(artifact_id)
     workflow = metadata.get("workflow_run")
-    if (selection.get("format") != "outpost-ci-artifact-selection-1" or selection.get("kind") != candidate.FORMAT
+    if (selection.get("format") != "outpost-ci-artifact-selection-1" or selection.get("kind") not in candidate.WORKER_FORMATS
             or type(artifact_id) is not int or not 1 <= artifact_id < 1 << 64 or selection.get("artifactURL") != url
             or not all(sha256(selection.get(k)) for k in ("artifactSHA256", "archiveSHA256", "manifestSHA256"))
             or metadata.get("expired") is not False or metadata.get("name") != name
@@ -208,11 +208,18 @@ def test_downloaded_candidate_install(args):
 def worker_materials(selection, checked):
     guides = checked.get("workerGuideSHA256")
     script = checked.get("bootstrapScriptSHA256")
-    if (selection.get("kind") != candidate.FORMAT or checked.get("format") != candidate.FORMAT
+    kind = selection.get("kind")
+    if (kind not in candidate.WORKER_FORMATS or checked.get("format") != kind
             or checked.get("manifestSHA256") != selection["manifestSHA256"]
             or not sha256(script) or not isinstance(guides, dict) or set(guides) != candidate.GUIDES
             or not all(sha256(digest) for digest in guides.values())):
         raise ValueError("candidate lacks selected worker installation materials")
+    if kind == candidate.FORMAT:
+        roles = checked.get("roleScriptSHA256")
+        if not isinstance(roles, dict) or set(roles) != candidate.ROLES or not all(sha256(d) for d in roles.values()):
+            raise ValueError("candidate lacks selected role materials")
+    elif "roleScriptSHA256" in checked:
+        raise ValueError("earlier worker inventory cannot attest to role materials")
     return script, guides
 
 
