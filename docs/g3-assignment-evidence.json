@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 1,
+  "status": "PASS_SCOPED_PROCESS_TESTS",
+  "sourceCommit": "4738291068465227c71fa90c505724b7bdba5685",
+  "sourceTree": "d6411b014c8c85bd07e835c982a92bf9f36806c1",
+  "testBinarySHA256": "2cabf95f6d1e923acce4ff9234895aad513dfb3658f8219608b20e8bcf3f0119",
+  "environment": {
+    "architecture": "linux/amd64",
+    "go": "1.27.3",
+    "cpuQuota": 1,
+    "memoryBytes": 805306368,
+    "swapBytes": 0,
+    "localHTTPS": true,
+    "sharedStorage": true
+  },
+  "fullAcceptance": false,
+  "independentInfrastructure": false,
+  "throughput": {
+    "inputBytes": 3145728,
+    "physicalParts": 52,
+    "minimumSpeedup150ms": 1.5,
+    "results": {
+      "legacy": {
+        "test": "TestThreeProcessesAndIndependentCloudRecovery",
+        "control40ms": {
+          "s3": {
+            "singleNS": 8190921710,
+            "threeNS": 5698237562,
+            "speedup": 1.437448,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3148509, 0, 0],
+              "activeNS": [2472958262, 5717963448, 0, 0]
+            },
+            "three": {
+              "parts": [17, 18, 17],
+              "bytes": [1049033, 1050788, 1048688],
+              "activeNS": [2898416811, 301952256, 645464024, 1852404471]
+            }
+          },
+          "webdav": {
+            "singleNS": 7856533333,
+            "threeNS": 6325258265,
+            "speedup": 1.242089,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3148253, 0, 0],
+              "activeNS": [2340488996, 5516044337, 0, 0]
+            },
+            "three": {
+              "parts": [20, 10, 22],
+              "bytes": [1246047, 460414, 1441792],
+              "activeNS": [2816027456, 811513275, 1642188719, 1055528815]
+            }
+          }
+        },
+        "profile150ms": {
+          "s3": {
+            "singleNS": 15003613070,
+            "threeNS": 9449953588,
+            "speedup": 1.587692,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3148511, 0, 0],
+              "activeNS": [2301898142, 12701714928, 0, 0]
+            },
+            "three": {
+              "parts": [13, 16, 23],
+              "bytes": [787783, 918073, 1442655],
+              "activeNS": [2891879755, 2005021650, 948582221, 3604469962]
+            }
+          },
+          "webdav": {
+            "singleNS": 15298894303,
+            "threeNS": 9696152549,
+            "speedup": 1.577831,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3148253, 0, 0],
+              "activeNS": [2684153047, 12614741256, 0, 0]
+            },
+            "three": {
+              "parts": [23, 22, 7],
+              "bytes": [1441876, 1312704, 393673],
+              "activeNS": [2536712954, 1198284904, 3645180058, 2315974633]
+            }
+          }
+        }
+      },
+      "balanced": {
+        "test": "TestBalancedThreeProcessesAndIndependentCloudRecovery",
+        "control40ms": {
+          "s3": {
+            "singleNS": 8403114183,
+            "threeNS": 5332329731,
+            "speedup": 1.57588,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3148253, 0, 0],
+              "activeNS": [2801110546, 5602003637, 0, 0]
+            },
+            "three": {
+              "parts": [18, 17, 17],
+              "bytes": [1050560, 1049033, 1048660],
+              "activeNS": [2763579278, 396138628, 584378762, 1588233063]
+            }
+          },
+          "webdav": {
+            "singleNS": 8556229772,
+            "threeNS": 5436499095,
+            "speedup": 1.573849,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3148253, 0, 0],
+              "activeNS": [2377450053, 6178779719, 0, 0]
+            },
+            "three": {
+              "parts": [18, 17, 17],
+              "bytes": [1050560, 1049033, 1048660],
+              "activeNS": [2853487668, 494400567, 340739178, 1747871682]
+            }
+          }
+        },
+        "profile150ms": {
+          "s3": {
+            "singleNS": 15106498444,
+            "threeNS": 7561748413,
+            "speedup": 1.997752,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3148253, 0, 0],
+              "activeNS": [2462064681, 12644433763, 0, 0]
+            },
+            "three": {
+              "parts": [18, 17, 17],
+              "bytes": [1050560, 1049033, 1048660],
+              "activeNS": [2601837004, 500631317, 641216660, 3818063432]
+            }
+          },
+          "webdav": {
+            "singleNS": 15523750160,
+            "threeNS": 8632353539,
+            "speedup": 1.798322,
+            "one": {
+              "parts": [52, 0, 0],
+              "bytes": [3149018, 0, 0],
+              "activeNS": [2246324369, 13277425791, 0, 0]
+            },
+            "three": {
+              "parts": [17, 17, 18],
+              "bytes": [1050378, 1049033, 1049607],
+              "activeNS": [3471939369, 536996418, 546971431, 4076446321]
+            }
+          }
+        }
+      }
+    }
+  },
+  "sigkill": {
+    "slotMillis": 1000,
+    "results": {
+      "legacy": {
+        "s3": {
+          "firstRecoveryPutNS": 2551527544,
+          "lostWriteDurableNS": 2633597918,
+          "completionMarkerPublishedNS": 6790933737,
+          "durableDependencies": 51,
+          "plannedDependencies": 51,
+          "exitSuccessNS": [7477132127, 7790420794]
+        },
+        "webdav": {
+          "firstRecoveryPutNS": 3789938012,
+          "lostWriteDurableNS": 3885002795,
+          "completionMarkerPublishedNS": 5208611848,
+          "durableDependencies": 51,
+          "plannedDependencies": 51,
+          "exitSuccessNS": [5920797841, 5936930627]
+        }
+      },
+      "balanced": {
+        "s3": {
+          "firstRecoveryPutNS": 4348052408,
+          "lostWriteDurableNS": 4399671515,
+          "completionMarkerPublishedNS": 6392776218,
+          "durableDependencies": 51,
+          "plannedDependencies": 51,
+          "exitSuccessNS": [7320473797, 7299863021]
+        },
+        "webdav": {
+          "firstRecoveryPutNS": 1672431944,
+          "lostWriteDurableNS": 1766538615,
+          "completionMarkerPublishedNS": 4599061996,
+          "durableDependencies": 51,
+          "plannedDependencies": 51,
+          "exitSuccessNS": [5345926619, 5195639511]
+        }
+      },
+      "weighted": {
+        "s3": {
+          "firstRecoveryPutNS": 4788002786,
+          "lostWriteDurableNS": 4833462760,
+          "completionMarkerPublishedNS": 7979485593,
+          "durableDependencies": 51,
+          "plannedDependencies": 51,
+          "exitSuccessNS": [8805291581, 8840758700]
+        },
+        "webdav": {
+          "firstRecoveryPutNS": 2605439479,
+          "lostWriteDurableNS": 2666349194,
+          "completionMarkerPublishedNS": 7939221242,
+          "durableDependencies": 51,
+          "plannedDependencies": 51,
+          "exitSuccessNS": [8806832511, 8485886093]
+        }
+      }
+    }
+  }
+}

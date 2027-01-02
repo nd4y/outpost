@@ -20,11 +20,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nd4y/outpost/internal/filekit"
 	"github.com/nd4y/outpost/internal/generation"
+	"github.com/nd4y/outpost/internal/statefile"
 )
 
 var testContext = context.Background()
@@ -38,29 +40,33 @@ func must(t *testing.T, e error) {
 }
 
 type authority struct {
-	cert   *x509.Certificate
-	key    ed25519.PrivateKey
-	roots  *x509.CertPool
-	serial int64
+	cert         *x509.Certificate
+	key          ed25519.PrivateKey
+	roots        *x509.CertPool
+	serial       int64
+	nodeLifetime time.Duration
 }
 
 func newAuthority(t *testing.T) *authority {
+	return newAuthorityWithLifetime(t, time.Hour, 30*time.Minute)
+}
+func newAuthorityWithLifetime(t *testing.T, caLifetime, nodeLifetime time.Duration) *authority {
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	must(t, e)
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "isolated test CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "isolated test CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(caLifetime), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	der, e := x509.CreateCertificate(rand.Reader, template, template, pub, key)
 	must(t, e)
 	cert, e := x509.ParseCertificate(der)
 	must(t, e)
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
-	return &authority{cert, key, roots, 1}
+	return &authority{cert, key, roots, 1, nodeLifetime}
 }
 func (a *authority) nodeCert(t *testing.T) tls.Certificate {
 	a.serial++
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	must(t, e)
-	template := &x509.Certificate{SerialNumber: big.NewInt(a.serial), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(30 * time.Minute), DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
+	template := &x509.Certificate{SerialNumber: big.NewInt(a.serial), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(a.nodeLifetime), DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 	der, e := x509.CreateCertificate(rand.Reader, template, a.cert, pub, a.key)
 	must(t, e)
 	private, e := x509.MarshalPKCS8PrivateKey(key)
@@ -77,16 +83,17 @@ type node struct {
 	journal *Journal
 }
 type fixture struct {
-	base    string
-	ca      *authority
-	trust   generation.Trust
-	writer  ed25519.PrivateKey
-	owner   filekit.Owner
-	source  *filekit.Store
-	input   string
-	old     []byte
-	version string
-	a, b, c *node
+	base        string
+	ca          *authority
+	trust       generation.Trust
+	writer      ed25519.PrivateKey
+	maintenance ed25519.PrivateKey
+	owner       filekit.Owner
+	source      *filekit.Store
+	input       string
+	old         []byte
+	version     string
+	a, b, c     *node
 }
 
 func testRoot(t *testing.T) string {
@@ -118,16 +125,18 @@ func newNode(t *testing.T, base, name string, a *authority, trust generation.Tru
 	return n
 }
 func newFixture(t *testing.T) *fixture {
+	return newFixtureWithAuthority(t, newAuthority(t))
+}
+func newFixtureWithAuthority(t *testing.T, ca *authority) *fixture {
 	base := testRoot(t)
-	ca := newAuthority(t)
 	owner, e := filekit.NewOwner()
 	must(t, e)
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	must(t, e)
-	maintenance, _, e := ed25519.GenerateKey(rand.Reader)
+	maintenance, maintenanceKey, e := ed25519.GenerateKey(rand.Reader)
 	must(t, e)
 	trust := generation.Trust{Domain: owner.Domain, Repository: generation.Hash([]byte("test repository")), Epoch: 1, Writer: pub, Maintenance: maintenance}
-	f := &fixture{base: base, ca: ca, trust: trust, writer: key, owner: owner}
+	f := &fixture{base: base, ca: ca, trust: trust, writer: key, owner: owner, maintenance: maintenanceKey}
 	f.a = newNode(t, base, "a", ca, trust)
 	f.b = newNode(t, base, "b", ca, trust)
 	f.c = newNode(t, base, "c", ca, trust)
@@ -139,6 +148,7 @@ func newFixture(t *testing.T) *fixture {
 	_, e = rand.Read(f.old)
 	must(t, e)
 	must(t, os.WriteFile(f.input, f.old, 0640))
+	must(t, os.Chmod(f.input, 0640))
 	return f
 }
 func (f *fixture) policy(n *node, peers ...*node) Policy {
@@ -149,15 +159,23 @@ func (f *fixture) policy(n *node, peers ...*node) Policy {
 	return p
 }
 func (f *fixture) seal(t *testing.T, seq uint64, parent string) (string, string) {
+	return f.sealAt(t, seq, parent, time.Now().Unix(), 1)
+}
+func (f *fixture) sealAt(t *testing.T, seq uint64, parent string, snapshot int64, policy uint64) (string, string) {
 	v, e := f.source.Backup(testContext, f.input, filekit.BackupOptions{Names: []string{"private.bin", "alias.bin"}})
 	must(t, e)
-	c := generation.Catalog{Format: generation.Format, Domain: f.trust.Domain, Repository: f.trust.Repository, Epoch: 1, Sequence: seq, Parent: parent, SnapshotUnix: time.Now().Unix(), Policy: 1, KitFormat: generation.KitFormat}
+	c := generation.Catalog{Format: generation.Format, Domain: f.trust.Domain, Repository: f.trust.Repository, Epoch: 1, Sequence: seq, Parent: parent, SnapshotUnix: snapshot, Policy: policy, KitFormat: generation.KitFormat}
 	id, e := generation.Seal(testContext, f.source, []string{v.Version}, f.b.replica, c, f.writer)
 	must(t, e)
 	return id, v.Version
 }
 func (f *fixture) endpoint(t *testing.T, n *node, p Policy, wrap func(http.Handler) http.Handler) *httptest.Server {
-	server, e := NewServer(n.replica, n.journal, p, n.cert, f.ca.roots, testLimits)
+	t.Helper()
+	return f.endpointWithLimits(t, n, p, wrap, testLimits)
+}
+func (f *fixture) endpointWithLimits(t *testing.T, n *node, p Policy, wrap func(http.Handler) http.Handler, limits Limits) *httptest.Server {
+	t.Helper()
+	server, e := NewServer(n.replica, n.journal, p, n.cert, f.ca.roots, limits)
 	must(t, e)
 	if wrap != nil {
 		server.Handler = wrap(server.Handler)
@@ -204,47 +222,115 @@ func restore(t *testing.T, f *fixture, n *node, id, version string, want []byte)
 func TestAsynchronousBridgeOnlyTransferAndRestore(t *testing.T) {
 	f := newFixture(t)
 	first, v1 := f.seal(t, 1, "")
-	server := f.endpoint(t, f.a, f.policy(f.a, f.b, f.c), nil)
+	bridgePolicy := f.policy(f.a, f.b, f.c)
+	server := f.endpoint(t, f.a, bridgePolicy, nil)
 	push := f.client(t, f.b, f.a, server.URL, f.policy(f.b, f.a))
 	pull := f.client(t, f.c, f.a, server.URL, f.policy(f.c, f.a))
 	one, e := push.Push(testContext, generation.Hash([]byte("push one")), first, f.b.replica)
 	must(t, e)
-	if one.Receipt.Verification != "client-full-readback" || one.TargetReceipt.Verification != "target-full-read" {
-		t.Fatal(one)
+	if one.Receipt.Verification != "client-full-readback" || one.TargetReceipt == nil || one.TargetReceipt.Verification != "target-window-read" {
+		t.Fatal("first generation lacks sender or target verification")
 	}
 	_, e = pull.Pull(testContext, generation.Hash([]byte("pull one")), first, f.c.replica)
 	must(t, e)
+
+	// A goes offline before B seals a real successor. Remove the source before
+	// either transfer so only B can supply the new bytes.
+	server.Close()
 	changed := append([]byte(nil), f.old...)
 	copy(changed[1<<20:], bytes.Repeat([]byte{37}, 8192))
 	must(t, os.WriteFile(f.input, changed, 0640))
 	second, v2 := f.seal(t, 2, first)
-	_, e = push.Push(testContext, generation.Hash([]byte("push two")), second, f.b.replica)
-	must(t, e)
-	// B is no longer available when C's later outbound-only window begins.
-	push.Close()
-	must(t, f.b.replica.Close())
-	must(t, f.b.journal.Close())
 	must(t, f.source.Close())
-	must(t, os.RemoveAll(f.b.dir))
 	must(t, os.RemoveAll(filepath.Join(f.base, "source-store")))
 	must(t, os.Remove(f.input))
-	result, e := pull.Pull(testContext, generation.Hash([]byte("pull two")), second, f.c.replica)
-	must(t, e)
-	if result.Receipt.Target != f.c.id || result.Receipt.Verification != "local-full-read" {
-		t.Fatal(result)
+	pushJob := push.binding(generation.Hash([]byte("push two")), second, "push")
+	pullJob := pull.binding(generation.Hash([]byte("pull two")), second, "pull")
+	checkUnavailable := func(from, forbidden *node, client *Client, binding Binding, result Result, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrUnavailable) || result.Receipt != (Receipt{}) || result.TargetReceipt != nil {
+			t.Fatal("bridge outage did not leave the transfer unavailable", binding.Kind, err)
+		}
+		job, err := from.journal.Read(testContext, binding)
+		must(t, err)
+		if job.Attempt != 1 || job.Phase != "RETRYABLE" || job.LastReceipt != nil {
+			t.Fatal("bridge outage recorded a non-retryable job or a false receipt", binding.Kind)
+		}
+		if _, err := NewClient(server.URL, forbidden.id, from.cert, f.ca.roots, client.policy, from.journal, f.trust, testLimits); !errors.Is(err, ErrDenied) {
+			t.Fatal("implicit bypass route", binding.Kind, err)
+		}
+		client.Close()
 	}
-	if _, e = NewClient(server.URL, f.b.id, f.c.cert, f.ca.roots, f.policy(f.c, f.a), f.c.journal, f.trust, testLimits); !errors.Is(e, ErrDenied) {
-		t.Fatal("implicit bypass route", e)
+	result, e := push.Push(testContext, pushJob.Operation, second, f.b.replica)
+	checkUnavailable(f.b, f.c, push, pushJob, result, e)
+	result, e = pull.Pull(testContext, pullJob.Operation, second, f.c.replica)
+	checkUnavailable(f.c, f.b, pull, pullJob, result, e)
+	for _, n := range []*node{f.a, f.c} {
+		status, err := n.replica.Status(testContext)
+		must(t, err)
+		if status.LatestComplete != first || len(status.Complete) != 1 || len(status.Receiving) != 0 {
+			t.Fatal("unavailable bridge changed the last good replica")
+		}
+		// Isolate each export from the other holder and the final recovery.
+		outage := *f
+		outage.base = testRoot(t)
+		restore(t, &outage, n, first, v1, f.old)
 	}
-	server.Close()
-	_, e = pull.Pull(testContext, generation.Hash([]byte("bridge lost")), generation.Hash([]byte("unavailable next")), f.c.replica)
-	if e == nil {
-		t.Fatal("unavailable bridge reported delivery")
+
+	// Open one HTTPS window at a time. Measure when the explicit retry reaches
+	// A, independently of the transfer duration and without changing the grants.
+	resume := func(from *node, previous *Client, binding Binding) Result {
+		t.Helper()
+		var firstRequest atomic.Pointer[time.Time]
+		opened := time.Now()
+		bridge := f.endpoint(t, f.a, bridgePolicy, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Outpost-Operation") == binding.Operation && r.Header.Get("Outpost-Mode") == binding.Kind {
+					now := time.Now()
+					firstRequest.CompareAndSwap(nil, &now)
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		defer bridge.Close()
+		client := f.client(t, from, f.a, bridge.URL, previous.policy)
+		defer client.Close()
+		var resumed Result
+		var err error
+		if binding.Kind == "push" {
+			resumed, err = client.Push(testContext, binding.Operation, second, from.replica)
+		} else {
+			resumed, err = client.Pull(testContext, binding.Operation, second, from.replica)
+		}
+		must(t, err)
+		start := firstRequest.Load()
+		if start == nil || start.Sub(opened) > 60*time.Second {
+			t.Fatal("bridge transfer did not start within 60 seconds", binding.Kind)
+		}
+		job, err := from.journal.Read(testContext, binding)
+		must(t, err)
+		if job.Attempt != 2 || job.Phase != "COMPLETE" || job.LastReceipt == nil || *job.LastReceipt != resumed.Receipt || resumed.CleanupPending {
+			t.Fatal("bridge retry did not settle the original transfer", binding.Kind)
+		}
+		t.Logf("bridge retry mode=%s first-request-ns=%d", binding.Kind, start.Sub(opened).Nanoseconds())
+		return resumed
+	}
+	sent := resume(f.b, push, pushJob)
+	if sent.TargetReceipt == nil || sent.TargetReceipt.Target != f.a.id || sent.TargetReceipt.Generation != second {
+		t.Fatal("bridge did not confirm the successor")
+	}
+	// B is no longer available when C's later outbound-only window begins.
+	must(t, f.b.replica.Close())
+	must(t, f.b.journal.Close())
+	must(t, os.RemoveAll(f.b.dir))
+	result = resume(f.c, pull, pullJob)
+	if result.Receipt.Target != f.c.id || result.Receipt.Verification != "local-window-read" {
+		t.Fatal("outbound recipient did not verify its copy")
 	}
 	status, e := f.c.replica.Status(testContext)
 	must(t, e)
-	if status.LatestComplete != second {
-		t.Fatal("old complete lost")
+	if status.LatestComplete != second || len(status.Complete) != 2 || len(status.Receiving) != 0 {
+		t.Fatal("catch-up did not retain both complete generations")
 	}
 	restore(t, f, f.c, first, v1, f.old)
 	restore(t, f, f.c, second, v2, changed)
@@ -296,6 +382,153 @@ func TestFalseAcknowledgementCannotCompleteSenderJob(t *testing.T) {
 	lie.Store(false)
 	_, e = client.Push(testContext, op, id, f.b.replica)
 	must(t, e)
+}
+
+func TestPeerCompleteJournalNoSpaceReopensWithoutFalseAck(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  syscall.Errno
+	}{{"ENOSPC", syscall.ENOSPC}, {"EDQUOT", syscall.EDQUOT}} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPeerCompleteJournalNoSpace(t, "", func(name string, size int) (func(bool) error, error) {
+				return nil, &os.PathError{Op: "write", Path: name, Err: tc.err}
+			})
+		})
+	}
+}
+
+// An isolated filesystem fixture may supply its own empty receiver journal
+// directory and release its reservation in the admission's finish callback.
+func checkPeerCompleteJournalNoSpace(t *testing.T, journalDir string, admit statefile.Admission) {
+	t.Helper()
+	f := newFixture(t)
+	if journalDir == "" {
+		journalDir = filepath.Join(f.a.dir, "journal")
+	} else {
+		if !filepath.IsAbs(journalDir) {
+			t.Fatal("absolute receiver journal directory required")
+		}
+		journal, err := OpenJournal(journalDir, f.a.id, f.trust, true)
+		must(t, err)
+		must(t, f.a.journal.Close())
+		f.a.journal = journal
+	}
+
+	first, v1 := f.seal(t, 1, "")
+	changed := bytes.Clone(f.old)
+	changed[len(changed)/2] ^= 1
+	must(t, os.WriteFile(f.input, changed, 0640))
+	second, v2 := f.seal(t, 2, first)
+	op := generation.Hash([]byte("journal full at completion"))
+
+	// Only the final journal write of the second push may fail. Intermediate
+	// verification windows return 202 without committing a receipt.
+	var completing atomic.Bool
+	var faults, refusals atomic.Int32
+	f.a.journal.Admit = func(name string, size int) (func(bool) error, error) {
+		if !completing.Load() || name != "jobs.json" {
+			return func(bool) error { return nil }, nil
+		}
+		faults.Add(1)
+		return admit(name, size)
+	}
+	server := f.endpoint(t, f.a, f.policy(f.a, f.b), func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.Header.Get("Outpost-Operation") != op || !strings.HasSuffix(r.URL.Path, "/"+second+"/complete") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rec := httptest.NewRecorder()
+			completing.Store(true)
+			next.ServeHTTP(rec, r)
+			completing.Store(false)
+			if rec.Code == http.StatusInsufficientStorage && strings.TrimSpace(rec.Body.String()) == http.StatusText(rec.Code) {
+				refusals.Add(1)
+			}
+			for k, values := range rec.Header() {
+				w.Header()[k] = values
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+		})
+	})
+	client := f.client(t, f.b, f.a, server.URL, f.policy(f.b, f.a))
+	client.limits.Attempts = 1
+	_, err := client.Push(testContext, generation.Hash([]byte("journal baseline")), first, f.b.replica)
+	must(t, err)
+	send := client.binding(op, second, "push")
+	receive := send
+	receive.Kind, receive.Peer, receive.Executor = "receive", f.b.id, f.a.id
+	failed, err := client.Push(testContext, op, second, f.b.replica)
+	client.Close()
+	server.Close()
+	if faults.Load() != 1 || refusals.Load() != 1 || !errors.Is(err, ErrCapacity) {
+		t.Fatalf("want one HTTP 507 at receipt commit: writes=%d refusals=%d err=%v", faults.Load(), refusals.Load(), err)
+	}
+	if failed.TargetReceipt != nil || failed.Receipt != (Receipt{}) {
+		t.Fatal("failed journal commit acknowledged")
+	}
+
+	must(t, f.a.replica.Close())
+	replica, err := generation.Open(filepath.Join(f.a.dir, "replica"), f.trust, false)
+	must(t, err)
+	f.a.replica = replica
+	reopen := func(n *node, dir string) {
+		t.Helper()
+		must(t, n.journal.Close())
+		journal, err := OpenJournal(dir, n.id, f.trust, false)
+		must(t, err)
+		n.journal = journal
+	}
+	reopen(f.a, journalDir)
+	reopen(f.b, filepath.Join(f.b.dir, "journal"))
+	// The replica is durable, but neither side has committed a receipt yet.
+	status, err := f.a.replica.Status(testContext)
+	must(t, err)
+	if status.LatestComplete != second {
+		t.Fatal("fault did not follow durable generation publication")
+	}
+	must(t, f.a.replica.VerifyComplete(testContext, first))
+	must(t, f.a.replica.VerifyComplete(testContext, second))
+	checkJob := func(j *Journal, binding Binding, attempt uint64, phase string, want *Receipt) {
+		t.Helper()
+		job, err := j.Read(testContext, binding)
+		must(t, err)
+		if job.Attempt != attempt || job.Phase != phase || (job.LastReceipt == nil) != (want == nil) || want != nil && *job.LastReceipt != *want {
+			t.Fatalf("%s journal: attempt=%d phase=%s receipt=%t", binding.Kind, job.Attempt, job.Phase, job.LastReceipt != nil)
+		}
+	}
+	checkJob(f.a.journal, receive, 1, "TRANSFERRING", nil)
+	checkJob(f.b.journal, send, 1, "RETRYABLE", nil)
+	// Retrying Push acquires the same pin again. Inspect it before retry so
+	// that premature release cannot be concealed by a successful transfer.
+	must(t, f.b.replica.Close())
+	f.b.replica, err = generation.Open(filepath.Join(f.b.dir, "replica"), f.trust, false)
+	must(t, err)
+	checkPin := func(want bool) {
+		t.Helper()
+		s, err := f.b.replica.Status(testContext)
+		must(t, err)
+		pin, found := s.Pins[generation.Hash([]byte(Format+"/send/"+jobKey(send)))]
+		if found != want || found && (pin.Generation != second || pin.Kind != "generation") {
+			t.Fatalf("source pin after journal failure or recovery: found=%t want=%t", found, want)
+		}
+	}
+	checkPin(true)
+
+	server = f.endpoint(t, f.a, f.policy(f.a, f.b), nil)
+	client = f.client(t, f.b, f.a, server.URL, f.policy(f.b, f.a))
+	result, err := client.Push(testContext, op, second, f.b.replica)
+	must(t, err)
+	if result.TargetReceipt == nil || result.TargetReceipt.Verification != "target-window-read" || result.Receipt.Verification != "client-full-readback" ||
+		result.Counters.ObjectBytesSubmitted != 0 || result.Counters.ReadbackBytes == 0 || result.CleanupPending {
+		t.Fatal("retry must verify the published generation without resending objects")
+	}
+	checkJob(f.a.journal, receive, 2, "COMPLETE", result.TargetReceipt)
+	checkJob(f.b.journal, send, 2, "COMPLETE", &result.Receipt)
+	checkPin(false)
+	restore(t, f, f.a, first, v1, f.old)
+	restore(t, f, f.a, second, v2, changed)
 }
 
 func TestLostReplyRestartAndDuplicateTransfer(t *testing.T) {

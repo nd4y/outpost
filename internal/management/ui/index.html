@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Outpost</title>
+    <link rel="stylesheet" href="/ui/app.css" />
+    <script type="module" src="/ui/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+    <header>
+      <div>
+        <strong class="brand"
+          ><svg
+            aria-hidden="true"
+            focusable="false"
+            width="26"
+            height="26"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linejoin="round"
+          >
+            <path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17" /></svg
+          >Outpost</strong
+        >
+        <p data-i18n="tagline">Know which backup you can recover.</p>
+      </div>
+      <label for="language"
+        ><span data-i18n="language">Language</span
+        ><select id="language">
+          <option value="en">English</option>
+          <option value="ru">Русский</option>
+        </select></label
+      >
+    </header>
+    <main id="main" tabindex="-1">
+      <h1 data-i18n="title">Backup control</h1>
+      <p data-i18n="intro">
+        Choose a node and domain to inspect copies or request an authorized operation.
+      </p>
+      <p id="session" class="muted"></p>
+      <div id="notice" role="status" aria-live="polite"></div>
+      <noscript
+        >This interface requires JavaScript. Use the authenticated management API or CLI. / Для
+        интерфейса нужен JavaScript. Используйте API или CLI.</noscript
+      >
+      <section id="scope" aria-labelledby="scope-title">
+        <h2 id="scope-title" data-i18n="scope">Scope</h2>
+        <div class="fields">
+          <label for="tenant"
+            ><span data-i18n="tenant">Tenant</span
+            ><select id="tenant" disabled></select
+          ></label>
+          <label for="node"
+            ><span data-i18n="node">Node</span
+            ><select id="node" disabled></select
+          ></label>
+          <label for="domain"
+            ><span data-i18n="domain">Domain</span
+            ><select id="domain" disabled></select
+          ></label>
+        </div>
+        <div class="actions">
+          <button id="refresh" type="button" data-i18n="refresh">Refresh</button
+          ><button id="nodes-more" type="button" hidden data-i18n="moreNodes">More nodes</button>
+        </div>
+        <details id="scope-ids">
+          <summary data-i18n="selectedIDs">Selected identifiers</summary>
+          <div class="fields">
+            <label for="scope-tenant"
+              ><span data-i18n="tenantID">Tenant ID</span>
+              <textarea id="scope-tenant" rows="3" readonly></textarea>
+            </label>
+            <label for="scope-node"
+              ><span data-i18n="nodeID">Node ID</span>
+              <textarea id="scope-node" rows="3" readonly></textarea>
+            </label>
+            <label for="scope-domain"
+              ><span data-i18n="domainID">Domain ID</span>
+              <textarea id="scope-domain" rows="3" readonly></textarea>
+            </label>
+          </div>
+        </details>
+      </section>
+      <nav aria-label="Sections">
+        <div class="links">
+          <a href="#scope"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z" /></svg
+            ><span data-i18n="scope">Scope</span></a
+          ><a href="#coverage"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M8 8H21V21H8Z M16 5V3H3V16H5 M11 14L14 17L19 11" /></svg
+            ><span data-i18n="coverage">Copies</span></a
+          ><a href="#placement"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M9 2H15V8H9Z M2 16H8V22H2Z M16 16H22V22H16Z M12 8V12 M5 16V12H19V16" /></svg
+            ><span data-i18n="placement">Placement</span></a
+          ><a href="#commands"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M5 4H20V20H5Z M9 8L13 12L9 16 M14 16H18" /></svg
+            ><span data-i18n="commands">Operations</span></a
+          ><a href="#configuration"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M2 6H6M10 6H22M2 18H14M18 18H22M6 3H10V9H6Z M14 15H18V21H14Z" /></svg
+            ><span data-i18n="configuration">Policy</span></a
+          ><a href="#activity"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M1 12H6L10 3L14 21L18 12H23" /></svg
+            ><span data-i18n="activity">Activity</span></a
+          >
+        </div>
+      </nav>
+      <section id="coverage" aria-labelledby="coverage-title">
+        <h2 id="coverage-title" data-i18n="coverage">Copies</h2>
+        <p id="report-state"></p>
+        <p id="report-age" class="muted"></p>
+        <div id="report-pull" role="group" aria-labelledby="pull-heading" hidden>
+          <h3 id="pull-heading" data-i18n="pullHeading">Report collection</h3>
+          <p id="pull-help" data-i18n="pullHelp">
+            Requesting a report does not start a backup or change the observation time.
+          </p>
+          <p id="pull-schedule"></p>
+          <p id="pull-times" class="muted"></p>
+          <div class="actions">
+            <button type="button" id="pull-collect" data-i18n="pullCollect">Request report</button>
+            <button type="button" id="pull-toggle"></button>
+          </div>
+          <p id="pull-status" role="status" aria-atomic="true"></p>
+        </div>
+        <p data-i18n="evidenceHelp">
+          Backup creation, target readback and verified restore are separate observations. Unknown
+          values are not zero.
+        </p>
+        <div id="space"></div>
+        <h3 data-i18n="generations">Generations</h3>
+        <div id="generations"></div>
+        <form id="generation-coverage" aria-labelledby="coverage-heading" hidden>
+          <h3 id="coverage-heading" data-i18n="coverageHeading">Copies of one generation</h3>
+          <p id="coverage-help" data-i18n="coverageHelp">
+            The count covers this policy's assignments at evaluation time. Age runs from the check
+            or, if there was none, the report. Check current availability and restore separately.
+          </p>
+          <label for="coverage-generation"
+            ><span data-i18n="coverageInput">Generation ID to check</span>
+            <input
+              id="coverage-generation"
+              list="generation-list"
+              maxlength="64"
+              pattern="[a-f0-9]{64}"
+              autocomplete="off"
+              aria-describedby="coverage-help"
+              required
+          /></label>
+          <button type="submit" id="coverage-check" data-i18n="checkCopies">Check copies</button>
+          <p id="coverage-summary" role="status" aria-atomic="true"></p>
+          <div id="coverage-results"></div>
+        </form>
+        <form id="survival" aria-labelledby="survival-title" hidden>
+          <h3 id="survival-title" data-retention="survivalHeading">
+            Copies after excluding this node
+          </h3>
+          <p data-retention="survivalHelp">
+            Choose the generations and other trusted holders to check. Only complete, pinned copies
+            with a recent ciphertext check count. This check grants no permission to delete or
+            release a copy.
+          </p>
+          <div id="survival-scope"></div>
+          <div id="survival-inputs" hidden>
+            <fieldset>
+              <legend data-retention="survivalHolders">Other trusted holders (up to 7)</legend>
+              <div id="survival-holders"></div>
+            </fieldset>
+            <fieldset>
+              <legend data-retention="survivalGenerations">
+                Generations on this node (up to 64)
+              </legend>
+              <div id="survival-generations"></div>
+            </fieldset>
+            <button type="submit" id="survival-check" data-retention="survivalSubmit">
+              Check remaining copies
+            </button>
+          </div>
+          <p id="survival-message" aria-atomic="true" role="status"></p>
+          <div id="survival-results"></div>
+        </form>
+
+        <h3 data-i18n="externalCopies">External target observations</h3>
+        <p id="external-state" class="muted"></p>
+        <div id="external-copies"></div>
+        <h3 data-i18n="discovery">Peer discovery</h3>
+        <p id="discovery-state" class="muted" role="status" aria-atomic="true"></p>
+        <div id="discovery-rows"></div>
+        <h3 data-i18n="jobs">Queue</h3>
+        <div id="jobs"></div>
+        <h3 data-i18n="commandResults">Worker results</h3>
+        <div id="command-results"></div>
+      </section>
+      <section id="placement" aria-labelledby="placement-title">
+        <h2 id="placement-title" data-i18n="placement">Placement</h2>
+        <p id="policy-state"></p>
+        <section id="source-schedule" aria-labelledby="schedule-title" hidden>
+          <h3 id="schedule-title" data-i18n="scheduleTitle">Source backup schedule</h3>
+          <p id="schedule-status" role="status" aria-atomic="true"></p>
+          <div id="schedule-details"></div>
+          <p id="schedule-first-due" role="status" aria-atomic="true" hidden></p>
+          <div id="source-observation" role="group" aria-labelledby="observation-title" hidden>
+            <h4 id="observation-title" data-i18n="observationTitle">
+              Local schedule on the source
+            </h4>
+            <p id="observation-status" role="status" aria-atomic="true"></p>
+            <div id="observation-details"></div>
+          </div>
+          <p id="schedule-help" data-i18n="scheduleHelp">
+            The source owner must approve this service and a minimum interval locally. An offline
+            source may keep running until it receives the pause. Acknowledgement confirms that the
+            source applied the command. Check backup reports for evidence that a copy was created.
+          </p>
+          <form id="schedule-form" aria-labelledby="schedule-title" autocomplete="off">
+            <div class="fields">
+              <label for="schedule-mode">
+                <span data-i18n="scheduleMode">Requested action</span>
+                <select id="schedule-mode" required>
+                  <option value="" data-i18n="choose">Choose</option>
+                  <option value="enable" data-i18n="scheduleEnable">Enable backups</option>
+                  <option value="pause" data-i18n="schedulePause">Pause backups</option>
+                </select>
+              </label>
+              <label for="schedule-minutes">
+                <span data-i18n="scheduleMinutes">Interval in minutes (15-525600)</span>
+                <input
+                  id="schedule-minutes"
+                  type="number"
+                  min="15"
+                  max="525600"
+                  step="1"
+                  inputmode="numeric"
+                  required
+                />
+              </label>
+              <label id="schedule-first-start-label" for="schedule-first-start" hidden>
+                <span data-i18n="scheduleStartMode">First backup</span>
+                <select
+                  id="schedule-first-start"
+                  aria-describedby="schedule-first-start-help"
+                  disabled
+                >
+                  <option value="interval" data-i18n="scheduleStartInterval">
+                    After one interval
+                  </option>
+                  <option id="schedule-first-start-now" value="now" data-i18n="scheduleStartNow">
+                    As soon as the source applies the schedule
+                  </option>
+                </select>
+              </label>
+            </div>
+            <p id="schedule-first-start-help" role="status" aria-atomic="true" hidden></p>
+            <p id="schedule-first-warning" role="status" aria-atomic="true" hidden></p>
+            <label for="schedule-confirm" class="schedule-confirm">
+              <input
+                id="schedule-confirm"
+                type="checkbox"
+                required
+                aria-describedby="schedule-help schedule-first-start-help schedule-first-warning"
+              />
+              <span id="schedule-confirm-text"></span>
+            </label>
+            <button type="submit" id="schedule-send" data-i18n="scheduleSend">Send schedule</button>
+          </form>
+          <button type="button" id="schedule-refresh" data-i18n="scheduleRefresh">
+            Refresh schedule
+          </button>
+        </section>
+        <div id="policy-details"></div>
+      </section>
+      <section id="commands" aria-labelledby="commands-title">
+        <h2 id="commands-title" data-i18n="commands" tabindex="-1">Operations</h2>
+        <p data-i18n="commandHelp">
+          Only current grants are offered. The worker checks its local policy again. Admission is
+          not completion.
+        </p>
+        <form id="command-form">
+          <fieldset id="command-fields" disabled>
+            <legend data-i18n="command">Request an operation</legend>
+            <div class="fields">
+              <label for="kind"
+                ><span data-i18n="kind">Operation</span
+                ><select id="kind" required></select
+              ></label>
+              <label for="generation"
+                ><span data-i18n="generation">Exact generation</span
+                ><input
+                  id="generation"
+                  maxlength="64"
+                  pattern="[a-f0-9]{64}"
+                  list="generation-list"
+                  autocomplete="off"
+              /></label>
+              <datalist id="generation-list"></datalist>
+              <label for="restore-control" hidden>
+                <span data-i18n="restoreOperationId">Original restore operation</span>
+                <select
+                  id="restore-control"
+                  aria-describedby="command-consequence"
+                  disabled
+                ></select>
+              </label>
+              <label for="queue-job" hidden
+                ><span data-i18n="queueJob">Job from queue</span
+                ><select id="queue-job" aria-describedby="command-consequence" disabled></select
+              ></label>
+              <label for="job"
+                ><span data-i18n="job">Job identifier</span
+                ><input id="job" maxlength="64" pattern="[a-f0-9]{64}" autocomplete="off"
+              /></label>
+              <label for="preset"
+                ><span data-i18n="preset">Local recovery preset</span
+                ><input id="preset" maxlength="64" pattern="[a-f0-9]{64}" autocomplete="off"
+              /></label>
+            </div>
+            <label for="versions"
+              ><span data-i18n="versions">File-version identifiers, one per line</span
+              ><textarea id="versions" rows="3" autocomplete="off"></textarea>
+            </label>
+            <label for="restore-whole" id="restore-whole-label" class="restore-option" hidden>
+              <input id="restore-whole" type="checkbox" autocomplete="off" />
+              <span data-i18n="wholeIntent">Restore the whole generation to this preset</span>
+            </label>
+            <label for="permit"
+              ><span data-i18n="permit">Signed maintenance permit</span
+              ><input id="permit" type="file" accept="application/json,.json"
+            /></label>
+            <p id="command-consequence"></p>
+            <div class="actions">
+              <button type="submit" data-i18n="reviewCommand">Review operation</button
+              ><button id="new-command" type="button" data-i18n="newCommand">New operation</button>
+            </div>
+            <fieldset id="restore-picker" hidden>
+              <legend data-i18n="listHeading">Choose versions by name on this device</legend>
+              <p data-i18n="listInfo">
+                Use the owner's private list and a separately recorded SHA-256.
+              </p>
+              <div class="fields">
+                <label for="restore-list-input"
+                  ><span data-i18n="listFile">Owner's recovery list (up to 4 MiB)</span>
+                  <input
+                    id="restore-list-input"
+                    type="file"
+                    accept=".json,application/json"
+                    autocomplete="off"
+                  />
+                </label>
+                <label for="restore-list-sha256"
+                  ><span data-i18n="listDigest">Expected SHA-256 of the list</span>
+                  <input
+                    id="restore-list-sha256"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    maxlength="128"
+                  />
+                </label>
+              </div>
+              <div class="actions">
+                <button id="restore-list-open" type="button" data-i18n="listOpen">
+                  Check and open locally
+                </button>
+                <button id="restore-list-clear" type="button" data-i18n="listClear">
+                  Clear local list and its selection
+                </button>
+              </div>
+              <p id="restore-list-status" role="status"></p>
+              <div id="restore-list-panel" hidden>
+                <label for="restore-list-filter"
+                  ><span data-i18n="listSearch">Find a name or version</span>
+                  <input
+                    id="restore-list-filter"
+                    type="search"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    maxlength="4095"
+                  />
+                </label>
+                <label class="restore-option" for="restore-list-only">
+                  <input id="restore-list-only" type="checkbox" autocomplete="off" />
+                  <span data-i18n="listOnly">Show selected only</span>
+                </label>
+                <p id="restore-list-count" role="status"></p>
+                <div id="restore-list-choices" translate="no"></div>
+                <div class="actions">
+                  <button type="button" id="restore-list-prev" data-i18n="listPrev">
+                    Previous files
+                  </button>
+                  <button type="button" id="restore-list-next" data-i18n="listNext">
+                    Next files
+                  </button>
+                </div>
+              </div>
+            </fieldset>
+          </fieldset>
+        </form>
+        <div id="command-review" hidden>
+          <h3 data-i18n="review">Review</h3>
+          <pre id="command-summary"></pre>
+          <p data-i18n="reviewHelp">
+            Check the exact scope and identifiers. A maintenance permit can authorize deletion; its
+            signed limits and identifiers are shown below.
+          </p>
+          <div class="actions">
+            <button id="send-command" type="button" data-i18n="send">
+              Submit reviewed operation</button
+            ><button id="cancel-review" type="button" data-i18n="cancelReview">
+              Return to editing
+            </button>
+          </div>
+        </div>
+        <div id="retention-owner" role="group" aria-labelledby="retention-title" hidden>
+          <h3 id="retention-title" data-retention="heading">Retention plans</h3>
+          <p data-retention="intro">
+            Check registered plans across the selected domain. A registration or staging receipt
+            cannot confirm deletion.
+          </p>
+          <div class="actions">
+            <button type="button" id="retention-load" data-retention="load">Load plans</button>
+            <label for="retention-plan"
+              ><span data-retention="choosePlan">Plan and retiring node</span
+              ><select id="retention-plan" disabled></select
+            ></label>
+          </div>
+          <p id="retention-message" role="status"></p>
+          <div id="retention-details" hidden>
+            <h4 data-retention="current">Current plan</h4>
+            <div id="retention-info"></div>
+            <h4 data-retention="stageTitle">Staging receipts</h4>
+            <div id="retention-staged"></div>
+            <fieldset id="retention-export-group">
+              <legend data-retention="selectionTitle">Prepare a step offline</legend>
+              <p id="retention-export-hint" data-retention="selectionHint"></p>
+              <p id="retention-export-scope"></p>
+              <label for="retention-export-choice">
+                <span data-retention="selectionLabel">Action and reference</span>
+                <select
+                  id="retention-export-choice"
+                  autocomplete="off"
+                  disabled
+                  aria-describedby="retention-export-hint retention-export-scope"
+                ></select>
+              </label>
+              <label for="retention-export-until">
+                <span data-retention="selectionLimit">Command expiry in UTC</span>
+                <input
+                  id="retention-export-until"
+                  type="datetime-local"
+                  autocomplete="off"
+                  disabled
+                  required
+                />
+              </label>
+              <div class="actions">
+                <button
+                  type="button"
+                  id="retention-export-save"
+                  data-retention="selectionSave"
+                  disabled
+                >
+                  Download selection
+                </button>
+              </div>
+              <p id="retention-export-state" role="status" aria-atomic="true"></p>
+            </fieldset>
+            <fieldset id="retention-file-group">
+              <legend data-retention="stepTitle">Review a signed step</legend>
+              <p data-retention="help">
+                Choose a signed step request, up to 96 KiB. Sign outside this browser. The service
+                verifies signatures and the worker checks execution conditions.
+              </p>
+              <label for="retention-step-file"
+                ><span data-retention="file">Signed request</span
+                ><input
+                  id="retention-step-file"
+                  type="file"
+                  accept=".json,application/json"
+                  autocomplete="off"
+                  disabled
+              /></label>
+              <div class="actions">
+                <button type="button" id="retention-step-review" data-retention="inspect" disabled>
+                  Review step
+                </button>
+              </div>
+              <div id="retention-review" hidden>
+                <h4 id="retention-action" tabindex="-1"></h4>
+                <div id="retention-summary"></div>
+                <label for="retention-confirm" class="retention-confirm"
+                  ><input id="retention-confirm" type="checkbox" autocomplete="off" /><span
+                    data-retention="consent"
+                    >I checked this plan, the affected generations and the exact signed action.
+                    Store this step for automatic execution.</span
+                  ></label
+                >
+                <div class="actions">
+                  <button type="button" id="retention-send" data-retention="submit" disabled>
+                    Store reviewed step
+                  </button>
+                  <button type="button" id="retention-cancel" data-retention="cancel">
+                    Cancel review
+                  </button>
+                </div>
+              </div>
+            </fieldset>
+            <p id="retention-result" role="status"></p>
+          </div>
+        </div>
+      </section>
+      <section id="configuration" aria-labelledby="configuration-title">
+        <h2 id="configuration-title" data-i18n="configuration">Policy</h2>
+        <p data-i18n="configHelp">
+          Owners can preview an already signed configuration. Signing keys stay outside the browser.
+          Changes may cover other domains only if your owner scope permits them.
+        </p>
+        <form id="config-form">
+          <fieldset id="config-fields" disabled>
+            <legend data-i18n="signedConfig">Signed configuration</legend>
+            <label for="config-file"
+              ><span data-i18n="configFile">Configuration file (up to 32 MiB)</span
+              ><input id="config-file" type="file" accept="application/json,.json" required
+            /></label>
+            <label for="retained-route"
+              ><span data-i18n="retainedRoute"
+                >Estimate retained history on a replication route</span
+              >
+              <select id="retained-route" aria-describedby="retained-hint">
+                <option value="" data-i18n="singlePreview">No history estimate</option>
+              </select></label
+            >
+            <p class="muted" id="retained-hint" data-i18n="retainedHint">
+              Choose a route from the signed configuration and attach all its catalogs. For one
+              operation only, leave the route blank and enter an operation ID with one catalog.
+            </p>
+            <label for="peer-catalog"
+              ><span data-i18n="peerCatalog">Signed catalogs (optional, 8 MiB in total)</span
+              ><input id="peer-catalog" type="file" multiple
+            /></label>
+            <label for="peer-operation"
+              ><span data-i18n="peerOperation">Operation ID from the signed job or route audit</span
+              ><input id="peer-operation" maxlength="64" pattern="[a-f0-9]{64}" autocomplete="off"
+            /></label>
+            <button type="submit" data-i18n="preview">Preview changes</button>
+          </fieldset>
+        </form>
+        <div id="config-preview" hidden>
+          <h3 data-i18n="preview">Preview changes</h3>
+          <div id="config-changes"></div>
+          <button id="apply-config" type="button" data-i18n="apply">Apply this preview</button>
+        </div>
+      </section>
+      <section id="enrollment" aria-labelledby="enrollment-title" hidden>
+        <h2 tabindex="-1" id="enrollment-title" data-i18n="registration">Node registration</h2>
+        <p data-i18n="registrationHelp">Use only a registration signed offline by the owner.</p>
+        <button id="enrollment-refresh" type="button" data-i18n="enrollmentRefresh">
+          Reload node registrations
+        </button>
+        <form id="enrollment-form">
+          <fieldset id="enrollment-fields" disabled>
+            <legend data-i18n="enrollmentReview">Review registration</legend>
+            <label for="enrollment-action"
+              ><span data-i18n="enrollmentAction">Change to review</span>
+              <select id="enrollment-action" required>
+                <option value="" data-i18n="choose">Choose…</option>
+                <option value="POLICY_CHANGE" data-i18n="enrollmentRenew">
+                  Extend registration
+                </option>
+                <option value="REVOKE" data-i18n="enrollmentRevoke">Revoke registration</option>
+              </select>
+            </label>
+            <label for="enrollment-file"
+              ><span data-i18n="enrollmentFile">Signed registration (up to 64 KiB)</span>
+              <input id="enrollment-file" type="file" accept="application/json,.json" required />
+            </label>
+            <button type="submit" id="enrollment-review" data-i18n="enrollmentReview">
+              Review registration
+            </button>
+          </fieldset>
+        </form>
+        <div id="enrollment-preview" hidden>
+          <h3 id="enrollment-heading" tabindex="-1"></h3>
+          <div id="enrollment-comparison"></div>
+          <label class="restore-option" for="enrollment-confirm">
+            <input id="enrollment-confirm" type="checkbox" />
+            <span data-i18n="enrollmentConfirm"
+              >I checked this node, action and all affected domains.</span
+            >
+          </label>
+          <button type="button" id="enrollment-apply" disabled data-i18n="enrollmentApply">
+            Confirm change
+          </button>
+          <button type="button" id="enrollment-cancel" data-i18n="enrollmentCancel">
+            Cancel review
+          </button>
+        </div>
+        <div id="enrollment-result" role="status" aria-live="polite" tabindex="-1"></div>
+        <button type="button" id="enrollment-recheck" data-i18n="enrollmentRecheck" hidden>
+          Read registration receipt
+        </button>
+      </section>
+      <section id="activity" aria-labelledby="activity-title">
+        <h2 id="activity-title" data-i18n="activity" tabindex="-1">Activity</h2>
+        <p data-i18n="receiptHelp">
+          Keep the operation identifier. A lost reply does not mean failure. Read the receipt or
+          retry the same request; do not create a replacement operation.
+        </p>
+        <div id="operations"></div>
+        <div id="resolution-review" hidden>
+          <h3 id="resolution-title" data-i18n="resolutionTitle" tabindex="-1">
+            Abandon an unpublished request
+          </h3>
+          <p data-i18n="resolutionHelp">
+            Only requests with no published effect are eligible. The original request and audit
+            remain retained. This does not cancel work already published to a node.
+          </p>
+          <pre id="resolution-summary"></pre>
+          <button id="confirm-resolution" type="button" data-i18n="confirmResolution">
+            Confirm abandonment
+          </button>
+          <button id="cancel-resolution" type="button" data-i18n="cancelReview">
+            Return to editing
+          </button>
+        </div>
+        <form id="receipt-form">
+          <label for="operation-id"
+            ><span data-i18n="operationId">Operation identifier</span
+            ><input
+              id="operation-id"
+              maxlength="64"
+              pattern="[a-f0-9]{64}"
+              required
+              autocomplete="off" /></label
+          ><button type="submit" data-i18n="readReceipt">Read receipt</button>
+        </form>
+        <p id="receipt-stage" role="status" aria-atomic="true" hidden></p>
+        <pre id="receipt-result" aria-live="polite"></pre>
+        <h3 data-i18n="audit">Audit</h3>
+        <div class="actions">
+          <button id="audit-refresh" type="button" data-i18n="loadAudit">Load audit</button
+          ><button id="audit-more" type="button" hidden data-i18n="more">Next page</button>
+        </div>
+        <div id="audit"></div>
+      </section>
+    </main>
+    <footer>
+      <span data-i18n="privacy"
+        >No backup content or decryption keys are sent to this interface.</span
+      >
+    </footer>
+  </body>
+</html>

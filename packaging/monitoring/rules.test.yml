@@ -1,0 +1,1756 @@
+rule_files:
+  - outpost.rules.yml
+  - watchdog.rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: Original observation times distinguish current failures and missing telemetry
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x8"
+      - series: 'outpost_expected_free_bytes{outpost_node="node",outpost_domain="domain"}'
+        values: "10+0x8"
+      - series: 'outpost_expected_copy_max_age_seconds{outpost_node="node",outpost_domain="domain",outpost_target="node"}'
+        values: "90+0x8"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1000 1060 _ _ _ 1300 1360 1600 1480"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 _ _ _ 0 1 1 1"
+      - series: 'outpost_jobs_blocked{outpost_node="node",outpost_domain="domain"}'
+        values: "0 2 _ _ _ 0 0 0 0"
+      - series: 'outpost_space_free_bytes{outpost_node="node",outpost_domain="domain"}'
+        values: "20 5 _ _ _ _ 20 20 20"
+      - series: 'outpost_space_free_bytes_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 _ _ _ 0 1 1 1"
+      - series: 'outpost_copy_verified_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="node"}'
+        values: "985 1060 _ _ _ _ 1350 1600 1470"
+      - series: 'outpost_copy_verified_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="node"}'
+        values: "1 1 _ _ _ 0 1 1 1"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1 3 _ _ _ _ 1 _ 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1 1 _ _ _ 0 1 _ 1"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1060 1120 _ _ _ _ 1420 _ 1540"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1 1 _ _ _ 0 1 _ 1"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostTelemetryMissing
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostJobsBlocked
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: blocked-jobs }
+      - eval_time: 2m
+        alertname: OutpostJobsBlocked
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: blocked-jobs }
+      - eval_time: 1m
+        alertname: OutpostSpaceLow
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: node,
+                severity: warning,
+              }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 4m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 4m
+        alertname: OutpostJobsBlocked
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostTelemetryMissing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostInventoryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 5m
+        alertname: OutpostSpaceLow
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostSpaceUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 6m
+        alertname: OutpostSpaceUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 8m
+        alertname: OutpostTelemetryMissing
+        exp_alerts: []
+
+  - name: Replica verification requires a known marker from the same report and target
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x4"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1000+60x4"
+      - series: 'outpost_expected_copy_max_age_seconds{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "90+0x4"
+      - series: 'outpost_copy_verified_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "985+60x4"
+      - series: 'outpost_copy_verified_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "_ 1 _ 0 1"
+      - series: 'outpost_expected_copy_max_age_seconds{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "90+0x4"
+      - series: 'outpost_copy_verified_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "985+60x4"
+      - series: 'outpost_copy_verified_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "1+0x4"
+    # At 2m the previous 1 remains selectable, but belongs to an older report.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 1m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 3m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 4m
+        alertname: OutpostReplicaVerificationOverdue
+        exp_alerts: []
+
+  - name: External audit failures require current result and expiry markers for the same target
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x6"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1000+60x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "3 3 3 3 3 1 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "_ 1 _ 0 1 1 1"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "1120+60x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="first"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "2 2 2 2 2 2 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "1120+60x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="second"}'
+        values: "_ _ 1 _ 0 1 1"
+    # The first target loses its result marker, the second loses its expiry marker.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: second,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: first,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts:
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: second,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+
+  - name: Expected external audit moves between unknown failure and recovery
+    start_timestamp: 2000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x12"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "2000+60x10 2540 2720"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external",job="policy"}'
+        values: "1+0x12"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "0 2 2 2 3 4 1 5 2.5 1 _ _ 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x9 _ _ 1"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "2180+0x3 3000+0x5 _ _ 3000"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x9 _ _ 1"
+    # At 3m the failure expires exactly at evaluation time. Only codes 2, 3 and 4 are failures.
+    # At 10m the entire quartet is old. At 11m the report value matches that quartet,
+    # but the timestamp of the report itself does not.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: &auditAlert
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditAlert
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 7m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 8m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 10m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditAlert
+      - eval_time: 11m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+
+  - name: External audit rejects fields from another observation or collector
+    start_timestamp: 3000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x10"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "3000+60x10"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x10"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "3 _ 3 3 3 stale 3 3 3 3 1"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "1 1 _ 1 1 stale _ 1 0 1 1"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "4000 4000 4000 _ 4000 stale 4000 4000 4000 4000 4000"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="one"}'
+        values: "1 1 1 1 _ stale 1 1 1 0 1"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 3 stale"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 1 1 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 4000 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="two"}'
+        values: "_ _ _ _ _ 1 stale"
+    # At 1m through 4m each field in turn is still selectable from the preceding report.
+    # At 5m another collector supplies all four fields. At 6m it supplies only one.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: &auditFromOneCollectorFailure
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                instance: one,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: &auditFromOneCollector
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditFromOneCollectorFailure
+      - eval_time: 8m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 8m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditFromOneCollector
+      - eval_time: 9m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+
+  - name: External audit rejects duplicate evidence and collapses expected targets
+    start_timestamp: 4000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x6"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "4000+60x6"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="first"}'
+        values: "1+0x6"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="second"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "4+0x6"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "5000+0x6"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x6"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ 0 stale _ _ 4 stale"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ _ 0 stale _ 1 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ _ _ 4000 stale 5000 stale"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="external",instance="duplicate"}'
+        values: "_ _ _ _ 0 1 stale"
+    # Count duplicates before filtering. Even a second identical quartet at 5m is ambiguous.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: &auditOneTarget
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 1m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 2m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 3m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 4m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditOneTarget
+      - eval_time: 5m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditFailed
+        exp_alerts: *auditOneTarget
+
+  - name: External audit unknown requires an expected target and a fresh report
+    start_timestamp: 5000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "60+0x9"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "5000 5060 5120 _ _ 5350 5360 stale 5480 5540"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="domain",outpost_target="external"}'
+        values: "0 2 1 1 1 1 1 1 1 stale"
+      - series: 'outpost_expected_external_audit{outpost_node="other",outpost_domain="domain",outpost_target="external"}'
+        values: "1+0x9"
+      - series: 'outpost_expected_external_audit{outpost_node="node",outpost_domain="other",outpost_target="external"}'
+        values: "1+0x9"
+      - series: 'outpost_external_audit_result{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "1+0x9"
+      - series: 'outpost_external_audit_result_known{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "1+0x9"
+      - series: 'outpost_external_audit_expires_timestamp_seconds{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "6000+0x9"
+      - series: 'outpost_external_audit_expires_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",outpost_target="other"}'
+        values: "1+0x9"
+    # The report is still fresh at 3m, too old at 4m, in the future at 5m and absent at 7m.
+    # A successful audit of another target cannot satisfy the missing one.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: &auditMissing
+          - exp_labels:
+              {
+                outpost_node: node,
+                outpost_domain: domain,
+                outpost_target: external,
+                severity: warning,
+              }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 3m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditMissing
+      - eval_time: 4m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditMissing
+      - eval_time: 7m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: *auditMissing
+      - eval_time: 9m
+        alertname: OutpostExternalAuditUnknown
+        exp_alerts: []
+
+  - name: Free space requires a known marker from the same report
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x5"
+      - series: 'outpost_expected_free_bytes{outpost_node="node",outpost_domain="domain"}'
+        values: "10+0x5"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1000+60x5"
+      - series: 'outpost_space_free_bytes{outpost_node="node",outpost_domain="domain"}'
+        values: "5 5 20 _ 5 5"
+      - series: 'outpost_space_free_bytes_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 _ 1 1 0 1"
+      - series: 'outpost_space_free_bytes_known{outpost_node="other",outpost_domain="domain"}'
+        values: "1+0x5"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostSpaceLow
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 1m
+        alertname: OutpostSpaceLow
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostSpaceUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 2m
+        alertname: OutpostSpaceLow
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostSpaceUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostSpaceUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 4m
+        alertname: OutpostSpaceLow
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostSpaceUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 5m
+        alertname: OutpostSpaceLow
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: capacity }
+      - eval_time: 5m
+        alertname: OutpostSpaceUnknown
+        exp_alerts: []
+
+  - name: Expected local complete copies require fresh observed inventory
+    start_timestamp: 2000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "30+0x11"
+      - series: 'outpost_expected_local_complete_generations_minimum{outpost_node="node",outpost_domain="domain"}'
+        values: "2+0x11"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "2000 2060 2120 2180 2240 2300 2360 2420 2480 2540 _ 2660"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 1 0 1 1 _ 1 1 _ 1"
+      - series: 'outpost_complete_generations{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "2 1 0 2 0 0 _ 0 0 0 _ 2"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 1 1 0 1 1 _ 1 _ 1"
+      # At 2m the previous value remains in lookback and would be 130 s old.
+      # With zero complete generations only the unknown marker is exported.
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x3"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "1990 1990 _ 2170"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 0 1"
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "30+0x11"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "2000+60x11"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "1+0x11"
+      - series: 'outpost_complete_generations{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "0+0x11"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="unconfigured"}'
+        values: "1+0x11"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 2m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 3m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 10m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 2m
+        alertname: OutpostTelemetryMissing
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+    promql_expr_test:
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 0m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 10
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 1m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 70
+      - expr: outpost_latest_complete_snapshot_timestamp_seconds
+        eval_time: 2m
+        exp_samples:
+          - labels: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 1990
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 2m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 3m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 10
+
+  - name: Local RPO tracks the latest complete snapshot across scrubs and fresh reports
+    start_timestamp: 2000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "180+0x7"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain",job="policy"}'
+        values: "120+0x7"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "2000 2060 2120 2180 _ _ _ _"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "1 1 1 1 _ _ _ _"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "1880 1939 1939 2180 _ _ _ _"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "1 1 1 1 _ _ _ _"
+      - series: 'outpost_copy_verified_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="collector",outpost_target="node"}'
+        values: "2000 2060 2120 2180 _ _ _ _"
+      - series: 'outpost_copy_verified_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="collector",outpost_target="node"}'
+        values: "1 1 1 1 _ _ _ _"
+    # At 120 s the objective is met. At 121 s and 181 s the alert identity
+    # stays fixed. A new complete snapshot resets the age to zero at 3m.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 2m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 3m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 7m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+    promql_expr_test:
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 3m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 0
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 6m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 180
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 7m
+        exp_samples: []
+
+  - name: Local RPO requires one complete observation and a positive owner threshold
+    start_timestamp: 3000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x15"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "30+0x11 0 -1 stale 30"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "3000 3060 3120 _ 3240 3300 3360 3420 3480 3540 3600 3600 3720 3780 3840 3900"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 _ 1 0 1 1 1 _ 1 _ 1 1 1 1"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "_ 0 3121 _ 3000 3000 3000 _ 3000 3000 3000 _ 3000 3000 3000 3000"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 _ 0 1 1 1 _ 1 1 _ 1 1 1 1"
+    # A snapshot later than its observation is still invalid once the clock
+    # catches up. At 7m through 9m a different sample comes from an old report.
+    # At 11m the report gauge alone is replayed with a different sample time.
+    promql_expr_test:
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 0m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 1m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 2m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 3m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 4m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 5m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 7m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 8m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 9m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 11m
+        exp_samples: []
+      - expr: outpost:local_complete_snapshot_age_seconds
+        eval_time: 14m
+        exp_samples:
+          - labels: 'outpost:local_complete_snapshot_age_seconds{outpost_node="node",outpost_domain="domain"}'
+            value: 840
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 7m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 11m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+
+  - name: Local RPO excludes duplicate series and cannot join different collectors
+    start_timestamp: 4000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x6"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain",instance="owner"}'
+        values: "60+0x6"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain",instance="duplicate"}'
+        values: "_ _ _ 60 0 stale _"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "4000+60x6"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1+0x6"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "3000+0x6"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ 3000 stale _ _ _ _"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1 1 1 1 1 stale 1"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ _ 1 stale _ 1 stale"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 1m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+
+  - name: Local RPO unknown covers missing mixed and duplicate snapshot evidence
+    start_timestamp: 5000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x9"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain",job="owner"}'
+        values: "120+0x9"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "5000+60x9"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1+0x9"
+      - series: 'outpost_complete_generations{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1 1 2 2 3 3 4 4 5 5"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1+0x9"
+      # At 1m the marker is zero, at 2m absent and at 3m only the old
+      # snapshot remains. A second collector duplicates or supplies a field
+      # at 4m to 6m. The snapshot is in the future at 7m.
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "4990 _ 5110 _ 5230 5290 5350 5421 5359 5420"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1 0 stale 1 1 1 stale 1 1 1"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ _ _ _ 5230 stale _ _ _ _"
+      - series: 'outpost_latest_complete_snapshot_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ _ _ _ _ 1 1 stale _ _"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 2m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 3m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 4m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 5m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 6m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 7m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 7m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+      # A complete observation replaces the warning with an overdue age
+      # at 121 seconds. An age exactly at the limit clears both alerts.
+      - eval_time: 8m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 9m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostLocalRPOExceeded
+        exp_alerts: []
+
+  - name: Local RPO unknown requires an observed positive count from the same report
+    start_timestamp: 6000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x10"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "120+0x10"
+      - series: 'outpost_expected_local_complete_generations_minimum{outpost_node="node",outpost_domain="domain"}'
+        values: "1+0x10"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "6000+60x10"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 0 1 1 1 1 1 1 _ 1"
+      - series: 'outpost_complete_generations{outpost_node="node",outpost_domain="domain"}'
+        values: "1 0 1 _ 1 1 1 1.5 257 1 256"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 1 _ 0 stale 1 1 1 1"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="domain",instance="other"}'
+        values: "_ _ _ _ _ _ 1 stale _ _ _"
+    # This profile never sends the optional snapshot metric. Zero copies
+    # and an unavailable inventory have independent alerts. Neither an old
+    # field nor a marker from another collector proves a positive count.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 1m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalCompleteCopyMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 2m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostInventoryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 3m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+
+  - name: Local RPO unknown requires fresh original telemetry and one positive RPO
+    start_timestamp: 7000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x10"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain",instance="owner"}'
+        values: "_ 0 -1 120+0x7"
+      - series: 'outpost_expected_rpo_seconds{outpost_node="node",outpost_domain="domain",instance="other"}'
+        values: "_ _ _ 0 120 stale _ _ _ _ _"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "7000+60x5 _ _ 7540 7480 7600"
+      - series: 'outpost_inventory_available{outpost_node="node",outpost_domain="domain"}'
+        values: "1+0x5 _ _ 1 1 1"
+      - series: 'outpost_complete_generations{outpost_node="node",outpost_domain="domain"}'
+        values: "1+0x5 _ _ 1 1 1"
+      - series: 'outpost_complete_generations_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1+0x5 _ _ 1 1 1"
+    # The report remains fresh at 6m and expires at 7m. At 8m its value
+    # is in the future. At 9m an older report is stamped with the scrape time.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 6m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+      - eval_time: 7m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 8m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostLocalRPOUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: recovery }
+
+  - name: Local replica corruption follows current known inventory with stable alert labels
+    start_timestamp: 2000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "30+0x8"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "2000 2060 2120 2180 2240 2300 2360 _ 2480"
+      - series: 'outpost_damaged_local_generations{outpost_node="node",outpost_domain="domain"}'
+        values: "0 1 2 _ 2 _ 1 _ 0"
+      - series: 'outpost_damaged_local_generations_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1 1 1 1 _ 0 1 _ 1"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 2m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 3m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: integrity }
+      - eval_time: 7m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 8m
+        alertname: OutpostLocalReplicaCorrupt
+        exp_alerts: []
+
+  - name: Peer discovery fails with an empty queue and recovers after a fresh scan
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x6"
+      - series: 'outpost_expected_peer_discovery_max_age_seconds{outpost_node="node",outpost_domain="domain",job="owner"}'
+        values: "90+0x6"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "1000+60x6"
+      - series: 'outpost_jobs_queued{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "0+0x6"
+      - series: 'outpost_jobs_blocked{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "0+0x6"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "990+60x6"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "1+0x6"
+      - series: 'outpost_peer_discovery_unavailable_routes{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "0 1 2 1 0 1 0"
+      - series: 'outpost_peer_discovery_unavailable_routes_known{outpost_node="node",outpost_domain="domain",instance="collector"}'
+        values: "1+0x6"
+    # One minute of continuous failure is required. Changes in the number
+    # of routes do not change the alert identity or restart the timer.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 3m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 4m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostJobsBlocked
+        exp_alerts: []
+    promql_expr_test:
+      - expr: outpost:peer_discovery_observed_unavailable_routes
+        eval_time: 2m
+        exp_samples:
+          - labels: 'outpost:peer_discovery_observed_unavailable_routes{outpost_node="node",outpost_domain="domain"}'
+            value: 2
+      - expr: outpost:peer_discovery_observed_unavailable_routes
+        eval_time: 4m
+        exp_samples:
+          - labels: 'outpost:peer_discovery_observed_unavailable_routes{outpost_node="node",outpost_domain="domain"}'
+            value: 0
+
+  - name: Peer discovery unknown rejects missing stale and mixed observations
+    start_timestamp: 2000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x12"
+      - series: 'outpost_expected_peer_discovery_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x12"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "2000+60x12"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "_ 2060 2120 _ 2240 2301 2269 2330 2480 2540 2600 0 2720"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds_known{outpost_node="node",outpost_domain="domain"}'
+        values: "_ 1 1 1 1 1 1 1 1 _ 0 1 1"
+      - series: 'outpost_peer_discovery_unavailable_routes{outpost_node="node",outpost_domain="domain"}'
+        values: "_ 0 0 0 0 0 0 0 1 1 1 1 0"
+      - series: 'outpost_peer_discovery_unavailable_routes_known{outpost_node="node",outpost_domain="domain"}'
+        values: "_ 0 1 1 _ 1 1 1 1 1 1 1 1"
+    # Missing data and unknown counts at 0m and 1m. Old samples survive
+    # in lookback at 3m, 4m and 9m. The scan is in the future at 5m, then
+    # 91 and 90 seconds old. Losing a known marker cancels a pending failure.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 1m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 2m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 4m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 5m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 6m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 7m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 10m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 11m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 12m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+    promql_expr_test:
+      - expr: outpost:peer_discovery_observed_unavailable_routes
+        eval_time: 6m
+        exp_samples: []
+      - expr: outpost:peer_discovery_observed_unavailable_routes
+        eval_time: 7m
+        exp_samples:
+          - labels: 'outpost:peer_discovery_observed_unavailable_routes{outpost_node="node",outpost_domain="domain"}'
+            value: 0
+
+  - name: Peer discovery rejects duplicate evidence mixed collectors and invalid counts
+    start_timestamp: 3000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x14"
+      - series: 'outpost_expected_peer_discovery_max_age_seconds{outpost_node="node",outpost_domain="domain",job="owner"}'
+        values: "90+0x14"
+      - series: 'outpost_expected_peer_discovery_max_age_seconds{outpost_node="node",outpost_domain="domain",job="duplicate"}'
+        values: "_ _ _ _ _ _ _ _ _ _ _ 0 stale _ _"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "3000+60x14"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "3000+60x14"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ 3060 stale _ _ _ _ _ _ _ _ _ _ _ _"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1 1 1 1 stale 1+0x9"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds_known{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ _ 0 stale 1 stale _ _ _ _ _ _ _ _ _"
+      - series: 'outpost_peer_discovery_unavailable_routes{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "0 1 1 1 1 -1 1.5 129 128 128 0 0 1 _ 0"
+      - series: 'outpost_peer_discovery_unavailable_routes{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ _ _ 0 stale _ _ _ _ _ _ _ _ _ _"
+      - series: 'outpost_peer_discovery_unavailable_routes_known{outpost_node="node",outpost_domain="domain",instance="one"}'
+        values: "1+0x11 stale 1 1"
+      - series: 'outpost_peer_discovery_unavailable_routes_known{outpost_node="node",outpost_domain="domain",instance="two"}'
+        values: "_ _ _ _ _ _ _ _ _ _ 1 stale _ _ _"
+      - series: 'outpost_peer_discovery_unavailable_routes_known{outpost_node="node",outpost_domain="domain",instance="one",outpost_target="other"}'
+        values: "_ _ _ _ _ _ _ _ _ _ _ _ 1 stale _"
+    # At 4m the only marker comes from a second collector. At 8m the
+    # maximum valid count is reached. The owner limit is ambiguous at 11m.
+    # A target-specific marker and an earlier count cannot fill the gaps.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 2m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 3m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 4m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 5m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 6m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 7m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 8m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 11m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 12m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 13m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 14m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 10m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+
+  - name: Peer discovery requires owner opt in and suppresses alerts during telemetry loss
+    start_timestamp: 4000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_telemetry_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "90+0x12"
+      - series: 'outpost_expected_peer_discovery_max_age_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "_ 0 -1 90+0x9"
+      - series: 'outpost_report_observed_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "4000+60x4 _ _ 4420 4480 4480 4661 4660 stale"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds{outpost_node="node",outpost_domain="domain"}'
+        values: "4000+60x4 _ _ 4240 4480 4480 4600 4660 stale"
+      - series: 'outpost_peer_discovery_oldest_check_timestamp_seconds_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1+0x4 _ _ 1 1 1 1 1 stale"
+      - series: 'outpost_peer_discovery_unavailable_routes{outpost_node="node",outpost_domain="domain"}'
+        values: "1+0x4 _ _ 1 0 1 1 1 stale"
+      - series: 'outpost_peer_discovery_unavailable_routes_known{outpost_node="node",outpost_domain="domain"}'
+        values: "1+0x4 _ _ 1 1 1 1 1 stale"
+    # At 5m the last report is still fresh. At 6m only the telemetry
+    # alarm applies. A new report with an old scan cannot renew discovery.
+    # At 9m the report value was restamped, at 10m it is in the future.
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 5m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 6m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostPeerDiscoveryFailed
+        exp_alerts: []
+      - eval_time: 0m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 8m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OutpostPeerDiscoveryUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 7m
+        alertname: OutpostTelemetryMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+      - eval_time: 12m
+        alertname: OutpostTelemetryMissing
+        exp_alerts:
+          - exp_labels: { outpost_node: node, outpost_domain: domain, severity: warning }
+            exp_annotations: { runbook: connectivity }
+
+  - name: The independent watchdog ages the receiver heartbeat even without primary metrics
+    start_timestamp: 1000
+    interval: 1m
+    input_series:
+      - series: 'outpost_expected_monitor_max_age_seconds{outpost_monitor="primary"}'
+        values: "90+0x6"
+      - series: 'outpost_monitor_heartbeat_received_timestamp_seconds{outpost_monitor="primary"}'
+        values: "1000 1060 _ _ 1240 1500 1360"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: OutpostMonitorHeartbeat
+        exp_alerts:
+          - exp_labels: { severity: heartbeat }
+            exp_annotations: { runbook: monitoring }
+      - eval_time: 2m
+        alertname: OutpostMonitoringDeliveryMissing
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OutpostMonitoringDeliveryMissing
+        exp_alerts:
+          - exp_labels: { outpost_monitor: primary, severity: critical }
+            exp_annotations: { runbook: monitoring }
+      - eval_time: 4m
+        alertname: OutpostMonitoringDeliveryMissing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutpostMonitoringDeliveryMissing
+        exp_alerts:
+          - exp_labels: { outpost_monitor: primary, severity: critical }
+            exp_annotations: { runbook: monitoring }
+      - eval_time: 6m
+        alertname: OutpostMonitoringDeliveryMissing
+        exp_alerts: []

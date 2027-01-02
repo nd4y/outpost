@@ -1,0 +1,743 @@
+name: Native distribution checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: amd64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      CGO_ENABLED: "0"
+      GOMAXPROCS: "2"
+      GOFLAGS: -p=1
+      PYTHONDONTWRITEBYTECODE: "1"
+      SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      NATIVE_ARCHITECTURE: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ env.SOURCE_COMMIT }}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check runtime identity validation
+        run: |
+          python3 scripts/test_container_versions.py
+          python3 -B scripts/test_downloaded_install.py
+          python3 -B -O scripts/test_downloaded_install.py
+          python3 -B scripts/test_source_console.py
+          python3 -B -O scripts/test_source_console.py
+          python3 -B scripts/test_source_renewal_agent.py
+          python3 -B -O scripts/test_source_renewal_agent.py
+          python3 -B scripts/test_source_renewal_console.py
+          python3 -B -O scripts/test_source_renewal_console.py
+          python3 -B scripts/test_source_renewal_ui.py
+          python3 -B -O scripts/test_source_renewal_ui.py
+          python3 -B scripts/test_source_expired_agent.py
+          python3 -B -O scripts/test_source_expired_agent.py
+          python3 -B scripts/test_source_expired_ui.py
+          python3 -B -O scripts/test_source_expired_ui.py
+          python3 -B scripts/test_source_control.py
+          python3 -B -O scripts/test_source_control.py
+          python3 -B scripts/test_source_dispatch.py
+          python3 -B -O scripts/test_source_dispatch.py
+          python3 -B scripts/test_source_exclusions.py
+          python3 -B -O scripts/test_source_exclusions.py
+          python3 -B scripts/test_source_enrollment_limits.py
+          python3 -B -O scripts/test_source_enrollment_limits.py
+          python3 -B scripts/test_source_manual_agent.py
+          python3 -B -O scripts/test_source_manual_agent.py
+          python3 -B scripts/test_source_prepared_agent.py
+          python3 -B -O scripts/test_source_prepared_agent.py
+          python3 -B scripts/test_source_prepared_ui.py
+          python3 -B -O scripts/test_source_prepared_ui.py
+          python3 -B scripts/test_source_standby_agent.py
+          python3 -B -O scripts/test_source_standby_agent.py
+          python3 -B scripts/test_source_standby_ui.py
+          python3 -B -O scripts/test_source_standby_ui.py
+          python3 -B scripts/test_source_prepared_schedule_agent.py
+          python3 -B -O scripts/test_source_prepared_schedule_agent.py
+          python3 -B scripts/test_source_prepared_schedule_console.py
+          python3 -B -O scripts/test_source_prepared_schedule_console.py
+          python3 -B scripts/test_source_prepared_schedule_ui.py
+          python3 -B -O scripts/test_source_prepared_schedule_ui.py
+          python3 -B scripts/test_source_schedule_adoption.py
+          python3 -B -O scripts/test_source_schedule_adoption.py
+          python3 -B scripts/test_source_schedule_adoption_ui.py
+          python3 -B -O scripts/test_source_schedule_adoption_ui.py
+          python3 -B scripts/test_source_manual_ui.py
+          python3 -B -O scripts/test_source_manual_ui.py
+          python3 -B scripts/test_source_schedule_agent.py
+          python3 -B -O scripts/test_source_schedule_agent.py
+          python3 -B scripts/test_source_schedule_ui.py
+          python3 -B -O scripts/test_source_schedule_ui.py
+          python3 -B scripts/test_source_schedule_console.py
+          python3 -B -O scripts/test_source_schedule_console.py
+          python3 -B scripts/test_management_setup.py
+          python3 -B scripts/test_management_socket.py
+          python3 -B scripts/test_management_reserve.py
+          python3 -B -O scripts/test_management_reserve.py
+          python3 -B scripts/test_external_recovery_state.py
+          python3 -B -O scripts/test_external_recovery_state.py
+          python3 -B scripts/test_external_recovery_console.py
+          python3 -B -O scripts/test_external_recovery_console.py
+          python3 -B scripts/test_external_recovery_view.py
+          python3 -B -O scripts/test_external_recovery_view.py
+          python3 -B scripts/test_recovery_child.py
+          python3 -B -O scripts/test_recovery_child.py
+
+          python3 -B scripts/test_peer_recovery_console.py
+          python3 -B -O scripts/test_peer_recovery_console.py
+          python3 -B scripts/test_peer_recovery_view.py
+          python3 -B -O scripts/test_peer_recovery_view.py
+          python3 -B scripts/test_report_setup.py
+          python3 -B -O scripts/test_report_setup.py
+          go test -count=1 -mod=readonly ./scripts/testdata/btrfs-user
+          go vet -mod=readonly ./scripts/testdata/btrfs-user
+          python3 -B scripts/test_guest_storage.py
+          python3 -B scripts/test_guest_evidence.py
+          python3 -B scripts/test_vm_evidence.py
+          python3 -B -O scripts/test_vm_evidence.py
+      - name: Verify the registry format boundary with a pinned reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          old=fe64d6a0394a06e3c869e9a1d9e326544b29054d
+          git merge-base --is-ancestor "$old" "$SOURCE_COMMIT"
+          work="$RUNNER_TEMP/registry-compatibility"
+          mkdir "$work" "$work/prior" "$work/data"
+          git archive "$old" | tar -xf - -C "$work/prior"
+          probe="$work/prior/internal/management/predecessor_linux_test.go"
+          test ! -e "$probe"
+          cp scripts/testdata/registry/predecessor_linux_test.go "$probe"
+          (cd "$work/prior" && go test -mod=readonly -c -trimpath -o "$work/prior.test" ./internal/management)
+          go test -mod=readonly -c -trimpath -o "$work/current.test" ./internal/management
+          export OUTPOST_PREDECESSOR_READER="$work/prior.test"
+          export OUTPOST_TEST_ROOT="$work/data"
+          export TMPDIR="$OUTPOST_TEST_ROOT"
+          for test in TestManagementUnseenPredecessorRequiresExecutionProof TestManagementUnseenPreviousReaderRefusesWithoutChangingState TestManagementUnseenSIGKILLBeforeAndAfterAtomicFence; do
+            "$work/current.test" -test.v -test.run="^$test$" -test.timeout=90s > "$work/$test.log"
+            grep -E "^--- PASS: $test " "$work/$test.log"
+            if grep -q -- '--- SKIP:' "$work/$test.log"; then exit 1; fi
+            if [[ "$test" == TestManagementUnseenSIGKILLBeforeAndAfterAtomicFence ]]; then
+              for point in management-unseen-request-durable management-unseen-predecessor-durable management-registry-copy-durable management-registry-anchor-durable management-unseen-result-durable; do
+                grep -E "^ +--- PASS: $test/$point " "$work/$test.log"
+              done
+            fi
+          done
+      - name: Build selected artifacts and native synthetic fixture
+        run: |
+          python3 scripts/build-release.py --revision "$SOURCE_COMMIT" --output "$RUNNER_TEMP/current" > "$RUNNER_TEMP/current-receipt.json"
+          go test -c -trimpath -o "$RUNNER_TEMP/container-fixture.test" ./cmd/outpost
+      - name: Build the documented previous implementation with the current packager
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir "$RUNNER_TEMP/previous-source"
+          git archive 7747e0b7fd53b4cb4f78911eeb78053e2c58dad1 | tar -xf - -C "$RUNNER_TEMP/previous-source"
+          cp scripts/build-release.py scripts/verify-release.py scripts/check-release.py "$RUNNER_TEMP/previous-source/scripts/"
+          cp -R packaging "$RUNNER_TEMP/previous-source/packaging"
+          python3 "$RUNNER_TEMP/previous-source/scripts/build-release.py" \
+            --output "$RUNNER_TEMP/previous" --architecture "$ARCHITECTURE" > "$RUNNER_TEMP/previous-receipt.json"
+      - name: Reject changed artifacts and execute native installation and recovery
+        run: |
+          current_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/current-receipt.json"))["manifestSHA256"])')
+          previous_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/previous-receipt.json"))["manifestSHA256"])')
+          python3 scripts/check-release.py --root "$RUNNER_TEMP/current" \
+            --manifest-sha256 "$current_hash" --work "$RUNNER_TEMP/artifact-checks"
+          python3 scripts/check-container.py --root "$RUNNER_TEMP/current" \
+            --manifest-sha256 "$current_hash" --previous-root "$RUNNER_TEMP/previous" \
+            --previous-manifest-sha256 "$previous_hash" --fixture-binary "$RUNNER_TEMP/container-fixture.test" \
+            --work "$RUNNER_TEMP/container-checks"
+      - name: Verify full journals and fenced volume recovery in isolated native containers
+        timeout-minutes: 4
+        env:
+          OUTPOST_RUNNER_SCOPE: ${{ runner.environment }}
+        run: |
+          python3 scripts/test_capacity_fixtures.py
+          python3 scripts/check-capacity-fixtures.py \
+            --image-record "$RUNNER_TEMP/container-checks/current-image.json" \
+            --work "$RUNNER_TEMP/capacity-fixtures" \
+            --architecture "$NATIVE_ARCHITECTURE" --source-commit "$SOURCE_COMMIT"
+      - name: Verify interrupted migration, API and CLI configuration on the native architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(go env GOARCH)" = "$NATIVE_ARCHITECTURE"
+          mkdir "$RUNNER_TEMP/upgrade-tests"
+          export OUTPOST_TEST_ROOT="$RUNNER_TEMP/upgrade-tests"
+          export TMPDIR="$OUTPOST_TEST_ROOT"
+          export OUTPOST_PREINDEX_ROOT="$RUNNER_TEMP/upgrade-writers"
+          mkdir "$OUTPOST_PREINDEX_ROOT"
+          adapter=scripts/testdata/preindex/main.go
+          for slot in first last; do
+            case "$slot" in
+              first) revision=bf627108c692553000d6f59bb88829ab13eba54e ;;
+              last) revision=9087064c492eed97db9bafae6187ac50e7b346c6 ;;
+            esac
+            git merge-base --is-ancestor "$revision" "$SOURCE_COMMIT"
+            src="$RUNNER_TEMP/upgrade-$slot"
+            mkdir "$src"
+            git archive "$revision" | tar -xf - -C "$src"
+            mkdir "$src/preindex"
+            cp "$adapter" "$src/preindex/main.go"
+            tool="$OUTPOST_PREINDEX_ROOT/$slot"
+            GOWORK=off GOPROXY=off go -C "$src" build -trimpath -mod=readonly -o "$tool" ./preindex
+            digest=$(sha256sum "$tool" | cut -d' ' -f1)
+            export "OUTPOST_PREINDEX_${slot^^}_SHA256=$digest"
+            printf '%s\n' "$digest" > "$OUTPOST_PREINDEX_ROOT/$slot.sha256"
+            printf 'PREINDEX_WRITER slot=%s revision=%s adapter=%s binary=%s\n' \
+              "$slot" "$revision" "$(sha256sum "$adapter" | cut -d' ' -f1)" "$digest"
+          done
+          log="$RUNNER_TEMP/upgrade-tests.log"
+          cases=(
+            TestIndexMigrationSIGKILLBeforeSwitchKeepsOldState
+            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory
+            TestIndexMigrationSIGKILLRestoresBothFileKits
+            TestPreIndexWriterMigrationAndRollback
+            TestManagementHTTPSConsumerEnrollmentPreviewReportsAndRoles
+            TestCLIConfigSigningAndNoOverwriteWithUnicodePaths
+          )
+          pattern=$(IFS='|'; printf '%s' "${cases[*]}")
+          go test -count=1 -mod=readonly -timeout=90s -run "^($pattern)$" -v \
+            ./internal/generation ./internal/management ./cmd/outpost | tee "$log"
+          if grep -Fq -- '--- SKIP:' "$log"; then exit 1; fi
+          for name in "${cases[@]}" \
+            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/intact \
+            TestIndexMigrationSIGKILLAfterSwitchRechecksCompleteHistory/missing-old-object \
+            TestIndexMigrationSIGKILLRestoresBothFileKits/migration-before-switch \
+            TestIndexMigrationSIGKILLRestoresBothFileKits/state-durable \
+            TestPreIndexWriterMigrationAndRollback/first \
+            TestPreIndexWriterMigrationAndRollback/first/migration-before-switch \
+            TestPreIndexWriterMigrationAndRollback/first/state-durable \
+            TestPreIndexWriterMigrationAndRollback/last \
+            TestPreIndexWriterMigrationAndRollback/last/migration-before-switch \
+            TestPreIndexWriterMigrationAndRollback/last/state-durable; do
+            test "$(grep -Ec "^[[:space:]]*--- PASS: $name " "$log")" -eq 1
+          done
+      - name: Check dataset rebuild and damaged kits with the selected native CLI
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/dataset-rebuild-tests"
+          export TMPDIR="$RUNNER_TEMP/dataset-rebuild-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_DATASET_REBUILD_CLI="$RUNNER_TEMP/current/linux_$NATIVE_ARCHITECTURE/outpost"
+          export OUTPOST_DATASET_REBUILD_REVISION="$SOURCE_COMMIT"
+          export OUTPOST_DATASET_REBUILD_SHA256="$(python3 -c 'import json,os; m=json.load(open(os.environ["RUNNER_TEMP"]+"/current/manifest.json")); print(m["files"]["linux_"+os.environ["NATIVE_ARCHITECTURE"]+"/outpost"]["sha256"])')"
+          go test -count=1 -timeout=300s -run '^TestReplacementDatasetRebuildActualCLI$' -v ./internal/worker
+          export OUTPOST_FLOW_CURRENT_CLI="$OUTPOST_DATASET_REBUILD_CLI"
+          export OUTPOST_FLOW_CURRENT_SHA256="$OUTPOST_DATASET_REBUILD_SHA256"
+          export OUTPOST_FLOW_REVISION="$SOURCE_COMMIT"
+          export OUTPOST_FLOW_KIT_CLI="$RUNNER_TEMP/current/linux_$NATIVE_ARCHITECTURE/outpost-kit"
+          export OUTPOST_FLOW_KIT_SHA256="$(python3 -c 'import json,os; m=json.load(open(os.environ["RUNNER_TEMP"]+"/current/manifest.json")); print(m["files"]["linux_"+os.environ["NATIVE_ARCHITECTURE"]+"/outpost-kit"]["sha256"])')"
+          kit_log="$RUNNER_TEMP/kit-rejection.log"
+          go test -count=1 -timeout=180s -run '^(TestCLIDetachedKitRejectsDamageWithoutOutput|TestStandaloneDetachedKitRejectsDamageWithoutOutput|TestStandaloneKitRedactsDiagnosticStreams)$' -v ./cmd/outpost > "$kit_log" || { cat "$kit_log"; exit 1; }
+          cat "$kit_log"
+          for name in TestCLIDetachedKitRejectsDamageWithoutOutput TestStandaloneDetachedKitRejectsDamageWithoutOutput TestStandaloneKitRedactsDiagnosticStreams; do
+            test "$(grep -c "^--- PASS: $name " "$kit_log")" -eq 1
+          done
+          if grep -q -- '--- SKIP:' "$kit_log"; then exit 1; fi
+      - name: Generate binary-bound CycloneDX inventories
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$ARCHITECTURE" in
+            amd64) asset=524971569 ;;
+            arm64) asset=524971566 ;;
+            *) exit 1 ;;
+          esac
+          timeout 45s gh api "repos/CycloneDX/cyclonedx-gomod/releases/assets/$asset" \
+            --header 'Accept: application/octet-stream' > "$RUNNER_TEMP/sbom-generator.tar.gz"
+          current_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/current-receipt.json"))["manifestSHA256"])')
+          python3 -B scripts/test_sbom.py
+          python3 scripts/build-sbom.py --root "$RUNNER_TEMP/current" --manifest-sha256 "$current_hash" \
+            --generator-archive "$RUNNER_TEMP/sbom-generator.tar.gz" --output "$RUNNER_TEMP/sbom"
+      - name: Restore frozen plans and replica metadata with the selected native CLI
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/maintenance-checkpoint-tests"
+          export TMPDIR="$RUNNER_TEMP/maintenance-checkpoint-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_MAINTENANCE_PLAN_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          export OUTPOST_MAINTENANCE_PLAN_CLI_SHA256="$(python3 -c 'import json,os; m=json.load(open(os.environ["RUNNER_TEMP"]+"/current/manifest.json")); print(m["files"]["linux_"+os.environ["ARCHITECTURE"]+"/outpost"]["sha256"])')"
+            export OUTPOST_METADATA_CHECKPOINT_CLI="$OUTPOST_MAINTENANCE_PLAN_CLI"
+            export OUTPOST_METADATA_CHECKPOINT_CLI_SHA256="$OUTPOST_MAINTENANCE_PLAN_CLI_SHA256"
+            go test -count=1 -timeout=120s -run '^TestWorker(MaintenancePlan|ReplicaMetadata)CheckpointActualCLI$' -v ./internal/worker
+          set -euo pipefail
+          export OUTPOST_PEER_CAPACITY_CLI="$OUTPOST_MAINTENANCE_PLAN_CLI"
+          export OUTPOST_PEER_CAPACITY_CLI_SHA256="$OUTPOST_MAINTENANCE_PLAN_CLI_SHA256"
+          log="$TMPDIR/peer-capacity.log"
+          go test -count=1 -timeout=240s -run '^TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry$' -v ./internal/worker | tee "$log"
+          grep -q '^--- PASS: TestPeerCapacityShortfallSurvivesReopenAndClearsAfterRetry ' "$log"
+          grep -q ' PEER_CAPACITY_CLI_PASS push=1 pull=1 blocked=2 cleared=2$' "$log"
+      - name: Restore owner packages with the selected native CLI
+        run: |
+          current_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/current-receipt.json"))["manifestSHA256"])')
+          mkdir -m 700 "$RUNNER_TEMP/owner-package-tests"
+          export TMPDIR="$RUNNER_TEMP/owner-package-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_RECOVERY_DISTRIBUTION="$RUNNER_TEMP/current"
+          export OUTPOST_RECOVERY_MANIFEST_SHA256="$current_hash"
+          export OUTPOST_RECOVERY_REQUIRE_CLI=1
+          go test -count=1 -timeout=150s \
+            -run 'RecoveryPackage|SourceRecoveryExport|SourceRecoveryPackage|CLIOwnerRecoveryPackage|OwnerEpochCLI|WriterFence' \
+            -v ./internal/recoverybundle ./internal/sourceagent ./cmd/outpost
+      - name: Settle an expired source through the selected native CLI
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir "$RUNNER_TEMP/settlement-previous-source"
+          git archive 4d5618405578a7958265446e42a675d3920cca2a | tar -xf - -C "$RUNNER_TEMP/settlement-previous-source"
+          go -C "$RUNNER_TEMP/settlement-previous-source" build -trimpath \
+            -o "$RUNNER_TEMP/settlement-previous" ./cmd/outpost
+          mkdir -m 700 "$RUNNER_TEMP/settlement-tests"
+          export TMPDIR="$RUNNER_TEMP/settlement-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_SETTLEMENT_CURRENT_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          export OUTPOST_SETTLEMENT_PREVIOUS_CLI="$RUNNER_TEMP/settlement-previous"
+          export OUTPOST_SETTLEMENT_PREVIOUS_SHA256="$(sha256sum "$OUTPOST_SETTLEMENT_PREVIOUS_CLI" | cut -d ' ' -f1)"
+          "$OUTPOST_SETTLEMENT_CURRENT_CLI" version
+          go test -count=1 -timeout=180s -run '^TestSourceSettlementLostReceiptPreservesOriginalAgeAndBothGenerations$' \
+            -v ./internal/sourceagent
+          go test -count=1 -timeout=180s -skip '^TestSourceSettlementLostReceiptPreservesOriginalAgeAndBothGenerations$' \
+            -run 'Settlement|SourceUnstartedRetirement|SourceAgentSIGKILLChild|SourceStandbySelection|SourceAllIngressUnavailablePreservesHeadAndBoundedCache|SourceActiveReceiverReplacement|SourceSealedReceiverReplacement|ActiveInspectionDistinguishes|RegistryReadinessLeavesNoFence|PublicationGrantResumesFrozenLocalCatalog' \
+            -v ./internal/sourceagent ./internal/worker ./internal/control ./internal/ingress
+      - name: Renew source authority and reject the previous source CLI
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/source-renewal-previous-source"
+          git archive 4a4afc91b60e154b0a19010965d9a9c74393b593 | tar -xf - -C "$RUNNER_TEMP/source-renewal-previous-source"
+          go -C "$RUNNER_TEMP/source-renewal-previous-source" build -trimpath \
+            -o "$RUNNER_TEMP/source-renewal-previous" ./cmd/outpost
+          mkdir -m 700 "$RUNNER_TEMP/source-renewal-tests"
+          export TMPDIR="$RUNNER_TEMP/source-renewal-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_SOURCE_CURRENT_CLI="$RUNNER_TEMP/current/linux_$NATIVE_ARCHITECTURE/outpost"
+          export OUTPOST_SOURCE_PREVIOUS_CLI="$RUNNER_TEMP/source-renewal-previous"
+          export OUTPOST_SOURCE_PREVIOUS_SHA256="$(sha256sum "$OUTPOST_SOURCE_PREVIOUS_CLI" | cut -d ' ' -f1)"
+          printf 'SOURCE_RENEWAL_COMPARATOR source=4a4afc91b60e154b0a19010965d9a9c74393b593 sha256=%s\n' "$OUTPOST_SOURCE_PREVIOUS_SHA256"
+          "$OUTPOST_SOURCE_CURRENT_CLI" version
+          go test -count=1 -timeout=120s -run '^TestSourceRenewalCLIPreviousReaderRefusesMigratedState$' \
+            -v ./internal/sourceagent
+      - name: Renew the existing receiver through the selected native CLI
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir "$RUNNER_TEMP/receiver-previous-source"
+          git archive 3632526d7a623cfba7cc7394475c923d32bfcedb | tar -xf - -C "$RUNNER_TEMP/receiver-previous-source"
+          go -C "$RUNNER_TEMP/receiver-previous-source" build -trimpath \
+            -o "$RUNNER_TEMP/receiver-previous" ./cmd/outpost
+          mkdir -m 700 "$RUNNER_TEMP/receiver-tests"
+          export TMPDIR="$RUNNER_TEMP/receiver-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_RECEIVER_RENEWAL_CURRENT_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          export OUTPOST_RECEIVER_RENEWAL_PREVIOUS_CLI="$RUNNER_TEMP/receiver-previous"
+          export OUTPOST_RECEIVER_RENEWAL_PREVIOUS_SHA256="$(sha256sum "$OUTPOST_RECEIVER_RENEWAL_PREVIOUS_CLI" | cut -d ' ' -f1)"
+          "$OUTPOST_RECEIVER_RENEWAL_CURRENT_CLI" version
+          go test -count=1 -timeout=120s -run 'ReceiverRenewal|WorkerIngressRenewal|RegistryRenewal' \
+            -v ./internal/sourceagent ./internal/worker ./internal/ingress
+      - name: Recover a published generation's missing receipt through the selected native CLI
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir "$RUNNER_TEMP/receipt-previous-source"
+          git archive 504b63411ee015b127630c53911863ede6b3858f | tar -xf - -C "$RUNNER_TEMP/receipt-previous-source"
+          go -C "$RUNNER_TEMP/receipt-previous-source" build -trimpath \
+            -o "$RUNNER_TEMP/receipt-previous" ./cmd/outpost
+          mkdir -m 700 "$RUNNER_TEMP/receipt-tests"
+          export TMPDIR="$RUNNER_TEMP/receipt-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_RECEIPT_RECOVERY_CURRENT_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          export OUTPOST_RECEIPT_RECOVERY_PREVIOUS_CLI="$RUNNER_TEMP/receipt-previous"
+          export OUTPOST_RECEIPT_RECOVERY_PREVIOUS_SHA256="$(sha256sum "$OUTPOST_RECEIPT_RECOVERY_PREVIOUS_CLI" | cut -d ' ' -f1)"
+          "$OUTPOST_RECEIPT_RECOVERY_CURRENT_CLI" version
+          go test -count=1 -timeout=120s -run 'ReceiptRecovery|PublishedEvidence|RegistryRenewal' \
+            -v ./internal/sourceagent ./internal/worker ./internal/ingress ./internal/generation
+      - name: Capture and recover prepared application exports with the selected native CLI
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir "$RUNNER_TEMP/prepared-previous-source"
+          git archive fbf72424a48c6c52f832906ab0cbeef314e0c536 | tar -xf - -C "$RUNNER_TEMP/prepared-previous-source"
+          go -C "$RUNNER_TEMP/prepared-previous-source" build -trimpath \
+            -o "$RUNNER_TEMP/prepared-previous" ./cmd/outpost
+          mkdir -m 700 "$RUNNER_TEMP/prepared-tests"
+          export TMPDIR="$RUNNER_TEMP/prepared-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_PREPARED_CURRENT_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          export OUTPOST_PREPARED_PREVIOUS_CLI="$RUNNER_TEMP/prepared-previous"
+          export OUTPOST_PREPARED_PREVIOUS_SHA256="$(sha256sum "$OUTPOST_PREPARED_PREVIOUS_CLI" | cut -d ' ' -f1)"
+          "$OUTPOST_PREPARED_CURRENT_CLI" version
+          go test -count=1 -timeout=150s -run 'Prepared|SourceAgentSIGKILLChild' \
+            -v ./internal/sourceagent ./internal/capture ./cmd/outpost
+      - name: Verify paired source ingress and outbound-only catch-up
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/parallel-capture-tests"
+          export TMPDIR="$RUNNER_TEMP/parallel-capture-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          go test -count=1 -timeout=120s \
+            -run '^(TestPairedIngressAdaptsInitialCiphertextBytes|TestSourceParallelIngressForwardsBeforeSealAndRecoversBoth|TestParallelIngressRenewsBothAuthoritiesAtomically|TestSourceCoverageReleasesBeforePublicationAndWorkersResume|TestSourcePartitionCoverageAssemblesFromPeersAfterRelease|TestStagedCoverageRejectsMissingDependencyAndNeverPublishes)$' \
+            -v ./internal/sourceagent ./internal/ingress
+      - name: Verify selected source and autonomous worker processes
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/cli-process-flow"
+          export OUTPOST_TEST_ROOT="$RUNNER_TEMP/cli-process-flow"
+          export TMPDIR="$OUTPOST_TEST_ROOT"
+          export OUTPOST_CLI_PROCESS_FLOW=1
+          export OUTPOST_FLOW_CURRENT_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          export OUTPOST_FLOW_CURRENT_SHA256="$(python3 -c 'import json,os; m=json.load(open(os.environ["RUNNER_TEMP"]+"/current/manifest.json")); print(m["files"]["linux_"+os.environ["ARCHITECTURE"]+"/outpost"]["sha256"])')"
+          export OUTPOST_FLOW_REVISION="$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/current/manifest.json"))["revision"])')"
+          go test -count=1 -timeout=360s \
+            -run '^TestCLIProcess(SourceAndOutboundFollowerKeepIndependentHistory|FlowSelectionRefusesBeforeFixture)$' \
+            -v ./cmd/outpost
+          export OUTPOST_SCHEDULE_CONSOLE_FLOW=1
+          export OUTPOST_SCHEDULE_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          export OUTPOST_PEER_CONSOLE_BINARY="$OUTPOST_FLOW_CURRENT_CLI"
+          export OUTPOST_PEER_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          go test -count=1 -timeout=420s -run '^TestCLIPeerRecoveryConsoleProcess$' -v ./cmd/outpost \
+            > "$RUNNER_TEMP/peer-console.log" || { cat "$RUNNER_TEMP/peer-console.log"; exit 1; }
+          cat "$RUNNER_TEMP/peer-console.log"
+          grep -q '^--- PASS: TestCLIPeerRecoveryConsoleProcess ' "$RUNNER_TEMP/peer-console.log"
+          export OUTPOST_PREPARED_CONSOLE_FLOW=1
+          go test -count=1 -timeout=480s -run '^TestSourcePreparedConsoleRestoresBothGenerations$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/prepared-console.log" || { cat "$RUNNER_TEMP/prepared-console.log"; exit 1; }
+          cat "$RUNNER_TEMP/prepared-console.log"
+          grep -q '^--- PASS: TestSourcePreparedConsoleRestoresBothGenerations ' "$RUNNER_TEMP/prepared-console.log"
+          grep -q 'SOURCE_PREPARED_CONSOLE_PASS unchanged=true restart=true captures=2 restores=2' "$RUNNER_TEMP/prepared-console.log"
+
+          export OUTPOST_STANDBY_CONSOLE_FLOW=1
+          go test -count=1 -timeout=600s -run '^TestSourceConsoleStandbyRestoresThreeGenerations$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/standby-console.log" || { cat "$RUNNER_TEMP/standby-console.log"; exit 1; }
+          cat "$RUNNER_TEMP/standby-console.log"
+          grep -q '^--- PASS: TestSourceConsoleStandbyRestoresThreeGenerations ' "$RUNNER_TEMP/standby-console.log"
+          grep -q 'SOURCE_STANDBY_CONSOLE_PASS copies=1 rejected=true receivers=primary,standby,primary restores=3' "$RUNNER_TEMP/standby-console.log"
+
+          export OUTPOST_PREPARED_SCHEDULE_FLOW=1
+          go test -count=1 -timeout=600s -run '^TestSourcePreparedScheduleRestoresAfterStall$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/prepared-schedule.log" || { cat "$RUNNER_TEMP/prepared-schedule.log"; exit 1; }
+          cat "$RUNNER_TEMP/prepared-schedule.log"
+          grep -q '^--- PASS: TestSourcePreparedScheduleRestoresAfterStall ' "$RUNNER_TEMP/prepared-schedule.log"
+          grep -q 'SOURCE_PREPARED_SCHEDULE_PASS stalled=true restart=true captures=2 restores=2' "$RUNNER_TEMP/prepared-schedule.log"
+
+          export OUTPOST_DISPATCH_ADOPT_FLOW=1
+          go test -count=1 -timeout=600s -run '^TestSourceTransferPausedScheduleToManagement$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/schedule-adoption.log" || { cat "$RUNNER_TEMP/schedule-adoption.log"; exit 1; }
+          cat "$RUNNER_TEMP/schedule-adoption.log"
+          grep -q '^--- PASS: TestSourceTransferPausedScheduleToManagement ' "$RUNNER_TEMP/schedule-adoption.log"
+          grep -q 'SOURCE_SCHEDULE_ADOPT_PASS priorCapture=true oldOrderFenced=true newerOrderAcknowledged=true restores=1' "$RUNNER_TEMP/schedule-adoption.log"
+
+          export OUTPOST_SCHEDULE_RENEWAL_FLOW=1
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleRenewalRestoresBothGenerations$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/schedule-renewal.log" || { cat "$RUNNER_TEMP/schedule-renewal.log"; exit 1; }
+          cat "$RUNNER_TEMP/schedule-renewal.log"
+          grep -q '^--- PASS: TestSourceConsoleScheduleRenewalRestoresBothGenerations ' "$RUNNER_TEMP/schedule-renewal.log"
+          grep -q 'SOURCE_SCHEDULE_RENEWAL_PASS attempts=2 paused=true lostReply=true restores=2' "$RUNNER_TEMP/schedule-renewal.log"
+
+          export OUTPOST_SCHEDULE_OUTAGE_FLOW=1
+          go test -count=1 -timeout=220s -run '^TestSourceConsoleExpiredProposalAfterOutage$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/schedule-outage.log" || { cat "$RUNNER_TEMP/schedule-outage.log"; exit 1; }
+          cat "$RUNNER_TEMP/schedule-outage.log"
+          grep -q '^--- PASS: TestSourceConsoleExpiredProposalAfterOutage ' "$RUNNER_TEMP/schedule-outage.log"
+          for outcome in unchanged installed; do
+            grep -q "SOURCE_SCHEDULE_OUTAGE_PASS previous=$outcome revision=3 paused=true attempts=1 staleConsentRejected=true" "$RUNNER_TEMP/schedule-outage.log"
+          done
+
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleScheduleProcessRestoresBothGenerations$' -v ./internal/sourceagent
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleManualRenewalRestoresBothGenerations$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/manual-renewal.log" || { cat "$RUNNER_TEMP/manual-renewal.log"; exit 1; }
+          cat "$RUNNER_TEMP/manual-renewal.log"
+          grep -q '^--- PASS: TestSourceConsoleManualRenewalRestoresBothGenerations ' "$RUNNER_TEMP/manual-renewal.log"
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleExpiredRestartIsLocalOnly$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/expired-diagnostic.log" || { cat "$RUNNER_TEMP/expired-diagnostic.log"; exit 1; }
+          cat "$RUNNER_TEMP/expired-diagnostic.log"
+          grep -q '^--- PASS: TestSourceConsoleExpiredRestartIsLocalOnly ' "$RUNNER_TEMP/expired-diagnostic.log"
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleExtendedWindowProcessRestoresBothGenerations$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/extended-schedule.log" || { cat "$RUNNER_TEMP/extended-schedule.log"; exit 1; }
+          cat "$RUNNER_TEMP/extended-schedule.log"
+          grep -q '^--- PASS: TestSourceConsoleExtendedWindowProcessRestoresBothGenerations ' "$RUNNER_TEMP/extended-schedule.log"
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleExclusionProcessRestoresBothGenerations$' -v ./internal/sourceagent
+          export OUTPOST_MANUAL_CONSOLE_FLOW=1
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleManualProcessPausesAndRestoresOneGeneration$' -v ./internal/sourceagent
+          export OUTPOST_DISPATCH_NOW_FLOW=1
+          go test -count=1 -timeout=420s -run '^TestSourceOwnerStartOnAdmissionConsoleProcess$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/dispatch-now.log" || { cat "$RUNNER_TEMP/dispatch-now.log"; exit 1; }
+          cat "$RUNNER_TEMP/dispatch-now.log"
+          grep -q '^--- PASS: TestSourceOwnerStartOnAdmissionConsoleProcess ' "$RUNNER_TEMP/dispatch-now.log"
+          grep -Eq 'SOURCE_DISPATCH_NOW_PASS intervalSeconds=900 elapsedMS=[0-9]+ assignments=1 receipts=1 captures=1 restores=1' "$RUNNER_TEMP/dispatch-now.log"
+
+          go test -count=1 -timeout=480s -run '^TestSourcePausedAssignmentReplaysUnacceptedReceipt$' -v ./internal/sourceagent \
+            > "$RUNNER_TEMP/dispatch-held.log" || { cat "$RUNNER_TEMP/dispatch-held.log"; exit 1; }
+          cat "$RUNNER_TEMP/dispatch-held.log"
+          grep -q '^--- PASS: TestSourcePausedAssignmentReplaysUnacceptedReceipt ' "$RUNNER_TEMP/dispatch-held.log"
+          grep -Eq 'SOURCE_PAUSED_ACK_PASS assignments=1 droppedACKs=[1-9][0-9]* replayedACKs=1 receipts=1 holdObservations=1 floor=1 captures=1 restores=1' "$RUNNER_TEMP/dispatch-held.log"
+
+          export OUTPOST_DISPATCH_CONSOLE_FLOW=1
+          go test -count=1 -timeout=420s -run '^TestSourceAssignmentDispatchConsoleProcess$' -v ./internal/sourceagent
+          go test -count=1 -timeout=420s -run '^TestSourceAssignmentRefusalConsoleProcess$' -v ./internal/sourceagent
+          go test -count=1 -timeout=420s -run '^TestSourceConsoleExtendedEnrollmentRestoresBothGenerations$' -v ./internal/sourceagent
+      - name: Verify WebDAV MOVE on native workers and previous CLI
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir "$RUNNER_TEMP/move-previous-source"
+          git archive b09af9d5facb4911701d49359bcbbb2ee8d3913e | tar -xf - -C "$RUNNER_TEMP/move-previous-source"
+          go -C "$RUNNER_TEMP/move-previous-source" build -trimpath \
+            -o "$RUNNER_TEMP/move-previous" ./cmd/outpost
+          mkdir -m 700 "$RUNNER_TEMP/move-tests"
+          export TMPDIR="$RUNNER_TEMP/move-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_MOVE_CURRENT_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          export OUTPOST_MOVE_PREVIOUS_CLI="$RUNNER_TEMP/move-previous"
+          export OUTPOST_MOVE_PREVIOUS_SHA256="$(sha256sum "$OUTPOST_MOVE_PREVIOUS_CLI" | cut -d ' ' -f1)"
+          "$OUTPOST_MOVE_CURRENT_CLI" version
+          go test -count=1 -timeout=130s -run 'WebDAVMove|MoveBook|CLIMoveProfile' \
+            -v ./internal/storage ./internal/upload ./internal/worker ./cmd/outpost
+      - name: Audit, restore and plan external repair with the selected native CLI
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/external-restore-tests"
+          export TMPDIR="$RUNNER_TEMP/external-restore-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_EXTERNAL_RECOVERY_CLI="$RUNNER_TEMP/current/linux_$ARCHITECTURE/outpost"
+          "$OUTPOST_EXTERNAL_RECOVERY_CLI" version
+          set -o pipefail
+          export OUTPOST_EXTERNAL_CONSOLE_SCRIPTS="$GITHUB_WORKSPACE/scripts"
+          go test -count=1 -timeout=160s -run '^TestCLIExternalRecoveryConsoleRestoresBothGenerations$' -v ./cmd/outpost \
+            | tee "$TMPDIR/external-console.log"
+          grep -q '^--- PASS: TestCLIExternalRecoveryConsoleRestoresBothGenerations ' "$TMPDIR/external-console.log"
+          for target in s3 webdav; do
+            grep -q "EXTERNAL_RECOVERY_CONSOLE_PASS $target$" "$TMPDIR/external-console.log"
+          done
+          go test -count=1 -timeout=110s -run 'CLIExternalRestore|CLIArchiveRetrieval|CLIUploadPlan|WorkerOwnerAdmitsMissingRepair|TargetAuditWindowResumesAfterSIGKILL|SignedWeightedAssignments|WeightedWorkerSIGKILL' \
+            -v ./cmd/outpost ./internal/worker ./internal/upload
+          # Give each scheduler scenario its own deadline. A skipped case or
+          # a misspelled selector must not turn the native job green.
+          set -o pipefail
+          for audit in TestWorkerScheduledExternalAuditDetectsLossAndResumesAfterRestart TestWorkerScheduledExternalAuditChecksOptedInHistory TestWorkerHistoricalMissingRepairAfterNewGeneration TestWorkerHistoricalRepairWithdrawnBeforeReplay TestWorkerHistoricalRepairsShareSingleSlot TestWorkerUploadAdmissionRequiresCurrentPolicy TestWorkerUploadWriteRejectsStaleAttemptAndPause TestWorkerUploadStopsBeforeStaleMarkerAndResumes; do
+            go test -count=1 -timeout=110s -run "^$audit$" -v ./internal/worker \
+              | tee "$TMPDIR/audit.log"
+            grep -q "^--- PASS: $audit " "$TMPDIR/audit.log"
+          done
+          repair=TestWorkerScheduledExternalRepairReplaysDurableMissingPart
+          for target in s3 webdav; do
+            go test -count=1 -timeout=110s -run "^$repair$/^$target$" -v ./internal/worker \
+              | tee "$TMPDIR/repair.log"
+            grep -q "^--- PASS: $repair " "$TMPDIR/repair.log"
+            grep -q "^[[:space:]]*--- PASS: $repair/$target " "$TMPDIR/repair.log"
+          done
+      - name: Verify independent owner domains with identical file input
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/domain-isolation-tests"
+          export TMPDIR="$RUNNER_TEMP/domain-isolation-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          go test -count=1 -timeout=60s -run '^TestIndependentOwnerDomainsIdenticalInput$' -v ./internal/filekit
+      - name: Verify durable telemetry after a transport outage and a sender crash
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/telemetry-outage-tests"
+          export TMPDIR="$RUNNER_TEMP/telemetry-outage-tests"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          go test -count=1 -timeout=90s \
+            -run '^(TestTelemetryTCPOutageReopenAndSameTargetRecovery|TestTelemetrySIGKILLRetriesOnlyUnsettledSignal|TestTelemetrySIGKILLPreservesCursorAndUnknownAck|TestTelemetryTypedPayloadPrivacyAndUnknown)$' \
+            -v ./internal/telemetry
+      - name: Package allowlisted source-bound development candidate
+        run: |
+          current_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/current-receipt.json"))["manifestSHA256"])')
+          python3 scripts/package-release.py --root "$RUNNER_TEMP/current" --manifest-sha256 "$current_hash" \
+            --sbom "$RUNNER_TEMP/sbom" --output "$RUNNER_TEMP/candidate" \
+            --archive "$RUNNER_TEMP/outpost-candidate-$NATIVE_ARCHITECTURE.tar.gz" \
+            --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_COMMIT" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --native-architecture "$NATIVE_ARCHITECTURE" > "$RUNNER_TEMP/candidate-receipt.json"
+          selected_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/candidate-receipt.json"))["manifestSHA256"])')
+          python3 scripts/check-candidate-release.py --root "$RUNNER_TEMP/candidate" \
+            --sha256 "$selected_hash" --work "$RUNNER_TEMP/candidate-checks"
+          python3 -I -B scripts/prepare-candidate-roles.py \
+            --root "$RUNNER_TEMP/candidate-checks/roundtrip" --sha256 "$selected_hash" \
+            --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_COMMIT" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --native-architecture "$NATIVE_ARCHITECTURE" \
+            --output "$RUNNER_TEMP/candidate-checks/native-roles" --probe
+      - name: Preserve the verified development candidate
+        id: candidate_upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: outpost-candidate-${{ env.SOURCE_COMMIT }}-${{ matrix.architecture }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/outpost-candidate-${{ matrix.architecture }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+      - name: Record independent download selection
+        env:
+          ARTIFACT_ID: ${{ steps.candidate_upload.outputs.artifact-id }}
+          ARTIFACT_SHA256: ${{ steps.candidate_upload.outputs.artifact-digest }}
+        run: |
+          python3 scripts/record-candidate-release.py --input "$RUNNER_TEMP/candidate-receipt.json" \
+            --artifact-id "$ARTIFACT_ID" --artifact-sha256 "$ARTIFACT_SHA256" --summary "$GITHUB_STEP_SUMMARY" --selection "$RUNNER_TEMP/download-selection.json"
+      - name: Fetch the independently selected ZIP on this native runner
+        env:
+          ARTIFACT_ID: ${{ steps.candidate_upload.outputs.artifact-id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+          for wait in 1 2 4 8; do
+            if timeout 30s gh api "$endpoint" > "$RUNNER_TEMP/selected-artifact.json" &&
+               timeout 90s gh api "$endpoint/zip" > "$RUNNER_TEMP/selected-artifact.zip"; then
+              exit 0
+            fi
+            sleep "$wait"
+          done
+          exit 1
+      - name: Verify the selected download offline before installation
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/check-downloaded-install.py --verify-only \
+            --selection "$RUNNER_TEMP/download-selection.json" --metadata "$RUNNER_TEMP/selected-artifact.json" \
+            --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/verified-download" \
+            | tee "$RUNNER_TEMP/download-verification.log"
+          python3 -I -B - <<'PY'
+          import json, os
+          from pathlib import Path
+          base = Path(os.environ["RUNNER_TEMP"])
+          selection = json.loads((base / "download-selection.json").read_bytes())
+          line, = (base / "download-verification.log").read_text().splitlines()
+          label, raw = line.split(" ", 1)
+          proof = json.loads(raw)
+          assert label == "DOWNLOADED_CANDIDATE_VERIFIED"
+          assert proof["state"] == "VERIFIED_CANDIDATE_BYTES" and proof["runtimeAcceptance"] is False
+          for key in ("commit", "nativeArchitecture", "artifactId", "artifactSHA256", "archiveSHA256", "manifestSHA256"):
+              assert proof[key] == selection[key]
+          work = base / "verified-download"
+          assert proof["selectedRoot"] == str(work / "selected") and (work / "selected/candidate.json").is_file()
+          assert not (work / "native").exists()
+          PY
+      - name: Probe source, web and report setup from the downloaded native candidate
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/check-downloaded-install.py --probe-roles \
+            --selection "$RUNNER_TEMP/download-selection.json" --metadata "$RUNNER_TEMP/selected-artifact.json" \
+            --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/probed-download" \
+            | tee "$RUNNER_TEMP/downloaded-roles.log"
+          python3 -I -B - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          base = Path(os.environ["RUNNER_TEMP"])
+          label, raw = (base / "downloaded-roles.log").read_text().strip().split(" ", 1)
+          proof = json.loads(raw)
+          receipt = base / "probed-download/private/roles.json"
+          selection = json.loads((base / "download-selection.json").read_bytes())
+          assert label == "DOWNLOADED_ROLES_PASS" and proof["probePassed"] is True
+          assert proof["started"] is proof["runtimeAcceptance"] is False
+          assert len(proof["roleScriptSHA256"]) == 9 and proof["files"] == 12
+          for key in ("repository", "commit", "runId", "runAttempt", "nativeArchitecture",
+                      "artifactId", "artifactSHA256", "archiveSHA256", "manifestSHA256"):
+              assert proof[key] == selection[key]
+          assert proof["receiptSHA256"] == hashlib.sha256(receipt.read_bytes()).hexdigest()
+          assert receipt.read_bytes() == (base / "candidate-checks/native-roles/roles.json").read_bytes()
+          PY
+      - name: Install and restore the downloaded distribution on another fresh volume
+        run: |
+          previous_hash=$(python3 -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/previous-receipt.json"))["manifestSHA256"])')
+          python3 -I -B scripts/check-downloaded-install.py \
+            --selection "$RUNNER_TEMP/download-selection.json" --metadata "$RUNNER_TEMP/selected-artifact.json" \
+            --artifact "$RUNNER_TEMP/selected-artifact.zip" --work "$RUNNER_TEMP/downloaded-install" \
+            --previous-root "$RUNNER_TEMP/previous" --previous-manifest-sha256 "$previous_hash" \
+            --fixture-binary "$RUNNER_TEMP/container-fixture.test"
+      - name: Restore both versions from the packaged first file guide
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/downloaded-install/selected"
+          example="$PWD/scripts/first-file.sh"
+          for lang in en ru; do
+            sed -n '/^<!-- first-file-example -->$/,/^<!-- \/first-file-example -->$/p' "$root/notes/$lang/worker-install.md" |
+              sed -n '/^```sh$/,/^```$/p' | sed '1d;$d' | cmp "$example" -
+          done
+          cd "$root"
+          timeout 30s env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ARCH="$NATIVE_ARCHITECTURE" \
+            OUTPOST_TRIAL_PARENT="$RUNNER_TEMP" sh "$example"
+      - name: Recover a complete replica written by the previous CLI using the downloaded CLI
+        run: |
+          set -euo pipefail
+          umask 077
+          export TMPDIR="$RUNNER_TEMP/previous-writer-recovery"
+          mkdir -m 700 "$TMPDIR"
+          export OUTPOST_TEST_ROOT="$TMPDIR"
+          export OUTPOST_PRIOR_WRITER_CLI="$RUNNER_TEMP/previous/linux_$NATIVE_ARCHITECTURE/outpost"
+          export OUTPOST_SELECTED_REPLICA_CLI="$RUNNER_TEMP/downloaded-install/selected/distribution/linux_$NATIVE_ARCHITECTURE/outpost"
+          export OUTPOST_SELECTED_REPLICA_REVISION="$SOURCE_COMMIT"
+          prior=$(python3 -I -B - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          key = "linux_" + os.environ["NATIVE_ARCHITECTURE"] + "/outpost"
+          for label, variable in (("current", "OUTPOST_SELECTED_REPLICA_CLI"), ("previous", "OUTPOST_PRIOR_WRITER_CLI")):
+              receipt = json.loads((tmp / (label + "-receipt.json")).read_bytes())
+              cli = Path(os.environ[variable])
+              raw = (cli.parent.parent / "manifest.json").read_bytes()
+              manifest = json.loads(raw)
+              if (hashlib.sha256(raw).hexdigest() != receipt["manifestSHA256"]
+                      or manifest["revision"] != receipt["revision"]
+                      or hashlib.sha256(cli.read_bytes()).hexdigest() != manifest["files"][key]["sha256"]
+                      or label == "current" and manifest["revision"] != os.environ["SOURCE_COMMIT"]):
+                  raise SystemExit("native recovery binary or manifest does not match the selected build")
+              if label == "previous":
+                  print(manifest["revision"])
+          PY
+          )
+          export OUTPOST_PRIOR_WRITER_REVISION="$prior"
+          export OUTPOST_PREINDEX_ROOT="$RUNNER_TEMP/upgrade-writers"
+          for slot in first last; do
+            digest=$(cat "$OUTPOST_PREINDEX_ROOT/$slot.sha256")
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            export "OUTPOST_PREINDEX_${slot^^}_SHA256=$digest"
+          done
+          export OUTPOST_MIGRATION_CHILD="$TMPDIR/generation.test"
+          go test -mod=readonly -trimpath -c -o "$OUTPOST_MIGRATION_CHILD" ./internal/generation
+          digest=$(sha256sum "$OUTPOST_MIGRATION_CHILD" | cut -d' ' -f1)
+          export OUTPOST_MIGRATION_CHILD_SHA256="$digest"
+          log="$TMPDIR/selected-migration.log"
+          go test -count=1 -mod=readonly -timeout=180s -run '^TestSelectedCLIResumesHistoricalMigration$' -v ./cmd/outpost | tee "$log"
+          grep -q '^--- PASS: TestSelectedCLIResumesHistoricalMigration ' "$log"
+          grep -Fxq "OUTPOST_CLI_MIGRATION_PASS current=$SOURCE_COMMIT writers=2 boundaries=2 histories=4 currentRestores=8 historicalRestores=8 rollback=true" "$log"
+          for slot in first last; do
+            for point in migration-before-switch state-durable; do
+              grep -Eq "^[[:space:]]*--- PASS: TestSelectedCLIResumesHistoricalMigration/$slot/$point " "$log"
+            done
+          done
+          log="$TMPDIR/previous-writer.log"
+          go test -count=1 -timeout=180s -run '^TestPriorWriterCompleteReplicaRestoresWithSelectedCLI$' -v ./cmd/outpost | tee "$log"
+          grep -q '^--- PASS: TestPriorWriterCompleteReplicaRestoresWithSelectedCLI ' "$log"
+          grep -Fxq "OUTPOST_PRIOR_WRITER_REPLICA_PASS previous=$prior current=$SOURCE_COMMIT sequence=1 kits=1 bytes=19456 checkpoint=true sourceAbsent=true sha256Matched=true" "$log"
+          log="$TMPDIR/previous-holder.log"
+          go test -count=1 -timeout=240s -run '^TestPriorOfflineHolderCatchesUpWithSelectedCLI$' -v ./cmd/outpost | tee "$log"
+          grep -q '^--- PASS: TestPriorOfflineHolderCatchesUpWithSelectedCLI ' "$log"
+          grep -Fxq "OUTPOST_PRIOR_HOLDER_PASS previous=$prior current=$SOURCE_COMMIT sequences=2 receipts=2 readers=2 restores=4 offline=true reinitialized=false sha256Matched=true" "$log"

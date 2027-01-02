@@ -1,0 +1,313 @@
+groups:
+  - name: outpost
+    rules:
+      - record: outpost:telemetry_fresh
+        expr: |
+          (outpost_expected_telemetry_max_age_seconds > 0)
+            and on (outpost_node, outpost_domain)
+              (((time() - outpost_report_observed_timestamp_seconds) >= 0)
+                <= on (outpost_node, outpost_domain) outpost_expected_telemetry_max_age_seconds)
+
+      - record: outpost:space_observed_bytes
+        expr: |
+          outpost_space_free_bytes
+            and on (outpost_node, outpost_domain) (outpost_space_free_bytes_known == 1)
+            and on (outpost_node, outpost_domain) outpost:telemetry_fresh
+            and on (outpost_node, outpost_domain)
+              (timestamp(outpost_space_free_bytes)
+                == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+            and on (outpost_node, outpost_domain)
+              (timestamp(outpost_space_free_bytes_known)
+                == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+
+      # Match all report labels before dropping scrape labels. An older sample,
+      # a second collector or an unknown snapshot cannot supply a missing value.
+      - record: outpost:local_complete_snapshot_age_seconds
+        expr: |
+          max by (outpost_node, outpost_domain) (
+            (time() - ((outpost_latest_complete_snapshot_timestamp_seconds > 0)
+              <= outpost_report_observed_timestamp_seconds))
+              and (outpost_latest_complete_snapshot_timestamp_seconds_known == 1)
+              and (outpost_inventory_available == 1)
+              and (timestamp(outpost_report_observed_timestamp_seconds) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_latest_complete_snapshot_timestamp_seconds) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_latest_complete_snapshot_timestamp_seconds_known) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_inventory_available) == outpost_report_observed_timestamp_seconds)
+          )
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and (count by (outpost_node, outpost_domain) (outpost_inventory_available) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_latest_complete_snapshot_timestamp_seconds) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_latest_complete_snapshot_timestamp_seconds_known) == 1)
+
+      - alert: OutpostTelemetryMissing
+        expr: |
+          (outpost_expected_telemetry_max_age_seconds > 0)
+            unless on (outpost_node, outpost_domain) outpost:telemetry_fresh
+        labels:
+          severity: warning
+        annotations:
+          runbook: connectivity
+
+      - alert: OutpostInventoryUnknown
+        expr: |
+          outpost:telemetry_fresh
+            unless on (outpost_node, outpost_domain)
+              ((outpost_inventory_available == 1)
+                and on (outpost_node, outpost_domain)
+                  (timestamp(outpost_inventory_available)
+                    == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds))
+        labels:
+          severity: warning
+        annotations:
+          runbook: connectivity
+
+      # The owner selects the node and domain independently of any queue.
+      # Collapse duplicate expectations to one scope, but never use a
+      # competing limit to decide that an observation is current.
+      - record: outpost:peer_discovery_expected_max_age_seconds
+        expr: |
+          max by (outpost_node, outpost_domain) (
+            outpost_expected_peer_discovery_max_age_seconds{outpost_node!="",outpost_domain!="",outpost_target=""} > 0
+          )
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and on (outpost_node, outpost_domain)
+              (timestamp(outpost_report_observed_timestamp_seconds{outpost_target=""}) == outpost_report_observed_timestamp_seconds)
+            and (count by (outpost_node, outpost_domain) (outpost_report_observed_timestamp_seconds) == 1)
+
+      # Require both values and both known markers from the same collector
+      # and report. Check the original scan age at evaluation time, even
+      # when a later report repeats the observation.
+      - record: outpost:peer_discovery_observed_unavailable_routes
+        expr: |
+          max by (outpost_node, outpost_domain) (
+            ((outpost_peer_discovery_unavailable_routes{outpost_target=""} >= 0) <= 128)
+              and (floor(outpost_peer_discovery_unavailable_routes) == outpost_peer_discovery_unavailable_routes)
+              and (outpost_peer_discovery_unavailable_routes_known == 1)
+              and (outpost_peer_discovery_oldest_check_timestamp_seconds_known == 1)
+              and ((outpost_peer_discovery_oldest_check_timestamp_seconds > 0) <= outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_peer_discovery_unavailable_routes) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_peer_discovery_unavailable_routes_known) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_peer_discovery_oldest_check_timestamp_seconds) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_peer_discovery_oldest_check_timestamp_seconds_known) == outpost_report_observed_timestamp_seconds)
+              and ((time() - outpost_peer_discovery_oldest_check_timestamp_seconds)
+                <= on (outpost_node, outpost_domain) group_left()
+                  (outpost:peer_discovery_expected_max_age_seconds
+                    and (timestamp(outpost:peer_discovery_expected_max_age_seconds) == time())))
+          )
+            and (count by (outpost_node, outpost_domain) (outpost_expected_peer_discovery_max_age_seconds) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_peer_discovery_unavailable_routes) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_peer_discovery_unavailable_routes_known) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_peer_discovery_oldest_check_timestamp_seconds) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_peer_discovery_oldest_check_timestamp_seconds_known) == 1)
+
+      - alert: OutpostPeerDiscoveryFailed
+        expr: |
+          (outpost:peer_discovery_observed_unavailable_routes > 0)
+            and (timestamp(outpost:peer_discovery_observed_unavailable_routes) == time())
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          runbook: connectivity
+
+      - alert: OutpostPeerDiscoveryUnknown
+        expr: |
+          (timestamp(outpost:peer_discovery_expected_max_age_seconds) == time())
+            unless (timestamp(outpost:peer_discovery_observed_unavailable_routes) == time())
+        labels:
+          severity: warning
+        annotations:
+          runbook: connectivity
+
+      - alert: OutpostJobsBlocked
+        expr: |
+          (outpost_jobs_blocked > 0)
+            and on (outpost_node, outpost_domain) outpost:telemetry_fresh
+            and on (outpost_node, outpost_domain)
+              (timestamp(outpost_jobs_blocked)
+                == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+        labels:
+          severity: warning
+        annotations:
+          runbook: blocked-jobs
+
+      - alert: OutpostSpaceLow
+        expr: |
+          outpost:space_observed_bytes
+            < on (outpost_node, outpost_domain) (outpost_expected_free_bytes > 0)
+        labels:
+          severity: warning
+        annotations:
+          runbook: capacity
+
+      - alert: OutpostSpaceUnknown
+        expr: |
+          ((outpost_expected_free_bytes > 0)
+            and on (outpost_node, outpost_domain) outpost:telemetry_fresh)
+            unless on (outpost_node, outpost_domain) outpost:space_observed_bytes
+        labels:
+          severity: warning
+        annotations:
+          runbook: capacity
+
+      - alert: OutpostReplicaVerificationOverdue
+        expr: |
+          ((outpost_expected_copy_max_age_seconds > 0)
+            and on (outpost_node, outpost_domain) outpost:telemetry_fresh)
+            unless on (outpost_node, outpost_domain, outpost_target)
+              ((((time() - outpost_copy_verified_timestamp_seconds) >= 0)
+                 <= on (outpost_node, outpost_domain, outpost_target) outpost_expected_copy_max_age_seconds)
+                and on (outpost_node, outpost_domain, outpost_target) (outpost_copy_verified_timestamp_seconds_known == 1)
+                and on (outpost_node, outpost_domain, outpost_target)
+                  (timestamp(outpost_copy_verified_timestamp_seconds)
+                    == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds)
+                and on (outpost_node, outpost_domain, outpost_target)
+                  (timestamp(outpost_copy_verified_timestamp_seconds_known)
+                    == on (outpost_node, outpost_domain) group_left outpost_report_observed_timestamp_seconds))
+        labels:
+          severity: warning
+        annotations:
+          runbook: recovery
+
+      - alert: OutpostLocalCompleteCopyMissing
+        expr: |
+          max by (outpost_node, outpost_domain) (
+            (outpost_complete_generations
+              < on (outpost_node, outpost_domain) (outpost_expected_local_complete_generations_minimum > 0))
+              and on (outpost_node, outpost_domain) (outpost_complete_generations_known == 1)
+              and on (outpost_node, outpost_domain) (outpost_inventory_available == 1)
+              and on (outpost_node, outpost_domain) outpost:telemetry_fresh
+              and on (outpost_node, outpost_domain)
+                (timestamp(outpost_complete_generations)
+                  == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+              and on (outpost_node, outpost_domain)
+                (timestamp(outpost_complete_generations_known)
+                  == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+              and on (outpost_node, outpost_domain)
+                (timestamp(outpost_inventory_available)
+                  == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+          )
+        labels:
+          severity: warning
+        annotations:
+          runbook: recovery
+
+      # Use only the age computed in this evaluation. Count all configured
+      # thresholds before filtering so a second series cannot select the limit.
+      - alert: OutpostLocalRPOExceeded
+        expr: |
+          (outpost:local_complete_snapshot_age_seconds
+            and (timestamp(outpost:local_complete_snapshot_age_seconds) == time()))
+          > ((max by (outpost_node, outpost_domain) (outpost_expected_rpo_seconds) > 0)
+            and (count by (outpost_node, outpost_domain) (outpost_expected_rpo_seconds) == 1))
+        labels:
+          severity: warning
+        annotations:
+          runbook: recovery
+
+      # An unknown snapshot age matters only for a confirmed nonempty local
+      # inventory. Match the count and its marker to the original report before
+      # dropping collector labels. A known age, even overdue, has its own rule.
+      - alert: OutpostLocalRPOUnknown
+        expr: |
+          max by (outpost_node, outpost_domain) (
+            ((outpost_complete_generations{outpost_node!="",outpost_domain!="",outpost_target=""} >= 1) <= 256)
+              and (floor(outpost_complete_generations) == outpost_complete_generations)
+              and (outpost_complete_generations_known == 1)
+              and (outpost_inventory_available == 1)
+              and (timestamp(outpost_report_observed_timestamp_seconds) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_inventory_available) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_complete_generations) == outpost_report_observed_timestamp_seconds)
+              and (timestamp(outpost_complete_generations_known) == outpost_report_observed_timestamp_seconds)
+          )
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and (count by (outpost_node, outpost_domain) (outpost_report_observed_timestamp_seconds) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_inventory_available) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_complete_generations) == 1)
+            and (count by (outpost_node, outpost_domain) (outpost_complete_generations_known) == 1)
+            and (max by (outpost_node, outpost_domain) (outpost_expected_rpo_seconds{outpost_target=""}) > 0)
+            and (count by (outpost_node, outpost_domain) (outpost_expected_rpo_seconds) == 1)
+            unless (timestamp(outpost:local_complete_snapshot_age_seconds) == time())
+        labels:
+          severity: warning
+        annotations:
+          runbook: recovery
+
+      - alert: OutpostLocalReplicaCorrupt
+        expr: |
+          (outpost_damaged_local_generations > 0)
+            and on (outpost_node, outpost_domain) (outpost_damaged_local_generations_known == 1)
+            and on (outpost_node, outpost_domain) outpost:telemetry_fresh
+            and on (outpost_node, outpost_domain)
+              (timestamp(outpost_damaged_local_generations)
+                == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+            and on (outpost_node, outpost_domain)
+              (timestamp(outpost_damaged_local_generations_known)
+                == on (outpost_node, outpost_domain) outpost_report_observed_timestamp_seconds)
+        labels:
+          severity: warning
+        annotations:
+          runbook: integrity
+
+      # Match all collector labels before checking the scope. Count raw
+      # series before any value filter so a second, even invalid, observation
+      # cannot supply or hide one of the four fields of the same report.
+      - record: outpost:external_audit_observed_result
+        expr: |
+          ((outpost_external_audit_result == 1)
+            or (outpost_external_audit_result == 2)
+            or (outpost_external_audit_result == 3)
+            or (outpost_external_audit_result == 4))
+            and (outpost_external_audit_result_known == 1)
+            and (outpost_external_audit_expires_timestamp_seconds > time())
+            and (outpost_external_audit_expires_timestamp_seconds_known == 1)
+            and (timestamp(outpost_external_audit_result_known) == timestamp(outpost_external_audit_result))
+            and (timestamp(outpost_external_audit_expires_timestamp_seconds) == timestamp(outpost_external_audit_result))
+            and (timestamp(outpost_external_audit_expires_timestamp_seconds_known) == timestamp(outpost_external_audit_result))
+            and (timestamp(outpost_external_audit_result{outpost_target!=""})
+              == ignoring (outpost_target) group_left()
+                ((timestamp(outpost_report_observed_timestamp_seconds{outpost_target=""}) == outpost_report_observed_timestamp_seconds)
+                  and on (outpost_node, outpost_domain)
+                    (count by (outpost_node, outpost_domain) (outpost_report_observed_timestamp_seconds) == 1)))
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_result) == 1)
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_result_known) == 1)
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds) == 1)
+            and on (outpost_node, outpost_domain, outpost_target)
+              (count by (outpost_node, outpost_domain, outpost_target) (outpost_external_audit_expires_timestamp_seconds_known) == 1)
+
+      - alert: OutpostExternalAuditFailed
+        expr: |
+          (outpost:external_audit_observed_result >= 2)
+            and (timestamp(outpost:external_audit_observed_result) == time())
+        labels:
+          severity: warning
+        annotations:
+          runbook: integrity
+
+      # Expectations are independent of collector labels. A current failure
+      # is still a known result, and has its own alert even without an expectation.
+      - alert: OutpostExternalAuditUnknown
+        expr: |
+          (max by (outpost_node, outpost_domain, outpost_target) (
+            outpost_expected_external_audit{outpost_node!="",outpost_domain!="",outpost_target!=""} == 1
+          )
+            and on (outpost_node, outpost_domain) (timestamp(outpost:telemetry_fresh) == time())
+            and on (outpost_node, outpost_domain)
+              (count by (outpost_node, outpost_domain) (outpost_report_observed_timestamp_seconds) == 1))
+            unless on (outpost_node, outpost_domain, outpost_target)
+              (timestamp(outpost:external_audit_observed_result) == time())
+        labels:
+          severity: warning
+        annotations:
+          runbook: integrity
+
+      - alert: OutpostMonitorHeartbeat
+        expr: vector(1)
+        labels:
+          severity: heartbeat
+        annotations:
+          runbook: monitoring

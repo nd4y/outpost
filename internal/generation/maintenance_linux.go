@@ -3,9 +3,9 @@ package generation
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,8 +15,48 @@ import (
 // Retire and GC are replayable: a crash may leave extra bytes, never a dangling
 // protected root. Revision zero is valid only for the initial empty replica.
 func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
+	return r.MaintainAdmitted(ctx, raw, nil)
+}
+
+// MaintainAdmitted rechecks short caller admission before retirement and each
+// destructive step. The caller must cancel and join it before acknowledging a
+// hold or policy replacement. Admission must not re-enter this replica.
+func (r *Replica) MaintainAdmitted(ctx context.Context, raw []byte, admit func() error) (int, error) {
+	return r.maintain(ctx, raw, "", admit, time.Now)
+}
+
+// MaintainOnNode binds a scheduled permit to the caller's authenticated node.
+// Legacy unscoped permits keep their existing revision and admission checks.
+func (r *Replica) MaintainOnNode(ctx context.Context, raw []byte, node string, admit func() error) (int, error) {
+	if !validID(node) {
+		return 0, ErrMaintenanceWindow
+	}
+	return r.maintain(ctx, raw, node, admit, time.Now)
+}
+
+func (r *Replica) maintain(ctx context.Context, raw []byte, node string, admit func() error, now func() time.Time) (int, error) {
 	p, e := verifyPermit(raw, r.trust)
 	if e != nil {
+		return 0, e
+	}
+	check := func() error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if admit != nil {
+			if e := admit(); e != nil {
+				return e
+			}
+		}
+		if w := p.Window; w != nil {
+			at := now().Unix()
+			if node != w.Node || at < w.StartUnix || at >= w.ExpiresUnix {
+				return ErrMaintenanceWindow
+			}
+		}
+		return nil
+	}
+	if e := check(); e != nil {
 		return 0, e
 	}
 	operation := Hash(raw)
@@ -26,6 +66,26 @@ func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
 		if replay && previous != operation {
 			return ErrConflict
 		}
+		record, frozen := s.GC[p.Operation]
+		if replay && !frozen {
+			// A legacy receipt has no durable candidate set. It cannot authorize
+			// a new scan; a newly signed revision-bound permit is required.
+			return ErrMigrationRequired
+		}
+		if replay && record.Result != nil {
+			return nil
+		}
+		if s.Conflict != nil {
+			return ErrConflict
+		}
+		if _, closed := s.RetentionClosures[p.Operation]; closed {
+			return ErrRetirementClosed
+		}
+		if replay {
+			if _, _, e := r.retention(s); e != nil {
+				return e
+			}
+		}
 		if !replay && p.Revision != s.Revision {
 			return ErrRollback
 		}
@@ -34,10 +94,11 @@ func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
 		}
 		if !replay {
 			for _, id := range p.Retire {
-				if _, ok := s.Generations[id]; !ok {
+				item, ok := s.Generations[id]
+				if !ok {
 					return ErrInvalid
 				}
-				if id == s.Latest {
+				if !item.Complete || id == s.Latest {
 					return ErrProtected
 				}
 				for _, pin := range s.Pins {
@@ -46,6 +107,12 @@ func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
 					}
 				}
 			}
+		}
+		if len(s.CatalogDamage) > 0 {
+			return ErrCatalogUnavailable
+		}
+		if e := r.checkUnindexedCatalogs(ctx, s); e != nil {
+			return e
 		}
 		// Validate *all* current complete roots before retiring any of them.
 		keep := map[string]Object{}
@@ -56,7 +123,7 @@ func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
 			}
 		}
 		for id, item := range s.Generations {
-			_, refs, e := get(s, id, r.trust)
+			_, refs, e := r.get(s, id, true)
 			if e != nil {
 				return e
 			}
@@ -66,7 +133,19 @@ func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
 				}
 				if item.Complete {
 					if _, e = r.object(ref); e != nil {
-						return ErrIncomplete
+						if !integrityFailure(e) {
+							return e
+						}
+						// Fence every dependent publication under this lock before
+						// creating or resuming a deletion plan. Preserve both the
+						// failed read and any failure to persist the diagnosis.
+						if !errors.Is(e, ErrIncomplete) {
+							e = errors.Join(ErrIncomplete, e)
+						}
+						if mark := r.recordDamage(s, ref); mark != nil {
+							return errors.Join(e, mark)
+						}
+						return e
 					}
 				}
 				if !retiring[id] {
@@ -77,40 +156,34 @@ func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
 				}
 			}
 		}
-		f, e := r.root.Open("objects")
+		plan, digest, e := r.gcPlan(ctx, p, operation, record.Plan, keep, retiring, s)
 		if e != nil {
 			return e
 		}
-		entries, e := f.ReadDir(MaxObjects*4 + 1)
-		f.Close()
-		if (e != nil && !errors.Is(e, io.EOF)) || len(entries) > MaxObjects*4 {
-			return ErrInvalid
-		}
-		var garbage []string
-		for _, item := range entries {
-			if !item.Type().IsRegular() || !validID(item.Name()) {
-				return ErrInvalid
-			}
-			info, e := item.Info()
-			if e != nil {
+		if !replay {
+			// Persist the signed authority before removing its catalogs. A crash
+			// can retain extra data, but cannot lose the retirement tombstone.
+			if e = check(); e != nil {
 				return e
 			}
-			if info.Size() < 1 || info.Size() > MaxObject {
-				return ErrInvalid
+			if e = r.recordRetirement(s, raw); e != nil {
+				return e
 			}
-			if ref, ok := keep[item.Name()]; ok {
-				if int64(ref.Bytes) != info.Size() {
-					return ErrIncomplete
-				}
-			} else {
-				garbage = append(garbage, item.Name())
-			}
-		}
-		if !replay {
-			for id := range retiring {
+			var retired []retiredCatalog
+			for _, id := range p.Retire {
+				retired = append(retired, retiredCatalog{ID: id, Sequence: s.Generations[id].Sequence})
 				delete(s.Generations, id)
 			}
 			s.Receipts[p.Operation] = operation
+			if s.GC == nil {
+				s.GC = map[string]gcRecord{}
+			}
+			s.GC[p.Operation] = gcRecord{Plan: digest, Retired: retired}
+			if len(retired) > 0 {
+				s.Format = BranchStateFormat
+			} else if !integrityState(s.Format) {
+				s.Format = MaintenanceStateFormat
+			}
 			s.Revision++
 			if e = r.save(*s); e != nil {
 				return e
@@ -119,19 +192,79 @@ func (r *Replica) Maintain(ctx context.Context, raw []byte) (int, error) {
 		if e = r.point("retirement-durable"); e != nil {
 			return e
 		}
-		for _, id := range garbage {
-			if e = ctx.Err(); e != nil {
+		result := MaintenanceReceipt{Operation: p.Operation, Permit: operation, CandidateObjects: len(plan.Objects), CandidateCatalogs: len(plan.Catalogs)}
+		for _, ref := range plan.Objects {
+			if e = check(); e != nil {
 				return e
 			}
-			if e = r.root.Remove("objects/" + id); e != nil {
+			if _, protected := keep[ref.ID]; protected {
+				result.ProtectedObjects++
+				continue
+			}
+			// Do not erase replacement/corrupt bytes under an old object name.
+			if _, e = r.object(ref); errors.Is(e, os.ErrNotExist) {
+				result.AbsentObjects++
+				continue
+			} else if e != nil {
 				return e
 			}
+			if e = check(); e != nil {
+				return e
+			}
+			if e = r.root.Remove("objects/" + ref.ID); e != nil {
+				return e
+			}
+			result.AbsentObjects++
 			removed++
 			if e = r.point("gc-object-removed"); e != nil {
 				return e
 			}
 		}
-		return syncDir(r.root, "objects")
+		if e = syncDir(r.root, "objects"); e != nil {
+			return e
+		}
+		for _, id := range plan.Catalogs {
+			if e = check(); e != nil {
+				return e
+			}
+			if _, protected := s.Generations[id]; protected {
+				result.ProtectedCatalogs++
+				continue
+			}
+			raw, e := read(r.root, "catalogs/"+id, MaxCatalog)
+			if errors.Is(e, os.ErrNotExist) {
+				result.AbsentCatalogs++
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			if Hash(raw) != id {
+				return ErrIncomplete
+			}
+			if _, e = VerifyCatalog(raw, r.trust); e != nil {
+				return e
+			}
+			if e = check(); e != nil {
+				return e
+			}
+			if e = r.root.Remove("catalogs/" + id); e != nil {
+				return e
+			}
+			result.AbsentCatalogs++
+		}
+		if e = syncDir(r.root, "catalogs"); e != nil {
+			return e
+		}
+		result.CompletedUnix = time.Now().Unix()
+		record = s.GC[p.Operation]
+		record.Result = &result
+		s.GC[p.Operation] = record
+		s.Revision++
+		if e = r.save(*s); e != nil {
+			return e
+		}
+		return r.point("gc-result-durable")
 	})
 	return removed, e
 }
@@ -157,11 +290,11 @@ func (r *Replica) ExportKit(ctx context.Context, generation, version, destinatio
 		return ErrInvalid
 	}
 	return r.locked(ctx, func(s *state) error {
-		c, _, e := get(s, generation, r.trust)
+		c, _, e := r.get(s, generation, true)
 		if e != nil {
 			return e
 		}
-		if !s.Generations[generation].Complete {
+		if !s.Generations[generation].Complete || s.Generations[generation].Damaged {
 			return ErrIncomplete
 		}
 		var selected *Kit

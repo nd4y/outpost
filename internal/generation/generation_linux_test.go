@@ -193,11 +193,15 @@ func TestReceiveRestartConflictAndPendingPin(t *testing.T) {
 	if status.LatestComplete != newID {
 		t.Fatal("rollback")
 	}
-	// A new incomplete generation cannot revoke the last complete generation.
-	third, _ := synthetic(t, trust, key, 182, "pending")
-	_, e = r.Begin(ctx, third)
+	// On a separate, unfenced replica the latest complete generation must
+	// remain protected even after the next one is admitted.
+	pending := openTest(t, filepath.Join(base, "pending"), trust)
+	_, e = pending.Receive(ctx, newRaw, fetch(newObjects))
 	ok(t, e)
-	if _, e = r.Maintain(ctx, permit(t, r, maintenance, newID)); !errors.Is(e, ErrProtected) {
+	third, _ := synthetic(t, trust, key, 182, "pending")
+	_, e = pending.Begin(ctx, third)
+	ok(t, e)
+	if _, e = pending.Maintain(ctx, permit(t, pending, maintenance, newID)); !errors.Is(e, ErrProtected) {
 		t.Fatal(e)
 	}
 }
@@ -348,6 +352,8 @@ func TestSealedReplicaSurvivesSourceRepackAndAbsence(t *testing.T) {
 	_, e = rand.Read(old)
 	ok(t, e)
 	ok(t, os.WriteFile(path, old, 0640))
+	// The fixture checks this exact source mode after each independent restore.
+	ok(t, os.Chmod(path, 0640))
 	first, e := source.Backup(ctx, path, filekit.BackupOptions{Names: []string{"private/name.bin", "alias.bin"}})
 	ok(t, e)
 	trust, key, maintenance := trust(t)
