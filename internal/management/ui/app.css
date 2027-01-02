@@ -382,6 +382,8 @@ button .cds--btn__icon path:not([data-icon-path]):not([fill="none"]) {
   fill: white;
 }
 button {
+  /* Keyboard users need full focus contrast from the first frame. */
+  transition-property: background-color;
   font-family: inherit;
   align-items: center;
   white-space: normal;

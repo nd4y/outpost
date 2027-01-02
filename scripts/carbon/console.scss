@@ -230,6 +230,8 @@ textarea {
 button {
   @include buttons.button-base;
   @include buttons.button-theme(c.$blue-60, transparent, white, c.$blue-70, white, c.$blue-80);
+  /* Keyboard users need full focus contrast from the first frame. */
+  transition-property: background-color;
   font-family: inherit;
   align-items: center;
   white-space: normal;
