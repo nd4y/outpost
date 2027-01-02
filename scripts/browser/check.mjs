@@ -3023,7 +3023,7 @@ async function checkAccessibility(page, locale) {
     [table, 2, 12, 0],
     [table, 1, 1, 0],
   ]);
-  assert.deepEqual(probe.colors, [[24, 43, 58, 255, 255, 255], null, [24, 43, 58, 237, 243, 247]]);
+  assert.deepEqual(probe.colors, [[22, 22, 22, 255, 255, 255], null, [22, 22, 22, 224, 224, 224]]);
   const measured = tableTargets.colors.filter((pair) => pair !== null).length;
   console.log(
     "AXE_REVIEW",
