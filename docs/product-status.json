@@ -1113,6 +1113,14 @@
         {
           "path": "internal/worker/shared_storage_isolation_linux_test.go",
           "name": "TestSharedEndpointSeparatesFullGenerations"
+        },
+        {
+          "path": "cmd/outpost-kit/diagnostics_linux_test.go",
+          "name": "TestKitCommandReportsOnlyBoundedDiagnostics"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneKitRedactsDiagnosticStreams"
         }
       ],
       "acceptance": ["AT-01", "AT-05", "AT-06", "AT-26"],
@@ -1190,6 +1198,10 @@
         {
           "path": "scripts/test_peer_recovery_console.py",
           "name": "test_private_input_and_destination_rechecked_before_mutation"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneDetachedKitRejectsDamageWithoutOutput"
         }
       ],
       "acceptance": ["AT-01", "AT-06", "AT-20", "AT-21", "AT-27"],
@@ -1388,6 +1400,10 @@
         {
           "path": "internal/filekit/descriptor_budget_linux_test.go",
           "name": "TestRecoveryNamesCountEveryAliasAndLateParent"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneDetachedKitRejectsDamageWithoutOutput"
         }
       ],
       "acceptance": ["AT-01", "AT-18", "AT-24"],
@@ -1487,6 +1503,10 @@
         {
           "path": "internal/filekit/fresh_pack_linux_test.go",
           "name": "TestFreshPackDispatchExcludesMetadataAndReusedCiphertext"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneDetachedKitRejectsDamageWithoutOutput"
         }
       ],
       "acceptance": ["AT-02", "AT-03"],
@@ -1558,6 +1578,10 @@
         {
           "path": "internal/filekit/descriptor_budget_linux_test.go",
           "name": "TestDescriptorBudgetSealAndRecoveryAgree"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneDetachedKitRejectsDamageWithoutOutput"
         }
       ],
       "acceptance": ["AT-04", "AT-05", "AT-06", "AT-12", "AT-26"],
@@ -1604,6 +1628,10 @@
         {
           "path": "internal/filekit/maintenance_bytes_linux_test.go",
           "name": "TestMaintenanceMeasuresUniqueObjectBytes"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneDetachedKitRejectsDamageWithoutOutput"
         }
       ],
       "acceptance": ["AT-04", "AT-05", "AT-12"],
@@ -9863,6 +9891,10 @@
         {
           "path": "internal/worker/shared_storage_isolation_linux_test.go",
           "name": "TestSharedEndpointSeparatesFullGenerations"
+        },
+        {
+          "path": "cmd/outpost-kit/diagnostics_linux_test.go",
+          "name": "TestKitCommandRejectsAmbiguousOptionsBeforeEffects"
         }
       ],
       "acceptance": ["AT-24"],
@@ -13979,6 +14011,18 @@
         {
           "path": "internal/worker/observation_request_policy_linux_test.go",
           "name": "TestOutboundObservationRechecksPolicyBeforeReusingProof"
+        },
+        {
+          "path": "cmd/outpost-kit/diagnostics_linux_test.go",
+          "name": "TestKitCommandReportsOnlyBoundedDiagnostics"
+        },
+        {
+          "path": "cmd/outpost-kit/diagnostics_linux_test.go",
+          "name": "TestKitCommandRejectsAmbiguousOptionsBeforeEffects"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneKitRedactsDiagnosticStreams"
         }
       ],
       "acceptance": ["AT-05", "AT-06", "AT-22", "AT-25", "AT-26"],
@@ -16143,6 +16187,10 @@
         {
           "path": "internal/recovery/preset_append_overlap_linux_test.go",
           "name": "TestPresetAppendDistinguishesStatefileTemporaryFromUnknownEntries"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneDetachedKitRejectsDamageWithoutOutput"
         }
       ],
       "acceptance": ["AT-04", "AT-05", "AT-12", "AT-24", "AT-25"],
@@ -17697,6 +17745,14 @@
         {
           "path": "internal/generation/union_recovery_linux_test.go",
           "name": "TestRecoveryFromDeclaredViews"
+        },
+        {
+          "path": "cmd/outpost-kit/diagnostics_linux_test.go",
+          "name": "TestKitCommandReportsOnlyBoundedDiagnostics"
+        },
+        {
+          "path": "cmd/outpost/detached_reader_linux_test.go",
+          "name": "TestStandaloneKitRedactsDiagnosticStreams"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

@@ -250,10 +250,14 @@ jobs:
           export OUTPOST_FLOW_CURRENT_CLI="$OUTPOST_DATASET_REBUILD_CLI"
           export OUTPOST_FLOW_CURRENT_SHA256="$OUTPOST_DATASET_REBUILD_SHA256"
           export OUTPOST_FLOW_REVISION="$SOURCE_COMMIT"
+          export OUTPOST_FLOW_KIT_CLI="$RUNNER_TEMP/current/linux_$NATIVE_ARCHITECTURE/outpost-kit"
+          export OUTPOST_FLOW_KIT_SHA256="$(python3 -c 'import json,os; m=json.load(open(os.environ["RUNNER_TEMP"]+"/current/manifest.json")); print(m["files"]["linux_"+os.environ["NATIVE_ARCHITECTURE"]+"/outpost-kit"]["sha256"])')"
           kit_log="$RUNNER_TEMP/kit-rejection.log"
-          go test -count=1 -timeout=180s -run '^TestCLIDetachedKitRejectsDamageWithoutOutput$' -v ./cmd/outpost > "$kit_log" || { cat "$kit_log"; exit 1; }
+          go test -count=1 -timeout=180s -run '^(TestCLIDetachedKitRejectsDamageWithoutOutput|TestStandaloneDetachedKitRejectsDamageWithoutOutput|TestStandaloneKitRedactsDiagnosticStreams)$' -v ./cmd/outpost > "$kit_log" || { cat "$kit_log"; exit 1; }
           cat "$kit_log"
-          grep -q '^--- PASS: TestCLIDetachedKitRejectsDamageWithoutOutput ' "$kit_log"
+          for name in TestCLIDetachedKitRejectsDamageWithoutOutput TestStandaloneDetachedKitRejectsDamageWithoutOutput TestStandaloneKitRedactsDiagnosticStreams; do
+            test "$(grep -c "^--- PASS: $name " "$kit_log")" -eq 1
+          done
           if grep -q -- '--- SKIP:' "$kit_log"; then exit 1; fi
       - name: Generate binary-bound CycloneDX inventories
         env:

@@ -696,6 +696,14 @@ Give each tenant a separate worker root. Set the data, reserve, spool and teleme
 
 On a shared S3-compatible or WebDAV endpoint, restrict each credential to its domain and repository prefix. Test a full restore for each domain separately, even if the source filenames and bytes are identical. A prefix alone does not enforce provider permissions.
 
+## Offline reader diagnostics
+
+Use `outpost-kit <command> --help` to print usage to standard output. Pass each option once. For a restore, supply one version ID from a trusted receipt (64 lowercase hexadecimal digits). Only `retire` accepts a comma-separated list.
+
+On failure, standard error contains one code without paths or argument values. Exit 1 means `INVALID_ARGUMENT` (check the command), `UNAVAILABLE` (check access and required inputs), `INCOMPLETE_OR_CORRUPT` (check the kit, version and key together), `CONFLICT` (choose a new destination) or `CANCELED`. Exit 7 means `AUDIT_UNCONFIRMED`. Check the destination and reconcile the journal before retrying because the files may already exist.
+
+The native checks run the manifest-selected `outpost-kit` after removing the producer store. They compare bytes, mode, owner, group, modification time and a user attribute, then check eight damaged or mismatched inputs for refusal without partial output.
+
 ## Failure and rollback
 
 If preparation fails, inspect the mount, local image and both paths manually. An image or a directory may remain. Do not retry over existing state. Keep the plan and resolve the failure before trying again with fresh paths.

@@ -98,6 +98,8 @@ When no single copy is complete, [check the surviving objects](docs/en/integrity
 
 When sharing an endpoint, [separate the worker directories and budgets](docs/en/worker-install.md) for each tenant. Each domain also needs its own access to the external namespace.
 
+Run `outpost-kit restore --help` for the offline restore options. [Interpret recovery failures](docs/en/worker-install.md) before retrying a restore.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

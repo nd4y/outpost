@@ -36,7 +36,7 @@ func (a *kitAuditFlags) bind(fs *flag.FlagSet) {
 
 func (a kitAuditFlags) restore(ctx context.Context, command, key, store, version, dest string) (any, error) {
 	if a.invalid || a.dir != "" && (!filepath.IsAbs(key) || !filepath.IsAbs(store) || !filepath.IsAbs(dest)) {
-		return nil, filekit.ErrInvalid
+		return nil, errKitUsage
 	}
 	scope := "KIT"
 	if command == "restore-store" {
@@ -47,7 +47,7 @@ func (a kitAuditFlags) restore(ctx context.Context, command, key, store, version
 		Command: command, Target: version, Scope: scope,
 	})
 	if err != nil {
-		return nil, filekit.ErrInvalid
+		return nil, errKitUsage
 	}
 	result, err := journal.Run(ctx, store, dest, kitFailureCode, func() (any, error) {
 		owner, err := filekit.ReadOwner(key)
@@ -95,6 +95,8 @@ func kitFailureCode(err error) string {
 		return "AUDIT_UNCONFIRMED"
 	case errors.Is(err, context.Canceled):
 		return "CANCELED"
+	case errors.Is(err, errKitUsage):
+		return "INVALID_ARGUMENT"
 	case errors.Is(err, filekit.ErrInvalid):
 		return "INCOMPLETE_OR_CORRUPT"
 	case errors.Is(err, os.ErrExist):

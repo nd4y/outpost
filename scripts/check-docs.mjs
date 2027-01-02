@@ -205,6 +205,26 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-06", "REQ-43", "REQ-48"],
+    "cmd/outpost-kit/diagnostics_linux_test.go",
+    "TestKitCommandReportsOnlyBoundedDiagnostics",
+  ],
+  [
+    ["REQ-36", "REQ-43"],
+    "cmd/outpost-kit/diagnostics_linux_test.go",
+    "TestKitCommandRejectsAmbiguousOptionsBeforeEffects",
+  ],
+  [
+    ["REQ-07", "REQ-08", "REQ-09", "REQ-10", "REQ-11", "REQ-46"],
+    "cmd/outpost/detached_reader_linux_test.go",
+    "TestStandaloneDetachedKitRejectsDamageWithoutOutput",
+  ],
+  [
+    ["REQ-06", "REQ-43", "REQ-48"],
+    "cmd/outpost/detached_reader_linux_test.go",
+    "TestStandaloneKitRedactsDiagnosticStreams",
+  ],
+  [
     ["REQ-06", "REQ-14", "REQ-15", "REQ-28", "REQ-36", "REQ-38"],
     "internal/worker/shared_storage_isolation_linux_test.go",
     "TestSharedEndpointSeparatesFullGenerations",
