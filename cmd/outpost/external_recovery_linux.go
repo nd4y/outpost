@@ -31,6 +31,11 @@ func readExternalReader(profileFile string) (externalRecoveryProfile, error) {
 	if err != nil {
 		return profile, err
 	}
+	return decodeExternalReader(raw)
+}
+
+func decodeExternalReader(raw []byte) (externalRecoveryProfile, error) {
+	var profile externalRecoveryProfile
 	if worker.DecodeInput(raw, &profile, 65536) != nil || profile.Format != externalRecoveryFormat ||
 		profile.Profile.Validate() != nil || profile.Profile.ID() != profile.Target || !filepath.IsAbs(profile.CredentialFile) ||
 		(profile.CAFile != "" && !filepath.IsAbs(profile.CAFile)) || profile.Archive != nil && !profile.Archive.valid(profile.Profile) {

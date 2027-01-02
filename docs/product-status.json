@@ -8724,7 +8724,11 @@
         "cmd/outpost/recovery_append_linux.go",
         "internal/statefile/store_linux.go",
         "internal/generation/store_linux.go",
-        "internal/storage/blob.go"
+        "internal/storage/blob.go",
+        "cmd/outpost/external_loss_linux.go",
+        "cmd/outpost/replica_loss_linux.go",
+        "internal/generation/loss_linux.go",
+        "internal/generation/external_loss_linux.go"
       ],
       "checks": [
         {
@@ -8962,6 +8966,14 @@
         {
           "path": "internal/upload/recovery_readback_linux_test.go",
           "name": "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations"
+        },
+        {
+          "path": "internal/generation/external_loss_linux_test.go",
+          "name": "TestExternalLossEvidenceRequiresStableCheckpoint"
+        },
+        {
+          "path": "cmd/outpost/external_loss_linux_test.go",
+          "name": "TestCLIReplicaSurvivorsAcrossExternalTargets"
         }
       ],
       "acceptance": ["AT-13"],
@@ -8990,7 +9002,13 @@
         "internal/upload/journal_linux.go",
         "internal/upload/missing_repair_linux.go",
         "internal/upload/queue_linux.go",
-        "internal/storage/http.go"
+        "internal/storage/http.go",
+        "cmd/outpost/external_loss_linux.go",
+        "cmd/outpost/replica_loss_linux.go",
+        "internal/generation/loss_linux.go",
+        "internal/generation/external_loss_linux.go",
+        "cmd/outpost/scope_recovery_linux.go",
+        "internal/generation/union_recovery_linux.go"
       ],
       "checks": [
         {
@@ -9216,6 +9234,22 @@
         {
           "path": "internal/worker/late_discovery_linux_test.go",
           "name": "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause"
+        },
+        {
+          "path": "internal/generation/external_loss_linux_test.go",
+          "name": "TestExternalLossEvidenceRequiresStableCheckpoint"
+        },
+        {
+          "path": "cmd/outpost/external_loss_linux_test.go",
+          "name": "TestCLIReplicaSurvivorsAcrossExternalTargets"
+        },
+        {
+          "path": "cmd/outpost/survivor_recovery_linux_test.go",
+          "name": "TestCLIRecoveryFromComplementaryReaders"
+        },
+        {
+          "path": "internal/generation/union_recovery_linux_test.go",
+          "name": "TestRecoveryFromDeclaredViews"
         }
       ],
       "acceptance": ["AT-13"],
@@ -9251,7 +9285,11 @@
         "internal/recovery/preset_append_linux.go",
         "cmd/outpost/recovery_append_linux.go",
         "internal/generation/store_linux.go",
-        "internal/storage/blob.go"
+        "internal/storage/blob.go",
+        "cmd/outpost/external_loss_linux.go",
+        "internal/generation/external_loss_linux.go",
+        "cmd/outpost/scope_recovery_linux.go",
+        "internal/generation/union_recovery_linux.go"
       ],
       "checks": [
         {
@@ -9793,6 +9831,14 @@
         {
           "path": "internal/upload/recovery_readback_linux_test.go",
           "name": "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations"
+        },
+        {
+          "path": "cmd/outpost/survivor_recovery_linux_test.go",
+          "name": "TestCLIRecoveryFromComplementaryReaders"
+        },
+        {
+          "path": "internal/generation/union_recovery_linux_test.go",
+          "name": "TestRecoveryFromDeclaredViews"
         }
       ],
       "acceptance": ["AT-24"],
@@ -16139,7 +16185,13 @@
         "internal/worker/ingress_body_observation_linux.go",
         "internal/management/ui/journal.js",
         "internal/management/ui/app.js",
-        "internal/management/ui/locales.js"
+        "internal/management/ui/locales.js",
+        "cmd/outpost/external_loss_linux.go",
+        "cmd/outpost/replica_loss_linux.go",
+        "internal/generation/loss_linux.go",
+        "internal/generation/external_loss_linux.go",
+        "cmd/outpost/scope_recovery_linux.go",
+        "internal/generation/union_recovery_linux.go"
       ],
       "checks": [
         {
@@ -17593,6 +17645,22 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "browser pause reserve preserves unresolved history and replays a lost receipt"
+        },
+        {
+          "path": "internal/generation/external_loss_linux_test.go",
+          "name": "TestExternalLossEvidenceRequiresStableCheckpoint"
+        },
+        {
+          "path": "cmd/outpost/external_loss_linux_test.go",
+          "name": "TestCLIReplicaSurvivorsAcrossExternalTargets"
+        },
+        {
+          "path": "cmd/outpost/survivor_recovery_linux_test.go",
+          "name": "TestCLIRecoveryFromComplementaryReaders"
+        },
+        {
+          "path": "internal/generation/union_recovery_linux_test.go",
+          "name": "TestRecoveryFromDeclaredViews"
         }
       ],
       "acceptance": ["AT-21", "AT-22", "AT-32"],

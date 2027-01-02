@@ -25,8 +25,10 @@ type LossView struct {
 }
 
 type LossViewAssessment struct {
-	Holder string `json:"holder"`
-	State  string `json:"state"`
+	Holder      string `json:"holder"`
+	State       string `json:"state"`
+	External    bool   `json:"external,omitempty"`
+	ObjectsRead int    `json:"objectsRead,omitempty"`
 }
 
 type LossAssessment struct {
@@ -70,6 +72,10 @@ type heldLossView struct {
 // Keep the actual view contents frozen for the whole assessment. The final
 // pass rejects observable changes but does not freeze filesystems.
 func AssessMaterializedLoss(ctx context.Context, expected string, catalog []byte, trust Trust, views []LossView) (LossAssessment, error) {
+	return assessLoss(ctx, expected, catalog, trust, views, nil)
+}
+
+func assessLoss(ctx context.Context, expected string, catalog []byte, trust Trust, views []LossView, readers []ExternalLossReader) (LossAssessment, error) {
 	if err := ctx.Err(); err != nil {
 		return LossAssessment{}, err
 	}
@@ -148,8 +154,15 @@ func AssessMaterializedLoss(ctx context.Context, expected string, catalog []byte
 		Affected: []RecordedDamageVersion{}, UnknownVersions: []RecordedDamageVersion{},
 	}
 	present := map[string]bool{}
+	local := len(views) - len(readers)
+	if len(readers) > 0 {
+		out.Format, out.Scope = ExternalLossAssessmentFormat, "DECLARED_VIEWS_AND_EXTERNAL_READBACK"
+		if err := probeExternalGaps(ctx, readers, expected, catalog, trust, ids, refs, opened[:local], views[:local], out.Views[local:], present); err != nil {
+			return LossAssessment{}, err
+		}
+	}
 	negative := map[string]int{}
-	for i, view := range views {
+	for i, view := range views[:local] {
 		if err := ctx.Err(); err != nil {
 			return LossAssessment{}, err
 		}
@@ -172,7 +185,9 @@ func AssessMaterializedLoss(ctx context.Context, expected string, catalog []byte
 	// after all payload observations, without reading the payload twice.
 	lost := map[string]bool{}
 	for i, id := range ids {
-		if present[id] || negative[id] != len(views) {
+		// A GET failure is never conclusive negative evidence. Even a
+		// repeated 404 might be access filtering or a stale storage view.
+		if len(readers) > 0 || present[id] || negative[id] != len(views) {
 			continue
 		}
 		lost[id] = true

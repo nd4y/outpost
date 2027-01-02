@@ -205,6 +205,26 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-34", "REQ-35", "REQ-48"],
+    "internal/generation/external_loss_linux_test.go",
+    "TestExternalLossEvidenceRequiresStableCheckpoint",
+  ],
+  [
+    ["REQ-34", "REQ-35", "REQ-48"],
+    "cmd/outpost/external_loss_linux_test.go",
+    "TestCLIReplicaSurvivorsAcrossExternalTargets",
+  ],
+  [
+    ["REQ-35", "REQ-36", "REQ-48"],
+    "cmd/outpost/survivor_recovery_linux_test.go",
+    "TestCLIRecoveryFromComplementaryReaders",
+  ],
+  [
+    ["REQ-35", "REQ-36", "REQ-48"],
+    "internal/generation/union_recovery_linux_test.go",
+    "TestRecoveryFromDeclaredViews",
+  ],
+  [
     ["REQ-16", "REQ-18", "REQ-19", "REQ-26", "REQ-35"],
     "internal/worker/late_discovery_linux_test.go",
     "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause",

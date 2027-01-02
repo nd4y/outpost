@@ -104,6 +104,9 @@ func lossOutputOutsideViews(ctx context.Context, output string, parent *os.Root,
 }
 
 func assessReplicaLoss(ctx context.Context, input, checksum, trustFile, expected, output string) (any, error) {
+	return assessDeclaredLoss(ctx, input, checksum, trustFile, expected, output, false)
+}
+func assessDeclaredLoss(ctx context.Context, input, checksum, trustFile, expected, output string, external bool) (any, error) {
 	if !lossAbsolutePath(input) || !lossAbsolutePath(trustFile) || !lossAbsolutePath(output) ||
 		!storage.ID(checksum) || !storage.ID(expected) {
 		return nil, errUsage
@@ -115,7 +118,13 @@ func assessReplicaLoss(ctx context.Context, input, checksum, trustFile, expected
 	if err != nil {
 		return nil, errReplicaLossInput
 	}
-	scope, err := decodeReplicaLossInput(raw, checksum)
+	var scope replicaLossInput
+	var readers []replicaLossReader
+	if external {
+		scope, readers, err = decodeExternalLossInput(raw, checksum)
+	} else {
+		scope, err = decodeReplicaLossInput(raw, checksum)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +152,12 @@ func assessReplicaLoss(ctx context.Context, input, checksum, trustFile, expected
 	for _, holder := range scope.Holders {
 		views = append(views, generation.LossView{Holder: holder.Holder, Directory: holder.Directory})
 	}
-	report, err := generation.AssessMaterializedLoss(ctx, expected, catalog, trust, views)
+	var report generation.LossAssessment
+	if external {
+		report, err = checkExternalSurvivors(ctx, expected, catalog, trust, views, readers)
+	} else {
+		report, err = generation.AssessMaterializedLoss(ctx, expected, catalog, trust, views)
+	}
 	if contextErr := ctx.Err(); contextErr != nil {
 		return nil, contextErr
 	}

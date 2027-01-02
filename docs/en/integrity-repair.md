@@ -126,6 +126,35 @@ The assessment authenticates the catalog and checks ciphertext object lengths an
 
 For synthetic acceptance, prepare a signed catalog with an affected version and an unaffected control. Use fresh isolated views to check three cases. The same required object is missing across the declared set. Each required object exists in at least one view, with damage varying between views. An unavailable view might contain the missing object. Check the report states and opaque affected IDs against the fixture. Record the evidence for the declared local set.
 
+## Restore from complementary copies
+
+Use a frozen local replica and one or more independent S3-compatible or WebDAV readers. Choose the exact signed catalog from a trusted source. Store this separate private scope in the field order shown. Use absolute paths and replace identifiers and hashes with the full lowercase SHA256 values. Hash the exact bytes of each ordinary `outpost-external-recovery-1` profile and then of the scope. Check the digests independently of the storage being examined.
+
+```json
+{
+  "format": "outpost-external-loss-input-1",
+  "exhaustive": true,
+  "catalog": "/private/catalog",
+  "holders": [{ "holder": "HOLDER_ID", "directory": "/snapshots/replica" }],
+  "readers": [
+    { "target": "TARGET_ID", "profile": "/private/reader.json", "sha256": "PROFILE_SHA256" }
+  ]
+}
+```
+
+List at most 16 distinct holders and readers combined. The local list may be empty. An unavailable local holder can omit its directory. Do not mix archive plans with this mode. Keep reports and output outside the views and use fresh destinations.
+
+```sh
+outpost replica-loss-check-external --input PRIVATE_SCOPE --sha256 SCOPE_SHA256 \
+  --trust TRUST --generation ID --output NEW_PRIVATE_REPORT
+outpost restore-external --bootstrap PRIVATE_SCOPE --scope-sha256 SCOPE_SHA256 \
+  --trust TRUST --generation ID --key RECOVERY_KEY --version VERSION_ID --output NEW_DIRECTORY
+```
+
+The first command needs no decryption key. It checks ciphertext length and hash locally, requests missing objects only under the exact completed catalog and checks that catalog again before crediting the reader. A refused, missing or corrupt remote object never proves permanent loss. If any object remains unresolved the report lists the affected opaque versions under `unknownVersions`, sets `UNKNOWN` and exits with status 4. The local-only command `replica-loss-assess` cannot open these profiles or authorize HTTP.
+
+The second command is independent. A report is no substitute for reading and verifying the selected bytes. Omit `--version` to restore the generation or pass the usual `--input` selection instead. Local copies have priority. Each remote reader must return the exact pinned catalog before supplying any objects. Missing or damaged parts can come from the next declared reader. An invalid profile digest stops the operation before HTTP. Unavailable credentials exclude only that reader. A pause is bounded by the credentials of readers that supplied objects. Recovery verifies the selected data and mandatory attributes before publication. It never advances to a later generation or repairs a source in place. Without `--scope-sha256`, the existing single-reader interface still applies.
+
 ## Evidence and remaining acceptance
 
 `TestCLIReplicaLossAcrossMaterializedHolders` (AT-13) runs `replica-loss-assess` against two independently populated local copies. Together they initially cover all objects. If the second holder is offline or unreachable, the two versions sharing a missing block remain `UNKNOWN`. An incomplete scope cannot produce a report. Once the second copy of that block also fails its digest check, the command must return `UNRECOVERABLE_IN_DECLARED_SCOPE` with exit code 4 and identify exactly those two versions.

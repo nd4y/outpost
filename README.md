@@ -94,6 +94,8 @@ For a PUSH repair scan, the worker checks the signed policy on disk before askin
 
 When a peer replies after a route withdrawal or pause has reached the worker, the worker checks the queue again before scheduling transfers. Earlier jobs and receipts survive.
 
+When no single copy is complete, [check the surviving objects](docs/en/integrity-repair.md) and restore the chosen version from complementary local and external copies. The owner pins the reader list and the signed generation. A failed remote read leaves the loss assessment open.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.
