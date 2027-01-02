@@ -12,7 +12,21 @@
     <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
     <header>
       <div>
-        <strong class="brand">Outpost</strong>
+        <strong class="brand"
+          ><svg
+            aria-hidden="true"
+            focusable="false"
+            width="26"
+            height="26"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linejoin="round"
+          >
+            <path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17" /></svg
+          >Outpost</strong
+        >
         <p data-i18n="tagline">Know which backup you can recover.</p>
       </div>
       <label for="language"
@@ -34,7 +48,7 @@
         >This interface requires JavaScript. Use the authenticated management API or CLI. / Для
         интерфейса нужен JavaScript. Используйте API или CLI.</noscript
       >
-      <section aria-labelledby="scope-title">
+      <section id="scope" aria-labelledby="scope-title">
         <h2 id="scope-title" data-i18n="scope">Scope</h2>
         <div class="fields">
           <label for="tenant"
@@ -73,11 +87,93 @@
         </details>
       </section>
       <nav aria-label="Sections">
-        <a href="#coverage" data-i18n="coverage">Copies</a
-        ><a href="#placement" data-i18n="placement">Placement</a
-        ><a href="#commands" data-i18n="commands">Operations</a
-        ><a href="#configuration" data-i18n="configuration">Policy</a
-        ><a href="#activity" data-i18n="activity">Activity</a>
+        <div class="links">
+          <a href="#scope"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z" /></svg
+            ><span data-i18n="scope">Scope</span></a
+          ><a href="#coverage"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M8 8H21V21H8Z M16 5V3H3V16H5 M11 14L14 17L19 11" /></svg
+            ><span data-i18n="coverage">Copies</span></a
+          ><a href="#placement"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M9 2H15V8H9Z M2 16H8V22H2Z M16 16H22V22H16Z M12 8V12 M5 16V12H19V16" /></svg
+            ><span data-i18n="placement">Placement</span></a
+          ><a href="#commands"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M5 4H20V20H5Z M9 8L13 12L9 16 M14 16H18" /></svg
+            ><span data-i18n="commands">Operations</span></a
+          ><a href="#configuration"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M2 6H6M10 6H22M2 18H14M18 18H22M6 3H10V9H6Z M14 15H18V21H14Z" /></svg
+            ><span data-i18n="configuration">Policy</span></a
+          ><a href="#activity"
+            ><svg
+              aria-hidden="true"
+              focusable="false"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M1 12H6L10 3L14 21L18 12H23" /></svg
+            ><span data-i18n="activity">Activity</span></a
+          >
+        </div>
       </nav>
       <section id="coverage" aria-labelledby="coverage-title">
         <h2 id="coverage-title" data-i18n="coverage">Copies</h2>

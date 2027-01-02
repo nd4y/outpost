@@ -5128,6 +5128,18 @@ try {
     await checkAccessibility(page, "en");
     await page.screenshot({ path: path.join(root, "desktop-en.png"), fullPage: true });
     await page.screenshot({ path: path.join(root, "desktop-viewport.png") });
+    const links = page.locator("nav .links a");
+    assert.equal(await links.count(), 6);
+    assert.equal(
+      await page.locator("header").evaluate((n) => getComputedStyle(n).backgroundColor),
+      "rgb(22, 22, 22)",
+    );
+    await page.locator('nav a[href="#activity"]').click();
+    await page.locator('nav a[href="#activity"][aria-current="location"]').waitFor();
+    assert.equal(await page.locator("nav a[aria-current]").count(), 1);
+    await page.locator('nav a[href="#scope"]').click();
+    await page.locator('nav a[href="#scope"][aria-current="location"]').waitFor();
+    await page.keyboard.press("Control+Home");
   });
   await test("Russian narrow-screen layout and automated accessibility", async () => {
     await page.locator("#language").selectOption("ru");

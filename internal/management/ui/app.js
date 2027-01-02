@@ -5800,3 +5800,40 @@ const retentionPanel = createRetentionPanel({
 });
 translate();
 loadSession();
+
+// Native anchors still work without observers. Moving through a section must
+// never change focus or the address while an operation is being reviewed.
+function followSections() {
+  const links = [...document.querySelectorAll("nav .links a")];
+  const sections = links.map((link) => document.getElementById(link.hash.slice(1)));
+  let pending = false;
+  let last;
+  function paint() {
+    pending = false;
+    const edge = Math.min(180, innerHeight / 3);
+    const end = document.documentElement.scrollHeight - innerHeight <= scrollY + 1;
+    const active = end
+      ? links.at(-1)
+      : links[
+          Math.max(
+            0,
+            sections.findLastIndex((section) => section.getBoundingClientRect().top <= edge),
+          )
+        ];
+    if (active === last) return;
+    last?.removeAttribute("aria-current");
+    active.setAttribute("aria-current", "location");
+    last = active;
+  }
+  function queue() {
+    if (!pending) {
+      pending = true;
+      requestAnimationFrame(paint);
+    }
+  }
+  window.addEventListener("scroll", queue, { passive: true });
+  window.addEventListener("resize", queue);
+  new ResizeObserver(queue).observe(document.querySelector("main"));
+  paint();
+}
+followSections();

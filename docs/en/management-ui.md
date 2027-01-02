@@ -67,6 +67,12 @@ An operator can still read a receipt if the policy request succeeds but the node
 
 Under **Copies**, an owner can [request a receiver report or change its schedule](report-pull.md) when a collector is installed for the selected scope. The last delivery time describes the exchange. Use the original observation time to judge freshness. A failed delivery leaves the previous signed report visible. Refresh after an interrupted request before deciding whether to retry.
 
+## Navigate the Carbon console
+
+Choose a tenant, node and domain. Use the section links to jump to copies, placement, operations, policy or activity. The highlighted link follows the visible section without moving keyboard focus or changing a pending request. The first Tab lets you skip to the main content.
+
+The console embeds its stylesheet. It needs no CDN, remote fonts or runtime Node.js. For design changes edit [console.scss](../../scripts/carbon/console.scss). With the standard tools installed, run `npm ci --prefix scripts/carbon --ignore-scripts` and `npm run build --prefix scripts/carbon`. Commit the generated CSS with its source. IBM Carbon Styles is distributed under the [Apache 2.0 license](../../scripts/carbon/LICENSE).
+
 ## Check the source schedule
 
 If the source reports `REFUSED`, compare the requested interval with the local minimum in minutes. This applies to pause requests too. Check the source console before assuming that work has stopped. Refresh the same pair, select the desired mode and an interval at or above the minimum, then review and confirm a new revision. If the response is lost, refresh before deciding whether to send another request. A refusal supplies no installation time or backup result.

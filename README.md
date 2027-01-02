@@ -100,6 +100,8 @@ When sharing an endpoint, [separate the worker directories and budgets](docs/en/
 
 Run `outpost-kit restore --help` for the offline restore options. [Interpret recovery failures](docs/en/worker-install.md) before retrying a restore.
 
+The [management panel](docs/en/management-ui.md) uses IBM Carbon with a section rail on wide displays and compact navigation on smaller screens. Its stylesheet ships with the binary.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

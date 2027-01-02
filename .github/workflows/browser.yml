@@ -32,6 +32,11 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
         run: npm ci --prefix scripts/browser --ignore-scripts --no-audit --no-fund
+      - name: Verify the embedded Carbon stylesheet
+        run: |
+          npm ci --prefix .standards --ignore-scripts --no-audit --no-fund
+          npm ci --prefix scripts/carbon --ignore-scripts --no-audit --no-fund
+          npm run build --prefix scripts/carbon -- --check
       - name: Check table cells, recovery selection and retention steps
         run: >-
           node --test scripts/browser/cell-paint.test.mjs scripts/browser/recovery-list.test.mjs
