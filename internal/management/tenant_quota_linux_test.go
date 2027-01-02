@@ -262,20 +262,43 @@ func TestTenantWorkerBudgetsRemainIndependent(t *testing.T) {
 			}
 			t.Fatalf("first tenant borrowed data capacity: %v", err)
 		}
-		finish, err := b.Reserve(ctx, dataPath(second), charge)
+		// An uncertain completion is charged in full, even after reopening.
+		before, err := b.Status(ctx)
 		must(err)
-		aStatus, errA := a.Status(ctx)
-		bStatus, errB := b.Status(ctx)
-		must(finish(false))
-		must(errA)
-		must(errB)
-		if len(aStatus.Pending) != 0 || len(bStatus.Pending) != 1 {
-			t.Fatal("pending data reservation crossed worker budgets")
-		}
-		for _, reservation := range bStatus.Pending {
-			if reservation.Class != "data" || reservation.Path != dataPath(second) || reservation.Bytes != diskbudget.WriteCharge(charge) {
-				t.Fatal("reservation did not charge the signed data scope")
+		finish, err := b.Reserve(ctx, dataPath(second), charge)
+		if initialize {
+			must(err)
+			aStatus, errA := a.Status(ctx)
+			bStatus, errB := b.Status(ctx)
+			must(finish(false))
+			must(errA)
+			must(errB)
+			if len(aStatus.Pending) != 0 || len(bStatus.Pending) != 1 {
+				t.Fatal("pending data reservation crossed worker budgets")
 			}
+			for _, reservation := range bStatus.Pending {
+				if reservation.Class != "data" || reservation.Path != dataPath(second) || reservation.Bytes != diskbudget.WriteCharge(charge) {
+					t.Fatal("reservation did not charge the signed data scope")
+				}
+			}
+
+		} else {
+			if finish != nil {
+				must(finish(false))
+				t.Fatal("uncertain write was not charged after reopen")
+			}
+			if !errors.Is(err, diskbudget.ErrCapacity) || before.Used["data"] < diskbudget.WriteCharge(charge) {
+				t.Fatal("reopen lost the conservative write charge")
+			}
+		}
+		after, err := b.Status(ctx)
+		must(err)
+		want := before.Used["data"]
+		if initialize {
+			want += diskbudget.WriteCharge(charge)
+		}
+		if after.Used["data"] != want || len(after.Pending) != 0 {
+			t.Fatal("unexpected charge after reservation completion or rejection")
 		}
 		if initialize {
 			must(firstStore.Write("sample-one", payload))

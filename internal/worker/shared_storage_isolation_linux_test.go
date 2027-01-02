@@ -60,6 +60,8 @@ func checkSharedEndpointFullGenerations(t *testing.T, kind string) {
 		generation    string
 		catalog       []byte
 		physicalNames map[string]bool
+		plan          upload.Plan
+		planID        string
 	}
 	domains := [2]domain{{label: "left"}, {label: "right"}}
 	credential := func(actor string) storage.Credentials {
@@ -171,6 +173,7 @@ func checkSharedEndpointFullGenerations(t *testing.T, kind string) {
 			plan, err := upload.Verify(raw, authority)
 			must(t, err)
 			d.catalog = plan.Catalog
+			d.plan, d.planID = plan, storage.Hash(raw)
 			catalog, err := storage.Describe(generation.Object{ID: d.generation, Bytes: len(d.catalog)}, d.catalog, d.profile.MaxObjectBytes)
 			must(t, err)
 			d.physicalNames = map[string]bool{"complete-" + d.generation: true}
@@ -216,7 +219,20 @@ func checkSharedEndpointFullGenerations(t *testing.T, kind string) {
 	for i, d := range domains {
 		other := domains[1-i]
 		writes[i] = d.target.Snapshot().Writes
-		if len(writes[i]) != len(d.physicalNames) {
+		claims := 0
+		for object := range writes[i] {
+			if strings.HasPrefix(object, "claim-") && storage.ID(strings.TrimPrefix(object, "claim-")) {
+				body, err := os.ReadFile(d.target.Path(object))
+				must(t, err)
+				must(t, upload.VerifyClaim(body, d.plan, d.planID))
+				if upload.VerifyClaim(body, other.plan, other.planID) == nil {
+					t.Fatal("claim was valid for another domain")
+				}
+				d.physicalNames[object] = true
+				claims++
+			}
+		}
+		if claims == 0 || len(writes[i]) != len(d.physicalNames) {
 			t.Fatal("unexpected object outside the planned encrypted closure")
 		}
 		for object := range d.physicalNames {
