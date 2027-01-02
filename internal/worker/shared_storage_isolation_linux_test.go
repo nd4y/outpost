@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -228,6 +229,30 @@ func checkSharedEndpointFullGenerations(t *testing.T, kind string) {
 			t.Fatal("plan binding differs from the signed scope")
 		}
 		d.physicalNames[bindingName] = true
+		probe := sha256.Sum256([]byte("outpost-storage-probe-1\x00" + d.profile.Namespace))
+		probeName := "probe-" + storage.Hash(probe[:])
+		probeBytes, err := os.ReadFile(d.target.Path(probeName))
+		must(t, err)
+		if !bytes.Equal(probeBytes, probe[:]) {
+			t.Fatal("probe does not match the namespace")
+		}
+		d.physicalNames[probeName] = true
+		layout, err := os.ReadFile(d.target.Path("layout"))
+		must(t, err)
+		var spec struct {
+			Format       string
+			MaxPartBytes int
+		}
+		if json.Unmarshal(layout, &spec) != nil || spec.Format != storage.BlobFormat || spec.MaxPartBytes != d.profile.MaxObjectBytes || writes[i]["layout"] != 1 {
+			t.Fatal("layout does not match the signed fragmentation policy")
+		}
+		localInfo, err := os.Stat(d.target.Path("layout"))
+		must(t, err)
+		foreignInfo, err := os.Stat(other.target.Path("layout"))
+		must(t, err)
+		if !localInfo.Mode().IsRegular() || os.SameFile(localInfo, foreignInfo) {
+			t.Fatal("layout object shared between namespaces")
+		}
 		claims := 0
 		for object := range writes[i] {
 			if strings.HasPrefix(object, "claim-") && storage.ID(strings.TrimPrefix(object, "claim-")) {
@@ -241,8 +266,8 @@ func checkSharedEndpointFullGenerations(t *testing.T, kind string) {
 				claims++
 			}
 		}
-		if claims == 0 || len(writes[i]) != len(d.physicalNames) {
-			t.Fatalf("unexpected object outside the planned encrypted closure: writes=%d expected=%d claims=%d", len(writes[i]), len(d.physicalNames), claims)
+		if claims == 0 || len(writes[i]) != len(d.physicalNames)+1 {
+			t.Fatalf("unexpected object outside the planned encrypted closure: writes=%d expected=%d claims=%d", len(writes[i]), len(d.physicalNames)+1, claims)
 		}
 		for object := range d.physicalNames {
 			raw, err := os.ReadFile(d.target.Path(object))
