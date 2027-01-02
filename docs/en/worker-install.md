@@ -702,6 +702,8 @@ Use `outpost-kit <command> --help` to print usage to standard output. Pass each 
 
 On failure, standard error contains one code without paths or argument values. Exit 1 means `INVALID_ARGUMENT` (check the command), `UNAVAILABLE` (check access and required inputs), `INCOMPLETE_OR_CORRUPT` (check the kit, version and key together), `CONFLICT` (choose a new destination) or `CANCELED`. Exit 7 means `AUDIT_UNCONFIRMED`. Check the destination and reconcile the journal before retrying because the files may already exist.
 
+On Linux, ordinary file recovery uses the open file descriptor for extended attributes and nanosecond timestamps. On kernels supporting `AT_EMPTY_PATH` for `utimensat` it works without mounting `/proc`. This check covers regular files only.
+
 The native checks run the manifest-selected `outpost-kit` after removing the producer store. They compare bytes, mode, owner, group, modification time and a user attribute, then check eight damaged or mismatched inputs for refusal without partial output.
 
 ## Failure and rollback

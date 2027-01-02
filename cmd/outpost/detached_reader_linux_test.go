@@ -92,7 +92,7 @@ func TestStandaloneDetachedKitRejectsDamageWithoutOutput(t *testing.T) {
 		if err != nil || stderr.Len() != 0 || json.Unmarshal(raw, &report) != nil ||
 			report.Operation != "restore" || report.Format != filekit.Format || report.Revision != revision ||
 			report.Result.Aliases != 1 {
-			t.Fatal("invalid positive restore result from the selected standalone reader")
+			t.Fatalf("invalid standalone result: started=%t exitOK=%t outputBytes=%d diagnosticBytes=%d revisionOK=%t aliases=%d", cmd.Process != nil, err == nil, len(raw), stderr.Len(), report.Revision == revision, report.Result.Aliases)
 		}
 		if os.Getenv("OUTPOST_KIT_CLEAN_ROOT") == "1" {
 			t.Log("OUTPOST_DETACHED_INPUT cleanRoot=true signing=false")

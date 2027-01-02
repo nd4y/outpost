@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 func validateMetadata(m Metadata) error {
@@ -32,8 +35,9 @@ func validateMetadata(m Metadata) error {
 }
 func fdPath(f *os.File) string { return fmt.Sprintf("/proc/self/fd/%d", f.Fd()) }
 func readXattrs(f *os.File) (map[string][]byte, error) {
-	p := fdPath(f)
-	return readAttributeSet(func(b []byte) (int, error) { return syscall.Listxattr(p, b) }, func(name string, b []byte) (int, error) { return syscall.Getxattr(p, name, b) })
+	defer runtime.KeepAlive(f)
+	fd := int(f.Fd())
+	return readAttributeSet(func(b []byte) (int, error) { return unix.Flistxattr(fd, b) }, func(name string, b []byte) (int, error) { return unix.Fgetxattr(fd, name, b) })
 }
 func readAttributeSet(list func([]byte) (int, error), get func(string, []byte) (int, error)) (map[string][]byte, error) {
 	n, err := list(nil)
@@ -172,18 +176,26 @@ func applyMetadata(f *os.File, m Metadata) error {
 	}
 	for name := range old.Xattrs {
 		if _, ok := m.Xattrs[name]; !ok {
-			if err = syscall.Removexattr(fdPath(f), name); err != nil {
+			if err = unix.Fremovexattr(int(f.Fd()), name); err != nil {
 				return err
 			}
 		}
 	}
 	for name, value := range m.Xattrs {
-		if err = syscall.Setxattr(fdPath(f), name, value, 0); err != nil {
+		if err = unix.Fsetxattr(int(f.Fd()), name, value, 0); err != nil {
 			return err
 		}
 	}
-	t := time.Unix(0, m.MtimeNS)
-	if err = os.Chtimes(fdPath(f), t, t); err != nil {
+	// A standalone reader may have only the kit and recovery key in its
+	// filesystem root. Preserve nanoseconds without resolving /proc/self/fd.
+	stamp := unix.NsecToTimespec(m.MtimeNS)
+	err = unix.UtimesNanoAt(int(f.Fd()), "", []unix.Timespec{stamp, stamp}, unix.AT_EMPTY_PATH)
+	if err == unix.EINVAL || err == unix.ENOENT || err == unix.ENOSYS {
+		// Keep the existing path on kernels without AT_EMPTY_PATH for utimensat.
+		t := time.Unix(0, m.MtimeNS)
+		err = os.Chtimes(fdPath(f), t, t)
+	}
+	if err != nil {
 		return err
 	}
 	if err = f.Sync(); err != nil {
