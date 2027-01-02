@@ -155,6 +155,8 @@ The first command needs no decryption key. It checks ciphertext length and hash 
 
 The second command is independent. A report is no substitute for reading and verifying the selected bytes. Omit `--version` to restore the generation or pass the usual `--input` selection instead. Local copies have priority. Each remote reader must return the exact pinned catalog before supplying any objects. Missing or damaged parts can come from the next declared reader. An invalid profile digest stops the operation before HTTP. Unavailable credentials exclude only that reader. A pause is bounded by the credentials of readers that supplied objects. Recovery verifies the selected data and mandatory attributes before publication. It never advances to a later generation or repairs a source in place. Without `--scope-sha256`, the existing single-reader interface still applies.
 
+The whole-generation case in `TestRecoveryFromDeclaredViews` restores two files and requests only the matching catalog and the one missing pack from the remote reader. Selecting just one version still excludes the other file even when all its objects are local.
+
 ## Evidence and remaining acceptance
 
 `TestCLIReplicaLossAcrossMaterializedHolders` (AT-13) runs `replica-loss-assess` against two independently populated local copies. Together they initially cover all objects. If the second holder is offline or unreachable, the two versions sharing a missing block remain `UNKNOWN`. An incomplete scope cannot produce a report. Once the second copy of that block also fails its digest check, the command must return `UNRECOVERABLE_IN_DECLARED_SCOPE` with exit code 4 and identify exactly those two versions.

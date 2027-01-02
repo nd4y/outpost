@@ -1109,6 +1109,10 @@
         {
           "path": "internal/generation/recovery_destination_linux_test.go",
           "name": "TestRecoverMaterializedDestinationBoundary"
+        },
+        {
+          "path": "internal/worker/shared_storage_isolation_linux_test.go",
+          "name": "TestSharedEndpointSeparatesFullGenerations"
         }
       ],
       "acceptance": ["AT-01", "AT-05", "AT-06", "AT-26"],
@@ -1813,6 +1817,10 @@
         {
           "path": "scripts/test_source_exclusions.py",
           "name": "test_empty_choice_keeps_the_legacy_root_only_profile"
+        },
+        {
+          "path": "internal/worker/shared_storage_isolation_linux_test.go",
+          "name": "TestSharedEndpointSeparatesFullGenerations"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
@@ -1982,6 +1990,10 @@
         {
           "path": "internal/worker/upload_admission_process_linux_test.go",
           "name": "TestWorkerUploadStopsBeforeStaleMarkerAndResumes"
+        },
+        {
+          "path": "internal/worker/shared_storage_isolation_linux_test.go",
+          "name": "TestSharedEndpointSeparatesFullGenerations"
         }
       ],
       "acceptance": ["AT-06", "AT-07", "AT-08", "AT-19", "AT-27"],
@@ -3019,6 +3031,10 @@
         {
           "path": "internal/sourceagent/dispatch_now_process_linux_test.go",
           "name": "TestSourcePausedAssignmentReplaysUnacceptedReceipt"
+        },
+        {
+          "path": "internal/management/tenant_quota_linux_test.go",
+          "name": "TestTenantWorkerBudgetsRemainIndependent"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -7807,6 +7823,10 @@
         {
           "path": "internal/upload/recovery_readback_linux_test.go",
           "name": "TestExternalRecoverReusesVerifiedPayloadAcrossGenerations"
+        },
+        {
+          "path": "internal/worker/shared_storage_isolation_linux_test.go",
+          "name": "TestSharedEndpointSeparatesFullGenerations"
         }
       ],
       "acceptance": ["AT-16"],
@@ -9839,6 +9859,10 @@
         {
           "path": "internal/generation/union_recovery_linux_test.go",
           "name": "TestRecoveryFromDeclaredViews"
+        },
+        {
+          "path": "internal/worker/shared_storage_isolation_linux_test.go",
+          "name": "TestSharedEndpointSeparatesFullGenerations"
         }
       ],
       "acceptance": ["AT-24"],
@@ -11700,6 +11724,14 @@
         {
           "path": "scripts/browser/check.mjs",
           "name": "owners and operators check remaining pinned copies without authorizing retirement"
+        },
+        {
+          "path": "internal/worker/shared_storage_isolation_linux_test.go",
+          "name": "TestSharedEndpointSeparatesFullGenerations"
+        },
+        {
+          "path": "internal/management/tenant_quota_linux_test.go",
+          "name": "TestTenantWorkerBudgetsRemainIndependent"
         }
       ],
       "acceptance": ["AT-27"],
@@ -14890,6 +14922,10 @@
         {
           "path": "internal/worker/repair_queue_linux_test.go",
           "name": "TestRepairQueueProbeRejectsSupersededSignedView"
+        },
+        {
+          "path": "internal/management/tenant_quota_linux_test.go",
+          "name": "TestTenantWorkerBudgetsRemainIndependent"
         }
       ],
       "acceptance": ["AT-02", "AT-03", "AT-22", "AT-23", "AT-29", "AT-30"],

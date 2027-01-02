@@ -690,6 +690,12 @@ cmp -- "$ORIGINAL" "$RESTORED/sample.txt"
 
 Compare file attributes as well as contents. If any check fails, keep the evidence and the last usable copy. Stop this exercise. Resolve the cause before trusting the new copy or resuming transfers.
 
+## Sharing a storage endpoint
+
+Give each tenant a separate worker root. Set the data, reserve, spool and telemetry limits in that worker's signed policy. Check the combined allocation against the volume's free space. Independent worker limits do not reserve physical space across tenants.
+
+On a shared S3-compatible or WebDAV endpoint, restrict each credential to its domain and repository prefix. Test a full restore for each domain separately, even if the source filenames and bytes are identical. A prefix alone does not enforce provider permissions.
+
 ## Failure and rollback
 
 If preparation fails, inspect the mount, local image and both paths manually. An image or a directory may remain. Do not retry over existing state. Keep the plan and resolve the failure before trying again with fresh paths.

@@ -205,6 +205,16 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-06", "REQ-14", "REQ-15", "REQ-28", "REQ-36", "REQ-38"],
+    "internal/worker/shared_storage_isolation_linux_test.go",
+    "TestSharedEndpointSeparatesFullGenerations",
+  ],
+  [
+    ["REQ-38", "REQ-44", "REQ-17"],
+    "internal/management/tenant_quota_linux_test.go",
+    "TestTenantWorkerBudgetsRemainIndependent",
+  ],
+  [
     ["REQ-34", "REQ-35", "REQ-48"],
     "internal/generation/external_loss_linux_test.go",
     "TestExternalLossEvidenceRequiresStableCheckpoint",

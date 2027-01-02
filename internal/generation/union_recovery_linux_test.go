@@ -62,9 +62,6 @@ func TestRecoveryFromDeclaredViews(t *testing.T) {
 	selection := RecoverySelection{Versions: []string{selected}}
 	objects := map[Object][]byte{}
 	for _, kit := range catalog.Kits {
-		if kit.Version != selected {
-			continue
-		}
 		for _, ref := range append([]Object{kit.Root}, kit.Objects...) {
 			data, err := replica.ReadObject(ctx, checkpoint, ref)
 			ok(t, err)
@@ -184,6 +181,23 @@ func TestRecoveryFromDeclaredViews(t *testing.T) {
 		assertRestored(t, filepath.Join(dir, "restored"), receipt)
 	})
 
+	t.Run("whole-generation", func(t *testing.T) {
+		dir, parent := openOutput(t)
+		var calls []string
+		readers := []ExternalLossReader{remote(t, "supplement", raw, func(event string) { calls = append(calls, event) }, healthy)}
+		receipt, err := RecoverFromViewsAtProgress(ctx, checkpoint, raw, policy, owner, RecoverySelection{}, []LossView{partial}, readers, parent, "restored", nil)
+		ok(t, err)
+		if receipt.Generation != checkpoint || !receipt.CheckpointMatch || receipt.Restored.Files != 2 || !slices.Equal(calls, []string{"supplement-catalog", "supplement-pack"}) {
+			t.Fatal("complete recovery did not use the exact catalog and one missing pack")
+		}
+		for name, want := range map[string][]byte{selectedName: payload, excludedName: []byte("independent excluded data")} {
+			got, err := os.ReadFile(filepath.Join(dir, "restored", name))
+			ok(t, err)
+			if !bytes.Equal(got, want) {
+				t.Fatal("complementary recovery changed a file")
+			}
+		}
+	})
 	t.Run("ordered-fallback", func(t *testing.T) {
 		dir, parent := openOutput(t)
 		var contacts, packs []string

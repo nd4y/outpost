@@ -96,6 +96,8 @@ When a peer replies after a route withdrawal or pause has reached the worker, th
 
 When no single copy is complete, [check the surviving objects](docs/en/integrity-repair.md) and restore the chosen version from complementary local and external copies. The owner pins the reader list and the signed generation. A failed remote read leaves the loss assessment open.
 
+When sharing an endpoint, [separate the worker directories and budgets](docs/en/worker-install.md) for each tenant. Each domain also needs its own access to the external namespace.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.
