@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -219,6 +220,14 @@ func checkSharedEndpointFullGenerations(t *testing.T, kind string) {
 	for i, d := range domains {
 		other := domains[1-i]
 		writes[i] = d.target.Snapshot().Writes
+		bindingName := "plan-" + d.plan.Operation
+		binding, err := os.ReadFile(d.target.Path(bindingName))
+		must(t, err)
+		var fields map[string]string
+		if json.Unmarshal(binding, &fields) != nil || !maps.Equal(fields, map[string]string{"plan": d.planID, "operation": d.plan.Operation, "generation": d.generation, "target": d.profile.ID()}) {
+			t.Fatal("plan binding differs from the signed scope")
+		}
+		d.physicalNames[bindingName] = true
 		claims := 0
 		for object := range writes[i] {
 			if strings.HasPrefix(object, "claim-") && storage.ID(strings.TrimPrefix(object, "claim-")) {
@@ -233,7 +242,7 @@ func checkSharedEndpointFullGenerations(t *testing.T, kind string) {
 			}
 		}
 		if claims == 0 || len(writes[i]) != len(d.physicalNames) {
-			t.Fatal("unexpected object outside the planned encrypted closure")
+			t.Fatalf("unexpected object outside the planned encrypted closure: writes=%d expected=%d claims=%d", len(writes[i]), len(d.physicalNames), claims)
 		}
 		for object := range d.physicalNames {
 			raw, err := os.ReadFile(d.target.Path(object))
