@@ -378,9 +378,28 @@ func (w *Worker) admitDiscovered(ctx context.Context, v *view, rule control.Repl
 	for _, item := range entries {
 		jobs = append(jobs, rule.Job(d.Trust, item.Generation))
 	}
-	v.rememberCurrent(rule, jobs)
+	// A response admitted before the owner changed policy may arrive
+	// after the replacement is durable. Finish all network I/O first.
+	// Serialize only the queue transaction, in cache -> journal order.
+	ordinary := jobs
+	commit := func() error {
+		check := v.policyAdmissions[rule.Domain]
+		if check == nil {
+			return control.ErrInactive
+		}
+		return check(ctx, func(active context.Context) error {
+			if err := v.ctx.Err(); err != nil {
+				return err
+			}
+			err := w.admitRepairRoute(active, v, jobs)
+			if err == nil || errors.Is(err, ErrCapacity) {
+				v.rememberCurrent(rule, ordinary)
+			}
+			return err
+		})
+	}
 	if !rule.Repair {
-		return w.admitDerived(ctx, v, jobs)
+		return commit()
 	}
 
 	// Reserve part of the existing attempt for durable admission. A stalled
@@ -403,7 +422,7 @@ func (w *Worker) admitDiscovered(ctx context.Context, v *view, rule control.Repl
 			}
 		}
 	}
-	if err := w.admitRepairRoute(ctx, v, jobs); err != nil {
+	if err := commit(); err != nil {
 		return err
 	}
 	return probeErr
@@ -457,6 +476,9 @@ func (w *Worker) admitRepairRoute(ctx context.Context, v *view, jobs []control.J
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := v.ctx.Err(); err != nil {
 			return err
 		}
 		now := time.Now()

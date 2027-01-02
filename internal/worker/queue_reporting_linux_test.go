@@ -131,7 +131,8 @@ func TestWorkerDiscoveryDatesQueuedJobsAndReinstatement(t *testing.T) {
 	w := f.nodes[0]
 	rule, _ := f.rules()
 	job := rule.Job(f.domain.Trust, f.generation)
-	v := domainJobView(t, w, f.replicationConfig(t, 0, 1, rule))
+	f.replicationConfig(t, 0, 1, rule)
+	v := signedDiscoveryView(t, w)
 	entries := []generation.InventoryEntry{{Generation: f.generation, Sequence: 1}}
 	must(t, w.admitDiscovered(ctx, v, rule, entries))
 	before, err := w.Status(ctx)

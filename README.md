@@ -92,6 +92,8 @@ If the [browser's operation journal](docs/en/management-ui.md#pause-while-report
 
 For a PUSH repair scan, the worker checks the signed policy on disk before asking the recipient for its repair list. An old view cannot start another scan after the owner withdraws the route.
 
+When a peer replies after a route withdrawal or pause has reached the worker, the worker checks the queue again before scheduling transfers. Earlier jobs and receipts survive.
+
 ## Planned workflows
 
 - Back up a dataset once at the source and distribute complete encrypted replicas across permitted nodes.

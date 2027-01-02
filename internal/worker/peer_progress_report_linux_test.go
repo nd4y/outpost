@@ -42,15 +42,14 @@ func TestWorkerSignedPeerProgressTracksOnlyRunningTransfer(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			index, job := 0, push
-			var cfg control.Config
 			if kind == "pull" {
 				index, job = 2, pull.Job(f.domain.Trust, f.generation)
-				cfg = f.replicationConfig(t, index, 1, pull)
+				f.replicationConfig(t, index, 1, pull)
 			} else {
-				cfg = f.config(t, index, []control.Job{job})
+				f.config(t, index, []control.Job{job})
 			}
 			w := f.nodes[index]
-			v := domainJobView(t, w, cfg)
+			v := signedDiscoveryView(t, w)
 			if kind == "pull" {
 				must(t, w.admitDiscovered(ctx, v, pull, []generation.InventoryEntry{{Generation: f.generation, Sequence: 1}}))
 			}
@@ -79,7 +78,7 @@ func TestWorkerSignedPeerProgressTracksOnlyRunningTransfer(t *testing.T) {
 			// This helper enqueues a real local snapshot and verifies its
 			// signature against the independently signed node enrollment.
 			report := signedDiscoveryReport(t, f, index, "peer-progress-"+kind)
-			if report.ConfigurationRevision != cfg.Revision {
+			if report.ConfigurationRevision != v.cfg.Revision {
 				t.Fatal("signed progress used the wrong policy revision")
 			}
 			expectPeerProgressRow(t, report.Jobs, job, "RUNNING", 50, 123)

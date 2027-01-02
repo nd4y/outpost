@@ -40,6 +40,16 @@ func domainJobView(t *testing.T, w *Worker, cfg control.Config) *view {
 	return v
 }
 
+// Read back the signature that the fixture committed, just like Worker.start.
+func signedDiscoveryView(t *testing.T, w *Worker) *view {
+	t.Helper()
+	cfg, err := w.cache.CurrentNow(t.Context())
+	must(t, err)
+	v := domainJobView(t, w, cfg)
+	w.bindRequestPolicy(v)
+	return v
+}
+
 func TestDomainExpiryPreservesDiscoveryAndAttempts(t *testing.T) {
 	f := newFixture(t)
 	f.cfg.Nodes[1].Endpoint = "https://peer.invalid"
@@ -47,7 +57,8 @@ func TestDomainExpiryPreservesDiscoveryAndAttempts(t *testing.T) {
 	rule, _ := f.rules()
 	job := rule.Job(f.domain.Trust, f.generation)
 	ctx := t.Context()
-	active := domainJobView(t, w, f.replicationConfig(t, 0, 1, rule))
+	f.replicationConfig(t, 0, 1, rule)
+	active := signedDiscoveryView(t, w)
 	entries := []generation.InventoryEntry{{Generation: f.generation, Sequence: 1}}
 	must(t, w.admitDiscovered(ctx, active, rule, entries))
 	must(t, w.recordDiscovery(ctx, active, rule, 1, nil))

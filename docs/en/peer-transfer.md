@@ -241,6 +241,20 @@ capacity and timeout tests start with a verified signed view and count the
 requests at the recipient. A timeout still leaves part of the attempt for
 ordinary jobs. A full queue keeps earlier receipts and paused jobs.
 
+A reply can arrive after a local policy change. The worker finishes the
+network request before locking the signed policy and then the job journal.
+It checks the signature and revision of the active view and the persisted
+control revision before queuing ordinary PULL jobs or a PUSH repair batch.
+If the owner withdrew the route or paused the domain during the request,
+the late reply cannot occupy a slot or revive a withdrawn job. An unchanged
+view can still admit ordinary work when a repair probe times out.
+
+`TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause` holds the second
+mTLS response while another worker handle commits the change. It compares
+the journal byte for byte and opens it again after closing the worker.
+This check concerns an update already accepted locally. A disconnected
+worker cannot observe a policy it has not received.
+
 ## Bounded verification and remaining acceptance
 
 Run `go test -count=1 ./...` and `go vet ./...` in the admitted Linux test environment. Set `TMPDIR` and `OUTPOST_TEST_ROOT` to its data volume; keep executable Go scratch separate if that volume is non-executable. Tests use temporary CA/leaf keys and real loopback TLS sockets, without real endpoints or secrets.

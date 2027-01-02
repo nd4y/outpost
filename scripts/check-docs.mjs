@@ -205,6 +205,11 @@ assert(read("scripts/source_dispatch_flow.py").includes("console.application(opt
 
 const requiredFlows = [
   [
+    ["REQ-16", "REQ-18", "REQ-19", "REQ-26", "REQ-35"],
+    "internal/worker/late_discovery_linux_test.go",
+    "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause",
+  ],
+  [
     ["REQ-26", "REQ-35", "REQ-44"],
     "internal/worker/repair_queue_linux_test.go",
     "TestRepairQueueProbeRejectsSupersededSignedView",

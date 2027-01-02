@@ -2306,6 +2306,10 @@
         {
           "path": "internal/worker/observation_request_policy_linux_test.go",
           "name": "TestOutboundObservationRechecksPolicyBeforeReusingProof"
+        },
+        {
+          "path": "internal/worker/late_discovery_linux_test.go",
+          "name": "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause"
         }
       ],
       "acceptance": ["AT-06", "AT-19", "AT-27"],
@@ -3661,6 +3665,10 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_held_installation_never_acks_a_different_order_or_clears_the_floor"
+        },
+        {
+          "path": "internal/worker/late_discovery_linux_test.go",
+          "name": "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause"
         }
       ],
       "acceptance": ["AT-17", "AT-18", "AT-19", "AT-20", "AT-30"],
@@ -3712,7 +3720,8 @@
         "internal/generation/index_copy_linux.go",
         "internal/peer/journal_linux.go",
         "internal/worker/worker_linux.go",
-        "internal/ingress/http_linux.go"
+        "internal/ingress/http_linux.go",
+        "internal/worker/discovery_linux.go"
       ],
       "checks": [
         {
@@ -5598,6 +5607,10 @@
         {
           "path": "scripts/test_source_dispatch.py",
           "name": "test_held_installation_never_acks_a_different_order_or_clears_the_floor"
+        },
+        {
+          "path": "internal/worker/late_discovery_linux_test.go",
+          "name": "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause"
         }
       ],
       "acceptance": ["AT-14", "AT-15", "AT-17", "AT-18", "AT-20", "AT-22"],
@@ -7292,6 +7305,10 @@
         {
           "path": "internal/worker/repair_queue_linux_test.go",
           "name": "TestRepairQueueProbeRejectsSupersededSignedView"
+        },
+        {
+          "path": "internal/worker/late_discovery_linux_test.go",
+          "name": "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause"
         }
       ],
       "acceptance": ["AT-09", "AT-11", "AT-18"],
@@ -9195,6 +9212,10 @@
         {
           "path": "internal/worker/repair_queue_linux_test.go",
           "name": "TestRepairQueueProbeRejectsSupersededSignedView"
+        },
+        {
+          "path": "internal/worker/late_discovery_linux_test.go",
+          "name": "TestLateDiscoveryCannotEnqueueAfterWithdrawalOrPause"
         }
       ],
       "acceptance": ["AT-13"],
